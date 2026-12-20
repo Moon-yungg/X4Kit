@@ -1,0 +1,42 @@
+# Catalogs (.cat / .dat)
+
+## Status
+
+- Parsing: **offline**. All 30 catalogs of the game (01-09) and the DLCs (`ext_01`-`ext_03`) parse; 499 639 entries
+  before deletions (game version 800, 2026-12-20).
+- 0-byte deletions: **research** (see below).
+- Not done: md5 check of bodies, signature catalogs (`*_sig.cat/.dat`).
+
+## Format
+
+A catalog is two files with the same stem. The `.cat` is UTF-8 text, one entry per line:
+
+```
+<path> <size> <mtime> <md5>
+```
+
+- `path` may contain spaces (`assets/some dir/a file.xml`), so the three last space-separated fields are split off from
+  the right. Paths use `/`; the game treats them case-insensitively (the Star Wars mod writes `WeaponSystems`).
+- `size` in bytes, `mtime` unix seconds, `md5` 32 hex digits of the body.
+- The `.dat` holds the bodies back to back in catalog order: an entry's offset is the sum of the sizes before it. There
+  is no header and no compression in the catalog layer (some bodies are gzip files themselves: `.gz` textures).
+
+Hostile-input rules in `core/src/catalog.cpp`: every size is checked against what is left of the `.dat`, a malformed
+line throws `x4::Error` naming the line.
+
+## Which catalogs
+
+- Game folder: `01.cat` ... `09.cat`, loaded in number order, a later one wins for the same path.
+- Extension folder: `ext_NN.cat` (the extension's files) and `subst_NN.cat` (substitutes for base files), see
+  [extensions.md](extensions.md).
+- `*_sig.cat` / `*_sig.dat` hold signatures (Egosoft's files are signed; unsigned mods work and mark the game as
+  modified). They are not data catalogs and are skipped.
+
+## 0-byte entries delete earlier files
+
+`07.cat` holds 5443 entries of size 0 for paths that exist with content in an earlier catalog, e.g.
+`assets/units/size_s/ship_gen_s_transdrone_container_02.xml` (21 025 bytes in an earlier catalog, 0 in `07.cat`). The
+Terran DLC ships those assets under `extensions/ego_dlc_terran/...` and its index points there. Reading: a patch moved
+files out of the base game and deletes the old copies with empty entries. X4Kit treats a 0-byte entry over an existing
+file as a deletion (`GameFs::tombstones()`); a 0-byte entry for a new path stays an empty file.
+Evidence level: research (consistent with the data; not observed in the game).

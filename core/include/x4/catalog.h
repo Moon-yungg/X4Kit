@@ -1,0 +1,54 @@
+#pragma once
+// X4 package catalogs: a text index (.cat) beside a blob of concatenated file bodies (.dat). docs/formats/catalog.md
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace x4 {
+
+// the lookup key of a virtual path: lower case, forward slashes, no leading slash (the game is case-insensitive)
+std::string normalize_path(std::string_view path);
+
+// a file system path from UTF-8 text (catalog paths, command lines, XML values are UTF-8)
+inline std::filesystem::path utf8_path(std::string_view s) {
+    return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(s.data()), s.size()));
+}
+
+struct CatalogEntry {
+    std::string path;     // as written in the catalog
+    std::string key;      // normalize_path(path)
+    std::uint64_t offset = 0;
+    std::uint64_t size = 0;
+    std::int64_t mtime = 0;  // unix seconds
+    std::string md5;         // hex, 32 chars
+};
+
+class Catalog {
+public:
+    // parses `cat`; the bodies are in the .dat of the same stem. Throws Error on malformed lines or bodies past the .dat.
+    static Catalog open(const std::filesystem::path& cat);
+    // parses catalog text against a .dat of `dat_size` bytes (no file access; for tests and tools)
+    static Catalog parse(std::string_view text, std::uint64_t dat_size, std::filesystem::path cat = {},
+                         std::filesystem::path dat = {});
+
+    const std::vector<CatalogEntry>& entries() const { return entries_; }
+    const CatalogEntry* find(std::string_view key) const;  // key from normalize_path; the last duplicate wins
+    std::vector<std::uint8_t> read(const CatalogEntry& e) const;
+
+    const std::filesystem::path& cat_path() const { return cat_; }
+    const std::filesystem::path& dat_path() const { return dat_; }
+
+private:
+    std::filesystem::path cat_, dat_;
+    std::vector<CatalogEntry> entries_;
+    std::unordered_map<std::string, std::size_t> index_;
+};
+
+// the data catalogs of a folder with the given prefix ("" for 01.cat.., "ext_", "subst_"), in load order; *_sig.cat
+// (signatures) are not data catalogs and are skipped
+std::vector<std::filesystem::path> list_catalogs(const std::filesystem::path& folder, std::string_view prefix);
+
+}  // namespace x4

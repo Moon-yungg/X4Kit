@@ -1,0 +1,9 @@
+build/
+third_party/
+scratch/
+*.cat
+*.dat
+!tests/data/**
+.vs/
+.vscode/
+node_modules/

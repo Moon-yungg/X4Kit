@@ -1,0 +1,108 @@
+#pragma once
+// The game's virtual file system: base catalogs, then every active extension's catalogs and loose files, and the
+// merge that turns a base XML file plus every extension's <diff> into the document the game sees.
+// docs/formats/extensions.md (layering) and docs/formats/xml_diff.md (merge)
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "x4/catalog.h"
+#include "x4/extension.h"
+#include "x4/xml.h"
+#include "x4/xml_patch.h"
+
+namespace x4 {
+
+// the X4 folder: X4KIT_GAME, else the Steam libraries (app 392160); empty when not found
+std::filesystem::path find_game_folder();
+
+enum class Source { GameCatalog, ExtCatalog, SubstCatalog, Loose };
+
+struct FileRef {
+    std::string path;   // virtual path (normalized)
+    std::string owner;  // extension id, empty for the base game
+    Source source = Source::GameCatalog;
+    const Catalog* catalog = nullptr;
+    const CatalogEntry* entry = nullptr;
+    std::filesystem::path loose;  // for Source::Loose
+    std::uint64_t size = 0;
+    std::string origin() const;   // "01.cat", "ego_dlc_boron/ext_01.cat", "mymod/libraries/wares.xml"
+};
+
+struct VirtualFile {
+    std::string path;
+    std::optional<FileRef> base;     // what the game loads before patches (base catalog, owning extension or subst)
+    std::vector<FileRef> patches;    // extension files at the same path, in load order
+};
+
+enum class ExtensionSelect { Manifest, All, None, List };
+
+struct GameFsOptions {
+    std::filesystem::path game;                             // empty: find_game_folder()
+    std::vector<std::filesystem::path> extension_dirs;      // extra folders holding extensions (a project's output)
+    ExtensionSelect select = ExtensionSelect::Manifest;     // Manifest: content.xml enabled flag
+    std::vector<std::string> extension_ids;                 // for ExtensionSelect::List
+};
+
+// what merge_xml does with an extension's whole (non-<diff>) XML file at a path the base already has; how the game
+// treats these is open (docs/formats/extensions.md, "Non-diff files at base paths")
+enum class NonDiffMode { Append, Ignore };
+
+struct MergeStep {
+    FileRef file;
+    bool replaced = false;  // a whole file (subst, or a non-diff file in the owner's place) rather than a patch
+    bool appended = false;  // a non-diff file at a path the base has: its root's children were appended (NonDiffMode)
+    bool ignored = false;   // a non-diff file at a path the base has, left out (NonDiffMode::Ignore or another root)
+    PatchReport report;
+};
+
+struct MergeResult {
+    XmlDoc doc;
+    std::vector<MergeStep> steps;
+    std::size_t errors() const;
+};
+
+class GameFs {
+public:
+    static std::unique_ptr<GameFs> open(const GameFsOptions& options);
+
+    const std::filesystem::path& game_folder() const { return game_; }
+    std::string game_version() const;  // version.dat, e.g. "800"
+    const std::vector<Extension>& extensions() const { return all_; }     // every one found
+    const std::vector<Extension>& load_order() const { return active_; }  // the active ones, in load order
+    const std::vector<std::string>& warnings() const { return warnings_; }
+    std::size_t catalog_count() const;
+    std::size_t tombstones() const { return tombstones_; }  // base files deleted by a later 0-byte entry
+
+    const std::map<std::string, VirtualFile>& files() const { return files_; }
+    const VirtualFile* find(std::string_view path) const;  // any spelling; normalized here
+    std::vector<std::uint8_t> read(const FileRef& f) const;
+
+    // the document the game sees at `path`: its base with every extension's patch applied in load order
+    MergeResult merge_xml(std::string_view path, NonDiffMode mode = NonDiffMode::Append) const;
+
+private:
+    struct Layer {
+        Layer() = default;
+        Layer(Layer&&) = default;
+        Layer(const Layer&) = delete;  // move-only (catalogs are owned); lets vector move instead of copy
+        std::string owner;
+        std::vector<std::unique_ptr<Catalog>> ext, subst;
+        std::map<std::string, std::filesystem::path> loose;
+    };
+    void build_index();
+
+    std::filesystem::path game_;
+    std::vector<std::unique_ptr<Catalog>> base_;
+    std::vector<Extension> all_, active_;
+    std::vector<Layer> layers_;  // parallel to active_
+    std::vector<std::string> warnings_;
+    std::map<std::string, VirtualFile> files_;
+    std::size_t tombstones_ = 0;
+};
+
+}  // namespace x4

@@ -1,0 +1,123 @@
+#include "x4/catalog.h"
+
+#include <algorithm>
+#include <charconv>
+#include <cstdio>
+#include <fstream>
+#include <regex>
+
+#include "x4/error.h"
+
+namespace x4 {
+
+std::string normalize_path(std::string_view path) {
+    std::string out;
+    out.reserve(path.size());
+    for (char c : path) {
+        if (c == '\\') c = '/';
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        if (c == '/' && (out.empty() || out.back() == '/')) continue;  // no leading or doubled slashes
+        out.push_back(c);
+    }
+    return out;
+}
+
+namespace {
+
+template <typename T>
+bool parse_int(std::string_view s, T& out) {
+    if (s.empty()) return false;
+    auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), out);
+    return ec == std::errc{} && p == s.data() + s.size();
+}
+
+std::string read_text_file(const std::filesystem::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    if (!f) throw Error("cannot open " + p.string());
+    return std::string(std::istreambuf_iterator<char>(f), {});
+}
+
+}  // namespace
+
+Catalog Catalog::parse(std::string_view text, std::uint64_t dat_size, std::filesystem::path cat,
+                       std::filesystem::path dat) {
+    Catalog c;
+    c.cat_ = std::move(cat);
+    c.dat_ = std::move(dat);
+    std::uint64_t offset = 0;
+    std::size_t line_no = 0;
+    while (!text.empty()) {
+        auto nl = text.find('\n');
+        std::string_view line = text.substr(0, nl);
+        text = nl == std::string_view::npos ? std::string_view{} : text.substr(nl + 1);
+        ++line_no;
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.remove_suffix(1);
+        if (line.empty()) continue;
+        // "<path with possible spaces> <size> <mtime> <md5>": split the last three fields from the right
+        std::string_view fields[3];
+        for (int i = 2; i >= 0; --i) {
+            auto sp = line.rfind(' ');
+            if (sp == std::string_view::npos) throw Error(c.cat_.string() + ":" + std::to_string(line_no) + ": malformed line");
+            fields[i] = line.substr(sp + 1);
+            line = line.substr(0, sp);
+        }
+        CatalogEntry e;
+        e.path = std::string(line);
+        if (e.path.empty() || !parse_int(fields[0], e.size) || !parse_int(fields[1], e.mtime) || fields[2].size() != 32)
+            throw Error(c.cat_.string() + ":" + std::to_string(line_no) + ": malformed line");
+        if (e.size > dat_size || offset > dat_size - e.size)
+            throw Error(c.cat_.string() + ":" + std::to_string(line_no) + ": body past the end of the .dat");
+        e.offset = offset;
+        offset += e.size;
+        e.md5 = std::string(fields[2]);
+        e.key = normalize_path(e.path);
+        c.index_[e.key] = c.entries_.size();
+        c.entries_.push_back(std::move(e));
+    }
+    return c;
+}
+
+Catalog Catalog::open(const std::filesystem::path& cat) {
+    auto dat = cat;
+    dat.replace_extension(".dat");
+    std::error_code ec;
+    auto size = std::filesystem::file_size(dat, ec);
+    if (ec) throw Error("missing " + dat.string());
+    return parse(read_text_file(cat), size, cat, dat);
+}
+
+const CatalogEntry* Catalog::find(std::string_view key) const {
+    auto it = index_.find(std::string(key));
+    return it == index_.end() ? nullptr : &entries_[it->second];
+}
+
+std::vector<std::uint8_t> Catalog::read(const CatalogEntry& e) const {
+    std::vector<std::uint8_t> out(static_cast<std::size_t>(e.size));
+    if (e.size == 0) return out;
+    std::FILE* f = _wfopen(dat_.c_str(), L"rb");
+    if (!f) throw Error("cannot open " + dat_.string());
+    bool ok = _fseeki64(f, static_cast<long long>(e.offset), SEEK_SET) == 0 &&
+              std::fread(out.data(), 1, out.size(), f) == out.size();
+    std::fclose(f);
+    if (!ok) throw Error("short read of " + e.path + " in " + dat_.string());
+    return out;
+}
+
+std::vector<std::filesystem::path> list_catalogs(const std::filesystem::path& folder, std::string_view prefix) {
+    // NN.cat / ext_NN.cat / subst_NN.cat; the number decides the order (01 before 02 ... before 10)
+    std::regex re(std::string(prefix) + R"((\d+)\.cat)", std::regex::icase);
+    std::vector<std::pair<int, std::filesystem::path>> found;
+    std::error_code ec;
+    for (auto& de : std::filesystem::directory_iterator(folder, ec)) {
+        if (!de.is_regular_file()) continue;
+        std::smatch m;
+        std::string name = de.path().filename().string();
+        if (std::regex_match(name, m, re)) found.emplace_back(std::stoi(m[1].str()), de.path());
+    }
+    std::sort(found.begin(), found.end());
+    std::vector<std::filesystem::path> out;
+    for (auto& [n, p] : found) out.push_back(p);
+    return out;
+}
+
+}  // namespace x4

@@ -1,0 +1,37 @@
+cmake_minimum_required(VERSION 3.26)
+project(X4Kit VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+
+option(X4K_BUILD_TESTS "Build the unit tests" ON)
+
+if(MSVC)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+    add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+    set(X4K_WARNINGS /W4 /permissive- /utf-8 /Zc:__cplusplus /EHsc)
+else()
+    set(X4K_WARNINGS -Wall -Wextra)
+endif()
+
+if(NOT EXISTS ${CMAKE_SOURCE_DIR}/third_party/pugixml/src/pugixml.cpp)
+    message(FATAL_ERROR "third_party/pugixml is missing: run python scripts/setup_deps.py")
+endif()
+# pugixml: DOM + XPath 1.0, the engine under X4's diff patches (sel / if are XPath)
+add_library(pugixml STATIC third_party/pugixml/src/pugixml.cpp)
+target_include_directories(pugixml PUBLIC third_party/pugixml/src)
+if(MSVC)
+    target_compile_options(pugixml PRIVATE /utf-8 /EHsc)
+endif()
+
+add_subdirectory(core)
+add_subdirectory(apps/x4kit)
+
+if(X4K_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
