@@ -1,0 +1,652 @@
+#include "backend.h"
+#include "entities.h"
+#include "gameicons.h"
+#include "map.h"
+#include "models.h"
+#include "settings.h"
+
+#include <windows.h>
+#include <objbase.h>
+
+#include <algorithm>
+
+#include "x4/catalog.h"
+#include "x4/error.h"
+#include "x4/project.h"
+#include "x4/summary.h"
+#include "x4/xml.h"
+#include "x4/xml_diff.h"
+
+namespace x4host {
+
+using nlohmann::json;
+
+namespace {
+
+constexpr std::size_t kWorkers = 2;              // a merge of a big library is ~100 ms; two keep the tree responsive
+constexpr std::size_t kMaxText = 16 * 1024 * 1024;  // larger files are not sent to the page as text
+
+std::string step_kind(const x4::MergeStep& s) {
+    if (s.replaced) return "replaced";
+    if (s.appended) return "appended";
+    if (s.ignored) return "ignored";
+    return "patch";
+}
+
+std::string utf8(const std::filesystem::path& p) {
+    auto u = p.u8string();
+    return std::string(u.begin(), u.end());
+}
+
+json report_messages(const x4::PatchReport& rep) {
+    json msgs = json::array();
+    for (auto& o : rep.ops)
+        if (o.status != x4::OpStatus::Applied && o.status != x4::OpStatus::SkippedByIf &&
+            !(o.status == x4::OpStatus::NotFound && o.silent))
+            msgs.push_back({{"op", o.index}, {"kind", x4::to_string(o.kind)}, {"sel", o.sel},
+                            {"status", x4::to_string(o.status)}, {"message", o.message}});
+    return msgs;
+}
+
+std::string lower(std::string s) {
+    for (auto& c : s)
+        if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+    return s;
+}
+
+json overlap_json(const x4::Overlap& o) {
+    return {{"kind", x4::to_string(o.kind)}, {"target", o.target}, {"earlier", o.earlier},
+            {"later", o.later}, {"earlierSel", o.earlier_sel}, {"laterSel", o.later_sel}};
+}
+
+}  // namespace
+
+Backend::Backend(std::function<void(std::string)> send, x4::GameFsOptions options)
+    : send_(std::move(send)), command_line_(std::move(options)), options_(with_settings(command_line_, read_settings())) {
+    for (std::size_t i = 0; i < kWorkers; ++i)
+        workers_.emplace_back([this] {
+            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);  // the shell icon calls need COM
+            for (;;) {
+                std::function<void()> job;
+                {
+                    std::unique_lock lock(mutex_);
+                    cv_.wait(lock, [this] { return stopping_ || !jobs_.empty(); });
+                    if (stopping_ && jobs_.empty()) break;
+                    job = std::move(jobs_.front());
+                    jobs_.pop_front();
+                }
+                job();
+            }
+            CoUninitialize();
+        });
+}
+
+Backend::~Backend() {
+    {
+        std::lock_guard lock(mutex_);
+        stopping_ = true;
+        jobs_.clear();  // queued requests are dropped: the page is gone
+    }
+    cv_.notify_all();
+    for (auto& w : workers_) w.join();
+    std::lock_guard reload(reload_mutex_);
+    if (loader_.joinable()) loader_.join();
+}
+
+void Backend::start() {
+    // a project given on the command line opens with the game
+    if (!options_.extension_folders.empty()) {
+        try {
+            project_ = x4::parse_extension(options_.extension_folders.front());
+        } catch (const std::exception&) {
+            options_.extension_folders.clear();
+        }
+    }
+    reload(true);
+}
+
+void Backend::reload(bool with_base) {
+    // the loader is its own thread, not a pool worker: requests waiting in views() hold workers and must not starve it
+    std::lock_guard serial(reload_mutex_);
+    if (loader_.joinable()) loader_.join();
+    x4::GameFsOptions opt;
+    std::optional<x4::Extension> project;
+    std::shared_ptr<const x4::GameFs> old_base;
+    {
+        std::lock_guard lock(fs_mutex_);
+        loading_ = true;
+        opt = options_;
+        project = project_;
+        old_base = views_.base;
+    }
+    loader_ = std::thread([this, opt, project, old_base, with_base] {
+        Views v;
+        std::string error;
+        try {
+            v.game = x4::GameFs::open(opt);
+            if (!project) {
+                v.base = v.game;
+            } else if (!with_base && old_base) {
+                v.base = old_base;  // the game without the project does not change when the project does
+            } else {
+                auto without = opt;
+                without.extension_folders.clear();
+                without.exclude_ids = {project->id};
+                v.base = x4::GameFs::open(without);
+            }
+        } catch (const std::exception& e) {
+            error = e.what();
+            v = {};
+        }
+        {
+            std::lock_guard lock(fs_mutex_);
+            views_ = std::move(v);
+            fs_error_ = error;
+            loading_ = false;
+        }
+        fs_cv_.notify_all();
+        announce();
+    });
+}
+
+void Backend::announce() { send_(json{{"type", "event"}, {"name", "game"}, {"data", game_state()}}.dump()); }
+
+Backend::Views Backend::views() {
+    std::unique_lock lock(fs_mutex_);
+    fs_cv_.wait(lock, [this] { return !loading_; });
+    if (!fs_error_.empty() || !views_.game) throw x4::Error(fs_error_.empty() ? "the game is not loaded" : fs_error_);
+    return views_;
+}
+
+json Backend::game_state() {
+    std::lock_guard lock(fs_mutex_);
+    json project = nullptr;
+    if (project_)
+        project = {{"id", project_->id}, {"name", project_->name}, {"folder", utf8(project_->folder)}};
+    if (loading_) return {{"state", "loading"}, {"project", project}};
+    if (!fs_error_.empty() || !views_.game) return {{"state", "error"}, {"error", fs_error_}, {"project", project},
+                {"noGame", !x4::is_game_folder(options_.game.empty() ? x4::find_game_folder() : options_.game)}};
+    auto& fs = *views_.game;
+    json ext = json::array();
+    for (auto& e : fs.load_order()) ext.push_back({{"id", e.id}, {"name", e.name}, {"version", e.version}});
+    return {{"state", "ready"},
+            {"folder", utf8(fs.game_folder())},
+            {"version", fs.game_version()},
+            {"extensions", ext},
+            {"warnings", fs.warnings()},
+            {"project", project}};
+}
+
+json Backend::change_settings(const json& values) {
+    json settings;
+    {
+        std::lock_guard lock(settings_mutex_);
+        settings = read_settings();
+        if (auto refused = x4host::change_settings(settings, values); !refused.empty()) return {{"refused", refused}};
+        write_settings(settings);
+    }
+    auto next = with_settings(command_line_, settings);
+    bool other_game;
+    {
+        std::lock_guard lock(fs_mutex_);
+        other_game = next.game != options_.game || next.user_folder != options_.user_folder || next.workshop != options_.workshop;
+        next.extension_folders = options_.extension_folders;  // the open project stays open
+        options_ = next;
+    }
+    if (other_game) {
+        reload(true);
+        announce();  // (the page shows that it reads, also after "not found")
+        std::unique_lock lock(fs_mutex_);
+        fs_cv_.wait(lock, [this] { return !loading_; });  // answered when the other game is there: the page waits with it
+    }
+    return describe_settings(command_line_, settings);
+}
+
+void Backend::remember_project(const std::filesystem::path& folder) {
+    // newest first, no duplicates, at most 10; a broken file is replaced
+    std::lock_guard lock(settings_mutex_);
+    auto s = read_settings();
+    json recent = json::array({utf8(folder)});
+    for (auto& r : s.value("recentProjects", json::array()))
+        if (r.is_string() && r != recent[0] && recent.size() < 10) recent.push_back(r);
+    s["recentProjects"] = recent;
+    write_settings(s);
+}
+
+std::shared_ptr<const Backend::Texts> Backend::texts(const std::shared_ptr<const x4::GameFs>& fs, int lang) {
+    std::lock_guard lock(text_mutex_);
+    if (texts_fs_ != fs) {
+        texts_.clear();
+        texts_fs_ = fs;
+    }
+    // built under the lock: a second request for the same language waits instead of building it twice
+    std::function<std::shared_ptr<const Texts>(int)> get = [&](int l) -> std::shared_ptr<const Texts> {
+        if (auto it = texts_.find(l); it != texts_.end()) return it->second;
+        auto english = l == x4::kEnglish ? nullptr : get(x4::kEnglish);  // the fallback, built whole first
+        auto t = std::make_shared<Texts>();
+        t->db = x4::TextDb::load(*fs, l);
+        x4::ResolveOptions opt;
+        opt.fallback = english ? &english->db : nullptr;
+        t->resolved.reserve(t->db.texts().size());
+        for (auto& [k, raw] : t->db.texts()) t->resolved.emplace_back(k, x4::resolve_text(t->db, raw, k.page, opt));
+        texts_[l] = t;
+        return t;
+    };
+    return get(lang);
+}
+
+std::shared_ptr<const x4::AssetIndex> Backend::asset_index(const std::shared_ptr<const x4::GameFs>& fs) {
+    std::lock_guard lock(index_mutex_);
+    if (index_fs_ != fs || !index_) {
+        index_ = std::make_shared<x4::AssetIndex>(x4::AssetIndex::load(*fs));  // keeps a file check on *fs:
+        index_fs_ = fs;                                                         // index_fs_ keeps fs alive with it
+    }
+    return index_;
+}
+
+std::shared_ptr<const x4::EntityStore> Backend::entities(const Views& v, const std::string& project_id) {
+    std::lock_guard lock(entity_mutex_);
+    if (entities_fs_ != v.game || !entities_) {
+        entities_ = std::make_shared<const x4::EntityStore>(
+            v.game, v.base, asset_index(v.game), project_id, [this, game = v.game](int lang) {
+                auto t = texts(game, lang);
+                return std::shared_ptr<const x4::TextDb>(t, &t->db);
+            });
+        entities_fs_ = v.game;
+    }
+    return entities_;
+}
+
+std::shared_ptr<const x4::MissionStore> Backend::missions(const Views& v, const std::string& project_id) {
+    return missions_.store(v.game, v.base, project_id, [this, game = v.game](int lang) {
+        auto t = texts(game, lang);
+        return std::shared_ptr<const x4::TextDb>(t, &t->db);
+    });
+}
+
+json Backend::write_files(const Views& v, const x4::Extension& project, const x4::EditedFiles& files) {
+    json out = json::array();
+    const auto left_over = entities(v, project.id)->unused_texts(files);  // (asked before the files change)
+    for (auto* set : {&files, &left_over})
+        for (auto& w : x4::write_project_files(*v.base, project.folder, *set)) out.push_back({{"path", w.path}, {"ops", w.ops}});
+    reload(false);
+    return out;
+}
+
+json Backend::open_project(const std::filesystem::path& folder) {
+    auto ext = x4::parse_extension(folder);  // throws without a content.xml
+    remember_project(folder);
+    {
+        std::lock_guard lock(fs_mutex_);
+        project_ = ext;
+        options_.extension_folders = {folder};
+    }
+    reload(true);
+    return {{"id", ext.id}, {"name", ext.name}, {"folder", utf8(folder)}};
+}
+
+void Backend::submit(const json& msg) {
+    auto id = msg.value("id", json());
+    auto method = msg.value("method", std::string());
+    auto params = msg.value("params", json::object());
+    std::lock_guard lock(mutex_);
+    if (stopping_) return;
+    jobs_.emplace_back([this, id, method, params] {
+        json reply;
+        try {
+            reply = {{"type", "response"}, {"id", id}, {"result", handle(method, params)}};
+        } catch (const std::exception& e) {
+            reply = {{"type", "error"}, {"id", id}, {"message", e.what()}};
+        }
+        send_(reply.dump(-1, ' ', false, json::error_handler_t::replace));
+    });
+    cv_.notify_one();
+}
+
+json Backend::handle(const std::string& method, const json& params) {
+    if (method == "app.info") return {{"version", X4KIT_VERSION}};
+    if (method == "game.state") return game_state();
+    if (method == "files.icon") return file_icon(params.value("name", ""), params.value("directory", false));
+
+    // projects: an extension in source form, always active on top of the game (docs/PROJECTS.md)
+    if (method == "project.open") return open_project(x4::utf8_path(params.value("path", "")));
+    if (method == "project.new") {
+        auto folder = x4::utf8_path(params.value("path", ""));
+        x4::NewProject p;
+        p.id = params.value("id", "");
+        p.name = params.value("name", "");
+        p.author = params.value("author", "");
+        auto v = views();  // the game version and the installed DLCs, as the CLI's new does
+        p.game_version = v.base->game_version();
+        for (auto& e : v.base->extensions())
+            if (e.id.starts_with("ego_dlc_")) p.optional_dependencies.push_back(e.id);
+        x4::create_project(folder, p);
+        return open_project(folder);
+    }
+    if (method == "settings.get") {
+        std::lock_guard lock(settings_mutex_);
+        return describe_settings(command_line_, read_settings());
+    }
+    if (method == "settings.set") return change_settings(params.value("values", json::object()));
+    if (method == "settings.systemAccent") return system_accent();
+    if (method == "project.close") {
+        {
+            std::lock_guard lock(fs_mutex_);
+            project_.reset();
+            options_.extension_folders.clear();
+        }
+        reload(true);
+        return true;
+    }
+
+    auto v = views();
+    auto& fs = *v.game;
+    std::optional<x4::Extension> project;
+    {
+        std::lock_guard lock(fs_mutex_);
+        project = project_;
+    }
+
+    const VoiceContext spoken{v.game, v.base, project, [this, game = v.game](int lang) {
+                                  auto t = texts(game, lang);
+                                  return std::shared_ptr<const std::vector<std::pair<x4::TextKey, std::string>>>(t, &t->resolved);
+                              }, [this] { reload(false); }};
+    if (method.starts_with("voice.") || method.starts_with("capture.")) return voices_.handle(spoken, method, params);
+    if (method.starts_with("icon.")) return handle_icon(v.game, method, params);
+    if (method.starts_with("map."))
+        return handle_map(*entities(v, project ? project->id : std::string()), *asset_index(v.game), [&](const x4::EditedFiles& files) {
+            if (!project) throw x4::Error("no project is open");
+            return write_files(v, *project, files);
+        }, method, params);
+    if (method == "project.changes") {
+        if (!project) return json::array();
+        return changes_json(x4::with_voice_changes(project->folder, x4::with_animation_changes(*entities(v, project->id), project->folder, project->id, x4::project_summary(*entities(v, project->id), *missions(v, project->id), project->folder, project->id,
+                                                params.value("lang", x4::kEnglish))), [&](const x4::VoiceLine& l) { return Voices::words(spoken, l); }));
+    }
+    // an imported ship taken out of the mod goes with its meshes, textures and component (host/ships.cpp)
+    if ((method == "entity.remove" || method == "entity.revert") && project && params.value("kind", std::string()) == "ship" &&
+        params.value("field", std::string()).empty())
+        for (auto& s : x4::project_ships(project->folder))
+            if (s.ware == params.value("id", std::string())) {
+                x4::remove_ship(*entities(v, project->id), *v.base, project->folder, s.id);
+                reload(false);
+                return json::array();
+            }
+    if (method.starts_with("entity.")) {
+        auto store = entities(v, project ? project->id : std::string());
+        return handle_entity(*store, [&](const x4::EditedFiles& files) {
+            if (!project) throw x4::Error("no project is open");
+            return write_files(v, *project, files);
+        }, method, params);
+    }
+    if (method.starts_with("animation."))
+        return animations_.handle({v.game, v.base, entities(v, project ? project->id : std::string()), project, [this] { reload(false); }}, method, params);
+    if (method.starts_with("character."))
+        return characters_.handle({v.game, v.base, entities(v, project ? project->id : std::string()), project, [this] { reload(false); },
+                                   [this](const json& p) { send_(json{{"type", "event"}, {"name", "character"}, {"data", p}}.dump()); }},
+                                  method, params);
+    if (method.starts_with("ship.")) {
+        const int lang = params.value("lang", x4::kEnglish);
+        return ships_.handle({v.game, v.base, entities(v, project ? project->id : std::string()), asset_index(v.game), project,
+                              [this, game = v.game, lang](const std::string& s) -> std::string {
+                                  auto key = x4::parse_text_ref(s);
+                                  if (!key) return s;
+                                  auto t = texts(game, lang);
+                                  auto it = std::lower_bound(t->resolved.begin(), t->resolved.end(), *key, [](auto& e, const x4::TextKey& k) { return e.first < k; });
+                                  return it != t->resolved.end() && it->first == *key ? it->second : x4::missing_text(*key);
+                              },
+                              [this] { reload(false); },
+                              [this](const json& p) { send_(json{{"type", "event"}, {"name", "ship"}, {"data", p}}.dump()); }},
+                             method, params);
+    }
+    if (method.starts_with("mission."))
+        return handle_mission(*missions(v, project ? project->id : std::string()), [&](const x4::EditedFiles& files) {
+            if (!project) throw x4::Error("no project is open");
+            return write_files(v, *project, files);
+        }, method, params);
+    if (method.starts_with("model.")) {
+        // the 3D view's requests live in host/models.cpp
+        const int lang = params.value("lang", x4::kEnglish);
+        ModelContext ctx{v.game, asset_index(v.game), [this, game = v.game, lang](const std::string& s) -> std::string {
+                             auto key = x4::parse_text_ref(s);
+                             if (!key) return s;
+                             auto t = texts(game, lang);
+                             auto it = std::lower_bound(t->resolved.begin(), t->resolved.end(), *key,
+                                                        [](auto& e, const x4::TextKey& k) { return e.first < k; });
+                             return it != t->resolved.end() && it->first == *key ? it->second : x4::missing_text(*key);
+                         }};
+        return handle_model(ctx, method, params);
+    }
+    if (method == "files.list") {
+        // the immediate children of a folder of the virtual tree; the sorted map lets a sub-folder be skipped whole
+        std::string folder = x4::normalize_path(params.value("path", ""));
+        std::string prefix = folder.empty() ? "" : folder + "/";
+        json dirs = json::array(), files = json::array();
+        auto& all = fs.files();
+        for (auto it = all.lower_bound(prefix); it != all.end() && it->first.starts_with(prefix);) {
+            std::string rest = it->first.substr(prefix.size());
+            auto slash = rest.find('/');
+            if (slash != std::string::npos) {
+                std::string name = rest.substr(0, slash);
+                dirs.push_back({{"name", name}, {"path", prefix + name}});
+                it = all.lower_bound(prefix + name + char('/' + 1));  // past everything under it
+                continue;
+            }
+            auto& vf = it->second;
+            json patches = json::array();
+            for (auto& p : vf.patches) patches.push_back(p.owner);
+            files.push_back({{"name", rest},
+                             {"path", vf.path},
+                             {"size", vf.base ? vf.base->size : 0},
+                             {"source", vf.base ? vf.base->origin() : ""},
+                             {"owner", vf.base ? vf.base->owner : ""},
+                             {"patches", patches}});
+            ++it;
+        }
+        return {{"dirs", dirs}, {"files", files}};
+    }
+    if (method == "files.search") {
+        // every virtual path containing the text (any spelling); the best `limit` (default 10000) and the total, as
+        // CDKit's page-wide search: shorter paths and name hits first
+        std::string q = x4::normalize_path(params.value("query", ""));
+        std::size_t limit = std::min<std::size_t>(params.value("limit", 10000), 10000);
+        if (q.empty()) return {{"total", 0}, {"results", json::array()}};
+        std::vector<const std::string*> hits;
+        for (auto& [path, vf] : fs.files())
+            if (vf.base && path.find(q) != std::string::npos) hits.push_back(&path);
+        auto score = [&](const std::string* p) {
+            auto slash = p->rfind('/');
+            bool in_name = p->find(q, slash == std::string::npos ? 0 : slash + 1) != std::string::npos;
+            return std::pair(in_name ? 0 : 1, p->size());
+        };
+        std::size_t n = std::min(limit, hits.size());
+        std::partial_sort(hits.begin(), hits.begin() + n, hits.end(), [&](auto a, auto b) { return score(a) < score(b); });
+        json results = json::array();
+        for (std::size_t i = 0; i < n; ++i) {
+            auto& vf = fs.files().at(*hits[i]);
+            json patches = json::array();
+            for (auto& p : vf.patches) patches.push_back(p.owner);
+            auto slash = vf.path.rfind('/');
+            results.push_back({{"name", vf.path.substr(slash == std::string::npos ? 0 : slash + 1)},
+                               {"path", vf.path},
+                               {"size", vf.base->size},
+                               {"source", vf.base->origin()},
+                               {"owner", vf.base->owner},
+                               {"patches", patches}});
+        }
+        return {{"total", hits.size()}, {"results", results}};
+    }
+    if (method == "text.languages") return x4::TextDb::languages(fs);
+    if (method == "text.resolve") {
+        // game-data values such as name="{20101,10101}" as the player reads them
+        auto t = texts(v.game, params.value("lang", x4::kEnglish));
+        x4::ResolveOptions opt;
+        json out = json::array();
+        for (auto& value : params.value("values", json::array())) {
+            if (!value.is_string()) {
+                out.push_back(nullptr);
+                continue;
+            }
+            auto key = x4::parse_text_ref(value.get<std::string>());
+            if (!key) {
+                out.push_back(nullptr);
+                continue;
+            }
+            auto it = std::lower_bound(t->resolved.begin(), t->resolved.end(), *key,
+                                       [](auto& e, const x4::TextKey& k) { return e.first < k; });
+            out.push_back(it != t->resolved.end() && it->first == *key ? json(it->second) : json(x4::missing_text(*key)));
+        }
+        return out;
+    }
+    if (method == "hover.info") {
+        // what a word under the mouse in the code editor stands for: a text reference or a macro/component name
+        std::string word = params.value("word", "");
+        const int lang = params.value("lang", x4::kEnglish);
+        if (word.empty() || word.size() > 200) return nullptr;
+        if (auto key = x4::parse_text_ref(word)) {
+            auto t = texts(v.game, lang);
+            auto it = std::lower_bound(t->resolved.begin(), t->resolved.end(), *key,
+                                       [](auto& e, const x4::TextKey& k) { return e.first < k; });
+            return {{"kind", "text"}, {"ref", word},
+                    {"text", it != t->resolved.end() && it->first == *key ? it->second : x4::missing_text(*key)}};
+        }
+        auto idx = asset_index(v.game);
+        if (auto m = idx->macros.resolve(word); m && !m->entry->wildcard) {
+            json r = {{"kind", "macro"}, {"name", word}, {"path", m->path}, {"exists", m->exists},
+                      {"owner", m->entry->owner}};
+            std::string err;
+            if (auto rm = x4::find_macro(*v.game, *idx, word, &err)) {
+                auto t = texts(v.game, lang);
+                auto en = texts(v.game, x4::kEnglish);
+                x4::ResolveOptions opt;
+                opt.fallback = &en->db;
+                r["class"] = rm->info.cls;
+                r["component"] = rm->info.component;
+                r["display"] = x4::macro_display_name(rm->info, t->db, opt);
+            }
+            return r;
+        }
+        if (auto m = idx->components.resolve(word); m && !m->entry->wildcard)
+            return {{"kind", "component"}, {"name", word}, {"path", m->path}, {"exists", m->exists},
+                    {"owner", m->entry->owner}};
+        return nullptr;
+    }
+    if (method == "text.search") {
+        // resolved texts containing the query (case-insensitive), or the exact {page,id}; best `limit` and the total
+        auto t = texts(v.game, params.value("lang", x4::kEnglish));
+        std::string raw_q = params.value("query", "");
+        std::string q = lower(raw_q);
+        std::size_t limit = std::min<std::size_t>(params.value("limit", 10000), 10000);
+        json results = json::array();
+        std::size_t total = 0;
+        auto key = x4::parse_text_ref(raw_q);
+        for (auto& [k, text] : t->resolved) {
+            bool hit = key ? k == *key : (!q.empty() && lower(text).find(q) != std::string::npos);
+            if (!hit) continue;
+            if (results.size() < limit)
+                results.push_back({{"page", k.page}, {"id", k.id}, {"text", text.size() > 400 ? text.substr(0, 400) : text}});
+            ++total;
+        }
+        return {{"total", total}, {"results", results}};
+    }
+    if (method == "files.raw") {
+        auto vf = fs.find(params.value("path", ""));
+        if (!vf || !vf->base) throw x4::Error("no such file");
+        if (vf->base->size > kMaxText) throw x4::Error("too large to show");
+        auto bytes = fs.read(*vf->base);
+        return {{"text", std::string(bytes.begin(), bytes.end())}, {"source", vf->base->origin()}};
+    }
+    if (method == "files.merged") {
+        auto m = fs.merge_xml(params.value("path", ""), x4::NonDiffMode::Append, params.value("overlaps", true));
+        json steps = json::array();
+        for (auto& s : m.steps)
+            steps.push_back({{"owner", s.file.owner},
+                             {"origin", s.file.origin()},
+                             {"kind", step_kind(s)},
+                             {"applied", s.report.count(x4::OpStatus::Applied)},
+                             {"skipped", s.report.count(x4::OpStatus::SkippedByIf)},
+                             {"errors", s.report.errors()},
+                             {"messages", report_messages(s.report)}});
+        json overlaps = json::array();
+        for (auto& o : m.overlaps) overlaps.push_back(overlap_json(o));
+        return {{"text", x4::to_string(*m.doc)}, {"steps", steps}, {"overlaps", overlaps}};
+    }
+    if (method == "patch.preview" || method == "project.author") {
+        // against the game without the project: the project's patch for a path is the whole difference to the edit
+        auto vpath = x4::normalize_path(params.value("path", ""));
+        auto base = v.base->merge_xml(vpath);
+        auto edited = x4::parse_xml(std::string_view(params.value("text", std::string())), "edited");
+        x4::DiffOptions o;
+        o.short_selectors = params.value("short", false);
+        auto d = x4::make_diff(*base.doc, *edited, o);
+        if (method == "patch.preview") return {{"ops", d.ops}, {"diff", x4::to_string(*d.diff)}};
+        if (!project) throw x4::Error("no project is open");
+        auto dest = project->folder / x4::utf8_path(vpath);
+        if (d.ops == 0) {  // back at the game's own: an earlier patch of this file has nothing left to say
+            const bool removed = std::filesystem::remove(dest);
+            if (removed) reload(false);
+            return {{"ops", 0}, {"file", utf8(dest)}, {"written", false}, {"removed", removed}};
+        }
+        x4::save_xml(*d.diff, dest);
+        reload(false);  // the project view shows the new patch; the base stays
+        return {{"ops", d.ops}, {"file", utf8(dest)}, {"written", true}};
+    }
+    if (method == "project.check") {
+        if (!project) throw x4::Error("no project is open");
+        json files = json::array(), overlaps = json::array(), problems = json::array();
+        std::size_t applied = 0, errors = 0, own = 0;
+        for (auto& [path, vf] : fs.files()) {
+            if (vf.base && vf.base->owner == project->id) ++own;
+            bool mine = std::any_of(vf.patches.begin(), vf.patches.end(), [&](auto& p) { return p.owner == project->id; });
+            if (!mine) continue;
+            if (!vf.base) {
+                problems.push_back({{"path", path}, {"problem", "missingBase"}});
+                ++errors;
+                continue;
+            }
+            if (!path.ends_with(".xml")) {
+                problems.push_back({{"path", path}, {"problem", "notXml"}});
+                continue;
+            }
+            auto m = fs.merge_xml(path, x4::NonDiffMode::Append, true);
+            json others = json::array();
+            for (auto& s : m.steps) {
+                if (s.file.owner != project->id) {
+                    if (!s.file.owner.empty()) others.push_back(s.file.owner);
+                    continue;
+                }
+                applied += s.report.count(x4::OpStatus::Applied);
+                errors += s.report.errors();
+                files.push_back({{"path", path},
+                                 {"kind", step_kind(s)},
+                                 {"applied", s.report.count(x4::OpStatus::Applied)},
+                                 {"errors", s.report.errors()},
+                                 {"messages", report_messages(s.report)},
+                                 {"others", others}});
+            }
+            for (auto& o : m.overlaps)
+                if (o.earlier == project->id || o.later == project->id) overlaps.push_back(overlap_json(o));
+        }
+        auto& order = fs.load_order();
+        auto pos = std::find_if(order.begin(), order.end(), [&](auto& e) { return e.id == project->id; });
+        return {{"loadPosition", pos - order.begin() + 1}, {"loadCount", order.size()}, {"applied", applied},
+                {"errors", errors}, {"ownFiles", own}, {"files", files}, {"overlaps", overlaps}, {"problems", problems}};
+    }
+    if (method == "project.install") {
+        // pack into X4Kit's own build folder, then copy into the extensions folder the user picked (install only
+        // replaces a folder X4Kit put there: x4::install_extension)
+        if (!project) throw x4::Error("no project is open");
+        auto built = x4::pack_project(project->folder, data_folder() / "builds");
+        auto written = x4::install_extension(built.folder, x4::utf8_path(params.value("to", "")));
+        return {{"folder", utf8(x4::utf8_path(params.value("to", "")) / x4::utf8_path(project->id))},
+                {"files", written.size()}};
+    }
+    if (method == "project.pack") {
+        if (!project) throw x4::Error("no project is open");
+        auto r = x4::pack_project(project->folder, x4::utf8_path(params.value("out", "")));
+        return {{"folder", utf8(r.folder)}, {"ext", r.ext}, {"subst", r.subst}, {"loose", r.loose}};
+    }
+    throw x4::Error("unknown method " + method);
+}
+
+}  // namespace x4host

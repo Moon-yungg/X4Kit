@@ -1,0 +1,62 @@
+// The start page: a mod to work in, and what one can change, in the player's words
+import { fail } from "./documents";
+import { useGame } from "../game";
+import { t } from "../i18n";
+import { Glyph, glyph } from "../icons";
+import { openProject } from "../project";
+import { useSettings } from "../settings";
+import { Button } from "../ui";
+import { newMod, openMod } from "./ModDialogs";
+import { openDocument, setWorkbench } from "./workbench";
+
+export function StartPage() {
+  const game = useGame();
+  const recent = useSettings(game.project?.folder)?.recentProjects ?? [];
+  const area = (id: string) => () => setWorkbench({ area: id, navigator: true });
+  const topics = [
+    { glyph: Glyph.Money, title: t("Wares and prices"), text: t("Prices, recipes, storage and who sells what"), run: area("economy") },
+    { glyph: Glyph.Ship, title: t("Ships and equipment"), text: t("Hull, crew, flight, weapons, shields and engines"), run: area("ships") },
+    { glyph: Glyph.Import, title: t("Your own ship"), text: t("Bring in a 3D model of your own as a new ship"), run: () => openDocument("newship:new") },
+    { glyph: Glyph.Factory, title: t("Stations"), text: t("Modules, construction cost and what the factions build"), run: area("stations") },
+    { glyph: Glyph.Timer, title: t("NPC ships"), text: t("How many ships each faction sends out, which ones and what they do"), run: area("jobs") },
+    { glyph: Glyph.Flag, title: t("Factions"), text: t("Names, relations, licences and races"), run: area("factions") },
+    { glyph: Glyph.People, title: t("NPCs"), text: t("Look at the game's people, and bring in 3D NPCs of your own"), run: area("characters") },
+    { glyph: Glyph.Planet, title: t("Universe"), text: t("The galaxy map, sectors, sunlight and resources"), run: () => { area("universe")(); openDocument("map"); } },
+    { glyph: Glyph.Play, title: t("Game starts"), text: t("Who the player is, with which ship and money, and where it begins"), run: area("gamestarts") },
+    { glyph: Glyph.Quest, title: t("Missions"), text: t("Names, texts, rewards, difficulty and waiting times, step by step"), run: area("missions") },
+    { glyph: Glyph.Translate, title: t("Game texts"), text: t("Find any text of the game in every language"), run: () => openDocument("texts") },
+  ];
+  return (
+    <div className="start">
+      <div className="start-inner">
+        <h1>{game.project ? t("Mod: %1", game.project.name || game.project.id) : t("What do you want to change in X4?")}</h1>
+        <p className="start-lead">{t("Pick something, edit it like a form, save. X4Kit writes the mod files for you.")}</p>
+        <div className="start-topics">
+          {topics.map((x) => (
+            <button key={x.title} type="button" className="start-card" onClick={x.run}>
+              <span className="ui-glyph start-glyph" aria-hidden="true">{glyph(x.glyph)}</span>
+              <span className="start-title">{x.title}</span>
+              <span className="start-text">{x.text}</span>
+            </button>
+          ))}
+        </div>
+        <div className="start-mod">
+          <Button variant="primary" icon={Glyph.Add} onClick={() => void newMod()}>{t("New mod")}</Button>
+          <Button icon={Glyph.Folder} onClick={() => void openMod().catch(fail)}>{t("Open mod")}</Button>
+        </div>
+        {recent.length > 0 && (
+          <div className="start-recent">
+            <div className="section-title">{t("Recent mods")}</div>
+            {recent.filter((r) => r !== game.project?.folder).map((r) => (
+              <button key={r} type="button" className="start-recent-row" title={r} onClick={() => openProject(r).catch(fail)}>
+                <span className="ui-glyph" aria-hidden="true">{glyph(Glyph.Project)}</span>
+                <span>{r.replace(/\\/g, "/").split("/").pop()}</span>
+                <span className="start-recent-path">{r}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

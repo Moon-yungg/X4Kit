@@ -18,6 +18,14 @@ enum class OpStatus {
     Invalid,      // malformed op, bad XPath, or an op that does not fit the selected node
 };
 
+// what an applied op changed, for overlap detection between extensions
+enum class Touch {
+    None,
+    Children,   // inserted children into `target` (add, or add before/after a child of it)
+    Attribute,  // added, replaced or removed the attribute `target` (".../@name")
+    Node,       // replaced or removed the element `target`, or a text/comment node (".../text()", ".../comment()")
+};
+
 struct OpResult {
     std::size_t index = 0;  // position among the <diff>'s ops, 0-based
     OpKind kind = OpKind::Unknown;
@@ -26,6 +34,9 @@ struct OpResult {
     bool silent = false;
     std::string message;
     std::ptrdiff_t offset = -1;  // character offset of the op in the diff source (pugixml offset_debug)
+    Touch touch = Touch::None;   // set when Applied
+    std::string target;          // node_path of what it changed, taken before the change
+    std::vector<std::string> ancestors;  // node_path of each element above target, nearest first
 };
 
 struct PatchReport {
@@ -41,7 +52,7 @@ const char* to_string(OpStatus s);
 bool is_diff_document(const pugi::xml_document& doc);
 
 // applies the ops of `diff_root` (a <diff> element) to `target` in document order; never throws for a bad op, the
-// report says what happened to each
-PatchReport apply_diff(pugi::xml_document& target, const pugi::xml_node& diff_root);
+// report says what happened to each. `trace` fills each applied op's touch/target/ancestors (costs a path per op).
+PatchReport apply_diff(pugi::xml_document& target, const pugi::xml_node& diff_root, bool trace = false);
 
 }  // namespace x4

@@ -22,6 +22,113 @@ std::string path_of(const pugi::xml_node& n) {
 }
 }  // namespace
 
+const std::vector<std::string>& default_key_attributes() {
+    static const std::vector<std::string> keys = {"id",      "name",       "macro",     "ware",   "ref",     "method",
+                                                  "race",    "faction",    "class",     "group",  "language", "tag",
+                                                  "connection", "component", "sector", "cluster", "zone"};
+    return keys;
+}
+
+std::string xpath_quote(std::string_view v) {
+    if (v.find('\'') == std::string_view::npos) return "'" + std::string(v) + "'";
+    if (v.find('"') == std::string_view::npos) return "\"" + std::string(v) + "\"";
+    return {};
+}
+
+std::string path_step(const pugi::xml_node& n, const std::vector<std::string>& keys) {
+    const std::string name = n.name();
+    auto parent = n.parent();
+    for (auto& attr : keys) {
+        auto a = n.attribute(attr.c_str());
+        if (!a) continue;
+        auto q = xpath_quote(a.value());
+        if (q.empty()) continue;
+        int same = 0;
+        for (auto s : parent.children(name.c_str())) {
+            auto sa = s.attribute(attr.c_str());
+            same += sa && std::string_view(sa.value()) == a.value();
+        }
+        if (same == 1) return name + "[@" + attr + "=" + q + "]";
+    }
+    int count = 0, index = 0;
+    for (auto s : parent.children(name.c_str())) {
+        ++count;
+        if (s == n) index = count;
+    }
+    return count == 1 ? name : name + "[" + std::to_string(index) + "]";
+}
+
+namespace {
+std::string attribute_step(const pugi::xml_node& n, const std::vector<std::string>& keys) {
+    std::string step = path_step(n, keys);
+    if (step.empty() || step.back() != ']' || step.find("[@") != std::string::npos) return step;  // keyed or single
+    const std::string name = n.name();
+    auto parent = n.parent();
+    struct Cand { std::string name; std::string_view value; std::string pred; };
+    std::vector<Cand> cands;
+    for (auto a : n.attributes()) {
+        // a prefixed name (xsi:...) needs a namespace binding the patch engine's XPath does not have
+        if (std::string_view(a.name()).find(':') != std::string_view::npos) continue;
+        std::string_view v = a.value();
+        if (v.size() > 100 || v.find_first_of("\t\r\n") != std::string_view::npos) continue;
+        auto q = xpath_quote(v);
+        if (q.empty()) continue;
+        cands.push_back({std::string(a.name()), v, "[@" + std::string(a.name()) + "=" + q + "]"});
+    }
+    // siblings that match every chosen attribute; 1 means only n itself
+    auto matches = [&](std::initializer_list<const Cand*> cs) {
+        int count = 0;
+        for (auto s : parent.children(name.c_str())) {
+            bool all = true;
+            for (auto c : cs) {
+                auto sa = s.attribute(c->name.c_str());
+                if (!sa || c->value != sa.value()) { all = false; break; }
+            }
+            if (all && ++count > 1) return count;
+        }
+        return count;
+    };
+    for (auto& c : cands)
+        if (matches({&c}) == 1) return name + c.pred;
+    for (std::size_t i = 0; i < cands.size(); ++i)
+        for (std::size_t j = i + 1; j < cands.size(); ++j)
+            if (matches({&cands[i], &cands[j]}) == 1) return name + cands[i].pred + cands[j].pred;
+    return step;
+}
+
+bool positional(const std::string& step) { return step.back() == ']' && step.find("[@") == std::string::npos; }
+
+pugi::xml_node element_sibling(pugi::xml_node n, bool next) {
+    for (n = next ? n.next_sibling() : n.previous_sibling(); n; n = next ? n.next_sibling() : n.previous_sibling())
+        if (n.type() == pugi::node_element) return n;
+    return {};
+}
+}  // namespace
+
+std::string anchor_step(const pugi::xml_node& n, const std::vector<std::string>& keys) {
+    std::string step = attribute_step(n, keys);
+    if (!positional(step)) return step;
+    // nothing on n itself tells it apart: name it from its direct neighbour, which another mod's insertion elsewhere
+    // in the list does not shift (`find_sector[@macro='x']/following-sibling::do_if[1]`)
+    for (bool from_prev : {true, false}) {
+        auto nb = element_sibling(n, !from_prev);
+        if (!nb) continue;
+        std::string ns = attribute_step(nb, keys);
+        if (positional(ns)) continue;
+        return ns + (from_prev ? "/following-sibling::" : "/preceding-sibling::") + n.name() + "[1]";
+    }
+    return step;
+}
+
+std::string node_path(const pugi::xml_node& n, const std::vector<std::string>& keys) {
+    std::string path;
+    for (auto c = n; c && c.type() == pugi::node_element; c = c.parent()) {
+        if (c.parent().type() == pugi::node_document) return "/" + std::string(c.name()) + path;
+        path = "/" + path_step(c, keys) + path;
+    }
+    return path;
+}
+
 std::pair<std::size_t, std::size_t> line_col(std::string_view text, std::ptrdiff_t offset) {
     std::size_t line = 1, col = 1;
     for (std::ptrdiff_t i = 0; i < offset && i < static_cast<std::ptrdiff_t>(text.size()); ++i) {

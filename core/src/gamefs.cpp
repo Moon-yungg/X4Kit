@@ -6,6 +6,7 @@
 #include <set>
 
 #include "x4/error.h"
+#include "x4/gamelog.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -30,11 +31,6 @@ std::filesystem::path steam_path() {
 std::filesystem::path steam_path() { return {}; }
 #endif
 
-bool is_game_folder(const std::filesystem::path& p) {
-    std::error_code ec;
-    return std::filesystem::exists(p / "01.cat", ec) && std::filesystem::exists(p / "version.dat", ec);
-}
-
 bool skip_loose(const std::string& key) {
     if (key == "content.xml") return true;
     auto dot = key.rfind('.');
@@ -42,11 +38,8 @@ bool skip_loose(const std::string& key) {
     return ext == ".cat" || ext == ".dat" || ext == ".sig";
 }
 
-}  // namespace
-
-std::filesystem::path find_game_folder() {
-    if (const char* env = std::getenv("X4KIT_GAME"); env && *env) return std::filesystem::path(env);
-    auto steam = steam_path();
+// the Steam folder itself, then every library libraryfolders.vdf names
+std::vector<std::filesystem::path> steam_libraries(const std::filesystem::path& steam) {
     if (steam.empty()) return {};
     std::vector<std::filesystem::path> libs{steam};
     std::ifstream vdf(steam / "steamapps" / "libraryfolders.vdf");
@@ -63,11 +56,62 @@ std::filesystem::path find_game_folder() {
         }
         libs.emplace_back(utf8_path(un));
     }
-    for (auto& lib : libs) {
+    return libs;
+}
+
+}  // namespace
+
+bool is_game_folder(const std::filesystem::path& p) {
+    std::error_code ec;
+    return std::filesystem::exists(p / "01.cat", ec) && std::filesystem::exists(p / "version.dat", ec);
+}
+
+std::filesystem::path find_game_folder() {
+    if (const char* env = std::getenv("X4KIT_GAME"); env && *env) return std::filesystem::path(env);
+    for (auto& lib : steam_libraries(steam_path())) {
         auto cand = lib / "steamapps" / "common" / kSteamFolder;
         if (is_game_folder(cand)) return cand;
     }
     return {};
+}
+
+std::vector<std::filesystem::path> find_workshop_folders(const std::filesystem::path& steam) {
+    std::vector<std::filesystem::path> out;
+    std::set<std::string> seen;  // the Steam folder is often listed again as library "0"
+    for (auto& lib : steam_libraries(steam.empty() ? steam_path() : steam)) {
+        auto dir = lib / "steamapps" / "workshop" / "content" / "392160";
+        std::error_code ec;
+        if (!std::filesystem::is_directory(dir, ec)) continue;
+        auto canon = std::filesystem::weakly_canonical(dir, ec);
+        if (seen.insert(normalize_path((ec ? dir : canon).generic_string())).second) out.push_back(dir);
+    }
+    return out;
+}
+
+std::vector<Extension> scan_workshop(const std::filesystem::path& dir, std::vector<std::string>& warnings) {
+    std::vector<Extension> out;
+    std::error_code ec;
+    for (auto& de : std::filesystem::directory_iterator(dir, ec)) {
+        auto item = de.path().filename().string();
+        // Steam names the folder after the item's PublishedFileId; anything else is not an item
+        if (!de.is_directory() || item.empty() || item.size() > 20 ||
+            item.find_first_not_of("0123456789") != std::string::npos)
+            continue;
+        // X4.exe reads workshop://extensions/ws_<n>/content.xml: the manifest sits at the item's root
+        if (!std::filesystem::exists(de.path() / "content.xml")) {
+            warnings.push_back("workshop item " + item + " (" + de.path().string() + ") has no content.xml at its root");
+            continue;
+        }
+        try {
+            auto e = parse_extension(de.path());
+            e.id = "ws_" + item;  // the game's id for the item (ws_%llu in X4.exe), whatever content.xml says
+            e.workshop = item;
+            out.push_back(std::move(e));
+        } catch (const Error& e) {
+            warnings.push_back(e.what());
+        }
+    }
+    return out;
 }
 
 std::string FileRef::origin() const {
@@ -75,7 +119,12 @@ std::string FileRef::origin() const {
         case Source::GameCatalog: return catalog->cat_path().filename().string();
         case Source::ExtCatalog:
         case Source::SubstCatalog: return owner + "/" + catalog->cat_path().filename().string();
-        default: return owner + "/" + path + " (loose)";
+        case Source::SubstLoose: return owner + "/subst/" + path + " (loose)";
+        default: {
+            // an extension's own file carries its extensions/<id>/ prefix as virtual path; name it once
+            std::string prefix = "extensions/" + normalize_path(owner) + "/";
+            return owner + "/" + (path.starts_with(prefix) ? path.substr(prefix.size()) : path) + " (loose)";
+        }
     }
 }
 
@@ -93,23 +142,42 @@ std::unique_ptr<GameFs> GameFs::open(const GameFsOptions& options) {
 
     for (auto& cat : list_catalogs(fs->game_, "")) fs->base_.push_back(std::make_unique<Catalog>(Catalog::open(cat)));
 
-    fs->all_ = scan_extensions(fs->game_ / "extensions", fs->warnings_);
+    // explicit folders first: on a duplicate id the first one wins, so an open project shadows its installed build
+    std::set<std::string> forced;
+    for (auto& folder : options.extension_folders) {
+        fs->all_.push_back(parse_extension(folder));
+        forced.insert(normalize_path(fs->all_.back().id));
+        fs->projects_.insert(normalize_path(fs->all_.back().id));
+    }
+    auto installed = scan_extensions(fs->game_ / "extensions", fs->warnings_);
+    fs->all_.insert(fs->all_.end(), installed.begin(), installed.end());
     for (auto& dir : options.extension_dirs) {
         auto more = scan_extensions(dir, fs->warnings_);
         fs->all_.insert(fs->all_.end(), more.begin(), more.end());
     }
-    std::set<std::string> wanted;
+    // last: a copy of the same id in extensions\ (the game's WorkshopSync, a local build) is found first and wins
+    if (options.workshop)
+        for (auto& dir : find_workshop_folders(options.steam)) {
+            auto more = scan_workshop(dir, fs->warnings_);
+            fs->all_.insert(fs->all_.end(), more.begin(), more.end());
+        }
+    std::set<std::string> wanted, excluded;
     for (auto& id : options.extension_ids) wanted.insert(normalize_path(id));
+    for (auto& id : options.exclude_ids) excluded.insert(normalize_path(id));
+    const auto player = read_user_extension_state(options.user_folder);
     std::vector<Extension> active;
     std::set<std::string> seen;
     for (auto& e : fs->all_) {
-        if (!seen.insert(normalize_path(e.id)).second) {
+        auto key = normalize_path(e.id);
+        if (!seen.insert(key).second) {
             fs->warnings_.push_back("duplicate extension id " + e.id + " in " + e.folder.string() + "; the first one is used");
             continue;
         }
-        bool on = options.select == ExtensionSelect::All ||
-                  (options.select == ExtensionSelect::Manifest && e.enabled) ||
-                  (options.select == ExtensionSelect::List && wanted.contains(normalize_path(e.id)));
+        if (excluded.contains(key)) continue;
+        bool on = forced.contains(key) || options.select == ExtensionSelect::All ||
+                  (options.select == ExtensionSelect::Manifest &&
+                   (player.contains(e.id) ? player.at(e.id) : e.enabled)) ||
+                  (options.select == ExtensionSelect::List && wanted.contains(key));
         if (on) active.push_back(e);
     }
     fs->active_ = x4::load_order(std::move(active), fs->warnings_);
@@ -119,12 +187,22 @@ std::unique_ptr<GameFs> GameFs::open(const GameFsOptions& options) {
         l.owner = e.id;
         for (auto& cat : list_catalogs(e.folder, "ext_")) l.ext.push_back(std::make_unique<Catalog>(Catalog::open(cat)));
         for (auto& cat : list_catalogs(e.folder, "subst_")) l.subst.push_back(std::make_unique<Catalog>(Catalog::open(cat)));
+        const bool project = fs->projects_.contains(normalize_path(e.id));
         std::error_code ec;
         for (auto it = std::filesystem::recursive_directory_iterator(e.folder, ec);
              it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
-            if (ec || !it->is_regular_file()) continue;
+            if (ec) break;
+            // dot folders and files (.git, editor state) are never game content
+            if (it->path().filename().string().starts_with(".")) {
+                if (it->is_directory()) it.disable_recursion_pending();
+                continue;
+            }
+            if (!it->is_regular_file()) continue;
             auto key = normalize_path(std::filesystem::relative(it->path(), e.folder).generic_string());
-            if (!skip_loose(key)) l.loose[key] = it->path();
+            if (skip_loose(key)) continue;
+            // a project keeps its substitutes under subst/ (packed into subst_01.cat, docs/PROJECTS.md)
+            if (project && key.starts_with("subst/")) l.subst_loose[key.substr(6)] = it->path();
+            else l.loose[key] = it->path();
         }
         fs->layers_.push_back(std::move(l));
     }
@@ -153,6 +231,11 @@ void GameFs::build_index() {
     for (auto& l : layers_)
         for (auto& cat : l.subst)
             for (auto& e : cat->entries()) add_base({e.key, l.owner, Source::SubstCatalog, cat.get(), &e, {}, e.size});
+    for (auto& l : layers_)
+        for (auto& [key, p] : l.subst_loose) {
+            std::error_code ec;
+            add_base({key, l.owner, Source::SubstLoose, nullptr, nullptr, p, std::filesystem::file_size(p, ec)});
+        }
 
     for (auto& l : layers_) {
         // one view of the extension's own files: later catalogs win, loose files win over catalogs
@@ -204,18 +287,70 @@ const VirtualFile* GameFs::find(std::string_view path) const {
 }
 
 std::vector<std::uint8_t> GameFs::read(const FileRef& f) const {
-    if (f.source != Source::Loose) return f.catalog->read(*f.entry);
+    if (f.source != Source::Loose && f.source != Source::SubstLoose) return f.catalog->read(*f.entry);
     std::ifstream in(f.loose, std::ios::binary);
     if (!in) throw Error("cannot open " + f.loose.string());
     return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in), {});
 }
 
-MergeResult GameFs::merge_xml(std::string_view path, NonDiffMode mode) const {
+const char* to_string(Overlap::Kind k) {
+    switch (k) {
+        case Overlap::Kind::SameAttribute: return "same attribute";
+        case Overlap::Kind::SameNode: return "same node";
+        case Overlap::Kind::Overrides: return "overrides";
+        default: return "builds on";
+    }
+}
+
+namespace {
+
+// what each extension changed so far in one merge, by target path
+class OverlapTracker {
+public:
+    void add(const std::string& ext, const OpResult& r, std::vector<Overlap>& out) {
+        auto report = [&](Overlap::Kind k, const Rec& e) {
+            out.push_back({k, r.target, e.ext, ext, e.sel, r.sel});
+        };
+        // the same target
+        for (auto [it, end] = recs_.equal_range(r.target); it != end; ++it) {
+            const Rec& e = it->second;
+            if (e.ext == ext) continue;
+            if (e.touch == Touch::Attribute && r.touch == Touch::Attribute) report(Overlap::Kind::SameAttribute, e);
+            else if (e.touch == Touch::Node && r.touch == Touch::Node) report(Overlap::Kind::SameNode, e);
+            else if (e.touch == Touch::Node) report(Overlap::Kind::BuildsOn, e);       // into what it replaced
+            else if (r.touch == Touch::Node) report(Overlap::Kind::Overrides, e);      // replaces what it added into
+        }
+        // inside an element another extension replaced
+        for (auto& a : r.ancestors)
+            for (auto [it, end] = recs_.equal_range(a); it != end; ++it)
+                if (it->second.ext != ext && it->second.touch == Touch::Node) report(Overlap::Kind::BuildsOn, it->second);
+        // replacing or removing an element another extension changed inside
+        if (r.touch == Touch::Node) {
+            const std::string prefix = r.target + "/";
+            for (auto it = recs_.lower_bound(prefix); it != recs_.end() && it->first.starts_with(prefix); ++it)
+                if (it->second.ext != ext) report(Overlap::Kind::Overrides, it->second);
+        }
+        recs_.emplace(r.target, Rec{ext, r.touch, r.sel});
+    }
+
+private:
+    struct Rec {
+        std::string ext;
+        Touch touch;
+        std::string sel;
+    };
+    std::multimap<std::string, Rec> recs_;
+};
+
+}  // namespace
+
+MergeResult GameFs::merge_xml(std::string_view path, NonDiffMode mode, bool overlaps) const {
+    OverlapTracker tracker;
     auto vf = find(path);
     if (!vf || !vf->base) throw Error(std::string(path) + ": no such file (or only patches for it)");
     MergeResult res;
     res.doc = parse_xml(read(*vf->base), vf->base->origin() + ":" + vf->path);
-    if (vf->base->source == Source::SubstCatalog) {
+    if (vf->base->source == Source::SubstCatalog || vf->base->source == Source::SubstLoose) {
         MergeStep s;
         s.file = *vf->base;
         s.replaced = true;
@@ -226,7 +361,10 @@ MergeResult GameFs::merge_xml(std::string_view path, NonDiffMode mode) const {
         s.file = p;
         auto doc = parse_xml(read(p), p.origin() + ":" + p.path);
         if (is_diff_document(*doc)) {
-            s.report = apply_diff(*res.doc, doc->document_element());
+            s.report = apply_diff(*res.doc, doc->document_element(), overlaps);
+            if (overlaps)
+                for (auto& r : s.report.ops)
+                    if (r.touch != Touch::None) tracker.add(p.owner, r, res.overlaps);
         } else if (mode == NonDiffMode::Append &&
                    std::string_view(doc->document_element().name()) == res.doc->document_element().name()) {
             // research: the DLCs ship whole files at base paths (camerasettings, character_macros, index, t ...)

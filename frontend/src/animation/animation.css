@@ -1,0 +1,25 @@
+/* The animation player and the pages for animations; colours and sizes are the kit's tokens */
+:root { --animation-time-width: 104px; --animation-stage-height: min(520px, 58vh); }
+.animation-player { display: flex; flex-direction: column; min-width: 0; min-height: 0; width: 100%; height: 100%; border-radius: var(--radius-card); overflow: hidden; background: var(--model-background); }
+.animation-canvas { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.animation-canvas canvas { position: absolute; inset: 0; outline: none; }
+.animation-canvas > .form-warning { position: relative; padding: var(--space-12); }
+.animation-label { position: absolute; z-index: 1; left: var(--space-8); top: var(--space-8); padding: var(--space-2) var(--space-8); border-radius: var(--radius-field); background: var(--badge-bg); color: var(--badge-text); }
+.animation-wait { position: absolute; z-index: 1; inset: 0; display: grid; place-items: center; }
+.animation-bar { display: flex; align-items: center; gap: var(--space-8); padding: var(--space-4) var(--space-8); background: var(--card); }
+.animation-bar input[type='range'] { flex: 1; min-width: 60px; accent-color: var(--accent); }
+.animation-time { width: var(--animation-time-width); flex: none; color: var(--text-dim); text-align: right; font-variant-numeric: tabular-nums; }
+.people-navigator { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.people-navigator > .ui-tabs { flex: none; padding: 0 var(--space-8); }
+.people-navigator > .navigator { flex: 1; min-height: 0; }
+.animation-stage { height: var(--animation-stage-height); display: flex; }
+.animation-pair { height: var(--animation-stage-height); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-8); }
+.animation-form { display: flex; flex-direction: column; gap: var(--space-4); padding: 0 var(--space-8) var(--space-8); }
+.animation-file { display: flex; align-items: center; gap: var(--space-8); min-width: 0; }
+.animation-file > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.animation-facts { margin: 0; padding: 0 var(--space-8) var(--space-8); }
+.animation-facts dt { color: var(--text-dim); }
+.animation-facts dd { margin: 0 0 var(--space-8); overflow-wrap: anywhere; }
+.animation-script { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); padding: var(--space-4) var(--space-8) var(--space-8); }
+.animation-script code { flex: 1 1 100%; padding: var(--space-4) var(--space-8); border-radius: var(--radius-field); background: var(--field); font-family: var(--font-mono); overflow-wrap: anywhere; }
+.animation-problems { color: var(--warning); }

@@ -76,10 +76,100 @@ TEST(diff_removal_and_reorder) {
     CHECK(ops(r).find("remove /wares/ware[@id='water']") != std::string::npos);
 }
 
-TEST(diff_unkeyed_siblings_fall_back_to_positions) {
+TEST(diff_unkeyed_siblings_use_unique_attributes) {
+    // no key attribute, but @v tells them apart: no positions, as a modder would write it
     auto r = diff("<cue><actions><a v='1'/><a v='2'/><a v='3'/></actions></cue>",
                   "<cue><actions><a v='1'/><a v='2b'/><a v='3'/><a v='4'/></actions></cue>");
-    CHECK_EQ(r.ops, std::size_t(3));  // remove [2], add after [1], append the new last one
+    CHECK_EQ(ops(r), std::string("remove /cue/actions/a[@v='2']\n"
+                                 "add /cue/actions/a[@v='1'] pos=after\n"
+                                 "add /cue/actions\n"));
+    CHECK_EQ(r.positional_steps, std::size_t(0));
+}
+
+TEST(diff_md_actions_use_attribute_combinations) {
+    // set_value is repeated with the same @name: the pair name+exact is unique, a single attribute is not
+    // (unkeyed elements are matched by content, so a changed one is a remove + add; removals show the selectors)
+    auto r = diff(R"~(<mdscript name="m"><cues><cue name="Start"><actions>
+        <set_value name="$a" exact="1"/><set_value name="$a" exact="2"/><set_value name="$b" exact="2"/>
+        <do_elseif value="$x == 1"/><do_elseif value="$x == 2"/>
+      </actions></cue></cues></mdscript>)~",
+                  R"~(<mdscript name="m"><cues><cue name="Start"><actions>
+        <set_value name="$a" exact="1"/><set_value name="$b" exact="2"/>
+        <do_elseif value="$x == 1"/>
+      </actions></cue></cues></mdscript>)~");
+    CHECK_EQ(ops(r), std::string(
+        "remove /mdscript/cues/cue[@name='Start']/actions/set_value[@name='$a'][@exact='2']\n"
+        "remove /mdscript/cues/cue[@name='Start']/actions/do_elseif[@value='$x == 2']\n"));
+}
+
+TEST(diff_identical_siblings_are_named_from_a_neighbour) {
+    // <item/> twice: nothing on them differs, so the step counts from a neighbour that has a unique attribute
+    auto r = diff("<g><info><item name='a'/><item/><item name='b'/><item/></info></g>",
+                  "<g><info><item name='a'/><item name='b'/><item/></info></g>");
+    CHECK_EQ(ops(r), std::string("remove /g/info/item[@name='a']/following-sibling::item[1]\n"));
+    CHECK_EQ(r.positional_steps, std::size_t(0));
+    CHECK_EQ(r.relative_steps, std::size_t(1));
+    auto r2 = diff("<g><item/><item/><item name='b'/></g>", "<g><item/><item name='b'/></g>");
+    CHECK_EQ(ops(r2), std::string("remove /g/item[@name='b']/preceding-sibling::item[1]\n"));
+    auto r3 = diff("<g><item/><item/><item/></g>", "<g><item/><item/></g>");
+    CHECK_EQ(ops(r3), std::string("remove /g/item[3]\n"));  // nothing to anchor on: a position remains
+    CHECK_EQ(r3.positional_steps, std::size_t(1));
+}
+
+TEST(diff_insertion_anchors_on_the_steadier_neighbour) {
+    // the preceding <a/> is only named relatively; `before` the single <b> needs no position at all
+    auto r = diff("<x><a/><a/><b k='1'/></x>", "<x><a/><a/><n/><b k='1'/></x>");
+    CHECK_EQ(ops(r), std::string("add /x/b pos=before\n"));
+    // a tie keeps `after` the preceding sibling
+    auto r2 = diff("<x><a i='1'/><a i='2'/></x>", "<x><a i='1'/><n/><a i='2'/></x>");
+    CHECK_EQ(ops(r2), std::string("add /x/a[@i='1'] pos=after\n"));
+}
+
+TEST(diff_count_positional_steps) {
+    std::size_t rel = 0;
+    CHECK_EQ(x4::count_positional_steps("/a/b[2]/c[@n='x[3]']/d[1]", &rel), std::size_t(2));
+    CHECK_EQ(x4::count_positional_steps("/a/b[@n='x']/following-sibling::c[1]/d", &rel), std::size_t(0));
+    CHECK_EQ(rel, std::size_t(1));
+    CHECK_EQ(x4::count_positional_steps("//cue[@name='Q'][not(x[2])]"), std::size_t(0));  // nested predicate
+}
+
+TEST(diff_append_new_for_unordered_lists) {
+    const char* edited = R"~(<wares>
+      <ware id="ice" name="Ice"><price min="5" max="9"/></ware>
+      <ware id="energycells" name="Energy Cells"><price min="10" max="22"/></ware>
+      <ware id="new1"/>
+      <ware id="water" name="Water"><price min="20" max="40"/></ware>
+    </wares>)~";
+    // default: the moved ware is removed and re-added, the new one anchors on a neighbour
+    auto ordered = diff(kBase, edited);
+    CHECK(ops(ordered).find("pos=after") != std::string::npos);
+    x4::DiffOptions o;
+    o.append_new = true;
+    auto r = diff(kBase, edited, o);
+    CHECK_EQ(ops(r), std::string("add /wares\n"));  // order is no data here: one append, no move
+    CHECK_EQ(std::distance(r.diff->document_element().child("add").children().begin(),
+                           r.diff->document_element().child("add").children().end()),
+             1);
+}
+
+TEST(diff_append_new_keeps_other_lists_ordered) {
+    x4::DiffOptions o;
+    o.append_new = true;
+    // not a listed parent: anchored insert as without the flag
+    auto r = diff("<cue><actions><a v='1'/><a v='2'/></actions></cue>",
+                  "<cue><actions><a v='1'/><a v='n'/><a v='2'/></actions></cue>", o);
+    CHECK_EQ(ops(r), std::string("add /cue/actions/a[@v='1'] pos=after\n"));
+    // a listed parent's other children keep their order: <wares> starts with <production>
+    auto r2 = diff("<wares><production><m id='1'/></production><ware id='a'/><ware id='b'/><x i='1'/><x i='2'/></wares>",
+                   "<wares><production><m id='1'/></production><ware id='n'/><x i='1'/><ware id='b'/><x i='n'/><ware id='a'/><x i='2'/></wares>", o);
+    CHECK_EQ(ops(r2), std::string("add /wares/x[@i='1'] pos=after\nadd /wares\n"));
+    auto r2b = diff("<wares><a/><ware id='a'/></wares>", "<wares><n/><a/><ware id='a'/><ware id='n'/></wares>", o);
+    CHECK_EQ(ops(r2b), std::string("add /wares pos=prepend\nadd /wares\n"));
+    // a custom list
+    o.unordered_lists = {"/cue/actions/a"};
+    auto r3 = diff("<cue><actions><a v='1'/><a v='2'/></actions></cue>",
+                   "<cue><actions><a v='2'/><a v='n'/><a v='1'/></actions></cue>", o);
+    CHECK_EQ(ops(r3), std::string("add /cue/actions\n"));
 }
 
 TEST(diff_text_changes) {
@@ -91,8 +181,16 @@ TEST(diff_text_changes) {
 }
 
 TEST(diff_key_change_is_a_new_entity) {
-    auto r = diff("<f><faction id='argon'/></f>", "<f><faction id='antigone'/></f>");
-    CHECK_EQ(ops(r), std::string("remove /f/faction[@id='argon']\nadd /f\n"));
+    // in a list a changed key is another entity
+    auto r = diff("<f><faction id='argon'/><faction id='xenon'/></f>", "<f><faction id='antigone'/><faction id='xenon'/></f>");
+    CHECK_EQ(ops(r), std::string("remove /f/faction[@id='argon']\nadd /f pos=prepend\n"));
+}
+
+TEST(diff_single_element_key_change_is_an_attribute) {
+    // seen in the editor: renaming the one <identification name=...> must not remove and re-add it
+    auto r = diff("<m><macro name='a'><identification name='Irturi Thoald' race='argon'/></macro></m>",
+                  "<m><macro name='a'><identification name='Irturi Testname' race='argon'/></macro></m>");
+    CHECK_EQ(ops(r), std::string("replace /m/macro[@name='a']/identification[@name='Irturi Thoald']/@name\n"));
 }
 
 TEST(diff_values_with_quotes) {
@@ -139,6 +237,18 @@ TEST(diff_large_keyed_lists) {
     b += "</page>";
     auto r = diff(a.c_str(), b.c_str());
     CHECK(r.ops > 0);
+}
+
+TEST(diff_doubled_keys_do_not_cost_the_others) {
+    // libraries/mapdefaults.xml: demo entries stand several times, every other macro once
+    const char* a = "<d><s macro='demo'><v n='1'/></s><s macro='demo'><v n='2'/></s><s macro='a'><v n='1'/></s>"
+                    "<s macro='b'><v n='1'/></s><s macro='c'><v n='1'/></s></d>";
+    const char* b = "<d><s macro='demo'><v n='1'/></s><s macro='demo'><v n='2'/></s><s macro='a'><v n='1'/></s>"
+                    "<s macro='b'><v n='7'/></s><s macro='c'><v n='1'/></s></d>";
+    CHECK_EQ(ops(diff(a, b)), std::string("replace /d/s[@macro='b']/v/@n\n"));
+    // a changed doubled entry is still found (the generator checks its own result)
+    CHECK(diff(a, "<d><s macro='demo'><v n='1'/></s><s macro='demo'><v n='9'/></s><s macro='a'><v n='1'/></s>"
+                  "<s macro='b'><v n='1'/></s><s macro='c'><v n='1'/></s></d>").ops > 0);
 }
 
 TEST(diff_ignores_text_beside_elements) {

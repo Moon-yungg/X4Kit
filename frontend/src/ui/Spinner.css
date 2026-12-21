@@ -1,0 +1,44 @@
+.ui-spinner {
+  display: inline-block;
+  flex: none;
+  width: var(--space-12);
+  height: var(--space-12);
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: var(--radius-full);
+  vertical-align: middle;
+  animation: ui-spinner-turn 0.8s linear infinite;
+}
+.ui-spinner-progress {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  animation: none;
+}
+.ui-spinner-progress svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+.ui-spinner-progress circle {
+  fill: none;
+  stroke-width: 2.5;
+}
+.ui-spinner-track {
+  stroke: var(--hover);
+}
+.ui-spinner-value {
+  stroke: var(--accent);
+  stroke-linecap: round;
+}
+@keyframes ui-spinner-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-spinner {
+    animation-duration: 2.4s;
+  }
+}

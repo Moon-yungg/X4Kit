@@ -1,0 +1,7 @@
+/* the keyboard's row in a list (ui/listKeys): framed while the list has the focus, also where it is not selected
+   (Ctrl+arrows in a multi-select list) */
+:focus > * > .ui-list-cursor,
+:focus > .ui-list-cursor {
+  outline: 1px solid var(--focus-ring);
+  outline-offset: -1px;
+}

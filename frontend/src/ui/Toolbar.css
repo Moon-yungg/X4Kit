@@ -1,0 +1,34 @@
+.ui-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: var(--height-toolbar);
+  padding: 0 0;
+  background: var(--toolbar);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--border) 28%, transparent);
+}
+.ui-toolbar-spacer {
+  flex: 1;
+}
+.ui-toolbar-separator {
+  width: var(--hairline);
+  height: calc(var(--height-toolbar) - var(--space-12));
+  margin: 0 var(--space-4);
+  background: var(--edge-line);
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+.ui-toolbar-text {
+  overflow: hidden;
+  color: var(--text-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shell-problems .ui-toolbar-text {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  line-height: 1;
+  padding: var(--space-4);
+}

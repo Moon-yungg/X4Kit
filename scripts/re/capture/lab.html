@@ -1,0 +1,100 @@
+<!doctype html>
+<meta charset="utf-8">
+<script>addEventListener("error", (e) => (window.failed = e.message)); addEventListener("unhandledrejection", (e) => (window.failed = String(e.reason)));</script>
+<script type="importmap">{"imports": {"three": "/three/build/three.module.js", "three/addons/": "/three/examples/jsm/"}}</script>
+<script type="module">
+// A game head as a camera would see it, with known face shapes, and what the face tracker says about it
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { FaceLandmarker } from "/mediapipe/vision_bundle.mjs";
+
+const size = 512;
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(size, size);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+document.body.append(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x8d949c);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.7;
+const key = new THREE.DirectionalLight(0xffffff, 1.6);
+key.position.set(0.6, 0.8, 2);
+scene.add(key);
+const camera = new THREE.PerspectiveCamera(24, 1, 0.01, 20);
+let head = null, faces = [];
+
+const files = { wasmLoaderPath: "/mediapipe/vision_wasm_module_internal.js", wasmBinaryPath: "/mediapipe/vision_wasm_module_internal.wasm" };
+// (a module loader needs an import here, as the page is no worker: what it sets is what the library looks for)
+await import(files.wasmLoaderPath).then((m) => (globalThis.ModuleFactory ??= m.default));
+let tracker = null;
+async function track(delegate = "CPU", runningMode = "IMAGE") {
+  tracker?.close();
+  tracker = await FaceLandmarker.createFromOptions({ wasmBinaryPath: files.wasmBinaryPath }, { baseOptions: { modelAssetPath: "/mediapipe/face_landmarker.task", delegate }, runningMode, numFaces: 1, outputFaceBlendshapes: true, outputFacialTransformationMatrixes: true });
+}
+
+window.lab = {
+  THREE,
+  size,
+  canvas: renderer.domElement,
+  track,
+  async load(name) {
+    if (head) scene.remove(head);
+    head = (await new GLTFLoader().loadAsync(`/heads/${name}.glb`)).scene;
+    scene.add(head);
+    faces = [];
+    head.traverse((o) => {
+      if (!o.isMesh) return;
+      o.frustumCulled = false;
+      // (the see-through skin over the eye comes out of the export as a solid white)
+      if (/cornea/i.test(o.name + o.material.name)) o.visible = false;
+      if (o.morphTargetDictionary) faces.push(o);
+    });
+    head.updateMatrixWorld(true);
+    const at = new THREE.Vector3();
+    let bone = null;
+    head.traverse((o) => (o.userData.name ?? o.name) === "Bip01 Head" && (bone = o));
+    if (bone) bone.getWorldPosition(at);
+    else new THREE.Box3().setFromObject(head).getCenter(at);
+    this.at = at.clone();
+    at.y += 0.055;
+    camera.position.set(at.x, at.y, at.z + 0.95);
+    camera.lookAt(at);
+    return this.shapes();
+  },
+  shapes: () => [...new Set(faces.flatMap((f) => Object.keys(f.morphTargetDictionary)))],
+  // turn: degrees around y, x, z (the head as a whole)
+  pose(weights = {}, turn = [0, 0, 0]) {
+    for (const f of faces) {
+      f.morphTargetInfluences.fill(0);
+      for (const [n, w] of Object.entries(weights)) if (n in f.morphTargetDictionary) f.morphTargetInfluences[f.morphTargetDictionary[n]] = w;
+    }
+    const p = this.at, m = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler((turn[1] * Math.PI) / 180, (turn[0] * Math.PI) / 180, (turn[2] * Math.PI) / 180, "YXZ"));
+    head.matrixAutoUpdate = false;
+    head.matrix.makeTranslation(p.x, p.y, p.z).multiply(m).multiply(new THREE.Matrix4().makeTranslation(-p.x, -p.y, -p.z));
+    head.updateMatrixWorld(true);
+    renderer.render(scene, camera);
+  },
+  // the 52 values by name, null without a face
+  look(time) {
+    const r = time === undefined ? tracker.detect(renderer.domElement) : tracker.detectForVideo(renderer.domElement, time);
+    if (!r.faceBlendshapes.length) return null;
+    return { shapes: Object.fromEntries(r.faceBlendshapes[0].categories.map((c) => [c.categoryName, c.score])), matrix: r.facialTransformationMatrixes[0]?.data, points: r.faceLandmarks[0].flatMap((p) => [p.x, p.y, p.z]) };
+  },
+  // where the vertices of the lower face stand (head space), to compare two poses by what one sees
+  mouth(weights) {
+    const out = [], v = new THREE.Vector3(), low = this.at.y + 0.05, face = this.at.z + 0.05;
+    for (const f of faces) {
+      const base = f.geometry.attributes.position, m = f.geometry.morphAttributes.position;
+      for (let i = 0; i < base.count; ++i) {
+        v.fromBufferAttribute(base, i);
+        if (v.y > low || v.z < face) continue;
+        for (const [n, w] of Object.entries(weights)) if (n in f.morphTargetDictionary) v.addScaledVector(new THREE.Vector3().fromBufferAttribute(m[f.morphTargetDictionary[n]], i), w);
+        out.push(v.x, v.y, v.z);
+      }
+    }
+    return out;
+  },
+  picture: async (type = "image/png", q) => new Promise((r) => renderer.domElement.toBlob(r, type, q)),
+};
+</script>

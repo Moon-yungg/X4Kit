@@ -1,0 +1,156 @@
+# Ships: own 3D models as new ships
+
+## Status
+
+Game 8.00 (version.dat 800), the 7 Egosoft DLCs active, 2026-12-21, Blender 5.3. Test model: "Kestrel"
+(`scripts/ships/make_test_ship.py`, made by X4Kit, nothing taken from a game or another model).
+
+- **Proven offline** (by X4Kit against the installed game's files):
+  - The game's meshes are written again **byte for byte**: all 63 146 `.xmf` (6.35 GB, 120 s on 3/4 of the cores,
+    `x4kit-cli mesh --rewrite`). formats/xmf.md, "Writing".
+  - The game's collision shapes (`*-hull.jcs`, `*-mesh.jcs`) are Jolt Physics 5.0.0's own files: X4Kit builds them from
+    the collision meshes with the same library and gets 3583 of the 3924 single hulls and 3233 of the ship meshes **byte for
+    byte**, the rest with the same triangle count and box (formats/jcs.md).
+  - The tangent frame as the game holds it (tangent against u, the sign of `cross(normal, tangent)` in the normal's fourth
+    byte): 99.45 % and 91.4 % of 4.4 million triangles of the S ships agree (`mesh --check-frames`); an imported hull 100 %.
+  - The same model as `.glb`, `.fbx` and `.obj` reads to the same 926 triangles and the same size to the millimetre.
+  - An import writes a mod that `check` applies with 0 errors; the merged game data finds the ware, macro, component,
+    meshes, materials, texts and picture; `model` loads the new ship with its docked macros; its own meshes and shapes read
+    back; the editor's ship page shows it with its picture and the game's shading.
+  - `ship export` and importing that file again places every point exactly where the game has it (30 of 30, the Nova),
+    and the hull at the same size.
+  - Removing it leaves nothing in the mod (only `content.xml`), from the CLI and from the editor.
+- **Only the running game can show** (see "In the game"): that the ship appears, flies, docks, can be boarded and does not
+  crash; how the hull looks under the game's lights; whether the collision feels right.
+
+Code: `core/src/scene.cpp` (all formats in), `core/src/ship_fit.cpp` (template, fit, export), `core/src/ship_project.cpp`
+(files, mod, removal), `core/src/collision.cpp` (Jolt), `core/src/xmf.cpp` (writer), `host/ships.*`, `frontend/src/ships/`;
+tests `tests/test_ship.cpp`; fuzz targets `fbx`, `obj`, `xmf` (now read, written, read).
+
+## How a ship hangs together
+
+```
+libraries/wares.xml            the ware: id, price, who makes and sells it (owner), <component ref="<macro>">
+index/macros.xml               macro name -> file
+assets/units/size_s/macros/ship_*_macro.xml   class ship_s, <component ref>, properties (hull, physics, jerk, storage,
+                                              people, software, purpose, thrusters), <connections>: cockpit, docks,
+                                              storage, ship storage as macros of their own
+index/components.xml           component name -> file
+assets/units/size_s/ship_*.xml the component: <source geometry> (its data folder), <layers> (lights, trail emitters,
+                               waypoints), <connections>: parts with LODs and materials, and named places with tags
+assets/units/size_s/ship_*_data/<part>-lod0..3.xmf, -collision.xmf, -collision1.xmf, -hull.jcs, -mesh.jcs
+libraries/material_library.xml collection.material: shader, textures, values
+libraries/icons.xml            the pictures in menus: by the macro's identification icon, and "ship_<macro>"
+libraries/ships.xml, jobs.xml  which factions fly it (by tags, not by name: a new ship joins by its tags and size)
+```
+
+What the component's connections are, by their tags (all 227 S, M, L, XL ship components of the game, `cx` survey,
+2026-12-21):
+
+| Tags | What | In every ship of a class |
+| --- | --- | --- |
+| `part` with `<parts>` | geometry (the hull in pieces; `ref="component.part"`: chairs, thrusters, airlocks of other components) | all |
+| `engine <size> ...` | engine slot | all |
+| `weapon`, `turret`, `shield` `<size>` | equipment slots | turret and shield in every L; shield in every L/XL |
+| `cockpit cockpit_visible` | where the cockpit (S/M: a virtual macro) or bridge (L/XL) hangs | all |
+| `dockpos`, `dock_xs`, `dockingbay`, `dockarea`, `launchtube` | where it docks, where drones and ships dock on it | `dockpos` in every S and M |
+| `storage` | cargo (a storage macro) | every M |
+| `player`, `playercontrol`, `npc pilot ...` | where the player and the pilot are | in most S and M |
+| `countermeasures`, `jumpdrive`, `cargotube`, `uianchor`, `impactindicator` ... | effects and interface | |
+| `position`, `contents`, `ship ship_s` | the component's own places | all |
+
+Minimum that is known to work: the Star Wars total conversion's `hyena` (S, read only, not run): one hull part
+(`part_main` with 3 LODs, `-collision.xmf`, `-hull.jcs`, `-mesh.jcs`), engine, weapon and shield slots, `con_dockpos`,
+`con_cockpit`, `con_storage01`, `con_control01` (`npc pilot control sit`), `con_countermeasures_01`, `space`, `position`,
+`container`; no chair, no airlock, no animation, no lights. 186 of its 190 ship data folders bring `.jcs` files; two
+carriers without them exist in a released version. X4.exe names a missing one ("Missing collision hull shape file: %s",
+"Missing collision mesh shape file: %s") and then builds shapes from the collision mesh (strings and their uses read in
+the executable): **research**: whether that fallback holds in the game is not tried; X4Kit writes the files anyway.
+
+## The way
+
+```
+x4kit-cli new my_mod --id my_mod
+x4kit-cli ship templates                                      # the game's ships one can build on (257)
+x4kit-cli ship points ship_arg_s_fighter_01_a                 # its points
+x4kit-cli ship export ship_arg_s_fighter_01_a -o nova.glb     # optional: a game ship as a start, points as empties
+  ... any 3D program: export .glb, .gltf, .fbx or .obj ...
+x4kit-cli --project my_mod ship import kestrel.fbx --as kestrel --like ship_arg_s_fighter_01_a --dry-run
+x4kit-cli --project my_mod ship import kestrel.fbx --as kestrel --like ship_arg_s_fighter_01_a --name Kestrel \
+          --description "..." --picture kestrel.png [--forward +z] [--up +y] [--scale 1.2] [--no-fit] [--point con_engine_01=1,0,-5]
+x4kit-cli check my_mod && x4kit-cli pack my_mod out
+x4kit-cli --project my_mod ship remove kestrel
+```
+
+## Import, step by step
+
+1. **Read** (formats/models_in.md): any of the four formats into one scene; textures beside the model, also found by
+   name; files outside its folder only when allowed.
+2. **Axes.** The model's front and top (defaults +z and +y: what Blender's glTF and FBX exporters write for a model whose
+   front is Blender's -Y). Game = (right, top, front) with right = front x top in the file's right-handed space: a mirror,
+   which is exactly the change to the game's left-handed space, so the triangles keep their order and their faces stay
+   outwards (proven by the export -> import round trip and by `obj_check`: 100 % of the faces wind outwards).
+3. **Size and place.** As long as the template's hull (along z), times the slider; its middle to the template's hull's
+   middle, then moved by hand. The template's hull is its visible own parts (not effects, not other components' parts).
+4. **Points.** Every connection of the template with a place, and its trail emitters, keep their share of the hull's box;
+   engines, weapons, turrets, docks and trails are then moved onto the nearest place of the new skin, keeping the distance
+   they had from the template's (an exhaust behind, a docking point below). Moved by hand, or by an empty node named like
+   the connection in the model (as `ship export` writes them): exactly there. Pairs (the same kind mirrored in x within 1 % of the
+   length) move together in the editor.
+5. **Checks in words**: no engine point; inside out (the hull's signed volume against the template's); more than four times
+   the template's hull triangles; pictures without texture coordinates; a point far outside; a size far off.
+6. **Meshes.** LOD 0 as fitted, LOD 1-3 with 60, 35, 15 % of the triangles (meshoptimizer 1.3, each material alone, its
+   border kept). Vertex layout as 5849 of the game's files: position, normal, tangent, uv, tint, masks, 36 bytes; tint
+   white (the textures' own colours), masks 0 (no paint, no dirt); 16-bit indices up to 65 535 vertices.
+7. **Collision** as the game's files are made (formats/jcs.md): `-collision.xmf` = LOD 0's places welded, `-collision1.xmf`
+   = LOD 1's; `-mesh.jcs` from collision1; `-hull.jcs` one convex hull, or a compound of hulls when cutting the shape
+   gains a seventh of its volume (the game's own L and XL hulls are compounds of up to 60; the Nova is one hull, and so is
+   an imported Nova). How Egosoft cuts is not known.
+8. **Materials**: one per model material on `P1_complex_surface.fx`, the game's hull shader, with the model's pictures:
+   base colour times its factor (BC1), normal map (BC5; flat when there is none), smoothness = 1 - roughness and metalness
+   (BC4; from glTF's combined picture or FBX/OBJ's single ones), glow (BC1); dirt, fine detail and strengths as
+   `generic.generic_p1_hulltexture` has them. Under `assets/textures/<ware>/`.
+9. **The mod.** The template's ware duplicated (EntityStore::duplicate: own macro, index entry, name, picture), the
+   macro's component changed to the new one; the component in a file of the mod's own (`assets/units/size_s/<ware>.xml`):
+   the template's without its parts, lights and animations, connections that hung on removed parts placed in the
+   component, one part `part_main` for the new hull; its `index/components.xml` entry; the material collection; the
+   picture (`assets/textures/ui/shipicon/<ware>.gz`, 128 x 128 uncompressed as the game's) under the macro's icon name and
+   `ship_<macro>`. `.x4kit/ships/<id>.json` keeps the file and every choice for reading it again.
+10. **My mod** lists it once, as the ship. Its values (price, sellers, hull, speed, cargo) are edited in the ship's page as
+    for every ship. Removing it (CLI, the page's "Remove from mod", My mod's take back) takes out ware, macro, component,
+    index entries, materials, pictures, texts, files and notes.
+
+The ware id is `ship_own_<size>_<id>`: the ships area groups by the third word.
+
+## In the editor
+
+Ships area: "Import a ship" (also Start page "Your own ship", command "Import a ship"); below it the mod's imported
+ships with "Read again" when the file changed and a pen to change the import. The page: file, name, description; "Built
+like" with the template's picture and a picker of all 257; front, top, size switch and slider; the 3D view with the
+model's own pictures, the template beside it or over it, every point as a coloured dot, a click chooses one and a gizmo
+moves it (both sides together); the points listed by kind with "back to the template's place"; checks and notes in words.
+"Add to my mod" renders the ship's picture from the view and imports in the background with progress, then opens the
+ship's page. Checked in the background driver, 2026-12-21: import, page, My mod (one row), read again after the file
+changed, removal from My mod without leftovers.
+
+## In the game
+
+To be seen only there, in this order (test mod: built from `scripts/ships/make_test_ship.py` + `ship import` on the
+Argon Nova, see the report of 2026-12-21):
+
+1. The Kestrel is on sale where the Nova is (same shipyards and owners), with its picture and name.
+2. Bought, it appears, textured, the right way round (front forward), not mirrored, not inside out.
+3. It flies; the engines' plumes and trails sit at the pods; weapons fire from the hull's front.
+4. It docks at a station and on a carrier; the player can board it, sit and get out; the pilot NPC sits somewhere inside.
+5. It collides with stations and ships at its hull, not at the Nova's; it can be shot.
+6. The log (`x4kit-cli log`) has no complaint about its files, shapes or materials.
+
+## Open
+
+- Station modules and weapons: the same path (template component, one hull part) would fit modules without inner rooms; not
+  built. Next step.
+- Animated parts (landing gear, canopy) and own lights: dropped with the template's parts.
+- Paint: masks are 0, so faction paint does not touch an imported hull.
+- Cockpit interiors: S/M cockpits stay the template's virtual one; the chair and airlock parts are dropped (as in the
+  known-working Star Wars hulls).
+- Hull subdivision into several parts with damage, wreck parts (`wreck=`): not written.

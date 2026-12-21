@@ -7,8 +7,11 @@
   ventures, which is what their optional dependencies demand). Tie-break by id is a guess: **research**.
 - Virtual paths and layering: **research**.
 - Non-diff XML at base paths: **research**, strong evidence for "append" (below).
-- Not read: the player's enabled/disabled choice (stored in the user folder, `Documents\Egosoft\X4\<id>\content.xml`),
-  user-folder extensions (`Documents\Egosoft\X4\<id>\extensions`); pass that folder with `--ext-dir`.
+- The player's enabled/disabled choice (`Documents\Egosoft\X4\<id>\content.xml`) and the user extensions folder are
+  read: [gamelog.md](gamelog.md).
+- Steam Workshop items: **game** (2026-12-21, two real items). The game syncs them into `<game>\extensions\<author's
+  folder>` with content.xml id `ws_<item>`, and X4Kit loads and applies them from there. Dependencies between items
+  and same-folder-name conflicts are **research** (below).
 
 ## content.xml
 
@@ -68,3 +71,58 @@ when the root names match. Evidence:
 Open: whether the game merges deeper than the root (two `<follow>` elements after appending camerasettings), and
 whether some files (t/, index/) are loaded as separate files rather than merged. `--nondiff ignore` shows the other
 reading.
+
+## Steam Workshop
+
+### Seen in the game (8.00, 2026-12-21, two subscribed items)
+
+- **The game downloads items itself, not Steam.** After subscribing, Steam logged only `[AppID 392160] Subscribed to
+  item <n>` (`Steam\logs\workshop_log.txt`). It wrote nothing to `steamapps\workshop\content\392160` and no
+  `appworkshop_392160.acf`, in any library, even while the game ran.
+- **The game puts them in its own `extensions\` folder, under the author's folder name.** With "Steam Workshop
+  Downloads" on, starting X4 wrote `<game>\extensions\fbl\` (item 1683358279, "Fly-by Looting") and
+  `<game>\extensions\fs_exp\` (item 2074838459, "Sector Explorer") within 2 s of starting. Each folder holds
+  `content.xml`, `ext_01.cat` and `ext_01.dat`, all at the folder's root.
+- **content.xml carries the workshop id.** `id="ws_<item>"`, plus a `lastupdate` attribute holding a Unix time
+  (1586440720 = 2020-04-09, which matches `date`). The folder name is not the id.
+- **The player's state uses that id.** In `Documents\Egosoft\X4\<id>\content.xml` the game added `<extension
+  id="ws_1683358279" enabled="true"></extension>` and the same for 2074838459. New items start enabled.
+- **The download switch is the root `sync` attribute of that file.** It was `sync="false"`, and starting X4 then
+  downloaded nothing, although the game asked Steam for its subscriptions (`Requesting updated subscription list ...
+  Number of items: 1`). This attribute is the extension menu's global "Steam Workshop Downloads" option ({1001,4830}).
+  `ui/addons/ego_gameoptions/gameoptions.lua` writes it with `SetExtensionSettings("", false, "sync", ...)`, where id
+  "" is the root. Each workshop item also has its own `sync` setting in the menu (shown only when `isworkshop`).
+- X4.exe strings fit this: `ws_%llu`, `workshop://extensions/ws_%llu/content.xml`, `WorkshopSync Worker`, `Failed to
+  remove old extension folder '%s' after creating new folder '%s'`, `Invalid characters in file name '%s'`,
+  `lastupdate`, a `noworkshopsync` option, `STEAMUGC_INTERFACE_VERSION018`.
+- Egosoft's [Workshop page](https://wiki.egosoft.com/X%20Rebirth%20Wiki/Modding%20support/Steam%20Workshop%20for%20X%20Rebirth%20and%20X4/)
+  agrees:
+  - items are placed under `extensions` in the game folder;
+  - the folder name is lower case, uses a-z 0-9 . _ - and space, and is at most 32 characters;
+  - the upload tool writes the `ws_` id back into content.xml;
+  - dependencies are written `<dependency id="ws_12345" version="100"/>`;
+  - a non-Workshop extension with the same folder name is left alone.
+
+### What X4Kit does
+
+- **The normal scan finds them.** Synced items sit in the game's `extensions\`, so the usual scan already finds them.
+  `parse_extension` sets `Extension::workshop` to the item number for any extension whose id is `ws_<digits>`.
+  `info` and `ext` mark those `[workshop]`. Checked with both real items: they load and are active per the player's
+  state. In `verify`, Sector Explorer applies 3 ops with 0 errors and its 4 non-diff files are appended; Fly-by
+  Looting only adds files of its own.
+- **The Steam download folder is scanned as well.** `x4::find_workshop_folders` and `x4::scan_workshop`
+  (`GameFsOptions::workshop`; on in the CLI and the editor, `--no-workshop` turns it off) also read
+  `steamapps\workshop\content\392160\<n>\` in every Steam library. Each numeric item folder with a root content.xml
+  becomes `ws_<n>`. These come after every other source, so the synced copy in `extensions\` wins on the same id
+  (with a "duplicate extension id" warning). The game was not seen to use this folder; it is a fallback in case a
+  setup has Steam's own download.
+
+### Still guesses
+
+- **Dependencies and load order** between workshop items go by the `ws_` id like any other. Taken from Egosoft's
+  page; neither item seen here has a dependency.
+- **Two subscribed items with the same folder name.** The game "can handle" them (Egosoft's page) but reports errors.
+  What it does on disk, and a local folder with an item's folder name, were not tried.
+- **What the game does with `lastupdate` and the per-item `sync`** (re-download when the item is newer, keep local
+  changes when `sync` is off) is read from strings and the menu script, not observed.
+- **Tie-break:** items sort by id (`ws_...`) like the rest, which is the same open question as for any extension.

@@ -14,22 +14,23 @@ What is known about the game's formats: [docs/KNOWLEDGE.md](docs/KNOWLEDGE.md). 
 ## Layout
 
 - `core/` - C++23 library `x4_core`: catalogs (.cat/.dat), extensions and load order, the virtual file system,
-  XML patch engine (`xml_patch`), patch generator (`xml_diff`)
+  XML patch engine (`xml_patch`), patch generator (`xml_diff`), projects and catalog writer (`project`)
 - `apps/x4kit/` - `x4kit-cli.exe`, the command line; every core feature is reachable here before the editor gets it
 - `tests/` - unit tests, no framework (`CHECK` macro)
 - `docs/` - knowledge index, architecture, roadmap, CLI, `formats/*.md`
 - `scripts/` - `setup_deps.py` (third-party sources), research scripts under `scripts/re/<topic>/`
 
-The editor (`X4Kit.exe`: native Win32 host, WebView2 UI in React + TypeScript, 3D views later) follows CDKit's design
-and is on the roadmap; it is not started yet.
+- `host/`, `frontend/` - the editor `X4Kit.exe`: native Win32 host with a WebView2 UI (React + TypeScript), as CDKit's;
+  see [docs/EDITOR.md](docs/EDITOR.md)
 
 ## Building
 
-Requirements: Visual Studio Build Tools 18 (MSVC, CMake and Ninja are included) and Python 3 (for the setup script).
+Requirements: Visual Studio Build Tools 18 (MSVC, CMake and Ninja are included), Python 3 (for the setup script) and
+Node.js with npm (the editor's UI).
 
 ```
-python scripts\setup_deps.py   # once: pugixml into third_party\
-build.bat                       # release build + tests, output build\release\bin\
+python scripts\setup_deps.py   # once: pugixml and nlohmann/json into third_party\
+build.bat                       # release build + tests, output build\release\bin\ (X4Kit.exe, x4kit-cli.exe)
 build.bat debug
 ```
 
@@ -47,10 +48,15 @@ x4kit-cli diff game:libraries/wares.xml my.xml   the <diff> patch that turns the
 x4kit-cli patch game:libraries/wares.xml d.xml   apply a patch
 x4kit-cli verify --roundtrip                     apply every active extension's patches; regenerate and re-apply each
 x4kit-cli --ext-dir <mods> --all-extensions verify   the same with your own mods folder
+x4kit-cli new my_mod --id my_mod                 start a project (docs/PROJECTS.md)
+x4kit-cli author my_mod libraries/wares.xml w.xml   write the project's patch from an edited file
+x4kit-cli check my_mod                           apply it on top of the game, report errors and overlaps
+x4kit-cli pack my_mod out\                       build out\my_mod\ (ext_01.cat/.dat ...)
 ```
 
 Full synopsis: [docs/CLI.md](docs/CLI.md). Nothing here writes into the game folder.
 
 ## Licence
 
-Not decided yet. Third-party code keeps its own licence (pugixml: MIT).
+Not decided yet. Third-party code keeps its own licence (pugixml, nlohmann/json: MIT; zlib: zlib licence; WebView2 SDK: its
+licence, copied beside the UI).

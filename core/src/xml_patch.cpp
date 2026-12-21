@@ -1,5 +1,7 @@
 #include "x4/xml_patch.h"
 
+#include "x4/xml.h"
+
 #include <memory>
 #include <regex>
 #include <string_view>
@@ -166,6 +168,46 @@ void apply_remove(OpResult& r, const pugi::xpath_node& hit) {
     r.status = OpStatus::Applied;
 }
 
+// records what the op is about to change (before the change, while the paths still name the old nodes)
+void describe_touch(OpResult& r, const pugi::xml_node& op, const pugi::xpath_node& hit) {
+    pugi::xml_node element;
+    if (auto a = hit.attribute()) {
+        element = hit.parent();
+        r.touch = Touch::Attribute;
+        r.target = node_path(element) + "/@" + a.name();
+    } else if (hit.node().type() == pugi::node_element) {
+        std::string_view pos = op.attribute("pos").value();
+        if (r.kind == OpKind::Add && op.attribute("type")) {
+            element = hit.node();
+            r.touch = Touch::Attribute;
+            // (an empty or bare type="" is refused below; the trace must not throw on it first)
+            std::string_view type = op.attribute("type").value();
+            r.target = node_path(element) + "/@" + std::string(type.substr(std::min<std::size_t>(1, type.size())));
+        } else if (r.kind == OpKind::Add) {
+            element = pos == "before" || pos == "after" ? hit.node().parent() : hit.node();
+            r.touch = Touch::Children;
+            r.target = node_path(element);
+            element = element.parent();
+        } else {
+            element = hit.node().parent();
+            r.touch = Touch::Node;
+            r.target = node_path(hit.node());
+        }
+    } else {
+        // text or comment: named by its element; an add before/after a comment inserts into that element
+        element = hit.node().parent();
+        r.touch = r.kind == OpKind::Add ? Touch::Children : Touch::Node;
+        r.target = node_path(element) + (r.kind == OpKind::Add ? "" : hit.node().type() == pugi::node_comment ? "/comment()" : "/text()");
+        if (r.kind == OpKind::Add) element = element.parent();
+    }
+    if (r.touch == Touch::Attribute || (r.touch == Touch::Node && hit.node().type() != pugi::node_element)) {
+        r.ancestors.push_back(node_path(element));
+        element = element.parent();
+    }
+    for (; element && element.type() == pugi::node_element; element = element.parent())
+        r.ancestors.push_back(node_path(element));
+}
+
 // Compiles an XPath. The game's parser is more lenient than XPath 1.0: an Egosoft DLC writes `or.='x'` (no space
 // between the operator and the context node), which a strict parser reads as a name `or.`. On a parse error we retry
 // once with a space after such operators and say so in `note`.
@@ -184,7 +226,7 @@ std::unique_ptr<pugi::xpath_query> compile(const std::string& expr, std::string&
 
 }  // namespace
 
-PatchReport apply_diff(pugi::xml_document& target, const pugi::xml_node& diff_root) {
+PatchReport apply_diff(pugi::xml_document& target, const pugi::xml_node& diff_root, bool trace) {
     PatchReport rep;
     std::size_t index = 0;
     for (auto op : diff_root.children()) {
@@ -228,12 +270,16 @@ PatchReport apply_diff(pugi::xml_document& target, const pugi::xml_node& diff_ro
             } else if (hits.size() > 1) {
                 r.status = OpStatus::Ambiguous;
                 r.message = std::to_string(hits.size()) + " matches";
-            } else if (r.kind == OpKind::Add) {
-                apply_add(r, op, hits[0]);
-            } else if (r.kind == OpKind::Replace) {
-                apply_replace(r, op, hits[0]);
             } else {
-                apply_remove(r, hits[0]);
+                if (trace) describe_touch(r, op, hits[0]);
+                if (r.kind == OpKind::Add) apply_add(r, op, hits[0]);
+                else if (r.kind == OpKind::Replace) apply_replace(r, op, hits[0]);
+                else apply_remove(r, hits[0]);
+                if (r.status != OpStatus::Applied) {
+                    r.touch = Touch::None;
+                    r.target.clear();
+                    r.ancestors.clear();
+                }
             }
         } catch (const pugi::xpath_exception& e) {
             r.status = OpStatus::Invalid;

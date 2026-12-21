@@ -8,6 +8,9 @@ x4kit-cli [global options] <command> [arguments]
 
 | Option | Meaning |
 | --- | --- |
+| `--project <dir>` | a project folder, always active (wins over an installed copy); see PROJECTS.md |
+| `--user <folder>` / `--no-user` | the player's folder (found by default): its content.xml decides which extensions are on, `Documents\Egosoft\X4\extensions` is scanned |
+| `--no-workshop` | do not scan Steam's workshop download folder (`<library>\steamapps\workshop\content\392160\<item>`, scanned by default). Items the game synced into `extensions\` (how X4 installs them) still load; every `ws_<item>` extension is marked `[workshop]` in `info` / `ext` |
 | `--game <folder>` | X4 folder; else `X4KIT_GAME`, else Steam (app 392160) |
 | `--ext-dir <folder>` | another folder holding extensions (repeatable), e.g. a mods folder or a project's output |
 | `--all-extensions` / `--no-extensions` / `--ext id,id` | which extensions are active; default: `enabled` in content.xml |
@@ -22,7 +25,183 @@ x4kit-cli [global options] <command> [arguments]
 | `ls [text] [-l] [--patched]` | virtual paths containing text; `-l`: base size, source, `+ext` for each patch |
 | `cat <path> [--raw] [--steps] [-o file]` | merged XML; `--raw` the base file only; `--steps` what each extension did (always shown on errors) |
 | `extract <text> <out> [--merged]` | write matching files; `--merged` writes patched XML merged |
-| `verify [--roundtrip]` | merge every patched XML file and report per extension; `--roundtrip` regenerates and re-applies each patch; exit code 1 on problems |
+| `verify [--roundtrip] [--overlaps [--list]]` | merge every patched XML file and report per extension; `--roundtrip` regenerates and re-applies each patch; `--overlaps` counts where extensions change the same nodes (formats/xml_diff.md), `--list` prints each; exit code 1 on problems |
+
+## Game log
+
+| Command | |
+| --- | --- |
+| `log [file] [--all] [--top N]` | read debuglog.txt (default: the player's folder): error groups with counts and first line, missing models checked against the game and extension files, patch-related messages, extensions changed after the log (STALE) |
+
+## Texts
+
+Language files `t/0001-lNNN.xml` merged as the game sees them (formats/text.md). `--lang N`: language id (44 English,
+the default; 49 German; 7 Russian ...); ids missing in it fall back to English. Control characters print as `\NNN`
+(`\033` is the game's markup lead).
+
+| Command | |
+| --- | --- |
+| `text <page> <id> [--lang N] [--raw]` | the text as the player reads it: `{page,id}` / `{,id}` resolved recursively, `(comments)` dropped, escapes decoded; `--raw` as written; a missing id prints `=ReadText<page>-<id>=` |
+| `text --resolve <text> [--lang N]` | resolve a value from game data, e.g. `"{20101,10101}"` from a `name=` attribute |
+| `text --find <substring> [--lang N] [--raw]` | every text containing `<substring>` (ASCII case-insensitive, soft hyphens ignored), one per line as `{page,id}: text` |
+| `text --languages` | the language ids the game has text files for |
+
+## Entities
+
+Wares, ships, factions ... as forms ([ENTITIES.md](ENTITIES.md)). `--lang N` names them (default English 44).
+
+| Command | |
+| --- | --- |
+| `entity --kinds` | the kinds and their fields |
+| `entity <kind> [--find <text>]` | every entity: id, name, group; `*` changed, `+` added by the project |
+| `entity <kind> --table [<field>,...] [--sort [-]<field>]` | all of a kind side by side, tab-separated: names for references, `""` for the usual fields, `-` sorts down; what has no value stands last |
+| `entity <kind> <id>` | its values, with the game's own where the project differs |
+| `entity <kind> <id> <field>=<value> ...` | change them and write the patches of the one `--project`; lists (recipes, relations) only in the editor |
+| `entity <kind> <id> --duplicate <new id> [--name N]`, `--remove` | a copy with values of its own (ships and modules bring their own macro file); take an entity out |
+| `entity --changes` | what the one `--project` changes, in plain words |
+
+## Missions
+
+Mission Director scripts as a course of steps ([MISSIONS.md](MISSIONS.md)). `--lang N` as for entities. `<script>`: a
+virtual path, or a file name such as `gm_escort`.
+
+| Command | |
+| --- | --- |
+| `mission [--find <text>]` | every script that offers or starts a mission: path, name, group, the missions in it; `*` changed, `+` brought by the project |
+| `mission <script> [--all]` | its text variants, then each step with its values and their keys; `--all`: the inner workings too |
+| `mission <script> <key>=<value> ...` | change them and write the patches of the one `--project`; a number without its unit, a text as readable text or as a `{page,id}` reference |
+| `mission <script> insert <place> <block> <field>=<value> ...` | put a building block behind a step (`<place>` as `--all` prints it) or at the end of a cue (`<cue>:`); refused when the game's schema does not allow the result |
+| `mission <script> remove\|duplicate\|up\|down <place>` | the same for a step that is there |
+| `mission new <file> <field>=<value> ... step:<block> <field>=<value> ...` | a mission of the project's own, `md/<file>.xml`; `mission <script> delete` takes it away |
+| `mission rewards [<key>=<value> ...]` | what mission offers pay: factors, base sums, each kind's share (`share:<script>` in percent); `--revert` |
+| `mission --blocks` | the building blocks with their fields and the passage of the game each follows; what a new mission asks for |
+| `mission --schema [--all]` | every script of the game against the schema files it ships |
+| `mission <script> --revert` | the script (whole) and its variants' texts back to the game's |
+| `mission --changes` | what the one `--project` changes in missions |
+| `mission --check` | read-only sweep over every script (a minute or two): saving each value as it is changes nothing, changing them all changes those attributes and nothing else, a sample changed alone gives one op each, and steps put in, removed and moved leave what the schema allows; exit code 1 on a problem |
+
+## Spoken lines
+
+Each spoken line has, per language, its voice in four kinds (`voice-lNNN/<page>/{normal,comm,comm_npc,comm_broadcast}/<id>.ogg`)
+and its lip sync (`.../lipsync/<id>.xpm`); the page is the voice (ANIMATIONS.md, "Webcam").
+
+| Command | |
+| --- | --- |
+| `voice [--lang N] [--find <text>]` | the voices: page, number of lines, whose (the page's title); `--find`: the lines that contain the text, as `l049/10201/1000001` |
+| `voice <line> [--remove]` | the text, where its lip sync comes from and each curve; `--remove`: the one `--project`'s own lip sync for it, and the folders it leaves empty |
+| `voice --check` | every lip sync file of the game made anew of its curves (`x4::lip_motion`) must move the face the same way, with the same tracks (about 13 s) |
+
+## Map
+
+| Command | |
+| --- | --- |
+| `map [--lang N]` | clusters with their grid position and their sectors: owner at the start, stations, sunlight, economy, security, resources ([MAP.md](MAP.md)) |
+| `map --links` | gates and superhighways: connection and sector names |
+| `map new-cluster <name> <column> <row> <like>` | a cluster of the `--project`'s own on a free cell, with one sector and the sky of the cluster `<like>`; `map new-sector <cluster> <name>` adds a sector |
+| `map gate <sector> <sector>`, `map no-gate <connection>` | join two sectors, take a connection out |
+| `map region <sector> <region>`, `map own-region` / `no-region <cluster> <connection>` | resource regions: place one, give one place its own definition, take one out |
+| `map remove <cluster or sector>` | take out what the project added, with its gates |
+
+## Macros
+
+`index/macros.xml` and `index/components.xml` merged as the game sees them: macro/component name -> file
+(formats/index.md). Each entry knows the extension that added it (`base` for the game itself).
+
+| Command | |
+| --- | --- |
+| `macro <name> [--lang N]` | the index entry (pattern or exact, and its extension), the macro file and where it was read from, class, component and its file, readable name (`identification name`, else `basename`, in language N, default English 44), and the connections with the macro each holds; a macro the game finds beside other macros in another file says so |
+| `macro --find <text>` | macro names (exact entries) containing `<text>`, case-insensitive: name, file, extension |
+| `macro --check [--deep]` | per index: entries and patterns, entries whose file is missing (dangling), names given more than once and which one wins, counts per extension; `--deep` also parses each entry's file and lists those that lack the named macro/component (about 3 s) |
+
+## Models
+
+Geometry (`*.xmf`, formats/xmf.md) and character actors (`*.xac`, formats/xac.md). A `<path>` is a file on disk when
+one exists there, else a virtual path (an extension's whole file at that path wins over the base). OBJ output is
+right-handed, y up, counter-clockwise front faces: z is negated (the game and its actors are left-handed); texture v is flipped (`1 - v`). Beside `out.obj` goes
+`out.mtl` with one `newmtl` per game material name with its textures. Without `--textures` they are comments with the game's
+paths; `--textures <dir>` (for `mesh` and `model`) writes them there as PNG, names them by the usual keys (`map_Kd`, `norm`,
+`map_Pr`, `map_Pm`, `map_Ke`) and puts the vertex tint into the OBJ (`v x y z r g b`), which carries most of a hull's colour.
+Smoothness is written as roughness, normal maps with green upwards. A macro's tint wears the paint of the race that makes it
+(its brightness and hue; not its pattern); dirt and detail textures are not baked in. OBJ cannot say that a colour is tint
+times picture, that roughness is a number, or that a plume is light: `out.blender.py` beside it imports the OBJ into Blender
+and sets that up (tried with Blender 5.3).
+Exported files belong in a scratch folder, never in the game folder.
+
+| Command | |
+| --- | --- |
+| `mesh <path> [--info] [-o out.obj] [--collision]` | one file. XMF: header, each buffer (index/vertex, zlib or plain, items x size, offset) with its vertex elements (D3D9 type, usage, offset), material index ranges, triangles and bounds (game space). XAC: metadata, chunk counts, materials with texture layers, meshes with their node, attribute layers and submeshes, bounds per mesh. `-o` writes OBJ + MTL (XAC: every mesh not marked collision; `--collision` adds those) |
+| `mesh --check [text]` | every `.xmf` and `.xac` the game has (path containing `text`): parse, decompress and triangulate; counts, layouts seen (vertex elements + index width), header fields that are set, how material ranges cover the indices, notes and errors grouped, time. 0-byte entries (files deleted by a later catalog) are counted apart. Exit code 1 when a file fails. All 63 146 XMF + 602 XAC files: about 80 s |
+| `model <macro\|component> [-o out.obj] [--lod N] [--collision] [--no-connected] [--loadout <id>\|none] [--equip <slot>=<macro>]...` | a component (named, or through its macro) with every `<part>` of its `<connections>`: placed by the connection's `<offset>` and its `parent` chain, read from `<source geometry>/<part>-lod<N>.xmf` (the nearest lower LOD when N is missing; `<part ref="comp.part">` from that component's geometry). Lists each part (vertices, triangles, position, size, parent, ref, why it is left out); `-o` writes all parts into one OBJ + MTL, one OBJ object per part. `--collision`: the `-collision.xmf` meshes instead. For a macro, what is attached to it comes along: the macros in its `<connections>` (bridge, docks, launch tubes, recursively) and its equipment (engines, weapons, turrets, shields) from a loadout: the macro's own default, else its first in `libraries/loadouts.xml`; most ships have neither, as the game picks their equipment at run time, and then keep empty slots (formats/xmf.md, "Connected macros"). One line per attachment; OBJ objects are named `<slot>.<part>`. `--loadout <id>` picks another, `none` leaves equipment out; `--no-connected` exports the component alone. `--equip con_turret_l_01=turret_par_l_plasma_01_mk1_macro` (repeatable) puts that equipment into that slot over the loadout, `con_engine_01=` leaves it empty; an unknown name or a piece that does not fit is an error. Parts the game does not show as solids are marked `effect` (plumes, light cones; `n effect groups` when they share the part with hull) or `never drawn` (collision, triggers) |
+| `model <ship> --slots [--loadout <id>\|none] [--lang N]` | the ship's equipment slots (connection, size, kind, group, what the loadout puts there), those that take the same together, each with every engine, weapon, turret or shield macro that fits and its name; `*`: no ware sells it (formats/xmf.md, "Equipment slots") |
+
+## Ships
+
+Own models as ships (SHIPS.md); any model file through the scene layer (formats/models_in.md).
+
+| Command | |
+| --- | --- |
+| `scene <model> [--allow-outside] [--clips]` | what X4Kit reads from a `.glb`, `.gltf`, `.fbx` or `.obj`: nodes, meshes, triangles, size in metres, materials with their pictures (found beside the model or missing), skins, animations (`--clips`), notes |
+| `ship templates` | the game's ships an import can build on: size, ware, name |
+| `ship points <ware\|macro>` | a ship's points: kind, connection, place in the component, its mirrored partner |
+| `ship export <ware\|macro> -o out.glb` | its hull (visible own parts, LOD 0, base colour pictures) and an empty node per point named like the connection: a start for modellers; importing such empties places the points exactly |
+| `ship import <model> --project <mod> --as <id> --like <ship ware> [--name N] [--description D] [--picture p.png] [--forward +z] [--up +y] [--scale F] [--no-fit] [--no-centre] [--point <connection>=x,y,z]... [--max-texture N] [--allow-outside] [--dry-run]` | the model as the hull of a copy of the template: ware `ship_own_<size>_<id>`, its own macro, component, meshes (4 LODs), collision, materials, textures and picture. `--dry-run` shows the fit, the points and the checks without writing. Again with the same id: replaced |
+| `ship list` / `ship remove <id>` | the mod's imported ships; take one out with everything it brought |
+| `mesh --rewrite [text]` | every `.xmf` read and written again on all cores: byte for byte (formats/xmf.md, "Writing") |
+| `mesh --check-shapes [text]` | each part's `.jcs` shapes built anew from its collision meshes and set against the game's (formats/jcs.md) |
+| `mesh --check-frames [text]` | how the meshes' tangent frames lie against their texture coordinates (formats/xmf.md) |
+
+## Characters
+
+Actors out to glTF (`.glb`, read by Blender and other 3D programs) and your own models back in ([CHARACTERS.md](CHARACTERS.md)).
+
+| Command | |
+| --- | --- |
+| `character <macro>` / `character --find <text>` | a character macro's class, component, race and the models of each slot (following its `ref`); macro names containing `<text>` |
+| `character export <macro\|actor.xac> -o out.glb [--slot head] [--no-textures] [--lod N]` | one model with its whole skeleton, weights, materials and textures, in metres, facing +z; a macro's torso (else head) unless `--slot` names another |
+| `character import <model.glb> --project <dir> --as <id> [options]` | the model on a game skeleton, written into the project: `assets/characters/<id>/<id>.xac`, textures as `.gz`, a material collection `<id>`, the macro `character_<id>_macro`; importing again under the same id replaces it. Lists which bone became which. Exit code 1 when bones matched nothing |
+| `... --like <macro>` | whose skeleton, animations, race and gender the character gets (default `character_argon_male_cau_base_01_macro`) |
+| `... --replace <macro>` (repeatable) | these characters look like it (their face and bone changes are taken out) |
+| `... --group <name>` (repeatable) | the game may pick the new macro where it picks from this group of `libraries/charactergroups.xml`, e.g. `argon.marine.male` |
+| `... --body-only` | the model is a torso: head, hair and props stay the game's |
+| `... --bone <theirs>=<game's>` (repeatable), `--rigid <game bone>` | match a bone by hand; which bone carries a mesh without weights |
+| `... --skeleton <macro\|actor.xac>`, `--no-fit`, `--two-sided`, `--max-texture N`, `--dry-run` | another actor's skeleton; do not move the model into the game's pose; keep materials two-sided; largest texture side (default 2048); only report |
+| `... --title <name>`, `--named` | how you call it; `--named`: players see that name, else everyone gets a random one |
+| `... --game-head` / `--no-lods` | leave out the model's head, the game's takes its place (with `--body-only`) / one level of detail |
+| `character <macro> --parts` | what it wears, and every part that fits by the evidence of the game's own NPCs |
+| `character set <macro> <slot>=<model>[,<model>...] ... --project <dir>` / `character reset <macro>` | other parts for an NPC of the game (several: the game picks one; `<slot>=`: nothing) / its own again |
+| `character duplicate <macro> --as <id> [<slot>=<model>...] [--group <name>] --project <dir>` | a variant beside it |
+| `character remove <id> --project <dir>` | take an imported character out again: files, patches, its name's text |
+| `character --check [text]` | read and write every actor of the game: must come out byte for byte; counts of what they contain |
+| `character --roundtrip [text]` | every actor to glTF and back onto its skeleton, compared triangle by triangle (about 40 s) |
+| `character <a> <b> --compare` | are two actors the same model, whatever the order of vertices and triangles |
+
+## Animations
+
+Motions of the game's characters (`.xsm` bones, `.xpm` faces and lip sync) and one's own ([ANIMATIONS.md](ANIMATIONS.md),
+[formats/xsm.md](formats/xsm.md)). An `<animation>` is a file on disk, a virtual path, a file name
+(`anim_a_walking_ar_01`) or a name a component gives it (`walking01`, for the kind of character of `--like`).
+
+| Command | |
+| --- | --- |
+| `motion list [--find <text>] [--like <macro>]` | every animation some character uses, tab-separated: what for (walk, stand, sit, change, talk, gesture, work, face, other), file, names, sequences that ask for it (`type/behavior`), how many kinds of character have it |
+| `motion show <animation> [--like <macro>]` | length, frame rate, which bones and face shapes move, travel over the floor, who uses it under which name |
+| `motion export <animation>... -o out.glb [--like <macro>] [--slot <slot>] [--no-textures]` | the NPC (each slot's first model, one skeleton) with the motions laid over each other, as a glTF animation with face shape weights |
+| `motion import <file.glb> --project <dir> --as <id> [--like <macro>] [--replace <animation>]... [--name <for scripts> [--gesture]] [--clip N] [--face] [--from S] [--to S] [--speed 1.0] [--loop S] [--way keep\|stay\|game] [--bone <theirs>=<game's>]... [--title T]` | an animation of any rig onto the skeleton of `--like` (default a male Argon) and into the mod; prints which bone is which, size, how far planted feet slide, travel, notes. `--dry-run` writes nothing, `-o look.glb` writes the NPC with the result. `--way` defaults to `game` when replacing a whole-body animation |
+| `motion remove <id> --project <dir>` | take it out: file, patch, notes |
+| `motion check [text]` | read and write every motion (all versions of a path): byte for byte, facts about chunk versions, lengths, keys; exit code 1 on a difference |
+| `motion check --roundtrip [text]` | every used motion out to glTF and back onto a skeleton of its kind of character: largest differences |
+
+## Pictures
+
+Textures are DDS files, mostly gzipped (`.gz`); icon names go through `libraries/icons.xml` (formats/texture.md). PNGs
+belong in a scratch folder, never in the game folder or the repo.
+
+| Command | |
+| --- | --- |
+| `icon <name> [-o out.png] [--size N]` | an icon name as game data writes it (`ware_hullparts`, `ship_s_fighter_01`, `faction_argon`, `ship_<macro>`): its texture file and the icons.xml entry; `-o` writes a PNG, `--size` scales it down to at most N pixels a side. A name without a picture prints what the game's menus show instead; exit code 1 |
+| `icon --check` | every icon name (patterns as the files they cover): how many have a file and decode; lists the others. Exit code 1 when a file fails to decode |
+| `texture <path> [-o out.png] [--mip N] [--layer N]` | one texture: a file on disk, or a virtual path with any extension (`.tga` as materials write it finds the `.gz`): size, format, mip levels, cube/volume/array; `-o` writes one picture (`--layer`: cube face, array element or volume slice) |
+| `texture --check [text]` | every `.gz` and `.dds` whose path contains `text`: unpack it whole (checksum), decode the mip nearest 256 pixels and the last picture in the file; formats counted, failures listed |
 
 ## XML patches
 
@@ -33,5 +212,16 @@ x4kit-cli [global options] <command> [arguments]
 
 `<base>` and `<original>` may be `game:<path>`: the merged game file with the active extensions (use `--ext` to leave
 your own mod out while authoring it).
+
+## Projects
+
+| Command | |
+| --- | --- |
+| `new <dir> --id <id> [--name N] [--author A] [--description D]` | write a project's content.xml |
+| `author <dir> <path> <edited.xml> [--short]` | write the project's patch for `<path>` against the game without the project |
+| `check <dir>` | apply the project on top of the game and the active extensions, report per file and every overlap with another extension |
+| `pack <dir> <out>` | build `<out>/<id>/`: content.xml, ext_01 and subst_01 catalogs, loose UI files |
+| `install <built> --to <folder>` | copy a pack output into an extensions folder; replaces only a folder X4Kit installed |
+| `uninstall <id> --from <folder>` | remove an extension X4Kit installed there (pack's marker), nothing else |
 
 Exit codes: 0 ok, 1 errors in the data (patch errors, verify problems), 2 bad command line.

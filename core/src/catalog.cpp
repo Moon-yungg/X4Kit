@@ -7,6 +7,9 @@
 #include <regex>
 
 #include "x4/error.h"
+#include "x4/md5.h"
+
+#include <chrono>
 
 namespace x4 {
 
@@ -101,6 +104,35 @@ std::vector<std::uint8_t> Catalog::read(const CatalogEntry& e) const {
     std::fclose(f);
     if (!ok) throw Error("short read of " + e.path + " in " + dat_.string());
     return out;
+}
+
+void write_catalog(const std::filesystem::path& cat, const std::vector<CatalogInput>& files) {
+    auto dat = cat;
+    dat.replace_extension(".dat");
+    auto cat_tmp = cat, dat_tmp = dat;
+    cat_tmp += ".tmp";
+    dat_tmp += ".tmp";
+    {
+        std::ofstream c(cat_tmp, std::ios::binary), d(dat_tmp, std::ios::binary);
+        if (!c || !d) throw Error("cannot write " + cat.string());
+        for (auto& f : files) {
+            // the line format ends a path at the last three spaces; a line break or an empty path cannot be written
+            if (f.path.empty() || f.path.find_first_of("\r\n") != std::string::npos || f.path.back() == ' ')
+                throw Error("cannot catalog the path '" + f.path + "'");
+            std::ifstream in(f.source, std::ios::binary);
+            if (!in) throw Error("cannot open " + f.source.string());
+            std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
+            auto ftime = std::filesystem::last_write_time(f.source);
+            auto secs = std::chrono::duration_cast<std::chrono::seconds>(
+                            std::chrono::clock_cast<std::chrono::system_clock>(ftime).time_since_epoch())
+                            .count();
+            d.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+            c << f.path << ' ' << bytes.size() << ' ' << secs << ' ' << md5_hex(bytes) << '\n';
+        }
+        if (!c.flush() || !d.flush()) throw Error("cannot write " + cat.string());
+    }
+    std::filesystem::rename(dat_tmp, dat);
+    std::filesystem::rename(cat_tmp, cat);
 }
 
 std::vector<std::filesystem::path> list_catalogs(const std::filesystem::path& folder, std::string_view prefix) {

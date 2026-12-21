@@ -5,7 +5,9 @@
 - Parsing: **offline**. All 30 catalogs of the game (01-09) and the DLCs (`ext_01`-`ext_03`) parse; 499 639 entries
   before deletions (game version 800, 2026-12-20).
 - 0-byte deletions: **research** (see below).
-- Not done: md5 check of bodies, signature catalogs (`*_sig.cat/.dat`).
+- md5 = MD5 of the body: **offline** (sampled entries of `08.cat` match). Writing: `x4::write_catalog`, read back by
+  the reader and by `verify --ext-dir` on a packed project.
+- Not done: md5 check of bodies while reading, signature catalogs (`*_sig.cat/.dat`).
 
 ## Format
 

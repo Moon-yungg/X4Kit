@@ -1,0 +1,40 @@
+/* the galaxy map: SVG in map units, strokes and names in screen pixels */
+.map-page { display: flex; flex-direction: column; height: 100%; background: var(--pane); }
+.map-page .ui-combo { flex: 0 0 160px; width: 160px; min-width: 160px; }
+.map-search { flex: 0 1 190px; min-width: 110px; display: flex; }
+.map-body { flex: 1; min-height: 0; display: flex; }
+.map-box { flex: 1; min-width: 0; position: relative; overflow: hidden; background: var(--view); cursor: grab; touch-action: none; }
+.map-box:active { cursor: grabbing; }
+.map-box svg { position: absolute; inset: 0; display: block; }
+.map-picking { cursor: crosshair; }
+.map-picking .map-sector { cursor: crosshair; }
+.map-ghost { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.map-add { align-self: flex-start; flex: none; }
+.map-side-title .badge { margin-left: var(--space-8); vertical-align: middle; }
+.map-moving .map-sector, .map-moving .map-cluster { cursor: move; }
+.map-cluster { fill: var(--card); stroke: var(--border-strong); vector-effect: non-scaling-stroke; stroke-width: 1px; }
+.map-cluster-moved { stroke: var(--accent); stroke-width: 2px; }
+.map-cluster-blocked { stroke: var(--danger); stroke-width: 2px; }
+.map-link { stroke: var(--text-dim); stroke-width: 1.5px; stroke-opacity: 0.7; vector-effect: non-scaling-stroke; }
+.map-highway { stroke-dasharray: 4 3; }
+.map-link-near { stroke: var(--accent); stroke-width: 2.5px; stroke-opacity: 1; }
+.map-sector { cursor: pointer; }
+.map-sector polygon { vector-effect: non-scaling-stroke; stroke-width: 1px; }
+.map-sector .map-sector-back { fill: var(--card); stroke: none; }
+.map-sector:hover polygon { stroke-width: 2px; }
+.map-sector-selected polygon:not(.map-sector-back) { stroke: var(--text) !important; stroke-width: 2.5px; }
+.map-sector-dim { opacity: 0.15; }
+.map-name { fill: var(--text); text-anchor: middle; pointer-events: none; }
+.map-hint { position: absolute; left: 50%; bottom: var(--space-12); transform: translateX(-50%); padding: var(--space-8) var(--space-12); border-radius: var(--radius-card); background: var(--raised); box-shadow: var(--elevation-menu); pointer-events: none; }
+.map-side { width: 280px; flex: none; overflow: auto; padding: var(--space-12); box-shadow: var(--edge-shadow); display: flex; flex-direction: column; gap: var(--space-4); }
+.map-side .section-title { margin-top: var(--space-12); }
+.map-side .section-title:first-child { margin-top: 0; }
+.map-side-title { font-size: var(--font-20); }
+.map-side-buttons { display: flex; flex-wrap: wrap; gap: var(--space-8); margin: var(--space-8) 0; }
+.map-note { margin: 0; color: var(--text-dim); }
+.map-row, .map-legend { display: flex; align-items: center; gap: var(--space-8); min-height: 24px; flex: none; }
+.map-legend { border: 0; padding: 0 var(--space-4); border-radius: var(--radius-field); background: none; text-align: left; cursor: pointer; }
+.map-legend:hover { background: var(--hover); }
+.map-swatch { width: 10px; height: 10px; border-radius: var(--radius-full); flex: none; }
+.map-label { color: var(--text-dim); }
+.map-count { margin-left: auto; color: var(--text-dim); font-variant-numeric: tabular-nums; }

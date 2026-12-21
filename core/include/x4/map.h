@@ -1,0 +1,66 @@
+#pragma once
+// The galaxy as a map: clusters on their hexagonal grid, sectors, gates and superhighways, resources, and who starts
+// where. Read from the merged game; edits go through the entity kinds (core/src/entities/universe.cpp). docs/MAP.md
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "x4/index.h"
+#include "x4/xml.h"
+
+namespace x4 {
+
+struct MapResource {
+    std::string ware, yield, region;  // region: its definition (libraries/region_definitions.xml)
+    std::string connection;            // where its cluster places it; empty: by its name alone
+};
+
+struct MapStation {
+    std::string id, owner, type;  // id: of the "startstation" entity
+};
+
+struct MapSector {
+    std::string macro, name;          // name: as the caller's `readable` gives it
+    double x = 0, z = 0;              // metres from the cluster's centre
+    double sunlight = 0, economy = 0, security = 0;
+    std::string owner;                // the faction with most of the stations placed there at the start; may be empty
+    std::vector<MapStation> stations;  // placed there at the start (libraries/god.xml), any owner
+    std::vector<MapResource> resources;
+};
+
+struct MapCluster {
+    std::string connection, macro, name;  // connection: the id of the "clusterposition" entity
+    double x = 0, z = 0;                  // metres; neighbours are kClusterWidth / kClusterHeight steps apart
+    std::vector<MapSector> sectors;
+};
+
+struct MapLink {
+    std::string name;      // the galaxy's connection (entity "gate"); of a superhighway the first one's
+    std::string from, to;  // sector macros
+    bool highway = false;  // a superhighway inside a cluster, else a pair of gates
+};
+
+struct MapFaction {
+    std::string id, name;
+    std::uint8_t r = 128, g = 128, b = 128;
+};
+
+struct GalaxyMap {
+    std::vector<MapCluster> clusters;
+    std::vector<MapLink> links;
+    std::vector<MapFaction> factions;  // the owners of the sectors
+    std::vector<std::string> notes;    // what could not be read or placed
+};
+
+// half a column and half a row of the grid: a cluster sits where both counts are even or both are odd
+constexpr double kClusterWidth = 15'000'000, kClusterHeight = 8'660'000;
+constexpr const char* kGalaxyMacro = "xu_ep2_universe_macro";
+
+using OpenXml = std::function<std::shared_ptr<const pugi::xml_document>(const std::string& path)>;
+GalaxyMap load_map(const AssetIndex& index, const OpenXml& open, const std::function<std::string(std::string_view)>& readable,
+                   std::string_view galaxy = kGalaxyMacro);
+
+}  // namespace x4

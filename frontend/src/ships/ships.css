@@ -1,0 +1,35 @@
+/* the ship import page; colours and sizes are tokens of styles.css */
+.ship-import .form-control { gap: var(--space-8); }
+.ship-inline { flex: none; margin-left: var(--space-16); }
+.ship-template { display: flex; align-items: center; gap: var(--space-16); padding: var(--space-4) var(--space-8) var(--space-8); }
+.ship-template > div { flex: 1; min-width: 0; }
+.ship-stage { position: relative; height: var(--ship-stage-height); border-radius: var(--radius-card); overflow: hidden; background: var(--model-background); margin-top: var(--space-8); }
+.ship-stage canvas { position: absolute; inset: 0; outline: none; }
+.ship-stage-empty { display: none; }
+.ship-reading { display: inline-flex; align-items: center; gap: var(--space-8); color: var(--text-dim); }
+.ship-facts { margin: var(--space-8) var(--space-8) var(--space-4); color: var(--text-dim); }
+.ship-checks, .ship-notes { margin: var(--space-4) 0 var(--space-8); padding-left: var(--space-24); }
+.ship-notes { color: var(--text-dim); }
+.ship-points { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--space-8) var(--space-16); padding: 0 var(--space-8) var(--space-8); }
+.ship-point-kind { display: flex; align-items: center; gap: var(--space-8); color: var(--text-dim); padding: var(--space-4) 0; }
+.ship-point { display: flex; align-items: center; gap: var(--space-8); padding: var(--space-2) var(--space-8); border-radius: var(--radius-field); cursor: pointer; }
+.ship-point > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ship-point:hover { background: var(--hover); }
+.ship-point-on { background: var(--accent-soft); }
+.ship-dot { width: var(--ship-dot-size); height: var(--ship-dot-size); border-radius: var(--radius-full); flex: none; }
+.ship-dot[data-kind='engine'] { background: var(--ship-point-engine); }
+.ship-dot[data-kind='weapon'] { background: var(--ship-point-weapon); }
+.ship-dot[data-kind='turret'] { background: var(--ship-point-turret); }
+.ship-dot[data-kind='shield'] { background: var(--ship-point-shield); }
+.ship-dot[data-kind='dock'] { background: var(--ship-point-dock); }
+.ship-dot[data-kind='cockpit'] { background: var(--ship-point-cockpit); }
+.ship-dot[data-kind='camera'] { background: var(--ship-point-camera); }
+.ship-dot[data-kind='exhaust'] { background: var(--ship-point-exhaust); }
+.ship-dot[data-kind='storage'] { background: var(--ship-point-storage); }
+.ship-dot[data-kind='other'] { background: var(--ship-point-other); }
+.ship-pick-preview { display: flex; align-items: center; justify-content: center; padding: var(--space-16); }
+.ship-new { padding: 0 var(--space-8) var(--space-8); }
+.ship-new > button { width: 100%; justify-content: center; }
+.ship-mine { display: flex; flex-direction: column; gap: var(--space-2); padding: 0 var(--space-8) var(--space-8); }
+.ship-mine-row { display: flex; align-items: center; gap: var(--space-4); }
+.ship-mine-name { flex: 1; min-width: 0; text-align: left; background: none; border: 0; color: var(--accent); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; padding: var(--space-2) var(--space-4); }

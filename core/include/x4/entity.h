@@ -1,0 +1,281 @@
+#pragma once
+// Game entities (a ware, a ship, a faction ...) as forms: what a modder edits, without files or XML in sight. A kind
+// is a declarative description (EntityKind): where its rows are, which fields a form shows, which of them live in a
+// second file (a ship's macro). The store reads an entity's values from the merged game and turns edited values back
+// into edited documents, from which make_diff writes the patches. docs/ENTITIES.md
+#include <filesystem>
+#include <functional>
+#include <limits>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "x4/gamefs.h"
+#include "x4/index.h"
+#include "x4/orders.h"
+#include "x4/text.h"
+#include "x4/xml.h"
+#include "x4/xml_diff.h"
+
+namespace x4 {
+
+// marks a UI text in a description: English, the key of the translation catalogs (frontend/src/i18n.test.ts collects
+// every L("...") and checks that each language has it)
+constexpr const char* L(const char* text) { return text; }
+
+enum class FieldType {
+    Text,     // a plain attribute or text
+    Name,     // a {page,id} reference, edited as the text the player reads (saving writes the project's texts)
+    Number,   // decimal
+    Integer,
+    Bool,     // "1"/"0" (or "true"/"false", as the file writes it)
+    Choice,   // one of `choices`
+    Ref,      // another entity's id, of kind `ref`
+    Tags,     // a space separated word list
+    Rows,     // repeated child elements with `columns` (a recipe's ingredients, a ware's owners)
+};
+
+struct FieldChoice {
+    std::string value, label;  // label: a catalog key
+};
+
+struct Field {
+    std::string key;    // unique in its kind (or its row)
+    std::string label;  // catalog key
+    FieldType type = FieldType::Text;
+    std::string path;   // from the row element: "price/@min", "@group"; Rows: the repeated elements "production"
+    int part = 0;       // 0: the kind's own row; 1: the linked macro (EntityKind::macro_ref)
+    std::string unit;   // catalog key shown after the value ("m³", "Cr", "s")
+    std::string ref;    // Ref: the kind it points to
+    std::string ref_by;  // Ref: what of that kind's row the value names, when not its id ("component/@ref": the macro)
+    // key of the field it belongs to (a ship's equipment to the ship): changed along with it, both are one change of the
+    // project, listed and taken back as that
+    std::string goes_with;
+    // keys of fields that usually hold the same: when they did, the page offers to change them along
+    std::vector<std::string> twins;
+    std::string help;   // catalog key: one sentence for the tooltip
+    std::string fallback;  // what the game takes when the value is not there, where that is known ("true")
+    std::vector<FieldChoice> choices;
+    double min = -std::numeric_limits<double>::infinity();
+    double max = std::numeric_limits<double>::infinity();
+    bool readonly = false;
+    bool optional = false;       // Ref: may as well be nothing, the page offers to empty it
+    bool bracketed = false;      // Tags: written "[a, b]" (jobs.xml, modules.xml), a single one plain; `ref`: they are entities
+    // Rows: each row's fields, paths from the repeated element; the first is its key and fixed, unless it is Tags: then
+    // it is edited like the others and a row is recognised by its place and content
+    std::vector<Field> columns;
+};
+
+struct Section {
+    std::string id, label;   // label: catalog key
+    std::string widget;      // a special editor of the page ("price", "recipes" ...); empty: plain fields
+    std::vector<Field> fields;
+};
+
+struct EntityKind {
+    std::string id;              // "ware"
+    std::string label, plural;   // catalog keys: "Ware", "Wares"
+    std::string area;            // the activity bar's area: "economy", "ships", "factions" ...
+    std::string glyph;           // a name of frontend/src/icons.ts Glyph
+    std::string file;            // "libraries/wares.xml"
+    std::string rows;            // XPath of the row elements in it: "/wares/ware"
+    std::string id_attribute = "id";
+    std::string name = "@name";        // where the readable name is (a text reference)
+    std::string description;           // likewise, for the header
+    std::string icon;                  // XPath of the icon name (row element, else the macro's: see icon_part)
+    int icon_part = 0;
+    std::string icon_prefix;           // instead of `icon`: the game's picture of a macro, "module_" + its name
+    std::string group;                 // XPath of the value the navigator groups by
+    // instead of `group`: a catalog key per row (ships by size)
+    std::function<const char*(const pugi::xml_node&)> group_of;
+    // another spelling of a row's id: tried when no row has the id itself (a zone macro stands for its sector)
+    std::function<std::string(std::string_view)> alias;
+    // instead of `icon`: worked out per row
+    std::function<std::string(const pugi::xml_node&)> icon_of;
+    // only there for references to name and pick (wares of one sort, pictures): no page, no changes of its own
+    bool lookup = false;
+    // children of an element in the schema's order, by element name: where X4Kit puts one that is missing
+    std::map<std::string, std::vector<std::string>> order;
+    // elements of another file that name a row by its id: a duplicate gets its own, and they go with it
+    struct Companion {
+        std::string file, elements, attribute;  // "libraries/god.xml", XPath "//quota", "gamestart"
+    };
+    std::vector<Companion> companions;
+    // mission scripts that name a row by its id: a duplicate joins them, and leaves them again
+    bool (*join_scripts)(pugi::xml_document& script, std::string_view from, std::string_view to) = nullptr;
+    bool (*leave_scripts)(pugi::xml_document& script, const pugi::xml_document& game, std::string_view id) = nullptr;
+    std::string macro_ref;             // XPath of the linked macro's name ("component/@ref"): part 1
+    // a name made of other entities ("Argon Prime - Hatikvah's Choice"): `name(kind, id)` gives a name of one
+    std::function<std::string(const pugi::xml_node& row, const std::function<std::string(const char* kind, std::string_view id)>& name)> name_text;
+    // a row without a name of its own (modules.xml): the macro whose identification names it
+    std::function<std::string(const pugi::xml_node& row,
+                              const std::function<std::shared_ptr<const pugi::xml_document>(const std::string&)>& open)> name_macro;
+    std::function<bool(const pugi::xml_node&)> accept;  // which rows are of this kind (all when empty)
+    std::vector<Section> sections;
+    std::vector<std::string> compare;  // keys of the fields that tell its entities apart: the table's columns to begin with
+};
+
+// every kind X4Kit can edit, in navigator order (core/src/entities/*.cpp)
+const std::vector<EntityKind>& entity_kinds();
+const EntityKind* find_entity_kind(std::string_view id);
+const Field* find_field(const EntityKind& kind, std::string_view key);
+bool reverts_with(const Field& f, std::string_view key);  // whether taking back the change of field `key` takes `f` back
+
+struct EntityValue {
+    bool present = false;   // the attribute or element exists
+    std::string text;       // the value as the file writes it
+    std::string display;    // what the player reads: a resolved name, a referenced entity's name; else empty
+    std::string source;     // Name: the text to edit where it has forms by gender ("[mp:Herold|fp:Heroldin]"), else empty
+    std::vector<std::map<std::string, EntityValue>> rows;  // Rows
+};
+bool operator==(const EntityValue& a, const EntityValue& b);  // text and rows; display is derived
+
+struct EntitySummary {
+    std::string id, name, group, icon;
+    std::string group_name;            // the group as the navigator shows it: a readable name, or a catalog key
+    bool modified = false;             // the project changes it
+    bool added = false;                // the project adds it
+    std::string source;                // the extension that adds the entity; empty for the base game
+    std::string macro;                 // its linked macro's name, for references by it (Field::ref_by)
+    std::string kind;                  // a lookup kind's row: the kind that has a page for it, if any
+};
+
+struct EntityData {
+    const EntityKind* kind = nullptr;
+    EntitySummary summary;
+    std::string description;
+    std::string macro, macro_path;     // part 1, when linked
+    std::map<std::string, EntityValue> values;       // by field key, with the project
+    std::map<std::string, EntityValue> game_values;  // without it (empty for an entity the project adds)
+};
+
+// all entities of a kind side by side, some of their fields as columns
+struct EntityTable {
+    struct Row {
+        EntitySummary summary;
+        std::vector<EntityValue> values, game;  // by column, with the project and without (empty: the project adds it)
+    };
+    std::vector<const Field*> fields;
+    std::vector<Row> rows;  // in the file's order
+};
+
+struct EntityChange {
+    std::string key;
+    EntityValue value;  // Name: `text` holds the new readable text, not a reference
+};
+struct EntityEdit {
+    const EntityKind* kind = nullptr;
+    std::string id;
+    std::vector<EntityChange> changes;
+};
+
+// edited documents of one or more changes, by virtual path; each becomes the project's patch for that path. A file of
+// the project's own ("extensions/<id>/...", a duplicated ship's macro) is written whole; a null document deletes it
+using EditedFiles = std::map<std::string, XmlDoc>;
+
+// Writes each edited document as the project's patch against the game without it. Every patch is made before the first
+// is written, so a failure leaves the project as it was; a patch without operations is removed from the project.
+struct WrittenPatch {
+    std::string path;
+    std::size_t ops = 0;  // 0: nothing differs from the game any more
+};
+DiffOptions project_diff_options(std::string_view path);  // how the patch of this file is made
+std::vector<WrittenPatch> write_project_files(const GameFs& base, const std::filesystem::path& project, const EditedFiles& files);
+
+// one change the project makes, in words the page can print
+struct ProjectChange {
+    std::string kind, id, name;     // the entity; empty kind: a file no kind describes
+    std::string path;               // the patched file
+    std::string field, label;       // the field's key and label; empty: the whole entity or an unknown place
+    std::string action;             // "changed", "added", "removed"
+    std::string before, after;      // readable values for a changed field (a choice or yes/no: a catalog key)
+    std::string target;             // the node, for the advanced view
+    std::string where;              // of a mission: which step
+};
+
+// Reads and edits entities of one pair of game views. Thread-safe; merged documents are kept while the store lives.
+class EntityStore {
+public:
+    // `game`: with the project; `base`: without it. `texts` gives a language's texts of the game view.
+    EntityStore(std::shared_ptr<const GameFs> game, std::shared_ptr<const GameFs> base,
+                std::shared_ptr<const AssetIndex> index, std::string project_id,
+                std::function<std::shared_ptr<const TextDb>(int lang)> texts);
+
+    std::vector<EntitySummary> list(const EntityKind& kind, int lang) const;
+    std::optional<EntityData> read(const EntityKind& kind, std::string_view id, int lang) const;
+    // `fields`: keys, empty for EntityKind::compare. Throws Error for an unknown one and for lists of rows
+    EntityTable table(const EntityKind& kind, const std::vector<std::string>& fields, int lang) const;
+
+    // Applies changes to copies of the merged documents. Throws Error for an unknown field, a readonly one or a value
+    // outside its range. A changed Name writes a text of the project's own page in `lang` and in English.
+    EditedFiles edit(const EntityKind& kind, std::string_view id, const std::vector<EntityChange>& changes, int lang) const;
+    // several entities at once: each file once, with all changes. An Error names the entity it is about
+    EditedFiles edit(const std::vector<EntityEdit>& edits, int lang) const;
+    // a copy of entity `from` under a new id; a kind with a macro gets a macro file of its own, so that the copy's
+    // values are its own
+    // `without`: fields the copy does not take over (what unlocks a game start)
+    EditedFiles duplicate(const EntityKind& kind, std::string_view from, std::string_view new_id, std::string_view name,
+                          int lang, const std::vector<std::string>& without = {}) const;
+    EditedFiles remove(const EntityKind& kind, std::string_view id) const;
+
+    // everything the project's patches change, in entity terms where a kind describes the file
+    std::vector<ProjectChange> project_changes(int lang) const;
+
+    // a {page,id} value as the player reads it; any other text as it is
+    std::string readable(std::string_view raw, int lang, bool forms = false) const;  // forms: keep those by gender
+
+    // the tasks ships can have, by the AI scripts of the game view; read once
+    std::shared_ptr<const std::vector<OrderInfo>> orders() const;
+
+    // the merged document of a path in the game view (with the project) or the base view
+    std::shared_ptr<const pugi::xml_document> document(const std::string& path, bool with_project = true) const;
+
+    // whether a path is a file the project itself brings, in contrast to a patch of a game file
+    bool own_file(std::string_view path) const;
+    bool exists(const std::string& path) const;  // in the game view
+    const std::string& project() const { return project_; }  // its id; empty: none is open
+    const AssetIndex& index() const { return *index_; }
+
+    // The project's texts that nothing of the project names any more once `files` are written (a removed entity's name, a
+    // name given back to the game): the text files without them, to be written after `files`. Only texts on the page
+    // X4Kit made and only those these very edits let go: a text a script builds the reference to is never guessed away
+    EditedFiles unused_texts(const EditedFiles& files) const;
+
+    // puts back an entity of the game that the project took out
+    EditedFiles put_back(const EntityKind& kind, std::string_view id) const;
+
+private:
+    void edit_into(EditedFiles& files, const EntityKind& kind, std::string_view id, const std::vector<EntityChange>& changes, int lang) const;
+    bool same_without_project(const std::string& path) const;
+    pugi::xml_node find_row(const pugi::xml_document& doc, const EntityKind& kind, std::string_view id) const;
+    std::vector<std::string> scripts_naming(std::string_view id) const;
+    pugi::xml_node referenced(const Field& f, const EntityKind& kind, const std::string& value) const;
+    std::string macro_path(const EntityKind& kind, const pugi::xml_node& row, std::string* macro) const;
+    std::string icon_of(const EntityKind& kind, const pugi::xml_node& row) const;
+    EntityValue value_of(const Field& f, const pugi::xml_node& element, int lang) const;
+    std::string name_of(const EntityKind& kind, const pugi::xml_node& row, int lang) const;
+    std::string set_name(EditedFiles& files, const std::string& current, const std::string& text, int lang) const;
+
+    std::shared_ptr<const GameFs> game_, base_;
+    bool same_others_ = false;  // both views load the other extensions alike
+    std::shared_ptr<const AssetIndex> index_;
+    std::string project_;
+    std::function<std::shared_ptr<const TextDb>(int)> texts_;
+    mutable std::mutex mutex_;
+    mutable std::map<std::pair<std::string, bool>, std::shared_ptr<const pugi::xml_document>> documents_;
+    // rows by what Field::ref_by reads in them, lower case, per kind and path; the documents above keep the nodes alive
+    using RowsByValue = std::map<std::string, pugi::xml_node>;
+    mutable std::map<std::pair<std::string, std::string>, std::shared_ptr<const RowsByValue>> by_value_;
+    mutable std::shared_ptr<const std::vector<OrderInfo>> orders_;
+};
+
+// one value at a simple path below an element ("price/@min", "production[@method='default']/@time", "text()");
+// set creates missing elements and attributes, an empty value removes the attribute
+std::optional<std::string> get_path(const pugi::xml_node& element, std::string_view path);
+void set_path(pugi::xml_node element, std::string_view path, std::string_view value);
+
+}  // namespace x4

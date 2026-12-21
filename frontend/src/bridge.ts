@@ -1,0 +1,65 @@
+// The page's side of the host messages (host/backend.h): JSON objects over WebView2's message channel.
+//   page -> host: {type:"request", id, method, params} | {type:"command", name}
+//   host -> page: {type:"response", id, result} | {type:"error", id, message} | {type:"event", name, data}
+
+type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void };
+
+interface WebView {
+  postMessage(message: unknown): void;
+  addEventListener(type: "message", listener: (e: { data: unknown }) => void): void;
+}
+
+const webview: WebView | undefined = (window as unknown as { chrome?: { webview?: WebView } }).chrome?.webview;
+const pending = new Map<number, Pending>();
+const listeners = new Map<string, Set<(data: unknown) => void>>();
+let nextId = 1;
+
+interface HostMessage {
+  type: string;
+  id?: number;
+  result?: unknown;
+  message?: string;
+  name?: string;
+  data?: unknown;
+}
+
+webview?.addEventListener("message", (e) => {
+  const m = e.data as HostMessage;
+  if ((m.type === "response" || m.type === "error") && m.id !== undefined) {
+    const p = pending.get(m.id);
+    if (!p) return;
+    pending.delete(m.id);
+    if (m.type === "response") p.resolve(m.result);
+    else p.reject(new Error(m.message ?? "error"));
+  } else if (m.type === "event" && m.name) {
+    listeners.get(m.name)?.forEach((fn) => fn(m.data));
+  }
+});
+
+export const inHost = webview !== undefined;
+
+export function request<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+  if (!webview) return Promise.reject(new Error("not running in X4Kit.exe"));
+  const id = nextId++;
+  return new Promise<T>((resolve, reject) => {
+    pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
+    webview.postMessage({ type: "request", id, method, params });
+  });
+}
+
+// a one-way message (the theme's colours for the title bar)
+export function post(message: Record<string, unknown>): void {
+  webview?.postMessage(message);
+}
+
+export function command(name: string): void {
+  webview?.postMessage({ type: "command", name });
+}
+
+export function on<T>(name: string, fn: (data: T) => void): () => void {
+  let set = listeners.get(name);
+  if (!set) listeners.set(name, (set = new Set()));
+  const f = fn as (data: unknown) => void;
+  set.add(f);
+  return () => set!.delete(f);
+}

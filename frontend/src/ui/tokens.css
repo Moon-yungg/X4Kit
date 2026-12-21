@@ -1,0 +1,239 @@
+/* The design tokens (docs/UI_DESIGN.md "Design system"): variables only, the one place colours and sizes are written as
+   literals (scripts/lint_css_tokens.py). Dark is the default, light under data-theme='light'; theme.ts selects the
+   Windows accent, a fixed palette colour or the adaptive black/white accent. Density follows data-density. */
+
+:root {
+  /* Dark surfaces retain the mainline palette; shared edges are drawn by the soft shadows below. */
+  --bg: #141518;
+  --pane: #1f2024;
+  --raised: #2b2d32;
+  --overlay: rgba(31, 32, 36, 0.97);
+  --view: #0e0f11;
+  --hover: #363940;
+  --border: #33363c;
+  --border-strong: #4b4f57;
+  --toolbar: #2b2e34;
+  --tab-strip: var(--bg);
+  --tab-selected: var(--pane);
+  --section-head: #30333a;
+  --card: #25272b;
+  --field: #121316;
+  --field-border: #555963;
+  --field-border-hover: #737884;
+  --edge-line: rgba(225, 230, 240, 0.055);
+  --edge-line-hover: rgba(225, 230, 240, 0.085);
+  --edge-depth: rgba(0, 0, 0, 0.1);
+  --edge-depth-hover: rgba(0, 0, 0, 0.14);
+  --edge-shadow: 0 0 0 1px var(--edge-line), 0 1px 2px var(--edge-depth);
+  --edge-shadow-hover: 0 0 0 1px var(--edge-line-hover), 0 1px 3px var(--edge-depth-hover);
+  --edge-inset-shadow: inset 0 0 0 1px var(--edge-line), 0 1px 1px var(--edge-depth);
+  --edge-inset-shadow-hover: inset 0 0 0 1px var(--edge-line-hover), 0 1px 2px var(--edge-depth-hover);
+  --edge-focus-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent), 0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent);
+  --edge-accent-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent), 0 1px 2px var(--edge-depth);
+  --edge-danger-shadow: 0 0 0 1px color-mix(in srgb, var(--danger) 34%, transparent), 0 1px 2px var(--edge-depth);
+  --stripe: rgba(127, 127, 127, 0.07);  /* every other row of a long list */
+  --scrim: rgba(0, 0, 0, 0.45);         /* behind a dialog */
+  --scrim-strong: rgba(0, 0, 0, 0.5);   /* outside a crop rectangle */
+
+  /* text */
+  --text: #e8e8eb;
+  --text-dim: #a2a4ab;
+  --text-disabled: #6c6e75;
+  --text-on-accent: #ffffff;
+
+  /* status, each with a soft surface for rows and banners */
+  --danger: #e06060;
+  --danger-soft: rgba(225, 75, 65, 0.3);
+  --warning: #d29922;
+  --warning-soft: rgba(235, 175, 40, 0.3);
+  --success: #3fb950;
+  --success-soft: rgba(55, 175, 105, 0.3);
+  --info: #82aadc;
+  --info-soft: rgba(110, 160, 230, 0.25);
+
+  /* accent (theme.ts overrides --accent / --accent-soft inline; the focus ring follows it) */
+  --accent: #0078d4;
+  --accent-soft: rgba(0, 120, 212, 0.25);
+  --accent-theme-gradient: linear-gradient(90deg, #000000 0%, #ffffff 100%);
+  --focus-ring: var(--accent);
+
+  /* domain colours with a fixed meaning (kept out of the panels' CSS so both themes can tune them) */
+  --favorite: #dca828;               /* stars, a toggled tool */
+  --project-file: #6cc070;           /* a file the project overrides */
+  --syntax-type: #82aadc;            /* a field's type in schema / document views */
+  --syntax-value: #9cc4e4;
+  --syntax-keyword: #c678dd;         /* the text views' highlighting (ui/codeTheme.ts) */
+  --syntax-string: #98c379;
+  --syntax-number: #d19a66;
+  --syntax-comment: #7f848e;
+  --syntax-property: #e06c75;
+  --syntax-function: #61afef;
+  --syntax-selection: rgba(110, 160, 230, 0.3);
+  --link-path: #8fb8f0;              /* a level's phase text */
+  --flow-back: #a07a3a;              /* a quest flow edge back to an earlier step */
+  --map-water: #afbcd3;              /* the world map behind its tiles */
+  --map-ink: #202020;                /* marker outlines and labels on the map image */
+  --map-halo: #ffffff;
+  --preview-bg: #181818;             /* a game screen preview */
+  --badge-bg: rgba(24, 26, 29, 0.78); /* a label over a 3D view or thumbnail, same in both themes */
+  --badge-text: #f2f2f2;
+  --thumb-label-bg: rgba(0, 0, 0, 0.55);
+  --subtitle-bg: #14181c;            /* the game's subtitle box in the scene player */
+  --subtitle-text: #ffffff;
+  --playhead: #f04843;
+  --scene-body: #4991cf;             /* the scene player's timeline clips by track kind (ScenePanel.tsx) */
+  --scene-camera: #c18643;
+  --scene-face: #bc69aa;
+  --scene-dialogue: #53a670;
+  --caption-close: #c42b1c;          /* Windows' own close red, in both themes */
+  --caption-close-pressed: #b0281a;
+  --caption-close-text: #ffffff;
+  --checker-a: #2a2b2e;              /* transparency checkerboards */
+  --checker-b: #222326;
+  --level-grid: #99a1a8;             /* the level groups, as the 3D view draws their footprints (view_levels.cpp) */
+  --level-cell: #409eb0;
+  --level-place: #d9822b;
+  --level-dungeon: #b0573f;
+  --level-interior: #9b70d1;
+  --level-story: #4a82d6;
+  --level-layer: #6b9959;
+  --level-container: #cccccc;
+  --level-dlc: #f2b833;
+
+  /* space */
+  --space-2: 2px;
+  --space-4: 4px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-24: 24px;
+
+  /* font sizes, all normal weight (emphasis by size and colour) */
+  --font-10: 10px;
+  --font-11: 11px;
+  --font-12: 12px;
+  --font-14: 14px;
+  --font-16: 16px;
+  --font-20: 20px;
+  --font-ui: 'Segoe UI', system-ui, sans-serif;
+  --font-mono: Consolas, 'Cascadia Mono', monospace;
+
+  /* radius: square text controls, fields/actions, cards and dialogs, chips */
+  --radius-square: 0px;
+  --radius-input: var(--radius-square);
+  --radius-field: 3px;
+  --radius-card: 6px;
+  --radius-full: 999px;
+
+  /* heights (compact density) */
+  --height-row: 22px;
+  --height-field: 26px;
+  --height-toolbar: 28px;
+  --height-tab: 26px;
+
+  /* lines and component sizes (layout constants of the shared components) */
+  --hairline: 1px;
+  --accent-line: 2px;               /* the selected tab's underline */
+  --tab-line: 3px;                  /* a document's own sub-tabs (Story, Stages ...): the selected one's underline */
+  --status-line: 3px;               /* a banner's or toast's severity edge */
+  --label-width: 110px;             /* a field's label column */
+  --dialog-narrow: 420px;
+  --dialog-normal: 560px;
+  --dialog-wide: 820px;
+  --appearance-composer-width: 1180px;
+  --appearance-composer-height: 820px;
+  --picker-width: 620px;
+  --picker-wide: 900px;
+  --picker-list-height: 360px;
+  --preview-width: 260px;
+  --entity-side-width: 320px;       /* an entity document's side panel (editors/EntityDocument.tsx) */
+  --popover-width: 360px;
+  --popover-wide: 560px;
+  --toast-min: 240px;
+  --toast-max: 420px;
+  --text-measure: 360px;            /* a readable line of an empty state's sentence */
+  --swatch-width: 40px;
+  --switch-width: 28px;
+  --switch-height: 14px;
+  --switch-thumb: 9px;
+
+  /* elevation: menus, popovers and dialogs */
+  --elevation-1: 0 6px 16px rgba(0, 0, 0, 0.45);
+  --elevation-menu: 0 2px 5px rgba(0, 0, 0, 0.45);
+  --elevation-2: 0 8px 24px rgba(0, 0, 0, 0.5);
+
+  /* the game's icons are white shapes: the light theme puts them on a dark tile */
+  --game-icon-tile: transparent;
+
+  color-scheme: dark;
+}
+
+:root[data-theme='light'] {
+  --bg: #e6e9ed;
+  --pane: #fafbfc;
+  --raised: #ffffff;
+  --overlay: rgba(250, 251, 252, 0.97);
+  --view: #d8dde3;
+  --hover: #eaedf1;
+  --border: #d9dee4;
+  --border-strong: #bac2cc;
+  --toolbar: #f3f5f7;
+  --tab-strip: var(--bg);
+  --tab-selected: var(--pane);
+  --section-head: #f0f3f6;
+  --card: #ffffff;
+  --field: #ffffff;
+  --field-border: #aab2bd;
+  --field-border-hover: #858e9a;
+  --edge-line: rgba(45, 55, 70, 0.07);
+  --edge-line-hover: rgba(45, 55, 70, 0.1);
+  --edge-depth: rgba(45, 55, 70, 0.04);
+  --edge-depth-hover: rgba(45, 55, 70, 0.06);
+  --scrim: rgba(20, 24, 30, 0.35);
+  --scrim-strong: rgba(0, 0, 0, 0.45);
+
+  --text: #1f2328;
+  --text-dim: #626973;
+  --text-disabled: #9aa0a8;
+  --text-on-accent: #ffffff;
+
+  --danger: #c4314b;
+  --danger-soft: rgba(225, 75, 65, 0.22);
+  --warning: #9a6700;
+  --warning-soft: rgba(235, 175, 40, 0.28);
+  --success: #1a7f37;
+  --success-soft: rgba(55, 175, 105, 0.22);
+  --info: #2f6db5;
+  --info-soft: rgba(47, 109, 181, 0.15);
+
+  --favorite: #b8860b;
+  --project-file: #246b37;
+  --syntax-type: #2f6db5;
+  --syntax-value: #1f5f99;
+  --syntax-keyword: #8a2bb0;
+  --syntax-string: #2e7d32;
+  --syntax-number: #a0521a;
+  --syntax-comment: #6e7781;
+  --syntax-property: #b3261e;
+  --syntax-function: #1f5fb8;
+  --syntax-selection: rgba(47, 109, 181, 0.22);
+  --link-path: #2f6db5;
+  --flow-back: #8a6420;
+  --game-icon-tile: #343b45;
+  --checker-a: #d9dce0;
+  --checker-b: #eef0f2;
+
+  --elevation-1: 0 6px 16px rgba(0, 0, 0, 0.18);
+  --elevation-menu: 0 2px 5px rgba(0, 0, 0, 0.18);
+  --elevation-2: 0 8px 24px rgba(0, 0, 0, 0.22);
+
+  color-scheme: light;
+}
+
+/* comfortable density (Settings > Appearance > Density): taller rows, fields, toolbars and tab headers */
+:root[data-density='comfortable'] {
+  --height-row: 28px;
+  --height-field: 28px;
+  --height-toolbar: 32px;
+  --height-tab: 32px;
+}

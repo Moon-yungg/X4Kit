@@ -1,0 +1,588 @@
+// The three.js side of the 3D view (ModelView.tsx): the parts a model.mesh answer describes, as meshes in one scene.
+// Parts come and go one by one (a slot's equipment is exchanged); the camera stays where it is unless told to fit.
+import {
+  BackSide, Box3, BufferAttribute, BufferGeometry, Color, DirectionalLight, DoubleSide, Float16BufferAttribute, GridHelper, HalfFloatType,
+  HemisphereLight, Mesh, MeshBasicMaterial,
+  MeshStandardMaterial, NeutralToneMapping, NoToneMapping, PerspectiveCamera, PMREMGenerator, Scene, Sphere, SphereGeometry,
+  Vector2, Vector3, WebGLRenderer, WebGLRenderTarget, type Material,
+} from "three";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { bytes, GameMaterials, textureBytes, type MaterialData, type Paint, type UvMove, type Wanted } from "./gameMaterials";
+
+export interface Bounds {
+  min: [number, number, number];
+  max: [number, number, number];
+}
+
+export interface Part {
+  name: string;
+  first: number;
+  count: number;
+  vertices: number;
+  triangles: number;
+  // `effect`: drawn as light in the game (exhaust plumes, light cones, holograms)
+  groups: { material: string; first: number; count: number; effect?: boolean }[];
+  bounds: Bounds | null;
+  moves?: UvMove[];  // its texture coordinates, over time
+  solid?: Bounds | null;  // without its effect groups; null when nothing else is there
+  parent?: string;
+  ref?: string;
+  file?: string;
+  error?: string;
+  slot?: string;     // where it is attached: "con_engine_01", nested "con_a/con_b"; empty for the model's own
+  light?: boolean;   // every group is an effect
+  hidden?: boolean;  // never drawn (collision, triggers)
+}
+
+export interface MeshData {
+  positions: string;
+  normals: string | null;
+  indices: string;
+  uvs: string;
+  uvs2: string | null;  // half floats: a second set, for light and for the dirt laid over a hull
+  colors: string | null;  // the tint, 4 bytes a vertex
+  masks: string | null;   // paint, -, dirt, -
+  materials?: Record<string, MaterialData>;
+  maker?: string;  // the race that makes it
+  patternScale?: number;  // how much larger a paint's pattern is on a ship of its class
+  vertices: number;
+  triangles: number;
+  bounds: Bounds | null;
+  parts: Part[];
+  front?: 1 | -1;  // which way along z it faces: ships -1, characters 1
+  unit: "m" | "cm";
+  lod: number | null;
+  reduced: boolean;
+  left?: "" | "nested" | "all";  // too large with everything: what is attached to attached parts, or to the model
+  limit?: number;   // vertices or triangles one answer may hold
+}
+
+// the buffers one answer brought; its parts draw ranges of them
+class Buffers {
+  users = 0;  // meshes in the scene
+  readonly geometries: BufferGeometry[] = [];
+  constructor(readonly attributes: Record<string, BufferAttribute>, readonly index: BufferAttribute) {}
+}
+
+export interface ShownPart extends Part {
+  id: number;  // unique in the page
+  buffers: Buffers;
+}
+
+// what UI automation reads (scripts/ui/drive.mjs: ["eval", "window.__x4kitModel.stats()"])
+declare global {
+  interface Window {
+    __x4kitModel?: {
+      // turns the camera: the direction it looks from (x right, y up, -z the ship's front)
+      look(x: number, y: number, z: number): void;
+      paint(p: Paint | null): void;
+      sun(x: number, y: number, z: number): void;  // where it stands, for "space"
+      // moves what moves to where it is after so many seconds, and keeps it there
+      at(seconds: number | null): void;
+      stats(): {
+        meshes: number; visible: number; total: number; triangles: number; drawn: number; vertices: number;
+        light: number; canvas: number[]; camera: number[]; size: number[] | null;
+        materials: { ready: number; all: number }; textures: { used: number; spare: number; count: number };
+        geometry: number; calls: number; frames: number; moving: boolean;
+      };
+    };
+  }
+}
+
+const kTextureBudget = 200_000_000;  // bytes of textures of one view on the graphics card
+
+let nextPart = 1;
+
+// decodes an answer; its base64 text can go afterwards
+export function readParts(data: MeshData): ShownPart[] {
+  const position = new BufferAttribute(new Float32Array(bytes(data.positions)), 3);
+  const index = new BufferAttribute(new Uint32Array(bytes(data.indices)), 1);
+  let normal: BufferAttribute;
+  if (data.normals) {
+    normal = new BufferAttribute(new Int8Array(bytes(data.normals)), 4, true);
+  } else {
+    const whole = new BufferGeometry().setAttribute("position", position).setIndex(index);
+    whole.computeVertexNormals();
+    normal = whole.getAttribute("normal") as BufferAttribute;
+  }
+  const attributes: Record<string, BufferAttribute> = { position, normal, uv: new BufferAttribute(new Float32Array(bytes(data.uvs)), 2) };
+  // without a tint white, without masks nothing: a missing attribute would read as (0, 0, 0, 1)
+  attributes.tint = new BufferAttribute(data.colors ? new Uint8Array(bytes(data.colors)) : new Uint8Array(position.count * 4).fill(255), 4, true);
+  attributes.mask = new BufferAttribute(data.masks ? new Uint8Array(bytes(data.masks)) : new Uint8Array(position.count * 4), 4, true);
+  if (data.uvs2) attributes.uv2nd = new Float16BufferAttribute(new Uint16Array(bytes(data.uvs2)), 2);
+  const buffers = new Buffers(attributes, index);
+  return data.parts.map((p) => ({ ...p, id: nextPart++, buffers }));
+}
+
+// effect groups beside hull in one part: the "Light effects" switch shows them. A part of nothing but light follows its
+// tick instead, so that it can be looked at alone.
+const mixed = (p: Part) => !p.light && !!p.solid && p.groups.some((g) => g.effect && g.count);
+const lightTriangles = (p: Part) => (mixed(p) ? p.groups.reduce((n, g) => n + (g.effect ? g.count / 3 : 0), 0) : 0);
+export const hasLight = (p: Part) => !!p.light || mixed(p);
+
+const extent = (p: Part, effects: boolean) => box((!effects && mixed(p) && p.solid) || p.bounds!);
+
+// the box around parts without light, those unticked at first left out unless there is nothing else
+export function boundsOf(parts: Part[]): Box3 | null {
+  for (const all of [false, true]) {
+    const b = new Box3();
+    for (const p of parts) if (p.bounds && p.count && (all || !startsHidden(p))) b.union(extent(p, false));
+    if (!b.isEmpty()) return b;
+  }
+  return null;
+}
+
+// not seen as solid in the game, and often larger than the ship: listed, but unticked at first. By name also the
+// engines' camera targets, a cube 15 m behind the ship.
+export const startsHidden = (p: Part) => !!p.light || !!p.hidden || /lookat_target/i.test(p.name);
+
+const cssColor = (name: string) => new Color(getComputedStyle(document.documentElement).getPropertyValue(name).trim());
+const box = (b: Bounds) => new Box3(new Vector3(...b.min), new Vector3(...b.max));
+
+// 1, 2 or 5 times a power of ten: a grid cell the eye can count
+function niceStep(size: number): number {
+  const p = 10 ** Math.floor(Math.log10(size));
+  return size / p >= 5 ? 5 * p : size / p >= 2 ? 2 * p : p;
+}
+
+export type LightSetting = "neutral" | "space";
+
+// what a hull reflects in space: near darkness, a wide dim glow above as of a nebula, and the sun
+class DarkSky extends Scene {
+  constructor() {
+    super();
+    const ball = (radius: number, at: Vector3, color: Color, inside: boolean) => {
+      const m = new Mesh(new SphereGeometry(radius, 32, 16), new MeshBasicMaterial({ color, side: inside ? BackSide : DoubleSide }));
+      m.position.copy(at);
+      this.add(m);
+    };
+    ball(50, new Vector3(), new Color(0.03, 0.035, 0.05), true);
+    ball(18, new Vector3(16, 26, 14), new Color(0.14, 0.2, 0.32), false);
+    ball(9, new Vector3(-16, 21, -28), new Color(2.2, 2, 1.7), false);  // the sun's haze: the lamp itself gives the glint
+  }
+  dispose() {
+    this.traverse((o) => {
+      if (o instanceof Mesh) o.geometry.dispose(), (o.material as Material).dispose();
+    });
+  }
+}
+
+// The scene of one mesh answer. Draws only when something changed; no animation loop.
+export class ModelScene {
+  private renderer: WebGLRenderer;
+  private scene = new Scene();
+  private camera = new PerspectiveCamera(45, 1, 0.1, 1000);
+  private controls: OrbitControls;
+  private material: MeshStandardMaterial;
+  private light: MeshStandardMaterial;  // the effect groups of mixed parts: invisible until switched on
+  private none = new MeshStandardMaterial({ visible: false });
+  private game: GameMaterials | null = null;
+  private textured = false;
+  private setting: LightSetting = "neutral";
+  private environments: Partial<Record<LightSetting, WebGLRenderTarget>> = {};
+  private composer: { all: EffectComposer; bloom: UnrealBloomPass } | null = null;
+  private seconds = 0;     // of what moves
+  private held: number | null = null;
+  private last = 0;        // when the last moving frame was drawn, ms
+  private ticking = 0;
+  private frames = 0;
+  private seen = true;     // some of the view is on the screen
+  private watch: IntersectionObserver;
+  private sky: HemisphereLight;
+  private key: DirectionalLight;
+  private sun: DirectionalLight;
+  private grid: GridHelper | null = null;
+  private meshes = new Map<number, { part: ShownPart; mesh: Mesh<BufferGeometry, Material | Material[]> }>();
+  private resize: ResizeObserver;
+  private frame = 0;
+  private radius = 1;
+  private front = -1;
+  private owner: { paint: Paint | null; logo: string } = { paint: null, logo: "" };
+  private spread = 0;  // the half angle the last frame had, see layout
+  private hook = {
+    stats: () => this.stats(),
+    look: (x: number, y: number, z: number) => {
+      const d = this.camera.position.distanceTo(this.controls.target);
+      this.camera.position.copy(this.controls.target).addScaledVector(new Vector3(x, y, z).normalize(), d);
+      this.controls.update();
+      this.draw();
+    },
+    paint: (p: Paint | null) => {
+      this.game?.setOwner(p, "");
+      this.game?.refresh();
+      this.draw();
+    },
+    sun: (x: number, y: number, z: number) => {
+      this.sun.position.set(x, y, z);
+      this.draw();
+    },
+    at: (seconds: number | null) => {
+      this.held = seconds;
+      if (seconds !== null) this.game?.advance((this.seconds = seconds));
+      this.draw();
+      this.move();
+    },
+  };
+
+  constructor(private host: HTMLElement) {
+    this.renderer = new WebGLRenderer({ antialias: true });
+    this.renderer.setPixelRatio(window.devicePixelRatio);
+    this.scene.background = cssColor("--model-background");
+    this.material = new MeshStandardMaterial({ color: cssColor("--model-surface"), roughness: 0.65, metalness: 0.15, side: DoubleSide });
+    this.light = this.material.clone();
+    this.light.visible = false;
+    this.sky = new HemisphereLight(cssColor("--model-sky"), cssColor("--model-ground"), 0.9);
+    this.scene.add(this.sky);
+    // the key light follows the camera: whatever side is looked at is lit
+    this.key = new DirectionalLight(cssColor("--model-light"), 2.2);
+    this.key.position.set(-0.9, 1.1, 0.7);
+    this.camera.add(this.key, this.key.target);
+    this.scene.add(this.camera);
+    this.sun = new DirectionalLight(cssColor("--model-sun"), 4.5);
+    this.sun.visible = false;
+    this.scene.add(this.sun, this.sun.target);
+
+    host.appendChild(this.renderer.domElement);
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.addEventListener("change", this.draw);
+    this.resize = new ResizeObserver(() => this.layout());
+    this.resize.observe(host);
+    this.watch = new IntersectionObserver((e) => {
+      this.seen = e[e.length - 1].isIntersecting;
+      this.move();
+    });
+    this.watch.observe(host);
+    document.addEventListener("visibilitychange", this.move);
+    this.layout();
+    window.__x4kitModel = this.hook;  // of several views, the one shown last
+  }
+
+  // shows exactly these parts: new ones are added, missing ones leave
+  sync(parts: ShownPart[]) {
+    const keep = new Set(parts.map((p) => p.id));
+    for (const [id, m] of this.meshes) if (!keep.has(id)) this.remove(id, m);
+    for (const p of parts) {
+      if (this.meshes.has(p.id) || !p.count || !p.bounds) continue;
+      const { attributes, index, geometries } = p.buffers;
+      const g = new BufferGeometry().setIndex(index);
+      for (const [name, a] of Object.entries(attributes)) g.setAttribute(name, a);
+      g.setDrawRange(p.first, p.count);
+      g.boundingBox = box(p.bounds);
+      g.boundingSphere = g.boundingBox.getBoundingSphere(new Sphere());  // else three measures the whole buffer
+      const mesh = new Mesh<BufferGeometry, Material | Material[]>(g, this.material);
+      mesh.name = p.name;
+      this.scene.add(mesh);
+      geometries.push(g);
+      ++p.buffers.users;
+      this.meshes.set(p.id, { part: p, mesh });
+      this.dress(p, mesh);
+    }
+    this.draw();
+  }
+
+  // a model's materials; null: it has none, everything stays plain. `more`: they join those of the model shown
+  setMaterials(data: Record<string, MaterialData> | undefined, more = false) {
+    if (more && this.game) {
+      this.game.add(data ?? {});
+      return;
+    }
+    this.game?.dispose();
+    this.game = data ? new GameMaterials(data, this.owner.paint, this.owner.logo) : null;
+    this.lighting();
+    this.game?.show(this.material.wireframe);
+    this.dressAll();
+  }
+
+  // whose paint and logo it wears; their pictures come with the next loadTextures(wanted())
+  setOwner(paint: Paint | null, logo: string) {
+    if (paint === this.owner.paint && logo === this.owner.logo) return;
+    this.owner = { paint, logo };
+    this.game?.setOwner(paint, logo);
+    this.game?.refresh();
+    this.dressAll();
+  }
+
+  setLight(setting: LightSetting) {
+    if (setting === this.setting) return;
+    this.setting = setting;
+    this.lighting();
+    this.draw();
+  }
+
+  wanted(): Wanted[] {
+    return this.game?.wanted() ?? [];
+  }
+
+  // textures have arrived: the materials that are complete now show
+  refresh() {
+    if (this.game?.refresh()) this.dressAll();
+  }
+
+  // worth textures twice as fine: a large picture, and room for them (four times the bytes)
+  wantsFine(): boolean {
+    return Math.max(this.host.clientWidth, this.host.clientHeight) * window.devicePixelRatio > 1100 && textureBytes().used * 4 < kTextureBudget;
+  }
+
+  private dressAll() {
+    for (const { part, mesh } of this.meshes.values()) this.dress(part, mesh);
+    this.draw();
+    this.move();
+  }
+
+  // Plumes, holograms and screens move only while they are asked for ("Light effects"), textured, and to be seen; else
+  // no frame is drawn that nothing asked for
+  private moves(): boolean {
+    if (this.held !== null || !this.seen || document.hidden || !this.textured || !this.light.visible || !this.game) return false;
+    for (const { part, mesh } of this.meshes.values())
+      if (mesh.visible && part.groups.some((g) => g.count && this.game!.moving(g.material, part.moves))) return true;
+    return false;
+  }
+
+  private move = () => {
+    if (this.ticking || !this.moves()) return;
+    this.last = performance.now();
+    const tick = (now: number) => {
+      this.ticking = 0;
+      if (!this.moves()) return;
+      // 30 frames a second, as the game's animations are keyed; a pause is not caught up with
+      if (now - this.last >= 32) {
+        this.game!.advance((this.seconds += Math.min((now - this.last) / 1000, 0.1)));
+        this.last = now;
+        this.render();
+      }
+      this.ticking = requestAnimationFrame(tick);
+    };
+    this.ticking = requestAnimationFrame(tick);
+  };
+
+  // the groups of a mesh and what each is drawn with. Plain: hull and light, one draw call per run; textured: one per
+  // material
+  private dress(p: ShownPart, mesh: Mesh<BufferGeometry, Material | Material[]>) {
+    const effects = this.light.visible, split = mixed(p);
+    const materials: Material[] = [];
+    const groups: { start: number; count: number; materialIndex: number }[] = [];
+    for (const { material, first, count, effect } of p.groups) {
+      if (!count) continue;
+      const plain = split && effect ? this.light : this.material;
+      let m: Material = plain;
+      if (this.textured && this.game) {
+        const own = this.game.get(material, p.moves);
+        if (own) m = split && effect && !effects ? this.none : own;
+      }
+      let at = materials.indexOf(m);
+      if (at < 0) at = materials.push(m) - 1;
+      const run = groups[groups.length - 1];
+      if (run && run.materialIndex === at && run.start + run.count === first) run.count += count;
+      else groups.push({ start: first, count, materialIndex: at });
+    }
+    mesh.geometry.groups = groups;
+    mesh.material = materials;
+  }
+
+  // disposing one geometry frees the buffers it shares with its siblings, which would then draw from nothing: they
+  // go together, when the last part of their answer has left
+  private remove(id: number, { part, mesh }: { part: ShownPart; mesh: Mesh<BufferGeometry, Material | Material[]> }) {
+    this.scene.remove(mesh);
+    this.meshes.delete(id);
+    if (--part.buffers.users === 0) for (const g of part.buffers.geometries.splice(0)) g.dispose();
+  }
+
+  // the floor under these parts, sized to them
+  floor(parts: Part[]) {
+    if (this.grid) {
+      this.scene.remove(this.grid);
+      this.grid.dispose();
+      this.grid = null;
+    }
+    const b = boundsOf(parts);
+    if (!b) return;
+    const size = b.getSize(new Vector3());
+    const span = Math.max(size.x, size.z, 1e-3);
+    const step = niceStep(span / 8);
+    const cells = 2 * Math.ceil((span * 0.75) / step);
+    this.grid = new GridHelper(cells * step, cells, cssColor("--model-grid-axis"), cssColor("--model-grid"));
+    this.grid.position.set(0, b.min.y, 0);
+    this.scene.add(this.grid);
+  }
+
+  // the visible parts fill the view; `reset` also looks from the front right again
+  fit(reset = false, front = this.front) {
+    this.front = front;
+    this.aim();
+    const b = new Box3();
+    for (const { part, mesh } of this.meshes.values()) if (mesh.visible) b.union(extent(part, this.light.visible));
+    if (b.isEmpty()) return;
+    const s = b.getBoundingSphere(new Sphere());
+    this.radius = Math.max(s.radius, 1e-3);
+    // the game's forward (+z) is -z here (docs/formats/xmf.md, "To OBJ")
+    const dir = reset ? new Vector3(0.75, 0.5, front) : this.camera.position.clone().sub(this.controls.target);
+    const tight = this.tight();
+    this.controls.target.copy(s.center);
+    this.camera.position.copy(s.center).addScaledVector(dir.normalize(), (this.radius / Math.sin(tight)) * 0.9);
+    this.controls.minDistance = this.radius / 500;
+    this.controls.maxDistance = this.radius * 20;
+    this.controls.update();
+    this.draw();
+  }
+
+  show(hidden: ReadonlySet<number>, effects: boolean, wireframe: boolean, grid: boolean, textured: boolean) {
+    for (const [id, { mesh }] of this.meshes) mesh.visible = !hidden.has(id);
+    this.material.wireframe = this.light.wireframe = wireframe;
+    this.game?.show(wireframe);
+    if (effects !== this.light.visible || textured !== this.textured) {
+      this.light.visible = effects;
+      this.textured = textured;
+      this.lighting();
+      this.dressAll();
+    }
+    if (this.grid) this.grid.visible = grid;
+    this.draw();
+    this.move();
+  }
+
+  // the sun stands ahead of the model, above and to one side, in the lamp as in the reflections
+  private aim() {
+    this.sun.position.set(0.55 * this.front, 0.75, this.front);
+    this.scene.environmentRotation.y = this.front > 0 ? Math.PI : 0;
+  }
+
+  // Plain: two lamps. Textured, metal needs surroundings to reflect: a neutral room with a lamp at the camera, or
+  // space: a sun that stands still ahead of the ship, a dark sky with a faint glow, and bloom around what shines
+  private lighting() {
+    const space = this.textured && this.setting === "space";
+    if (this.textured && !this.environments[this.setting]) {
+      const pmrem = new PMREMGenerator(this.renderer);
+      const around = space ? new DarkSky() : new RoomEnvironment();
+      this.environments[this.setting] = pmrem.fromScene(around, space ? 0.02 : 0.04);
+      around.dispose();
+      pmrem.dispose();
+    }
+    this.scene.environment = this.textured ? this.environments[this.setting]!.texture : null;
+    this.scene.environmentIntensity = space ? 1 : 0.55;
+    this.scene.background = cssColor(space ? "--model-space" : "--model-background");
+    this.sky.intensity = space ? 0.1 : this.textured ? 0.25 : 0.9;
+    this.key.visible = !space;
+    this.key.intensity = this.textured ? 2.4 : 2.2;
+    this.sun.visible = space;
+    this.aim();
+    this.renderer.toneMapping = this.textured ? NeutralToneMapping : NoToneMapping;
+    this.game?.setLight(1, space);
+    if (!space) this.dropComposer();
+  }
+
+  private compose() {
+    if (this.composer) return this.composer;
+    const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight);
+    // brighter than white stays so until the end; four samples, as the plain picture has
+    const target = new WebGLRenderTarget(w, h, { type: HalfFloatType, samples: 4 });
+    const all = new EffectComposer(this.renderer, target);
+    all.setPixelRatio(window.devicePixelRatio);
+    all.setSize(w, h);
+    all.addPass(new RenderPass(this.scene, this.camera));
+    // only from above white on: a lit hull does not glow
+    const bloom = new UnrealBloomPass(new Vector2(w, h), 0.22, 0.4, 1);
+    all.addPass(bloom);
+    all.addPass(new OutputPass());
+    return (this.composer = { all, bloom });
+  }
+
+  private dropComposer() {
+    if (!this.composer) return;
+    for (const pass of this.composer.all.passes) pass.dispose();
+    this.composer.all.dispose();
+    this.composer = null;
+  }
+
+  stats() {
+    const all = [...this.meshes.values()];
+    const visible = all.filter((m) => m.mesh.visible);
+    this.render();
+    const sum = (list: typeof all, of: (p: Part) => number) => list.reduce((n, m) => n + of(m.part), 0);
+    return {
+      meshes: all.length,
+      visible: visible.length,
+      total: sum(all, (p) => p.triangles),
+      triangles: sum(visible, (p) => p.triangles - (this.light.visible ? 0 : lightTriangles(p))),
+      light: sum(all, lightTriangles),  // in mixed parts
+      canvas: [this.host.clientWidth, this.host.clientHeight],
+      drawn: this.renderer.info.render.triangles,  // what the last frame gave the GPU (parts out of view are culled)
+      vertices: sum(all, (p) => p.vertices),
+      camera: this.camera.position.toArray(),
+      size: boundsOf(all.map((m) => m.part))?.getSize(new Vector3()).toArray() ?? null,
+      materials: this.game?.progress() ?? { ready: 0, all: 0 },
+      textures: textureBytes(),
+      geometry: [...new Set(all.map((m) => m.part.buffers))].reduce((n, b) =>
+        n + b.index.array.byteLength + Object.values(b.attributes).reduce((k, a) => k + a.array.byteLength, 0), 0),
+      calls: this.renderer.info.render.calls,
+      frames: this.frames,
+      moving: !!this.ticking,
+    };
+  }
+
+  dispose() {
+    cancelAnimationFrame(this.frame);
+    cancelAnimationFrame(this.ticking);
+    this.watch.disconnect();
+    document.removeEventListener("visibilitychange", this.move);
+    this.resize.disconnect();
+    this.controls.dispose();
+    for (const [id, m] of this.meshes) this.remove(id, m);
+    this.grid?.dispose();
+    this.material.dispose();
+    this.light.dispose();
+    this.none.dispose();
+    this.game?.dispose();
+    for (const e of Object.values(this.environments)) e.dispose();
+    this.dropComposer();
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();  // the browser keeps only a few WebGL contexts
+    this.renderer.domElement.remove();
+    if (window.__x4kitModel === this.hook) delete window.__x4kitModel;
+  }
+
+  // the smaller half angle of the view: what a sphere has to fit into
+  private tight(): number {
+    const half = (this.camera.fov * Math.PI) / 360;
+    return Math.min(half, Math.atan(Math.tan(half) * this.camera.aspect));
+  }
+
+  // The box changes its shape when the equipment column or the large view opens: direction and target stay, and the
+  // distance follows, so that what was in the frame still is (and closing it brings back the same picture).
+  private layout() {
+    const w = Math.max(1, this.host.clientWidth);
+    const h = Math.max(1, this.host.clientHeight);
+    this.renderer.setSize(w, h);
+    this.composer?.all.setSize(w, h);
+    this.camera.aspect = w / h;
+    const tight = this.tight();
+    if (this.spread) {
+      const { target } = this.controls;
+      this.camera.position.sub(target).multiplyScalar(Math.sin(this.spread) / Math.sin(tight)).add(target);
+      this.controls.update();
+    }
+    this.spread = tight;
+    this.draw();
+  }
+
+  private draw = () => {
+    if (!this.frame) this.frame = requestAnimationFrame(() => this.render());
+  };
+
+  private render() {
+    cancelAnimationFrame(this.frame);
+    this.frame = 0;
+    // near and far follow the zoom: a cockpit and a kilometre-long station in the same 24-bit depth buffer
+    const d = this.camera.position.distanceTo(this.controls.target);
+    this.camera.near = Math.max(d / 500, this.radius / 5000);
+    this.camera.far = d + this.radius * 6;
+    this.camera.updateProjectionMatrix();
+    ++this.frames;
+    if (this.textured && this.setting === "space") this.compose().all.render();
+    else this.renderer.render(this.scene, this.camera);
+  }
+}

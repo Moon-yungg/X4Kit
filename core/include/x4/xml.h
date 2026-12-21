@@ -6,6 +6,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <pugixml.hpp>
 
@@ -37,6 +38,28 @@ inline bool is_namespace_decl(const pugi::xml_attribute& a) {
     std::string_view n = a.name();
     return n == "xmlns" || n.starts_with("xmlns:");
 }
+
+// attributes that identify an element among its same-named siblings, in order of preference
+const std::vector<std::string>& default_key_attributes();
+
+// an XPath string literal for v ('v' or "v"); empty when v holds both quote kinds
+std::string xpath_quote(std::string_view v);
+
+// one location step that identifies n among its siblings: `ware[@id='x']` (first key attribute unique there), else
+// the name alone when single, else `name[k]`
+std::string path_step(const pugi::xml_node& n, const std::vector<std::string>& keys = default_key_attributes());
+
+// a step that names n without a position where its attributes allow it, as X4 modders write MD/AI selectors: a key
+// attribute as path_step, else the name alone when single, else the first attribute, then pair of attributes, whose
+// values are unique among the same-named siblings (`do_elseif[@value='$Page == 3']`, `model[@type='props']`,
+// `set_value[@name='$x'][@exact='1']`), else `name[k]`. Values that are long, multi-line or hold both quote kinds are
+// not used: such a selector would be unreadable or would not survive the trip through an attribute. When n itself
+// has nothing unique, a direct neighbour that has names it: `prev/following-sibling::name[1]` (or `preceding-`).
+// The result may hold a '/' (two location steps); it is still one piece of a path.
+std::string anchor_step(const pugi::xml_node& n, const std::vector<std::string>& keys = default_key_attributes());
+
+// absolute XPath of an element from such steps (`/wares/ware[@id='x']/price`); the root step has no predicate
+std::string node_path(const pugi::xml_node& n, const std::vector<std::string>& keys = default_key_attributes());
 
 // 1-based line and column of a character offset in `text`
 std::pair<std::size_t, std::size_t> line_col(std::string_view text, std::ptrdiff_t offset);

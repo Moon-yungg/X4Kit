@@ -1,0 +1,136 @@
+#pragma once
+// A component's visible geometry: its <connection>s with <parts>, placed by their <offset>s and `parent` chains, each
+// part's LOD file (<source geometry>/<part>-lod<N>.xmf; <part ref="comp.part"> from that component's geometry) read
+// and gathered for export. docs/formats/xmf.md ("Models")
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "x4/mesh.h"
+
+namespace x4 {
+
+class GameFs;
+class AssetIndex;
+
+// a part's texture coordinates moving over time (<uv_animations>), as its connection's "loop" animation plays them
+struct UvAnimation {
+    int set = 0;  // which coordinates: 0 the first (mapchannel - 1)
+    struct Key {
+        float frame = 0, value = 0;  // 30 frames a second
+    };
+    // sorted by frame; empty: does not move
+    std::vector<Key> u_offset, v_offset, rotation, u_tile, v_tile;  // rotation in radians
+    float start = 0, end = 0;  // the loop's frames
+};
+
+struct ModelPart {
+    std::string name;        // the part's name in this component
+    std::string connection;  // the <connection name> holding it
+    std::string parent;      // the connection's parent part, empty at the root
+    std::string ref;         // <part ref="component.part">: geometry from another component, empty when own
+    std::string file;        // the virtual path of the chosen LOD file, empty when none
+    Transform local, world;  // the connection's offset; its placement in the component
+    bool has_lods = false;   // the part lists <lods>; without, LOD files are looked for by name
+    bool invisible = false;  // the game never draws it: tagged "collisiononly", a trigger volume ("triggerpart_...", "damagearea"),
+                             // or a box that only keeps light out ("part_shadow_box", "shadowcaster", "part_shadowcatcher")
+    std::vector<UvAnimation> uv_animations;  // of its loop; other animations (doors, weapons) stand still
+    std::size_t vertices = 0, triangles = 0;
+    std::string error;       // why it is not in the export (missing file, parse error, unresolved parent)
+    std::string slot;        // where its component is attached: "con_engine_01", nested "con_a/con_b"; empty for the
+                             // model's own parts (ModelOptions::connected adds the others, after them)
+};
+
+struct ModelOptions {
+    int lod = 0;
+    bool collision = false;  // each part's -collision.xmf instead of its LOD
+    // also what is attached to the macro: the macros in its <connections>, recursively, and its equipment from a
+    // loadout; docs/formats/xmf.md ("Connected macros")
+    bool connected = false;
+    // which loadout equips it: empty: the macro's own "default", else the first in libraries/loadouts.xml for this
+    // macro, else none; "none": no equipment; else that id
+    std::string loadout;
+    // equipment chosen by hand, over the loadout: a slot's connection -> an equipment macro, or empty for an empty slot.
+    // Needs `connected`. A slot the ship lacks, an unknown macro or one that does not fit throws Error.
+    std::map<std::string, std::string> equip;
+    // when not empty: only what hangs on these connections of the model, without its own parts (a view that swaps one
+    // slot of a big ship)
+    std::set<std::string> only;
+};
+
+// a macro attached to the model (ModelOptions::connected)
+struct ModelAttachment {
+    std::string slot;       // as ModelPart::slot
+    std::string macro;
+    std::string component;
+    bool equipment = false; // from the loadout; else from the macro's <connections>
+    Transform world;        // the attached component's origin
+    std::size_t parts = 0;  // how many of Model::parts it added (0: a component without geometry)
+    std::string error;      // why it was not attached
+};
+
+struct Model {
+    std::string component;       // its name
+    std::string component_file;  // virtual path
+    std::string macro;           // the macro it was reached through, empty when named directly
+    std::string geometry;        // <source geometry>, normalized
+    std::vector<ModelPart> parts;
+    std::vector<Mesh> meshes;    // parallel to parts; empty Mesh for a part with an error
+    std::vector<ModelAttachment> attachments;  // in the order their parts were added
+    std::string loadout;         // the loadout used, e.g. "default (macro)"; empty when none
+};
+
+// the component `name`, or the component of the macro `name` (tried first as a macro, then as a component), with every
+// part loaded. Throws Error when neither index knows the name, the component file cannot be read, or a loadout asked
+// for by id does not exist; per-part problems go into ModelPart::error, attachments' into ModelAttachment::error.
+Model load_model(const GameFs& fs, const AssetIndex& index, std::string_view name, const ModelOptions& opt = {});
+
+// --- equipment slots (docs/formats/xmf.md, "Equipment slots") ---
+
+// whether a slot takes a piece of equipment, by the tags of the two <connection>s: everything the equipment's asks for
+// (less "component"), the slot offers: "engine small standard" fits "engine small platformcollision standard"
+bool equipment_fits(std::string_view slot_tags, std::string_view equipment_tags);
+
+struct EquipmentSlot {
+    std::string name;   // the ship component's connection: "con_turret_l_01"
+    std::string kind;   // "engine", "weapon", "turret", "shield"
+    std::string size;   // "small", "medium", "large", "extralarge", "extrasmall"; empty when no tag says
+    std::string group;  // <connection group>, trimmed; often empty
+    std::string tags;   // as written
+    std::string macro;  // what the game's data puts there (ModelOptions::loadout's rule); empty when nothing
+};
+
+struct EquipmentSlots {
+    std::string macro;    // the ship's
+    std::string loadout;  // as Model::loadout; empty: the game equips this ship at run time
+    std::vector<EquipmentSlot> slots;  // in file order
+};
+
+// the slots of a ship (any macro); throws Error for an unknown one
+EquipmentSlots equipment_slots(const GameFs& fs, const AssetIndex& index, std::string_view macro, const std::string& loadout = {});
+
+struct Equipment {
+    std::string macro;
+    std::string cls;   // "engine", "turret", "missileturret", "shieldgenerator" ...
+    std::string name;  // <identification name> as written: "{20107,1204}"
+    std::string ware;  // the ware that sells it; empty for story variants, drone and missile engines
+    std::string tags;  // of its connection tagged "component"
+};
+
+// every engine, weapon, turret and shield macro with a model: those under assets/props and those a ware sells. Reads
+// some 1000 files (about a second): keep the result.
+std::vector<Equipment> load_equipment(const GameFs& fs, const AssetIndex& index);
+
+// the materials the game draws as light or distortion over the scene (material library blend modes ADDITIVE, SCREEN,
+// DISTORTION): "collection.material", lower-cased. Exhaust plumes, light cones and holograms wear nothing else.
+std::set<std::string> effect_materials(const GameFs& fs);
+bool is_effect(const MeshGroup& group, const std::set<std::string>& effect_materials);
+bool is_effect(const Mesh& mesh, const std::set<std::string>& effect_materials);  // every group is
+
+// adds every loaded part of `m` to `out` at its world placement; an attached part is named "<slot>.<part>"
+void add_model(ObjWriter& out, const Model& m);
+
+}  // namespace x4

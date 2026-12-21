@@ -45,8 +45,8 @@ struct Register {
 
 #define CHECK_EQ(a, b)                                                                                          \
     do {                                                                                                        \
-        auto&& va_ = (a);                                                                                       \
-        auto&& vb_ = (b);                                                                                       \
+        const auto va_ = (a);  /* a copy: (a) may be a part of a temporary */                                                                                       \
+        const auto vb_ = (b);                                                                                       \
         if (!(va_ == vb_)) {                                                                                    \
             ++t::failures();                                                                                    \
             std::cerr << __FILE__ << ":" << __LINE__ << ": CHECK_EQ(" #a ", " #b ") failed:\n  " << va_ << "\n  " \

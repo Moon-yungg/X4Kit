@@ -1,0 +1,21 @@
+/* All of the design system's styles in one place, imported by main.tsx before theme.css: the panels' CSS (layout only)
+   comes later and wins at equal specificity, while the ui classes still beat theme.css's element rules. */
+@import './base.css';
+@import './Button.css';
+@import './Dialog.css';
+@import './Field.css';
+@import './SearchField.css';
+@import './List.css';
+@import './Select.css';
+@import './Picker.css';
+@import './ListDetail.css';
+@import './Sash.css';
+@import './Toolbar.css';
+@import './Tabs.css';
+@import './Tree.css';
+@import './EmptyState.css';
+@import './Skeleton.css';
+@import './Banner.css';
+@import './Toast.css';
+@import './Popover.css';
+@import './Section.css';

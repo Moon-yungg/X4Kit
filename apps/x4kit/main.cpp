@@ -1,17 +1,43 @@
 // x4kit-cli: every core feature is reachable here before the editor gets it (docs/CLI.md)
 #include <algorithm>
+#include <atomic>
+#include <charconv>
+#include <cstring>
 #include <chrono>
+#include <format>
+#include <optional>
+#include <regex>
 #include <cstdio>
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <set>
+#include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include "commands.h"
+#include "x4/mission.h"
+#include "x4/summary.h"
+#include "x4/entity.h"
 #include "x4/error.h"
 #include "x4/gamefs.h"
+#include "x4/gamelog.h"
+#include "x4/icons.h"
+#include "x4/index.h"
+#include "x4/map.h"
+#include "x4/map_edit.h"
+#include "x4/material.h"
+#include "x4/mesh.h"
+#include "x4/model.h"
+#include "x4/project.h"
+#include "x4/text.h"
+#include "x4/texture.h"
 #include "x4/xml_diff.h"
 #include "x4/xml_patch.h"
+#include "x4/xac.h"
+#include "x4/xmf.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -30,18 +56,171 @@ game files
   extract <text> <out> [--merged]    write matching files to <out> (--merged: XML with all patches applied)
   cat <path> [--raw] [--steps] [-o file]
                                      the merged XML the game sees at <path> (--raw: the base file only)
-  verify [--roundtrip]               apply every active extension's patches to the game; --roundtrip also
-                                     regenerates each merged file's patch and checks it reproduces the result
+  verify [--roundtrip] [--overlaps [--list]]
+                                     apply every active extension's patches to the game; --roundtrip also
+                                     regenerates each merged file's patch and checks it reproduces the result;
+                                     --overlaps counts where extensions change the same nodes (--list: each)
 
 XML patches
   patch <base> <diff> [-o file]      apply a <diff> patch
-  diff <original> <modified> [-o file] [--short] [--replace-threshold N]
-                                     write the <diff> patch that turns original into modified
+  diff <original> <modified> [-o file] [--short] [--replace-threshold N] [--append-new]
+                                     write the <diff> patch that turns original into modified (--append-new:
+                                     new wares/jobs/factions go in by plain append, not after a neighbour)
   (<base>/<original> may be game:<path>: the merged game file)
 
+texts (t/0001-lNNN.xml merged; default English 44, German 49; ids missing in a language fall back to English)
+  text <page> <id> [--lang N] [--raw]  the text as the player reads it: references, comments, escapes resolved
+  text --resolve <text> [--lang N]   resolve a value from game data, e.g. "{20101,10101}"
+  text --find <substring> [--lang N] [--raw]
+                                     every text containing <substring> (case-insensitive), as {page,id}: text
+  text --languages                   the language ids the game has text files for
+
+macros (index/macros.xml + index/components.xml merged: name -> file; docs/formats/index.md)
+  macro <name> [--lang N]            the macro's file, class, component and its file, readable name (default
+                                     English 44), connections, and the extension that added the index entry
+  macro --find <text>                macro names containing <text> (case-insensitive)
+  macro --check [--deep]             index entries whose file is missing, names given twice, counts per extension
+                                     (--deep: also parse each file and check it holds the named macro/component)
+
+entities (wares, ships, factions ... as forms, docs/ENTITIES.md; --lang N names them, default English 44)
+  entity --kinds                     the kinds and the fields each has
+  entity <kind> [--find <text>]      every entity of a kind: id, name, group; * changed, + added by the project
+  entity <kind> --table [<field>,...] [--sort [-]<field>]
+                                     all of a kind side by side, tab-separated ("" for the usual fields; - sorts down)
+  entity <kind> <id>                 its values, with the game's own where the project differs
+  entity <kind> <id> <field>=<value> ...
+                                     change them: writes the patches of the one --project
+  entity <kind> <id> --duplicate <new id> [--name N] | --remove
+                                     a copy of its own (ships and modules with their own macro), or take it out
+  entity --changes                   what the one --project changes, in plain words
+
+missions (Mission Director scripts md/*.xml as a course of steps, docs/MISSIONS.md; --lang N as for entities)
+  mission [--find <text>]            every script that offers or starts a mission: path, name, group, its missions
+  mission <script> [--all]           its texts and steps with the values one can change (key = value); --all: also
+                                     the inner workings; <script>: a virtual path, or a file name such as gm_escort
+  mission <script> <key>=<value> ... change them: writes the patches of the one --project
+  mission <script> --revert          the script and its texts as the game has them
+  mission <script> insert <place> <block> <field>=<value> ...  |  remove|duplicate|up|down <place>
+                                     change the steps: <place> as --all prints it, or <cue>: for the end of a cue
+  mission new <file> <field>=<value> ... step:<block> <field>=<value> ...
+                                     a mission of the project's own; mission <script> delete takes it away
+  mission rewards [<key>=<value> ...] what mission offers pay: factors, base sums, each kind's share
+  mission --blocks                   the building blocks and their fields, and what a new mission asks for
+  mission --schema                   the game's scripts against the schema files it ships (the check of every new step)
+  mission --changes                  what the one --project changes in missions
+  mission --check                    read-only sweep over every script: saving each value as it is changes nothing,
+                                     changing them all changes those attributes only, one alone is a one-op patch
+
+spoken lines (their lip sync files; docs/ANIMATIONS.md, "Webcam")
+  voice [--lang N] [--find <text>]   the voices: page, number of lines, whose; --find: lines that contain <text>
+  voice <line> [--remove]            what moves the mouth in a line, e.g. l049/10201/1000001; --remove: the one
+                                     --project's own lip sync for it
+  voice --check                      every lip sync file made anew of its curves moves the face the same way
+
+map (the galaxy: clusters, sectors, gates; docs/MAP.md)
+  map [--links] [--lang N]           clusters with grid position and their sectors: owner at the start, sunlight,
+                                     economy, security, resources; --links: gates and superhighways
+  map new-cluster <name> <column> <row> <like cluster>     a cluster of the --project's own with one sector; the sky
+                                     comes from another cluster; new-sector <cluster> <name> adds to a cluster
+  map gate <sector> <sector>         a pair of gates; no-gate <connection> takes one out (--links names them)
+  map region <sector> <region>       a resource region there; own-region | no-region <cluster> <connection>
+  map remove <cluster | sector>      take out what the --project added, with its gates
+
+models (*.xmf geometry, *.xac characters; OBJ is right-handed, y up; docs/formats/xmf.md, xac.md)
+  mesh <path> [-o out.obj] [--info] [--collision]
+                                     one model file (virtual path, or a file on disk): its layout, triangles
+                                     and bounds; -o writes OBJ + MTL (XAC: every mesh, collision meshes only
+                                     with --collision)
+        [--textures <dir>]           also for `model`: the materials' textures as PNG in <dir>, named by the MTL, and
+                                     the vertex tint in the OBJ; without it the MTL names the game's files
+  mesh --rewrite [text]              read and write every .xmf: must come out byte for byte (all cores, minutes)
+  mesh --check-shapes [text]         build every part's collision shapes (.jcs) from its collision mesh and compare
+  mesh --check [text]                parse and triangulate every .xmf/.xac (path containing text): counts,
+                                     layouts seen, errors, time
+  model <macro|component> [-o out.obj] [--lod N] [--collision]
+                                     the component's parts at their connection offsets (LOD N, default 0) in
+                                     one OBJ + MTL; lists each part and why one is left out
+                                     (--collision: the parts' -collision.xmf meshes instead)
+        [--no-connected] [--loadout <id>|none]
+                                     a macro's connected macros (bridge, docks ...) and its equipment come along;
+                                     --no-connected: the component alone; --loadout: which loadout equips it
+                                     (default: the macro's own, else its first in libraries/loadouts.xml)
+        [--equip <slot>=<macro>] ... repeatable: this equipment in that slot instead (<slot>= leaves it empty)
+  model <ship> --slots [--lang N]    the ship's equipment slots, what the game puts there, and every engine, weapon,
+                                     turret and shield that fits (* no ware sells it)
+
+characters (*.xac to and from glTF, the format of Blender and other 3D programs; docs/CHARACTERS.md)
+  character <macro> | --find <text>  a character macro's component and models | macro names containing <text>
+  character export <macro|actor> -o out.glb [--slot head] [--no-textures] [--lod N]
+                                     one model with skeleton, weights, materials and textures (default: the torso)
+  character import <model.glb> --project <dir> --as <id> [--like <macro>] [--replace <macro>]... [--group <name>]...
+                                     your model on a game skeleton: actor, textures, materials and the macro
+                                     character_<id>_macro into the project. --like: whose skeleton, animations, race
+                                     (default a male Argon); --replace: these characters look like it; --group: the
+                                     game may pick it there (libraries/charactergroups.xml)
+        [--body-only]                keep heads and props, replace the torso only
+        [--bone <theirs>=<game's>]... [--rigid <game bone>] [--skeleton <macro|actor>] [--no-fit] [--two-sided]
+        [--title <name>] [--named] [--max-texture N] [--game-head] [--no-lods] [--dry-run]
+                                     --title: how you call it; --named: the players see that name; --game-head: leave
+                                     out the model's head, the game's takes its place; --no-lods: one level of detail
+  character remove <id> --project <dir>  take an imported character out again, with its files and patches
+  character <macro> --parts          what it wears, and every part that fits by the evidence of the game's others
+  character set <macro> <slot>=<model>[,<model>...] ... --project <dir>
+                                     other parts for one of the game's (several: the game picks one; <slot>=: nothing)
+  character reset <macro> --project <dir>           its own parts again
+  character duplicate <macro> --as <id> [<slot>=<model>...] [--group <name>]... --project <dir>
+                                     a variant of its own beside it
+  character --check [text]           read and write every actor of the game: must come out byte for byte
+
+animations (*.xsm bodies, *.xpm faces and lip sync; docs/ANIMATIONS.md)
+  motion list [--find <text>] [--like <character macro>]
+                                     what the game's characters play: what for, file, names, sequences that ask for it
+  motion show <file|path|name>       length, bones and face shapes that move, who uses it
+  motion export <animation>... -o out.glb [--like <macro>] [--slot torso] [--no-textures]
+                                     a character with it; several are laid over each other (a body and a face)
+  motion import <file.glb> --project <dir> --as <id> [--like <macro>] [--replace <animation>]... [--name <for scripts>
+         [--gesture]] [--clip N] [--face] [--from S] [--to S] [--speed 1.0] [--loop S] [--way keep|stay|game]
+         [--bone <theirs>=<game's>]... [--title T] [--dry-run] [-o look.glb]
+                                     an animation of any rig onto the game's skeleton and into the mod. --face: its face
+                                     shapes; --loop: the last S seconds lead over to the start; --way: over the floor as
+                                     in the file, on the spot, or as far as the replaced one
+  motion remove <id> --project <dir> take it out again
+  motion check [--roundtrip] [text]  read and write every motion: byte for byte; --roundtrip: through glTF and back
+
+pictures (textures are DDS, mostly inside .gz; docs/formats/texture.md)
+  icon <name> [-o out.png] [--size N]
+                                     an icon name from game data (ware_hullparts, ship_s_fighter_01, faction_argon)
+                                     through libraries/icons.xml: its texture; -o writes a PNG, --size at most N
+  icon --check                       how many icon names resolve and decode; lists the ones that do not
+  texture <path> [-o out.png] [--mip N] [--layer N]
+                                     a texture (virtual path with any extension, or a file on disk): its format
+  texture --check [text]             unpack every texture (path containing text) and decode one mip level
+
+game log
+  log [file] [--all] [--top N]       read the game's debuglog.txt (default: the player's folder): error groups,
+                                     missing models checked against the files, patch messages, and extensions
+                                     changed after the log was written
+
+projects (an extension in source form: content.xml + files at their game paths, docs/PROJECTS.md)
+  new <dir> --id <id> [--name N] [--author A] [--description D]
+                                     start a project (depends on the game version, loads after the DLCs)
+  author <dir> <path> <edited.xml> [--short] [--append-new]
+                                     write the project's patch for <path>: edited.xml against the game
+                                     merged without the project
+  check <dir>                        apply the project on top of the game and the active extensions; lists
+                                     where it and other extensions change the same nodes
+  pack <dir> <out>                   build <out>/<id>/ (content.xml, ext_01.cat/.dat, subst_01, loose ui/)
+  install <built> --to <folder>      copy a pack output into an extensions folder (replaces only its own)
+  uninstall <id> --from <folder>     remove an extension install put there
+
 global options
+  --project <dir>                    a project, always active (cat, ls, verify ... see the game with it)
   --game <folder>                    X4 folder (else X4KIT_GAME, else Steam)
   --ext-dir <folder>                 another folder holding extensions (repeatable)
+  --user <folder> | --no-user        the player's folder (Documents\Egosoft\X4\<id>; found by default): its
+                                     content.xml decides which extensions are on, its extensions\ is scanned
+  --no-workshop                      skip Steam's workshop\content\392160 folders (items the game synced
+                                     into extensions\ still load; ws_<item> ids are marked [workshop])
   --all-extensions | --no-extensions | --ext id,id   which extensions are active (default: content.xml enabled)
   --nondiff append|ignore            an extension's whole XML file at a base path: append its root's
                                      children (default; research) or leave it out
@@ -60,6 +239,8 @@ struct Args {
 x4::GameFsOptions g_fs_options;
 std::unique_ptr<x4::GameFs> g_fs;
 x4::NonDiffMode g_nondiff = x4::NonDiffMode::Append;
+bool g_no_user = false;
+bool g_no_workshop = false;
 
 x4::GameFs& game() {
     if (!g_fs) g_fs = x4::GameFs::open(g_fs_options);
@@ -119,7 +300,10 @@ int cmd_info(const Args&) {
               << "catalogs  " << fs.catalog_count() << "\n"
               << "files     " << entries << " (" << fs.tombstones() << " deleted by 0-byte entries)\n"
               << "extensions " << fs.extensions().size() << " found, " << fs.load_order().size() << " active\n";
-    for (auto& e : fs.load_order()) std::cout << "  " << e.id << " (" << e.name << ")\n";
+    std::size_t ws = std::count_if(fs.extensions().begin(), fs.extensions().end(), [](auto& e) { return !e.workshop.empty(); });
+    if (ws) std::cout << "workshop  " << ws << " items\n";
+    for (auto& e : fs.load_order())
+        std::cout << "  " << e.id << " (" << e.name << ")" << (e.workshop.empty() ? "" : "  [workshop]") << "\n";
     print_warnings();
     return 0;
 }
@@ -131,6 +315,7 @@ int cmd_ext(const Args&) {
     for (auto& e : fs.load_order()) {
         std::cout << "  " << ++i << ". " << e.id << "  v" << e.version << "  \"" << e.name << "\"";
         if (e.save) std::cout << "  [save]";
+        if (!e.workshop.empty()) std::cout << "  [workshop]";
         std::cout << "\n";
         for (auto& d : e.dependencies)
             if (!d.id.empty()) std::cout << "       needs " << d.id << (d.optional ? " (optional)" : "") << "\n";
@@ -138,7 +323,9 @@ int cmd_ext(const Args&) {
     std::cout << "inactive:\n";
     for (auto& e : fs.extensions()) {
         bool active = std::any_of(fs.load_order().begin(), fs.load_order().end(), [&](auto& a) { return a.id == e.id; });
-        if (!active) std::cout << "  " << e.id << "  \"" << e.name << "\"" << (e.enabled ? "" : "  (disabled in content.xml)") << "\n";
+        if (!active)
+            std::cout << "  " << e.id << "  \"" << e.name << "\"" << (e.enabled ? "" : "  (disabled in content.xml)")
+                      << (e.workshop.empty() ? "" : "  [workshop]") << "\n";
     }
     print_warnings();
     return 0;
@@ -247,25 +434,30 @@ int cmd_patch(const Args& a) {
 }
 
 int cmd_diff(const Args& a) {
-    if (a.pos.size() < 3) throw x4::Error("usage: diff <original> <modified> [-o file] [--short] [--replace-threshold N]");
+    if (a.pos.size() < 3) throw x4::Error("usage: diff <original> <modified> [-o file] [--short] [--replace-threshold N] [--append-new]");
     auto orig = load_doc(a.pos[1]);
     auto mod = load_doc(a.pos[2]);
     x4::DiffOptions o;
     o.short_selectors = a.has("short");
+    o.append_new = a.has("append-new");
     if (a.has("replace-threshold")) o.replace_threshold = std::stoul(a.get("replace-threshold"));
     auto r = x4::make_diff(*orig, *mod, o);
-    std::cerr << r.ops << " ops\n";
+    std::cerr << r.ops << " ops";
+    if (r.positional_steps || r.relative_steps)
+        std::cerr << " (" << r.positional_steps << " positional steps, " << r.relative_steps << " relative to a neighbour)";
+    std::cerr << "\n";
     write_out(x4::to_string(*r.diff), a.get("o"));
     return 0;
 }
 
 int cmd_verify(const Args& a) {
     auto& fs = game();
-    bool roundtrip = a.has("roundtrip");
+    bool roundtrip = a.has("roundtrip"), overlaps = a.has("overlaps");
+    std::map<std::string, std::size_t> overlap_counts;  // "later <- earlier: kind"
     auto t0 = std::chrono::steady_clock::now();
     struct Stat { std::size_t files = 0, applied = 0, skipped = 0, silent = 0, errors = 0, ignored = 0, appended = 0; };
     std::map<std::string, Stat> per_ext;
-    std::size_t merged = 0, failures = 0, rt_ok = 0, rt_fail = 0, rt_ops = 0;
+    std::size_t merged = 0, failures = 0, rt_ok = 0, rt_fail = 0, rt_ops = 0, rt_pos = 0, rt_rel = 0;
     for (auto& [path, vf] : fs.files()) {
         if (vf.patches.empty() || !path.ends_with(".xml")) continue;
         if (!vf.base) {
@@ -275,7 +467,13 @@ int cmd_verify(const Args& a) {
             continue;
         }
         try {
-            auto m = fs.merge_xml(path, g_nondiff);
+            auto m = fs.merge_xml(path, g_nondiff, overlaps);
+            for (auto& o : m.overlaps) {
+                ++overlap_counts[o.later + " <- " + o.earlier + ": " + x4::to_string(o.kind)];
+                if (a.has("list"))
+                    std::cout << path << ": " << o.later << " " << x4::to_string(o.kind) << " " << o.earlier << " at " << o.target
+                              << "\n    " << o.earlier << ": " << o.earlier_sel << "\n    " << o.later << ": " << o.later_sel << "\n";
+            }
             ++merged;
             for (auto& s : m.steps) {
                 auto& st = per_ext[s.file.owner];
@@ -298,6 +496,8 @@ int cmd_verify(const Args& a) {
                 try {
                     auto d = x4::make_diff(*base, *m.doc);
                     rt_ops += d.ops;
+                    rt_pos += d.positional_steps;  // selectors another mod's insertion can shift
+                    rt_rel += d.relative_steps;
                     ++rt_ok;
                 } catch (const x4::Error& e) {
                     ++rt_fail;
@@ -319,11 +519,1425 @@ int cmd_verify(const Args& a) {
         std::cout << "\n";
         errors += st.errors;
     }
-    if (roundtrip) std::cout << "roundtrip: " << rt_ok << " ok (" << rt_ops << " ops), " << rt_fail << " failed\n";
+    if (overlaps) {
+        std::cout << "overlaps (later <- earlier):\n";
+        for (auto& [k, n] : overlap_counts) std::cout << "  " << k << ": " << n << "\n";
+    }
+    if (roundtrip) std::cout << "roundtrip: " << rt_ok << " ok (" << rt_ops << " ops, " << rt_pos << " positional steps, "
+                              << rt_rel << " relative), " << rt_fail << " failed\n";
     auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
     std::cout << (errors + rt_fail ? "PROBLEMS" : "all good") << " (" << ms << " ms)\n";
     print_warnings();
     return errors + rt_fail ? 1 : 0;
+}
+
+std::filesystem::path project_dir(const Args& a) {
+    if (a.pos.size() < 2) throw x4::Error("usage: " + a.pos[0] + " <project dir> ...");
+    return x4::utf8_path(a.pos[1]);
+}
+
+int cmd_new(const Args& a) {
+    auto dir = project_dir(a);
+    x4::NewProject p;
+    p.id = a.get("id");
+    if (p.id.empty()) throw x4::Error("new needs --id <id>");
+    p.name = a.get("name");
+    p.author = a.get("author");
+    p.description = a.get("description");
+    try {
+        // load after every DLC that is installed; the game version is the minimum
+        auto& fs = game();
+        p.game_version = fs.game_version();
+        for (auto& e : fs.extensions())
+            if (e.id.starts_with("ego_dlc_")) p.optional_dependencies.push_back(e.id);
+    } catch (const x4::Error& e) {
+        std::cerr << "warning: " << e.what() << "; no dependencies written\n";
+    }
+    x4::create_project(dir, p);
+    std::cout << "created " << (dir / "content.xml").string() << "\n";
+    return 0;
+}
+
+int cmd_author(const Args& a) {
+    if (a.pos.size() < 4) throw x4::Error("usage: author <project dir> <path> <edited.xml> [--short] [--append-new]");
+    auto dir = x4::utf8_path(a.pos[1]);
+    auto ext = x4::parse_extension(dir);
+    // the base is the game without this project, wherever else it is installed or opened
+    g_fs_options.exclude_ids.push_back(ext.id);
+    std::erase(g_fs_options.extension_folders, dir);
+    auto base = game().merge_xml(a.pos[2], g_nondiff);
+    auto edited = x4::load_xml_file(x4::utf8_path(a.pos[3]));
+    x4::DiffOptions o;
+    o.short_selectors = a.has("short");
+    o.append_new = a.has("append-new");
+    auto r = x4::make_diff(*base.doc, *edited, o);
+    auto vpath = x4::normalize_path(a.pos[2]);
+    auto dest = dir / x4::utf8_path(vpath);
+    if (r.ops == 0) {
+        std::cout << "no changes against the game" << (std::filesystem::exists(dest) ? "; " + dest.string() + " left as it is" : "") << "\n";
+        return 0;
+    }
+    x4::save_xml(*r.diff, dest);
+    std::cout << r.ops << " ops written to " << dest.string();
+    if (r.positional_steps) std::cout << " (" << r.positional_steps << " selectors by position: another mod's insertion can shift them)";
+    std::cout << "\n";
+    print_warnings();
+    return 0;
+}
+
+int cmd_check(const Args& a) {
+    auto dir = project_dir(a);
+    auto ext = x4::parse_extension(dir);
+    if (std::find(g_fs_options.extension_folders.begin(), g_fs_options.extension_folders.end(), dir) ==
+        g_fs_options.extension_folders.end())
+        g_fs_options.extension_folders.push_back(dir);
+    auto& fs = game();
+    std::size_t patches = 0, applied = 0, errors = 0, own = 0, subst = 0, other = 0, overlaps = 0;
+    for (auto& [path, vf] : fs.files()) {
+        if (vf.base && vf.base->owner == ext.id) {
+            if (vf.base->source == x4::Source::SubstLoose) ++subst;
+            else ++own;
+        }
+        auto mine = std::find_if(vf.patches.begin(), vf.patches.end(), [&](auto& p) { return p.owner == ext.id; });
+        if (mine == vf.patches.end()) continue;
+        if (!vf.base) {
+            std::cerr << path << ": the project patches a file that does not exist\n";
+            ++errors;
+            continue;
+        }
+        if (!path.ends_with(".xml")) {
+            std::cerr << path << ": a non-XML file at a game path does not replace it; put it under subst/\n";
+            ++other;
+            continue;
+        }
+        ++patches;
+        try {
+            auto m = fs.merge_xml(path, g_nondiff, true);
+            for (auto& o : m.overlaps) {
+                if (o.earlier != ext.id && o.later != ext.id) continue;
+                ++overlaps;
+                std::cout << path << ": " << o.later << " " << x4::to_string(o.kind) << " " << o.earlier << " at " << o.target
+                          << "\n    " << o.earlier << ": " << o.earlier_sel << "\n    " << o.later << ": " << o.later_sel << "\n";
+            }
+            std::vector<std::string> others;
+            for (auto& s : m.steps) {
+                if (s.file.owner != ext.id) {
+                    if (!s.file.owner.empty()) others.push_back(s.file.owner);
+                    continue;
+                }
+                if (s.appended || s.ignored)
+                    std::cerr << path << ": a whole file, not a <diff>: " << (s.appended ? "appended to the game's (research)" : "left out") << "\n";
+                applied += s.report.count(x4::OpStatus::Applied);
+                errors += s.report.errors();
+                if (s.report.errors()) {
+                    auto text = fs.read(s.file);
+                    print_report(s.report, path, std::string_view(reinterpret_cast<const char*>(text.data()), text.size()));
+                }
+            }
+            if (!others.empty()) {
+                std::cout << path << ": also patched by";
+                for (auto& o : others) std::cout << " " << o;
+                std::cout << "\n";
+            }
+        } catch (const x4::Error& e) {
+            std::cerr << path << ": " << e.what() << "\n";
+            ++errors;
+        }
+    }
+    auto pos = std::find_if(fs.load_order().begin(), fs.load_order().end(), [&](auto& e) { return e.id == ext.id; });
+    std::cout << ext.id << ": loads " << (pos - fs.load_order().begin() + 1) << " of " << fs.load_order().size() << ", "
+              << patches << " patched files (" << applied << " ops applied, " << errors << " errors), " << own
+              << " own files, " << subst << " substitutes, " << overlaps << " overlaps" << (other ? ", " + std::to_string(other) + " misplaced" : "") << "\n";
+    print_warnings();
+    return errors ? 1 : 0;
+}
+
+int cmd_pack(const Args& a) {
+    if (a.pos.size() < 3) throw x4::Error("usage: pack <project dir> <out dir>");
+    auto r = x4::pack_project(x4::utf8_path(a.pos[1]), x4::utf8_path(a.pos[2]));
+    std::cout << "built " << r.folder.string() << ": " << r.ext << " files in ext_01.cat, " << r.subst
+              << " in subst_01.cat, " << r.loose << " loose\n";
+    return 0;
+}
+
+// install / uninstall write where the user says (--to/--from) and nowhere by default: the game folder is the user's
+int cmd_install(const Args& a) {
+    if (a.pos.size() < 2 || !a.has("to")) throw x4::Error("usage: install <built folder> --to <extensions folder>");
+    auto written = x4::install_extension(x4::utf8_path(a.pos[1]), x4::utf8_path(a.get("to")));
+    for (auto& p : written) std::cout << "  " << p.string() << "\n";
+    std::cout << written.size() << " files installed\n";
+    return 0;
+}
+
+int cmd_uninstall(const Args& a) {
+    if (a.pos.size() < 2 || !a.has("from")) throw x4::Error("usage: uninstall <id> --from <extensions folder>");
+    x4::uninstall_extension(x4::utf8_path(a.get("from")), a.pos[1]);
+    std::cout << "removed " << (x4::utf8_path(a.get("from")) / x4::utf8_path(a.pos[1])).string() << "\n";
+    return 0;
+}
+
+std::string local_time(std::filesystem::file_time_type t) {
+    auto sys = std::chrono::floor<std::chrono::seconds>(std::chrono::clock_cast<std::chrono::system_clock>(t));
+    try {
+        return std::format("{:%Y-%m-%d %H:%M:%S}", std::chrono::current_zone()->to_local(sys));
+    } catch (...) {
+        return std::format("{:%Y-%m-%d %H:%M:%S} UTC", sys);
+    }
+}
+
+int cmd_log(const Args& a) {
+    std::filesystem::path file = a.pos.size() > 1 ? x4::utf8_path(a.pos[1]) : g_fs_options.user_folder / "debuglog.txt";
+    if (file.empty() || !std::filesystem::exists(file))
+        throw x4::Error("no debug log found; pass its path (the game writes it with -debug all -logfile debuglog.txt)");
+    auto text = read_file(file);
+    auto log = x4::parse_game_log(text);
+    auto written = std::filesystem::last_write_time(file);
+    std::cout << file.string() << "\n  started " << (log.started.empty() ? "?" : log.started) << ", last written "
+              << local_time(written) << ", " << log.entries.size() << " entries\n";
+
+    x4::GameFs* fs = nullptr;
+    try {
+        fs = &game();
+    } catch (const x4::Error& e) {
+        std::cerr << "warning: " << e.what() << "; no checks against the game files\n";
+    }
+
+    // a log from before the last change to an extension says nothing about its current files
+    if (fs) {
+        for (auto& e : fs->load_order()) {
+            std::filesystem::file_time_type newest{};
+            std::filesystem::path which;
+            std::error_code ec;
+            for (auto it = std::filesystem::recursive_directory_iterator(e.folder, ec);
+                 it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+                if (ec) break;
+                if (!it->is_regular_file()) continue;
+                auto t = it->last_write_time(ec);
+                if (!ec && t > newest) { newest = t; which = it->path(); }
+            }
+            if (newest > written)
+                std::cout << "  STALE: " << e.id << " changed after the log (" << local_time(newest) << ", "
+                          << std::filesystem::relative(which, e.folder).generic_string() << "): run the game again\n";
+        }
+    }
+
+    const bool all = a.has("all");
+    std::size_t top = a.has("top") ? std::stoul(a.get("top")) : 25;
+    std::map<std::string, std::pair<std::size_t, std::size_t>> groups;  // text -> count, first line
+    std::map<std::string, std::size_t> models;
+    std::vector<const x4::LogEntry*> patch_lines;
+    static const std::regex patchy(R"((diff|xpath|\bsel\b|patch))", std::regex::icase);
+    for (auto& e : log.entries) {
+        if (auto m = x4::missing_model(e); !m.empty()) ++models[m];
+        if (e.category != "Network" && std::regex_search(e.text, patchy)) patch_lines.push_back(&e);
+        if (!all && e.category != "=ERROR=") continue;
+        auto& g = groups[(all ? "[" + e.category + "] " : std::string()) + e.text];
+        if (g.first++ == 0) g.second = e.line;
+    }
+    std::vector<std::pair<std::string, std::pair<std::size_t, std::size_t>>> sorted(groups.begin(), groups.end());
+    std::sort(sorted.begin(), sorted.end(), [](auto& x, auto& y) { return x.second.first > y.second.first; });
+    std::cout << (all ? "messages" : "errors") << " (" << sorted.size() << " distinct):\n";
+    for (std::size_t i = 0; i < sorted.size() && i < top; ++i) {
+        std::string first = sorted[i].first;  // multi-line errors: "Caller():" then the reason
+        std::replace(first.begin(), first.end(), '\n', ' ');
+        if (first.size() > 160) first = first.substr(0, 157) + "...";
+        std::cout << "  " << sorted[i].second.first << "x  line " << sorted[i].second.second << ": " << first << "\n";
+    }
+    if (sorted.size() > top) std::cout << "  ... " << sorted.size() - top << " more (--top N)\n";
+
+    if (!models.empty()) {
+        std::cout << "models the game could not load:\n";
+        for (auto& [m, n] : models) {
+            std::cout << "  " << m << " (" << n << "x): ";
+            if (!fs) { std::cout << "?\n"; continue; }
+            // the log names extension models without their extensions/<id>/ prefix
+            std::vector<std::string> found;
+            std::vector<std::string> candidates{m};
+            for (auto& e : fs->load_order()) candidates.push_back("extensions/" + x4::normalize_path(e.id) + "/" + m);
+            for (auto& c : candidates)
+                for (auto ext : {".xac", ".xmf", ".xml"})
+                    if (auto vf = fs->find(c + ext); vf && vf->base) found.push_back(vf->path + " (" + vf->base->origin() + ")");
+            if (found.empty()) std::cout << "no such file in the game or an active extension\n";
+            else {
+                std::cout << "the file exists, so it failed to load (bad file?) or the log predates it:\n";
+                for (auto& f : found) std::cout << "      " << f << "\n";
+            }
+        }
+    }
+    if (!patch_lines.empty()) {
+        std::cout << "patch-related messages (" << patch_lines.size() << "):\n";
+        for (std::size_t i = 0; i < patch_lines.size() && i < top; ++i)
+            std::cout << "  line " << patch_lines[i]->line << " [" << patch_lines[i]->category << "] "
+                      << patch_lines[i]->text.substr(0, 200) << "\n";
+    } else {
+        std::cout << "no patch-related messages\n";
+    }
+    print_warnings();
+    return 0;
+}
+
+// control characters as \NNN so the game's ESC markup (\033[icon], \033#colour#) stays visible
+std::string printable_text(std::string_view s, bool newlines) {
+    std::string out;
+    for (char c : s) {
+        auto u = static_cast<unsigned char>(c);
+        if (c == '\n' && newlines) out += c;
+        else if (c == '\n') out += "\\n";
+        else if (u < 0x20 || u == 0x7F) out += std::format("\\{:03o}", u);
+        else out += c;
+    }
+    return out;
+}
+
+int cmd_text(const Args& a) {
+    auto& fs = game();
+    if (a.has("languages")) {
+        for (int l : x4::TextDb::languages(fs)) std::cout << l << "\t" << x4::TextDb::path_for(l) << "\n";
+        return 0;
+    }
+    int lang = x4::kEnglish;
+    if (a.has("lang")) {
+        auto v = a.get("lang");
+        auto [p, ec] = std::from_chars(v.data(), v.data() + v.size(), lang);
+        if (ec != std::errc() || p != v.data() + v.size()) throw x4::Error("--lang takes a number, e.g. 49");
+    }
+    auto db = x4::TextDb::load(fs, lang);
+    if (db.merge_errors()) std::cerr << "warning: " << db.merge_errors() << " patch errors in " << x4::TextDb::path_for(lang) << "\n";
+    std::optional<x4::TextDb> en;  // ids missing in the chosen language fall back to English
+    x4::ResolveOptions opt;
+    if (lang != x4::kEnglish) {
+        en = x4::TextDb::load(fs, x4::kEnglish);
+        opt.fallback = &*en;
+    }
+    bool raw = a.has("raw");
+    if (a.has("resolve")) {
+        std::cout << printable_text(x4::resolve_text(db, a.get("resolve"), 0, opt), true) << "\n";
+    } else if (a.has("find")) {
+        // ASCII case folded; soft hyphens (\- in the data) dropped so "Kameraansicht" finds "Kamera\-ansicht"
+        auto lower = [](std::string s) {
+            for (std::size_t p; (p = s.find("\xC2\xAD")) != std::string::npos;) s.erase(p, 2);
+            for (auto& c : s)
+                if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+            return s;
+        };
+        std::string needle = lower(a.get("find"));
+        std::size_t n = 0;
+        for (auto& [k, t] : db.texts()) {
+            std::string shown = raw ? t : x4::resolve_text(db, t, k.page, opt);
+            if (lower(shown).find(needle) == std::string::npos) continue;
+            std::cout << "{" << k.page << "," << k.id << "}: " << printable_text(shown, false) << "\n";
+            ++n;
+        }
+        std::cerr << n << " matches\n";
+    } else if (a.pos.size() >= 3) {
+        auto ref = x4::parse_text_ref("{" + a.pos[1] + "," + a.pos[2] + "}");
+        if (!ref) throw x4::Error("page and id are numbers: text 20101 10101");
+        if (raw) {
+            const std::string* t = db.raw(*ref);
+            if (!t && opt.fallback) t = opt.fallback->raw(*ref);
+            std::cout << (t ? *t : x4::missing_text(*ref)) << "\n";
+        } else {
+            std::cout << printable_text(x4::text(db, *ref, opt), true) << "\n";
+        }
+    } else {
+        throw x4::Error("usage: text <page> <id> | --resolve <text> | --find <substring> | --languages [--lang N] [--raw]");
+    }
+    print_warnings();
+    return 0;
+}
+
+std::string owner_label(const std::string& owner) { return owner.empty() ? "base" : owner; }
+
+// --check: dangling entries and duplicates per index, counted per contributing extension
+void macro_check(const x4::GameFs& fs, const x4::AssetIndex& ix, bool deep) {
+    for (auto kind : {x4::IndexKind::Macros, x4::IndexKind::Components}) {
+        const auto& t = ix.table(kind);
+        auto r = t.report();
+        std::cout << x4::index_path(kind) << ": " << r.entries << " entries (" << r.wildcards << " patterns), "
+                  << r.dangling.size() << " dangling, " << r.duplicates.size() << " duplicate names";
+        if (r.skipped) std::cout << ", " << r.skipped << " skipped (no name or value)";
+        std::cout << "\n";
+        struct Counts {
+            std::size_t entries = 0, dangling = 0, missing_inside = 0;
+        };
+        std::map<std::string, Counts> per;
+        for (auto& e : t.entries()) ++per[owner_label(e.owner)].entries;
+        for (auto* e : r.dangling) {
+            ++per[owner_label(e->owner)].dangling;
+            std::cout << "  dangling  " << e->name << " -> " << e->path << "  (" << owner_label(e->owner) << ")\n";
+        }
+        for (auto& d : r.duplicates) {
+            std::cout << "  duplicate " << d.key << (d.same_path ? "  (same file)" : "") << "\n";
+            for (auto* e : d.entries)
+                std::cout << "      " << (e == d.entries.front() ? "wins " : "     ") << e->path << (e->exists ? "" : " [missing]")
+                          << "  (" << owner_label(e->owner) << ")\n";
+        }
+        if (deep) {
+            // every exact entry with a file: is the named element really in it (merged, as the game sees it)?
+            std::size_t checked = 0;
+            for (auto& e : t.entries()) {
+                if (e.wildcard || !e.exists) continue;
+                auto m = t.resolve(e.name);
+                if (!m || m->entry != &e) continue;  // a duplicate that loses: the winner is checked
+                ++checked;
+                bool found = false;
+                std::string why;
+                try {
+                    auto doc = x4::read_index_file(fs, e.path);
+                    found = kind == x4::IndexKind::Macros ? x4::read_macro(*doc, e.name).has_value()
+                                                          : static_cast<bool>(x4::find_component(*doc, e.name));
+                } catch (const x4::Error& err) {
+                    why = std::string(": ") + err.what();
+                }
+                if (!found) {
+                    ++per[owner_label(e.owner)].missing_inside;
+                    std::cout << "  not in its file  " << e.name << " -> " << e.path << why << "  (" << owner_label(e.owner) << ")\n";
+                }
+            }
+            std::cout << "  deep: " << checked << " files parsed\n";
+        }
+        std::cout << "  per extension: entries, dangling" << (deep ? ", not in file" : "") << "\n";
+        for (auto& [o, c] : per) {
+            std::cout << "    " << o << "\t" << c.entries << "\t" << c.dangling;
+            if (deep) std::cout << "\t" << c.missing_inside;
+            std::cout << "\n";
+        }
+    }
+    if (ix.merge_errors) std::cout << ix.merge_errors << " patch errors in the index files\n";
+}
+
+int cmd_macro(const Args& a) {
+    auto& fs = game();
+    auto ix = x4::AssetIndex::load(fs);
+    if (a.has("check")) {
+        macro_check(fs, ix, a.has("deep"));
+    } else if (a.has("find")) {
+        auto hits = ix.macros.find(a.get("find"));
+        for (auto* e : hits) std::cout << e->name << "\t" << e->path << "\t" << owner_label(e->owner) << "\n";
+        std::cerr << hits.size() << " matches\n";
+    } else if (a.pos.size() >= 2) {
+        int lang = x4::kEnglish;
+        if (a.has("lang")) {
+            auto v = a.get("lang");
+            auto [p, ec] = std::from_chars(v.data(), v.data() + v.size(), lang);
+            if (ec != std::errc() || p != v.data() + v.size()) throw x4::Error("--lang takes a number, e.g. 49");
+        }
+        const std::string& name = a.pos[1];
+        std::string err;
+        auto r = x4::find_macro(fs, ix, name, &err);
+        if (!r) {
+            // still show where the index points, so a dangling entry is visible
+            if (auto m = ix.macros.resolve(name))
+                std::cout << "entry      " << m->entry->name << " = " << m->entry->value << "  ("
+                          << owner_label(m->entry->owner) << ")\n";
+            throw x4::Error(err);
+        }
+        auto& e = *r->match.entry;
+        std::cout << "macro      " << r->info.name << "\n";
+        std::cout << "entry      " << e.name << " = " << e.value << "  (" << owner_label(e.owner) << ")\n";
+        std::cout << "file       " << r->match.path << "  (" << r->origin << ")"
+                  << (r->colocated ? "  found beside other macros: its entry names " + r->match.entry->path : "") << "\n";
+        std::cout << "class      " << r->info.cls << "\n";
+        std::cout << "component  " << r->info.component;
+        if (r->component)
+            std::cout << " -> " << r->component->path << (r->component->exists ? "" : " [missing]") << "  ("
+                      << owner_label(r->component->entry->owner) << ")";
+        else if (!r->info.component.empty())
+            std::cout << "  (not in index/components.xml)";
+        std::cout << "\n";
+        if (!r->info.ident_name.empty() || !r->info.ident_basename.empty()) {
+            auto db = x4::TextDb::load(fs, lang);
+            std::optional<x4::TextDb> en;  // ids missing in the chosen language fall back to English
+            x4::ResolveOptions opt;
+            if (lang != x4::kEnglish) {
+                en = x4::TextDb::load(fs, x4::kEnglish);
+                opt.fallback = &*en;
+            }
+            std::cout << "name       " << printable_text(x4::macro_display_name(r->info, db, opt), false) << "  ("
+                      << (r->info.ident_name.empty() ? r->info.ident_basename : r->info.ident_name) << ", lang "
+                      << lang << ")\n";
+        }
+        std::cout << "connections " << r->info.connections.size() << "\n";
+        for (auto& c : r->info.connections) {
+            std::cout << "  " << c.ref;
+            if (!c.macro.empty()) std::cout << " -> " << c.macro << (c.connection.empty() ? "" : " (" + c.connection + ")");
+            std::cout << "\n";
+        }
+    } else {
+        throw x4::Error("usage: macro <name> [--lang N] | --find <text> | --check [--deep]");
+    }
+    print_warnings();
+    return 0;
+}
+
+
+// ---- models (docs/formats/xmf.md, docs/formats/xac.md) ----
+
+// the bytes of a model file: a file on disk when the path exists there, else the virtual path (an extension's whole
+// file at that path wins over the base; research, docs/formats/extensions.md)
+std::vector<std::uint8_t> read_model_file(const std::string& spec, std::string* where = nullptr) {
+    std::error_code ec;
+    auto disk = x4::utf8_path(spec);
+    if (std::filesystem::is_regular_file(disk, ec)) {
+        auto s = read_file(disk);
+        if (where) *where = "disk";
+        return {s.begin(), s.end()};
+    }
+    auto& fs = game();
+    auto* vf = fs.find(spec);
+    if (!vf) throw x4::Error("no such file on disk or in the game: " + spec);
+    if (vf->patches.empty() && !vf->base) throw x4::Error("no file at " + spec);
+    const x4::FileRef& f = vf->patches.empty() ? *vf->base : vf->patches.back();
+    if (where) *where = f.origin();
+    return fs.read(f);
+}
+
+bool is_xac(const std::vector<std::uint8_t>& b) { return b.size() >= 4 && std::memcmp(b.data(), "XAC ", 4) == 0; }
+
+std::string bounds_text(const x4::Bounds& b) {
+    if (b.empty) return "empty";
+    return std::format("min ({:.3f}, {:.3f}, {:.3f}) max ({:.3f}, {:.3f}, {:.3f}) size ({:.3f}, {:.3f}, {:.3f})", b.min[0],
+                       b.min[1], b.min[2], b.max[0], b.max[1], b.max[2], b.max[0] - b.min[0], b.max[1] - b.min[1],
+                       b.max[2] - b.min[2]);
+}
+
+// writes <out> and <out minus .obj>.mtl beside it
+std::string path_text(const std::filesystem::path& p) {  // UTF-8, as write_out and the MTL take it
+    auto u = p.u8string();
+    return {u.begin(), u.end()};
+}
+
+// the MTL lines of a game material: its textures by their game paths as comments, or with `dir` as PNG files written
+// there (each once). PBR keys (map_Pr, map_Pm, norm) as Blender and most viewers read them
+std::string mtl_lines(const x4::MaterialLibrary& lib, const std::string& name, const std::filesystem::path& dir,
+                      const std::string& shown_dir, std::set<std::string>& written) {
+    const auto* m = lib.find(name);
+    if (!m) return {};
+    const bool light = lib.effects().contains(m->name);
+    std::string s = "# " + m->shader + " " + m->blend + "\nKd 1 1 1\nKa 0 0 0\nKs 0.2 0.2 0.2\nNs 30\n";
+    if (light) s += "d 0.3\n";
+    if (m->shader.find("_logo") != std::string::npos) s += "d 0\n";  // the game puts its owner's logo there
+    const std::pair<const char*, const char*> keys[] = {
+        {"diffuse_map", "map_Kd"}, {"normal_map", "map_Bump -bm 1"},       {"smooth_map", "map_Ps"},
+        {"metal_map", "map_Pm"},   {"color_glow_map", "map_Ke"},
+    };
+    for (auto& [property, key] : keys) {
+        const std::string file = m->map(property);
+        if (file.empty()) continue;
+        if (dir.empty()) {
+            s += std::format("# {} {}\n", key, file);
+            continue;
+        }
+        // tools read roughness, the game stores smoothness; and a normal's green up the texture, the game's runs down
+        const bool smooth = std::string_view(property) == "smooth_map", normal = std::string_view(property) == "normal_map";
+        std::string png = file.substr(0, file.rfind('.'));
+        std::replace(png.begin(), png.end(), '/', '.');  // the whole path: names repeat between folders
+        png += smooth ? ".roughness.png" : normal ? ".gl.png" : ".png";
+        if (written.insert(png).second) {
+            try {
+                auto img = x4::read_texture(x4::read_whole(game(), file));
+                for (std::size_t i = 0; (smooth || normal) && i + 4 <= img.rgba.size(); i += 4) {
+                    if (normal) img.rgba[i + 1] = static_cast<std::uint8_t>(255 - img.rgba[i + 1]);
+                    else img.rgba[i] = img.rgba[i + 1] = img.rgba[i + 2] = static_cast<std::uint8_t>(255 - img.rgba[i]);
+                }
+                auto bytes = x4::write_png(img);
+                write_out(std::string(bytes.begin(), bytes.end()), path_text(dir / x4::utf8_path(png)));
+            } catch (const x4::Error& e) {
+                std::cerr << "warning: " << file << ": " << e.what() << "\n";
+                continue;
+            }
+        }
+        s += std::format("{} {}/{}\n", smooth ? "map_Pr" : key, shown_dir, png);
+        if (std::string_view(property) == "diffuse_map" && m->blend.starts_with("ALPHA"))
+            s += std::format("map_d -imfchan m {}/{}\n", shown_dir, png);
+    }
+    return s;
+}
+
+// OBJ has no place for a tint times a picture, light or number pictures: a script does that in Blender
+constexpr const char* kBlenderScript = R"~(# Written by x4kit-cli. In Blender: Scripting > Open > Run, or
+#   blender --python "<this file>"
+# Imports the OBJ beside it and sets up what OBJ cannot say: the hull's colour is its vertex tint times the texture,
+# roughness and metalness are numbers, not colours, and plumes and light cones shine instead of standing there as solids.
+import os
+import re
+import bpy
+
+here = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else bpy.path.abspath("//")
+name = "@NAME@"
+bpy.ops.wm.obj_import(filepath=os.path.join(here, name + ".obj"))
+
+light = {}  # material -> its blend mode
+with open(os.path.join(here, name + ".mtl"), encoding="utf-8") as f:
+    current = ""
+    for line in f:
+        if line.startswith("newmtl "):
+            current = line[7:].strip()
+        elif current not in light and (m := re.match(r"# (\S+) (\S+)$", line)):
+            light[current] = m.group(2)
+
+for obj in bpy.context.selected_objects:
+    for slot in obj.material_slots:
+        material = slot.material
+        if not material or material.get("x4kit"):
+            continue
+        material["x4kit"] = True
+        nodes, links = material.node_tree.nodes, material.node_tree.links
+        shader = next((n for n in nodes if n.type == "BSDF_PRINCIPLED"), None)
+        if not shader:
+            continue
+        for socket in ("Roughness", "Metallic", "Normal"):
+            stack = [l.from_node for l in shader.inputs[socket].links]
+            while stack:
+                node = stack.pop()
+                if node.type == "TEX_IMAGE" and node.image:
+                    node.image.colorspace_settings.name = "Non-Color"
+                stack += [l.from_node for i in node.inputs for l in i.links]
+        base = shader.inputs["Base Color"]
+        tint = nodes.new("ShaderNodeVertexColor")
+        tint.layer_name = "Color"
+        mix = nodes.new("ShaderNodeMix")
+        mix.data_type, mix.blend_type = "RGBA", "MULTIPLY"
+        mix.inputs["Factor"].default_value = 1
+        a, b = (s for s in mix.inputs if s.name in "AB" and s.type == "RGBA")
+        out = next(s for s in mix.outputs if s.type == "RGBA")
+        if base.links:
+            links.new(base.links[0].from_socket, a)
+        else:
+            a.default_value = base.default_value
+        links.new(tint.outputs["Color"], b)
+        links.new(out, base)
+        blend = light.get(material.name, "NONE")
+        if blend.startswith("ADDITIVE") or blend in ("SCREEN", "DISTORTION"):
+            glow, clear, add = nodes.new("ShaderNodeEmission"), nodes.new("ShaderNodeBsdfTransparent"), nodes.new("ShaderNodeAddShader")
+            links.new(out, glow.inputs["Color"])
+            glow.inputs["Strength"].default_value = 0 if blend == "DISTORTION" else 1
+            links.new(glow.outputs[0], add.inputs[0])
+            links.new(clear.outputs[0], add.inputs[1])
+            surface = next(n for n in nodes if n.type == "OUTPUT_MATERIAL").inputs["Surface"]
+            links.new(add.outputs[0], surface)
+            material.surface_render_method = "BLENDED"
+)~";
+
+void write_obj(const x4::ObjWriter& w, const std::string& out, const std::string& textures = {}) {
+    auto p = x4::utf8_path(out);
+    auto mtl = p;
+    mtl.replace_extension(".mtl");
+    const auto lib = x4::MaterialLibrary::load(game());
+    std::set<std::string> written;
+    std::filesystem::path dir;
+    std::string shown;
+    if (!textures.empty()) {
+        dir = x4::utf8_path(textures);
+        std::filesystem::create_directories(dir);
+        std::error_code ec;  // as the MTL names them: from its own folder where that works
+        auto rel = std::filesystem::relative(dir, p.has_parent_path() ? p.parent_path() : std::filesystem::path("."), ec);
+        shown = path_text(ec || rel.empty() ? dir : rel);
+        std::replace(shown.begin(), shown.end(), '\\', '/');
+    }
+    write_out(w.mtl([&](const std::string& name) { return mtl_lines(lib, name, dir, shown, written); }), path_text(mtl));
+    write_out(w.obj(path_text(mtl.filename())), out);
+    std::cout << "wrote " << out << " (" << w.vertices() << " vertices, " << w.triangles() << " triangles) and "
+              << mtl.filename().string() << "\nbounds " << bounds_text(w.bounds()) << "\n";
+    if (!textures.empty()) {
+        std::string script = kBlenderScript;
+        const std::string place = "@NAME@", stem = path_text(p.stem());
+        std::string quoted;
+        for (char c : stem) quoted += c == '"' || c == '\\' ? std::string("\\") + c : std::string(1, c);
+        script.replace(script.find(place), place.size(), quoted);
+        auto py = p;
+        py.replace_extension(".blender.py");
+        write_out(script, path_text(py));
+        std::cout << written.size() << " textures in " << textures << "; " << path_text(py.filename()) << " sets them up in Blender\n";
+    }
+}
+
+std::string xmf_signature(const x4::XmfFile& f) {
+    std::string s = std::format("v{} prim{}", f.version, f.primitive);
+    for (auto& b : f.buffers) {
+        s += " |";
+        if (b.is_index()) {
+            s += b.format == x4::kXmfIndex16 ? " I16" : " I32";
+        } else {
+            s += std::format(" t{} f{} {}B", b.type, b.format, b.item_size);
+            for (auto& e : b.layout())
+                s += std::format(" {}:{}{}", x4::xmf_type_name(e.type), x4::xmf_usage_name(e.usage), e.usage_index);
+        }
+        if (!b.compressed) s += " plain";
+    }
+    return s;
+}
+
+void xmf_info(const x4::XmfFile& f) {
+    std::cout << std::format("XMF version {}, {} bytes; vertices {}, indices {}, primitive {}, culling_cw {}, right_hand {}",
+                             f.version, f.file_size, f.vertex_count, f.index_count, f.primitive, f.culling_cw,
+                             f.right_hand)
+              << "\n";
+    std::cout << std::format("bbox center ({}, {}, {}) size ({}, {}, {})", f.bbox_center[0], f.bbox_center[1],
+                             f.bbox_center[2], f.bbox_size[0], f.bbox_size[1], f.bbox_size[2])
+              << "\n";
+    for (std::size_t i = 0; i < f.buffers.size(); ++i) {
+        auto& b = f.buffers[i];
+        std::cout << std::format("buffer {}: {} type {} format {} items {} x {} B, {} {} B at {}", i,
+                                 b.is_index() ? "index" : "vertex", b.type, b.format, b.item_count, b.item_size,
+                                 b.compressed ? "zlib" : "plain", b.stored_size, f.data_start + b.data_offset)
+                  << "\n";
+        for (auto& e : b.layout())
+            std::cout << std::format("    +{:<3} {:<10} {}{}", e.offset, x4::xmf_type_name(e.type),
+                                     x4::xmf_usage_name(e.usage), e.usage_index)
+                      << "\n";
+    }
+    for (std::size_t i = 0; i < f.materials.size(); ++i)
+        std::cout << std::format("material {}: indices {}..{} ({} triangles) {}", i, f.materials[i].first,
+                                 f.materials[i].first + f.materials[i].count, f.materials[i].count / 3,
+                                 f.materials[i].name)
+                  << "\n";
+    for (auto& n : f.notes) std::cout << "note: " << n << "\n";
+}
+
+void xac_info(const x4::XacActor& a) {
+    std::cout << std::format("XAC {}.{}; source '{}', file '{}', exported '{}', actor '{}'", a.major, a.minor,
+                             a.source_app, a.original_file, a.export_date, a.actor_name)
+              << "\n";
+    std::cout << "chunks:";
+    std::map<std::string, int> kinds;
+    for (auto& c : a.chunks) ++kinds[std::format("{}v{}", c.type, c.version)];
+    for (auto& [k, n] : kinds) std::cout << " " << k << "x" << n;
+    std::cout << "\nnodes " << a.nodes.size() << ", materials " << a.materials.size() << " (declared "
+              << a.material_total << "), meshes " << a.meshes.size() << ", skins " << a.skins.size()
+              << ", morph targets " << a.morph_targets << "\n";
+    for (std::size_t i = 0; i < a.materials.size(); ++i) {
+        std::cout << "material " << i << ": " << a.materials[i].name;
+        for (auto& l : a.materials[i].layers) std::cout << "  [map " << int(l.map_type) << " " << l.texture << "]";
+        std::cout << "\n";
+    }
+    for (std::size_t i = 0; i < a.meshes.size(); ++i) {
+        auto& m = a.meshes[i];
+        std::cout << std::format("mesh {}: node {} '{}'{}, {} vertices, {} indices, {} submeshes, layers", i, m.node,
+                                 a.nodes[m.node].name, m.collision ? " (collision)" : "", m.vertex_count,
+                                 m.index_count, m.submeshes.size());
+        for (auto& at : m.attributes) std::cout << " " << at.type << ":" << at.size << "B";
+        std::cout << "\n";
+        for (auto& s : m.submeshes)
+            std::cout << std::format("    submesh: {} vertices, {} triangles, {} bones, material {}", s.vertex_count,
+                                     s.indices.size() / 3, s.bones, a.materials[s.material].name)
+                      << "\n";
+    }
+    for (auto& n : a.notes) std::cout << "note: " << n << "\n";
+}
+
+// --check: every .xmf and .xac the game has, parsed and turned into triangles; what varies, what fails, how long
+int mesh_check(const std::string& filter) {
+    auto& fs = game();
+    auto t0 = std::chrono::steady_clock::now();
+    std::size_t n_xmf = 0, ok_xmf = 0, n_xac = 0, ok_xac = 0, compressed = 0, plain = 0, deleted = 0;
+    std::size_t bbox_set = 0, unknown_set = 0, flags_set = 0, mats_exact = 0, mats_gap = 0;
+    std::map<std::size_t, std::size_t> mat_counts;
+    std::uint64_t bytes = 0, verts = 0, tris = 0;
+    std::map<std::string, std::size_t> variants, notes, errors;
+    std::map<std::string, std::string> variant_example, error_example;
+    auto shape = [](std::string s) {  // group messages by their wording, numbers removed
+        std::string o;
+        for (char c : s)
+            if (!(c >= '0' && c <= '9')) o += c;
+            else if (o.empty() || o.back() != '#') o += '#';
+        return o;
+    };
+    for (auto& [path, vf] : fs.files()) {
+        bool xmf = path.ends_with(".xmf"), xac = path.ends_with(".xac");
+        if (!xmf && !xac) continue;
+        if (!filter.empty() && path.find(filter) == std::string::npos) continue;
+        if (vf.patches.empty() && !vf.base) continue;
+        const x4::FileRef& ref = vf.patches.empty() ? *vf.base : vf.patches.back();
+        if (ref.size == 0) {  // a 0-byte entry deletes an earlier file (docs/formats/catalog.md): nothing to read
+            ++deleted;
+            continue;
+        }
+        (xmf ? n_xmf : n_xac)++;
+        try {
+            auto b = fs.read(ref);
+            bytes += b.size();
+            if (xmf) {
+                auto f = x4::read_xmf(b);
+                auto sig = xmf_signature(f);
+                if (!variants[sig]++) variant_example[sig] = path;
+                for (auto& bf : f.buffers) (bf.compressed ? compressed : plain)++;
+                for (auto& n : f.notes) ++notes[shape(n)];
+                if (f.bbox_size != std::array<float, 3>{} || f.bbox_center != std::array<float, 3>{}) ++bbox_set;
+                if (f.culling_cw || f.right_hand || f.optimization) {
+                    ++flags_set;
+                    auto k = std::format("header culling_cw {} right_hand {} optimization {}", f.culling_cw,
+                                         f.right_hand, f.optimization);
+                    if (!notes[k]++) variant_example[k] = path;
+                }
+                for (auto& bf : f.buffers)
+                    if (bf.unknown != std::array<std::uint32_t, 5>{}) {
+                        ++unknown_set;
+                        break;
+                    }
+                ++mat_counts[f.materials.size()];
+                if (!f.materials.empty()) {  // do the ranges tile the index buffer in order?
+                    std::uint64_t at = 0;
+                    bool exact = true;
+                    for (auto& mt : f.materials) {
+                        if (mt.first != at) exact = false;
+                        at = std::uint64_t(mt.first) + mt.count;
+                    }
+                    (exact && at == f.index_count ? mats_exact : mats_gap)++;
+                    if (!(exact && at == f.index_count) && !notes["material ranges do not tile the indices"]++)
+                        variant_example["material ranges do not tile the indices"] = path;
+                }
+                auto m = x4::xmf_mesh(f);
+                verts += m.vertex_count();
+                tris += m.indices.size() / 3;
+                ++ok_xmf;
+            } else {
+                auto a = x4::read_xac(b);
+                static const std::regex sizes(R"(\(\d+ bytes\)|\d+ of \d+)");  // keep chunk types, drop sizes
+                for (auto& n : a.notes) ++notes["xac: " + std::regex_replace(n, sizes, "#")];
+                for (auto& m : a.meshes) {
+                    auto mm = x4::xac_mesh(a, m);
+                    verts += mm.vertex_count();
+                    tris += mm.indices.size() / 3;
+                }
+                ++ok_xac;
+            }
+        } catch (const std::exception& e) {
+            auto k = shape(e.what());
+            if (!errors[k]++) error_example[k] = path + ": " + e.what();
+        }
+    }
+    double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    std::cout << std::format("xmf: {} of {} parse and triangulate; xac: {} of {}; {:.1f} MB read in {:.1f} s", ok_xmf,
+                             n_xmf, ok_xac, n_xac, bytes / 1e6, secs)
+              << "\n";
+    std::cout << std::format("buffers: {} zlib, {} plain; {} vertices, {} triangles in all; {} 0-byte (deleted) entries",
+                             compressed, plain, verts, tris, deleted)
+              << "\n";
+    std::cout << std::format("xmf headers: {} with a bounding box, {} with culling/handedness/optimization set, {} with "
+                             "non-zero unknown descriptor fields; material ranges tile the indices in {}, not in {}",
+                             bbox_set, flags_set, unknown_set, mats_exact, mats_gap)
+              << "\nmaterials per file:";
+    for (auto& [k, n] : mat_counts) std::cout << " " << k << ":" << n;
+    std::cout << "\n";
+    std::vector<std::pair<std::size_t, std::string>> v;
+    for (auto& [k, n] : variants) v.push_back({n, k});
+    std::sort(v.rbegin(), v.rend());
+    std::cout << "xmf layouts (" << v.size() << "):\n";
+    for (auto& [n, k] : v) std::cout << std::format("  {:>6}  {}\n          e.g. {}\n", n, k, variant_example[k]);
+    if (!notes.empty()) std::cout << "notes:\n";
+    for (auto& [k, n] : notes) {
+        std::cout << std::format("  {:>6}  {}\n", n, k);
+        if (variant_example.contains(k)) std::cout << "          e.g. " << variant_example[k] << "\n";
+    }
+    if (!errors.empty()) std::cout << "errors:\n";
+    for (auto& [k, n] : errors) std::cout << std::format("  {:>6}  {}\n          e.g. {}\n", n, k, error_example[k]);
+    return errors.empty() ? 0 : 1;
+}
+
+int cmd_mesh(const Args& a) {
+    if (a.has("rewrite")) return xmf_rewrite(game(), a.pos.size() >= 2 ? x4::normalize_path(a.pos[1]) : std::string());
+    if (a.has("check")) {
+        int r = mesh_check(a.pos.size() >= 2 ? x4::normalize_path(a.pos[1]) : std::string());
+        print_warnings();
+        return r;
+    }
+    if (a.has("check-frames")) return xmf_frames(game(), a.pos.size() >= 2 ? x4::normalize_path(a.pos[1]) : std::string());
+    if (a.has("check-shapes")) return jcs_check(game(), a.pos.size() >= 2 ? x4::normalize_path(a.pos[1]) : std::string());
+    if (a.pos.size() < 2) throw x4::Error("usage: mesh <path.xmf|path.xac> [-o out.obj] [--info] | mesh --check [text]");
+    std::string where;
+    auto bytes = read_model_file(a.pos[1], &where);
+    std::cout << a.pos[1] << "  (" << where << ")\n";
+    x4::ObjWriter w;
+    w.vertex_colors = a.has("textures");
+    if (is_xac(bytes)) {
+        auto actor = x4::read_xac(bytes);
+        if (a.has("info") || !a.has("o")) xac_info(actor);
+        for (auto& m : actor.meshes) {
+            if (m.collision && !a.has("collision")) continue;
+            auto mesh = x4::xac_mesh_right_handed(actor, m);
+            if (a.has("info")) std::cout << "  " << actor.nodes[m.node].name << ": " << bounds_text(x4::bounds(mesh)) << "\n";
+            w.add(mesh, actor.nodes[m.node].name, {}, false);
+        }
+    } else {
+        auto f = x4::read_xmf(bytes);
+        if (a.has("info") || !a.has("o")) xmf_info(f);
+        auto mesh = x4::xmf_mesh(f);
+        std::cout << "triangles " << mesh.indices.size() / 3 << ", bounds " << bounds_text(x4::bounds(mesh)) << " (game space)\n";
+        auto stem = x4::utf8_path(a.pos[1]).stem().string();
+        w.add(mesh, stem);
+    }
+    if (a.has("o")) write_obj(w, a.get("o"), a.get("textures"));
+    print_warnings();
+    return 0;
+}
+
+int number_opt(const Args& a, const char* key, int def);  // below
+
+int model_slots(const std::string& name, const std::string& loadout, int lang) {
+    auto& fs = game();
+    auto ix = x4::AssetIndex::load(fs);
+    auto ship = x4::equipment_slots(fs, ix, name, loadout);
+    auto all = x4::load_equipment(fs, ix);
+    auto db = x4::TextDb::load(fs, lang);
+    std::cout << "macro      " << ship.macro << "\nloadout    "
+              << (ship.loadout.empty() ? "none (the game equips it at run time)" : ship.loadout) << "\n";
+    std::map<std::vector<const x4::Equipment*>, std::vector<const x4::EquipmentSlot*>> groups;  // slots taking the same
+    std::vector<std::vector<const x4::Equipment*>> order;
+    for (auto& s : ship.slots) {
+        std::vector<const x4::Equipment*> fit;
+        for (auto& e : all)
+            if (x4::equipment_fits(s.tags, e.tags)) fit.push_back(&e);
+        auto [it, fresh] = groups.try_emplace(fit);
+        if (fresh) order.push_back(fit);
+        it->second.push_back(&s);
+    }
+    for (auto& fit : order) {
+        std::cout << "\n";
+        for (auto* s : groups[fit])
+            std::cout << std::format("  {:<28} {} {}{}  {}\n", s->name, s->size.empty() ? "-" : s->size, s->kind,
+                                     s->group.empty() ? "" : "  " + s->group, s->macro.empty() ? "(empty)" : s->macro);
+        std::cout << "    " << fit.size() << " fit:\n";
+        for (auto* e : fit) {
+            x4::MacroInfo info;
+            info.ident_name = e->name;
+            std::cout << std::format("    {} {:<44} {}\n", e->ware.empty() ? "*" : " ", e->macro,
+                                     e->name.empty() ? "" : printable_text(x4::macro_display_name(info, db), false));
+        }
+    }
+    std::cout << "\n" << ship.slots.size() << " slots\n";
+    return 0;
+}
+
+int cmd_model(const Args& a) {
+    if (a.pos.size() < 2) throw x4::Error("usage: model <macro or component> [-o out.obj] [--lod N] [--collision] [--no-connected] [--loadout id|none] [--equip slot=macro] | --slots");
+    if (a.has("slots")) return model_slots(a.pos[1], a.get("loadout"), number_opt(a, "lang", x4::kEnglish));
+    auto& fs = game();
+    auto ix = x4::AssetIndex::load(fs);
+    x4::ModelOptions opt;
+    if (a.has("lod")) {
+        auto v = a.get("lod");
+        auto [p, ec] = std::from_chars(v.data(), v.data() + v.size(), opt.lod);
+        if (ec != std::errc() || p != v.data() + v.size() || opt.lod < 0) throw x4::Error("--lod takes a number >= 0");
+    }
+    opt.collision = a.has("collision");
+    opt.connected = !a.has("no-connected");
+    opt.loadout = a.get("loadout");
+    std::istringstream choices(a.get("equip"));
+    for (std::string line; std::getline(choices, line);) {
+        const auto eq = line.find('=');
+        if (eq == std::string::npos || !eq) throw x4::Error("--equip takes <slot>=<macro>, got " + line);
+        opt.equip[line.substr(0, eq)] = line.substr(eq + 1);
+    }
+    auto m = x4::load_model(fs, ix, a.pos[1], opt);
+    if (!m.macro.empty()) std::cout << "macro      " << m.macro << "\n";
+    std::cout << "component  " << m.component << "  (" << m.component_file << ")\n";
+    std::cout << "geometry   " << m.geometry << "\n";
+    if (!m.macro.empty() && opt.connected)
+        std::cout << "loadout    " << (m.loadout.empty() ? "none (equipment slots stay empty)" : m.loadout) << "\n";
+    std::size_t loaded = 0, own = 0, own_loaded = 0, effects = 0, mixed = 0;
+    const auto light = x4::effect_materials(fs);
+    for (auto& p : m.parts) {
+        const bool effect = x4::is_effect(m.meshes[&p - m.parts.data()], light);
+        effects += effect;
+        std::size_t light_groups = 0, light_triangles = 0;  // light inside a part with hull
+        if (!effect)
+            for (auto& g : m.meshes[&p - m.parts.data()].groups)
+                if (g.count && x4::is_effect(g, light)) ++light_groups, light_triangles += g.count / 3;
+        mixed += light_groups > 0;
+        if (p.vertices) ++loaded;
+        if (!p.slot.empty()) continue;  // attached: summed up per macro below
+        ++own;
+        if (p.vertices) ++own_loaded;
+        auto b = x4::bounds(m.meshes[&p - m.parts.data()]);
+        std::cout << std::format("  {:<36} {:>7} v {:>7} t  pos ({:.2f}, {:.2f}, {:.2f})", p.name, p.vertices,
+                                 p.triangles, p.world.pos[0], p.world.pos[1], p.world.pos[2]);
+        if (!b.empty)
+            std::cout << std::format("  size {:.2f} x {:.2f} x {:.2f}", b.max[0] - b.min[0], b.max[1] - b.min[1],
+                                     b.max[2] - b.min[2]);
+        if (!p.parent.empty()) std::cout << "  parent " << p.parent;
+        if (!p.ref.empty()) std::cout << "  ref " << p.ref;
+        if (effect) std::cout << "  effect";
+        if (light_groups) std::cout << std::format("  {} effect groups ({} t)", light_groups, light_triangles);
+        if (p.invisible) std::cout << "  never drawn";
+        if (!p.error.empty()) std::cout << "  -- " << p.error;
+        std::cout << "\n";
+    }
+    std::cout << own_loaded << " of " << own << " parts loaded\n";
+    std::size_t failed = 0;
+    for (auto& at : m.attachments) {
+        std::size_t tris = 0, n = 0;
+        std::string bad;
+        for (std::size_t i = 0; i < m.parts.size(); ++i) {
+            auto& p = m.parts[i];
+            if (p.slot != at.slot) continue;
+            tris += p.triangles;
+            if (p.vertices) ++n;
+            if (!p.error.empty()) bad += "\n      " + p.name + " -- " + p.error;
+        }
+        std::cout << std::format("  {:<40} {} {}  {} of {} parts, {} t  pos ({:.2f}, {:.2f}, {:.2f})", at.slot,
+                                 at.equipment ? "equipment" : "macro", at.macro, n, at.parts, tris, at.world.pos[0],
+                                 at.world.pos[1], at.world.pos[2]);
+        if (!at.error.empty()) std::cout << "  -- " << at.error;
+        std::cout << bad << "\n";
+        if (!at.error.empty()) ++failed;
+    }
+    if (!m.attachments.empty())
+        std::cout << m.attachments.size() - failed << " of " << m.attachments.size() << " connected macros attached, "
+                  << loaded << " of " << m.parts.size() << " parts loaded in all\n";
+    if (mixed) std::cout << mixed << " parts hold effect groups beside solid ones\n";
+    if (effects) std::cout << effects << " parts are effects (drawn as light: exhaust plumes, light cones, holograms)\n";
+    if (a.has("o")) {
+        x4::ObjWriter w;
+        w.vertex_colors = a.has("textures");
+        if (w.vertex_colors && !m.macro.empty()) {
+            // in the paint of the race that makes it, as the editor shows it: bare, a hull has the odd colours it is keyed in
+            std::string race;
+            if (auto mac = x4::find_macro(fs, ix, m.macro)) {
+                auto doc = x4::read_index_file(fs, mac->match.path);
+                for (auto n : doc->document_element().children("macro"))
+                    if (x4::normalize_path(n.attribute("name").as_string()) == x4::normalize_path(m.macro))
+                        race = n.child("properties").child("identification").attribute("makerrace").as_string();
+            }
+            const auto paint = x4::race_paint(fs, race);
+            const auto lib = x4::MaterialLibrary::load(fs);
+            if (!paint.id.empty())
+                for (auto& mesh : m.meshes) {
+                    if (mesh.masks.size() != mesh.colors.size()) continue;
+                    std::vector<bool> hull(mesh.colors.size() / 4);  // painted: only what the paint's shaders draw
+                    for (auto& g : mesh.groups) {
+                        const auto* mat = lib.find(g.material);
+                        if (mat && mat->shader.find("surface") != std::string::npos || (mat && mat->shader.find("boron") != std::string::npos))
+                            for (std::size_t i = g.first; i < std::size_t(g.first) + g.count && i < mesh.indices.size(); ++i)
+                                if (mesh.indices[i] < hull.size()) hull[mesh.indices[i]] = true;
+                    }
+                    for (std::size_t v = 0; v < hull.size(); ++v) {
+                        if (!hull[v] || !mesh.masks[v * 4]) continue;
+                        auto* c = &mesh.colors[v * 4];
+                        const auto p = x4::painted(paint, {c[0] / 255.0f, c[1] / 255.0f, c[2] / 255.0f}, mesh.masks[v * 4] / 255.0f);
+                        for (int i = 0; i < 3; ++i) c[i] = static_cast<std::uint8_t>(p[i] * 255 + 0.5f);
+                    }
+                }
+            std::cout << "paint      " << (paint.id.empty() ? "none" : paint.id + " (" + paint.faction + ")") << "\n";
+        }
+        x4::add_model(w, m);
+        write_obj(w, a.get("o"), a.get("textures"));
+    }
+    print_warnings();
+    return 0;
+}
+
+int number_opt(const Args& a, const char* key, int def) {
+    if (!a.has(key)) return def;
+    const std::string s = a.get(key);
+    int v = 0;
+    auto r = std::from_chars(s.data(), s.data() + s.size(), v);
+    if (r.ec != std::errc() || r.ptr != s.data() + s.size() || v < 0) throw x4::Error(std::string("--") + key + " takes a number");
+    return v;
+}
+
+void save_png(const x4::Image& img, const std::string& out) {
+    auto png = x4::write_png(img);
+    write_out(std::string(png.begin(), png.end()), out);
+    std::cout << std::format("{}: {} x {}\n", out, img.width, img.height);
+}
+
+// runs job(i) for every i below n on all cores (decoding thousands of textures); a job catches its own errors
+template <class Job>
+void on_all_cores(std::size_t n, Job job) {
+    std::atomic<std::size_t> next = 0;
+    std::vector<std::jthread> threads;
+    for (unsigned t = std::max(1u, std::thread::hardware_concurrency()); t > 0; --t)
+        threads.emplace_back([&] {
+            for (std::size_t i; (i = next++) < n;) job(i);
+        });
+}
+
+std::string describe(const x4::DdsInfo& d) {
+    std::string s = std::format("{} x {}", d.width, d.height);
+    if (d.depth > 1) s += std::format(" x {}", d.depth);
+    s += std::format(", {} ({}), {} mip levels", x4::to_string(d.format), d.format_name, d.mips);
+    if (d.cube) s += ", cube map";
+    if (d.layers > 1) s += std::format(", {} layers", d.layers);
+    return s;
+}
+
+// every name icons.xml gives: patterns as the files they cover, states through their active icon
+int icon_check() {
+    auto& fs = game();
+    auto t0 = std::chrono::steady_clock::now();
+    auto icons = x4::IconIndex::load(fs);
+    std::vector<std::string> names;
+    std::size_t exact = 0, states = 0, patterns = 0, covered = 0;
+    for (auto& e : icons.entries()) {
+        if (!e.wildcard) {
+            names.push_back(e.name);
+            ++(e.texture.empty() ? states : exact);
+            continue;
+        }
+        ++patterns;
+        // (invert the pattern: the files in its folder, back to the names that reach them)
+        std::string path = x4::normalize_path(e.texture);
+        const auto star = path.find('*'), dot = path.rfind('.');
+        if (star == path.npos || dot == path.npos || dot < star) continue;
+        const std::string head = path.substr(0, star), tail = path.substr(star + 1, dot - star - 1);
+        for (auto it = fs.files().lower_bound(head); it != fs.files().end() && it->first.starts_with(head); ++it) {
+            const std::string& f = it->first;
+            const auto end = f.rfind('.');
+            if (end == f.npos || end < head.size() + tail.size() || f.find('/', head.size()) != f.npos) continue;
+            std::string part = f.substr(head.size(), end - head.size());
+            if (!part.ends_with(tail) || part.ends_with("-small")) continue;  // -small: the low quality twin of a file
+            part.resize(part.size() - tail.size());
+            std::string name = e.name;
+            name.replace(name.find('*'), 1, part);
+            names.push_back(std::move(name));
+            ++covered;
+        }
+    }
+    struct Result {
+        bool file = false, ok = false;
+        std::string what, wanted;
+    };
+    std::vector<Result> results(names.size());
+    on_all_cores(names.size(), [&](std::size_t i) {
+        auto& r = results[i];
+        try {
+            auto m = icons.find(names[i]);
+            r.wanted = m.wanted;
+            r.file = !m.file.empty();
+            if (!r.file) return;
+            x4::load_icon(fs, m, 64);
+            r.ok = true;
+        } catch (const std::exception& e) {
+            r.what = e.what();
+        }
+    });
+    std::size_t found = 0, decoded = 0;
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        auto& r = results[i];
+        found += r.file, decoded += r.ok;
+        if (!r.file) std::cout << "no texture: " << names[i] << " -> " << (r.wanted.empty() ? "?" : r.wanted) << "\n";
+        else if (!r.ok) std::cout << "FAILED " << names[i] << ": " << r.what << "\n";
+    }
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    std::cout << std::format("{} icon names: {} with a texture, {} with states, {} from {} patterns\n", names.size(), exact,
+                             states, covered, patterns);
+    std::cout << std::format("{} have a file, {} name one that does not exist; {} decoded, {} failed ({} ms)\n", found,
+                             names.size() - found, decoded, found - decoded, ms);
+    return found == decoded ? 0 : 1;
+}
+
+int cmd_icon(const Args& a) {
+    if (a.has("check")) return icon_check();
+    if (a.pos.size() < 2) throw x4::Error("usage: icon <name> [-o out.png] [--size N] | icon --check");
+    auto icons = x4::IconIndex::load(game());
+    auto m = icons.find(a.pos[1]);
+    if (m.file.empty()) {
+        std::cerr << (m.entry ? "the icon's texture does not exist: " + m.wanted : "no icon " + a.pos[1] + " in libraries/icons.xml")
+                  << "; the game's menus show " << x4::icon_fallback(a.pos[1]) << " instead\n";
+        return 1;
+    }
+    std::cout << a.pos[1] << ": " << m.file << " (entry " << m.entry->name << ")\n";
+    if (a.has("o")) save_png(x4::load_icon(game(), m, static_cast<std::uint32_t>(number_opt(a, "size", 0))), a.get("o"));
+    return 0;
+}
+
+int texture_check(const std::string& filter) {
+    auto& fs = game();
+    auto t0 = std::chrono::steady_clock::now();
+    std::vector<const x4::VirtualFile*> files;
+    for (auto& [path, vf] : fs.files())
+        if ((path.ends_with(".gz") || path.ends_with(".dds")) && path.find(filter) != path.npos &&
+            (vf.patches.empty() ? vf.base && vf.base->size : vf.patches.back().size > 0))  // 0 bytes: deleted
+            files.push_back(&vf);
+    std::vector<std::string> formats(files.size()), errors(files.size());
+    std::atomic<std::uint64_t> packed = 0, plain = 0;
+    on_all_cores(files.size(), [&](std::size_t i) {
+        try {
+            auto b = x4::read_whole(fs, files[i]->path);
+            packed += b.size();
+            if (x4::is_gzip(b)) b = x4::gunzip(b);
+            plain += b.size();
+            auto d = x4::dds_info(b);
+            formats[i] = std::format("{} ({}){}", x4::to_string(d.format), d.format_name,
+                                     d.cube ? ", cube" : d.depth > 1 ? ", volume" : d.layers > 1 ? ", array" : "");
+            x4::read_texture(b, 256);
+            x4::decode_dds(b, d.mips - 1, d.depth > 1 ? 0 : d.layers - 1);  // (the last picture: the file is all there)
+        } catch (const std::exception& e) {
+            errors[i] = e.what();
+        }
+    });
+    std::map<std::string, std::size_t> count;
+    std::size_t failed = 0;
+    for (std::size_t i = 0; i < files.size(); ++i) {
+        if (!formats[i].empty()) ++count[formats[i]];
+        if (errors[i].empty()) continue;
+        ++failed;
+        std::cout << "FAILED " << files[i]->path << ": " << errors[i] << "\n";
+    }
+    for (auto& [f, n] : count) std::cout << std::format("{:7} {}\n", n, f);
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    std::cout << std::format("{} textures, {} failed; {} MB, {} MB unpacked, {} ms\n", files.size(), failed, packed / 1000000,
+                             plain / 1000000, ms);
+    return failed ? 1 : 0;
+}
+
+void print_value(const x4::Field& f, const x4::EntityValue& v, const std::string& indent) {
+    if (f.type != x4::FieldType::Rows) {
+        std::cout << v.text << (v.display.empty() || v.display == v.text ? "" : "  (" + printable_text(v.display, true) + ")") << "\n";
+        return;
+    }
+    std::cout << v.rows.size() << "\n";
+    for (auto& row : v.rows) {
+        std::cout << indent << "-\n";
+        for (auto& c : f.columns)
+            if (auto cell = row.find(c.key); cell != row.end()) {
+                std::cout << indent << "  " << c.key << ": ";
+                print_value(c, cell->second, indent + "    ");
+            }
+    }
+}
+
+// the entity store over two views of the game, as the editor has them: with the one --project and without it
+struct ProjectStore {
+    std::shared_ptr<const x4::GameFs> with, without;
+    std::unique_ptr<x4::EntityStore> store;
+    std::string project;  // its id
+    std::function<std::shared_ptr<const x4::TextDb>(int)> texts;
+    ProjectStore() {
+        with = without = x4::GameFs::open(g_fs_options);
+        if (g_fs_options.extension_folders.size() == 1) {
+            project = x4::parse_extension(g_fs_options.extension_folders[0]).id;
+            auto o = g_fs_options;
+            o.extension_folders.clear();
+            o.exclude_ids.push_back(project);
+            without = x4::GameFs::open(o);
+        }
+        texts = [known = std::make_shared<std::map<int, std::shared_ptr<const x4::TextDb>>>(), game = with](int l) {
+            auto& t = (*known)[l];
+            if (!t) t = std::make_shared<x4::TextDb>(x4::TextDb::load(*game, l));
+            return t;
+        };
+        store = std::make_unique<x4::EntityStore>(with, without, std::make_shared<x4::AssetIndex>(x4::AssetIndex::load(*with)), project,
+                                                  texts);
+    }
+    int write(const x4::EditedFiles& files) const {
+        const auto left_over = store->unused_texts(files);
+        for (auto* set : {&files, &left_over})
+            for (auto& w : x4::write_project_files(*without, g_fs_options.extension_folders.at(0), *set))
+                std::cout << w.path << "\t" << w.ops << " ops\n";
+        return 0;
+    }
+};
+
+// entity <kind> --table: tab-separated, a line per entity, numbers as the files write them
+int entity_table(const x4::EntityStore& store, const x4::EntityKind& kind, const Args& a, int lang) {
+    std::vector<std::string> fields;
+    std::istringstream list(a.get("table"));
+    for (std::string f; std::getline(list, f, ',');)
+        if (!f.empty()) fields.push_back(f);
+    auto t = store.table(kind, fields, lang);
+    auto sort = a.get("sort");
+    if (!sort.empty()) {
+        const bool down = sort.starts_with("-");
+        if (down) sort.erase(0, 1);
+        const auto col = std::find_if(t.fields.begin(), t.fields.end(), [&](auto f) { return f->key == sort; }) - t.fields.begin();
+        const bool by_id = sort == "id", by_name = sort == "name";
+        if (!by_id && !by_name && col == std::ssize(t.fields)) throw x4::Error("--sort " + sort + ": no column of the table");
+        using Key = std::pair<double, std::string>;  // numbers by value, the rest by what is read
+        auto key = [&](const x4::EntityTable::Row& r) -> std::optional<Key> {
+            if (by_id || by_name) return Key(0, by_id ? r.summary.id : r.summary.name);
+            auto& v = r.values[col];
+            if (!v.present) return std::nullopt;
+            double n = 0;
+            auto [p, ec] = std::from_chars(v.text.data(), v.text.data() + v.text.size(), n);
+            const bool number = ec == std::errc() && p == v.text.data() + v.text.size();
+            return number ? Key(n, "") : Key(0, v.display.empty() ? v.text : v.display);
+        };
+        std::stable_sort(t.rows.begin(), t.rows.end(), [&](auto& x, auto& y) {
+            const auto i = key(x), j = key(y);
+            if (!i || !j) return i.has_value() && !j.has_value();  // without a value: last either way
+            return down ? *j < *i : *i < *j;
+        });
+    }
+    std::cout << "id\tname";
+    for (auto f : t.fields) std::cout << "\t" << f->key;
+    std::cout << "\n";
+    for (auto& r : t.rows) {
+        std::cout << r.summary.id << "\t" << printable_text(r.summary.name, false);
+        for (auto& v : r.values) std::cout << "\t" << printable_text(v.display.empty() ? v.text : v.display, false);
+        std::cout << "\n";
+    }
+    return 0;
+}
+
+int cmd_entity(const Args& a) {
+    if (a.has("kinds")) {
+        for (auto& k : x4::entity_kinds()) {
+            std::cout << k.id << "\t" << k.plural << "\t" << k.file << "\n";
+            for (auto& s : k.sections)
+                for (auto& f : s.fields)
+                    std::cout << "    " << f.key << "\t" << f.label << (f.unit.empty() ? "" : " [" + f.unit + "]") << "\n";
+        }
+        return 0;
+    }
+    const bool changes = a.has("changes"), whole = a.has("duplicate") || a.has("remove"), save = a.pos.size() > 3 || whole;
+    const auto projects = g_fs_options.extension_folders;
+    if ((changes || save) && projects.size() != 1) throw x4::Error("this needs exactly one --project <dir>");
+    int lang = static_cast<int>(number_opt(a, "lang", x4::kEnglish));
+    const ProjectStore opened;
+    auto& store = *opened.store;
+    if (changes) {
+        const x4::MissionStore missions(opened.with, opened.without, opened.project, opened.texts);
+        for (auto& c : x4::project_summary(store, missions, projects[0], opened.project, lang)) {  // as "My mod" in the editor
+            std::cout << c.action << "\t" << (c.kind.empty() ? c.path : c.kind + " " + c.id + (c.name == c.id ? "" : " (" + c.name + ")"));
+            if (!c.where.empty()) std::cout << "\t" << c.where;
+            if (!c.label.empty()) std::cout << "\t" << c.label << ": " << c.before << " -> " << c.after;
+            std::cout << "\n";
+        }
+        return 0;
+    }
+    if (a.pos.size() < 2) throw x4::Error("usage: entity --kinds | --changes | <kind> [<id> [<field>=<value> ...]]");
+    auto kind = x4::find_entity_kind(a.pos[1]);
+    if (!kind) throw x4::Error("no kind " + a.pos[1] + " (entity --kinds lists them)");
+    if (a.has("table")) return entity_table(store, *kind, a, lang);
+    if (a.pos.size() == 2) {
+        auto lower = [](std::string s) {
+            for (auto& ch : s) if (ch >= 'A' && ch <= 'Z') ch += 32;
+            return s;
+        };
+        auto want = lower(a.get("find"));
+        for (auto& s : store.list(*kind, lang))
+            if (want.empty() || lower(s.id).contains(want) || lower(s.name).contains(want))
+                std::cout << (s.added ? "+" : s.modified ? "*" : " ") << s.id << "\t" << s.name << "\t" << s.group_name << "\n";
+        return 0;
+    }
+    if (whole) {
+        if (a.pos.size() != 3) throw x4::Error("usage: entity <kind> <id> --duplicate <new id> [--name N] | --remove");
+        auto files = a.has("remove") ? store.remove(*kind, a.pos[2])
+                                     : store.duplicate(*kind, a.pos[2], a.get("duplicate"), a.get("name"), lang);
+        return opened.write(files);
+    }
+    if (save) {
+        std::vector<x4::EntityChange> edits;
+        for (std::size_t i = 3; i < a.pos.size(); ++i) {
+            auto eq = a.pos[i].find('=');
+            if (eq == std::string::npos) throw x4::Error("expected <field>=<value>, got " + a.pos[i]);
+            x4::EntityChange c{a.pos[i].substr(0, eq), {}};
+            auto f = x4::find_field(*kind, c.key);
+            if (f && f->type == x4::FieldType::Rows) throw x4::Error(c.key + " is a list: edit it in X4Kit.exe");
+            c.value.text = a.pos[i].substr(eq + 1);
+            c.value.present = !c.value.text.empty();
+            edits.push_back(std::move(c));
+        }
+        return opened.write(store.edit(*kind, a.pos[2], edits, lang));
+    }
+    auto d = store.read(*kind, a.pos[2], lang);
+    if (!d) throw x4::Error("no " + kind->id + " " + a.pos[2]);
+    std::cout << d->summary.name << "\n";
+    if (!d->macro.empty()) std::cout << "macro: " << d->macro << "\t" << d->macro_path << "\n";
+    for (auto& s : kind->sections) {
+        std::cout << "\n" << s.label << "\n";
+        for (auto& f : s.fields) {
+            std::cout << "  " << f.key << ": ";
+            print_value(f, d->values[f.key], "    ");
+            if (d->summary.added || d->values[f.key] == d->game_values[f.key]) continue;
+            std::cout << "    in the game: ";
+            print_value(f, d->game_values[f.key], "      ");
+        }
+    }
+    return 0;
+}
+
+// map new-cluster | new-sector | gate | no-gate | region | no-region | own-region | remove
+int map_edit(const Args& a, int lang) {
+    if (g_fs_options.extension_folders.size() != 1) throw x4::Error("this needs exactly one --project <dir>");
+    const ProjectStore opened;
+    auto& store = *opened.store;
+    const auto& what = a.pos[1];
+    auto arg = [&](std::size_t i) {
+        if (a.pos.size() <= i) throw x4::Error("map " + what + ": something is missing (x4kit-cli --help)");
+        return a.pos[i];
+    };
+    auto number = [&](const std::string& s) {
+        double v = 0;
+        auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
+        if (ec != std::errc() || p != s.data() + s.size()) throw x4::Error("'" + s + "' is not a number");
+        return v;
+    };
+    auto made = [&](const x4::MapEdit& e) {
+        std::cout << e.id << "\n";
+        return opened.write(e.files);
+    };
+    if (what == "new-cluster")
+        return made(x4::add_cluster(store, {arg(2), number(arg(3)) * x4::kClusterWidth, number(arg(4)) * x4::kClusterHeight, arg(5)}, lang));
+    if (what == "new-sector") return made(x4::add_sector(store, {arg(2), arg(3)}, lang));
+    if (what == "gate") return made(x4::add_gate(store, arg(2), arg(3)));
+    if (what == "region") return made(x4::add_region(store, arg(2), arg(3)));
+    if (what == "own-region") return made(x4::own_region(store, arg(2), arg(3), lang));
+    if (what == "no-region") return opened.write(x4::remove_region(store, arg(2), arg(3)));
+    if (what == "no-gate") return opened.write(x4::remove_gate(store, arg(2)));
+    if (what == "remove") return opened.write(x4::remove_place(store, arg(2)));
+    throw x4::Error("map " + what + ": no such command");
+}
+
+int cmd_map(const Args& a) {
+    if (a.pos.size() > 1) return map_edit(a, static_cast<int>(number_opt(a, "lang", x4::kEnglish)));
+    auto& fs = game();
+    const int lang = static_cast<int>(number_opt(a, "lang", x4::kEnglish));
+    auto texts = x4::TextDb::load(fs, lang), english = x4::TextDb::load(fs, x4::kEnglish);
+    x4::ResolveOptions opt;
+    opt.fallback = &english;
+    auto index = x4::AssetIndex::load(fs);
+    auto map = x4::load_map(index, [&](const std::string& p) { return std::shared_ptr<const pugi::xml_document>(fs.merge_xml(p, g_nondiff).doc); },
+                            [&](std::string_view raw) { return printable_text(x4::resolve_text(texts, raw, 0, opt), true); });
+    std::map<std::string, std::string> names, owners;
+    for (auto& f : map.factions) owners[f.id] = f.name;
+    std::size_t sectors = 0;
+    for (auto& c : map.clusters)
+        for (auto& s : c.sectors) names[s.macro] = s.name, ++sectors;
+    if (a.has("links")) {
+        for (auto& l : map.links) std::cout << (l.highway ? "highway" : "gate") << "\t" << l.name << "\t" << names[l.from] << "\t" << names[l.to] << "\n";
+    } else {
+        for (auto& c : map.clusters) {
+            std::cout << std::format("{}\t{}\t{:.0f}, {:.0f}\n", c.name, c.macro, c.x / x4::kClusterWidth, c.z / x4::kClusterHeight);
+            for (auto& s : c.sectors) {
+                std::cout << std::format("  {}\t{}\t{}\t{} stations\tsun {:.2f}\teconomy {:.2f}\tsecurity {:.2f}", s.name, s.macro,
+                                         s.owner.empty() ? "-" : owners[s.owner], s.stations.size(), s.sunlight, s.economy, s.security);
+                std::map<std::string, int> wares;
+                for (auto& r : s.resources) ++wares[r.ware];
+                for (auto& [w, n] : wares) std::cout << "\t" << w << " x" << n;
+                std::cout << "\n";
+            }
+        }
+    }
+    for (auto& n : map.notes) std::cerr << "note: " << n << "\n";
+    std::cerr << map.clusters.size() << " clusters, " << sectors << " sectors, " << map.links.size() << " links\n";
+    return 0;
+}
+
+int cmd_texture(const Args& a) {
+    if (a.has("check")) return texture_check(a.pos.size() > 1 ? x4::normalize_path(a.pos[1]) : "");
+    if (a.pos.size() < 2) throw x4::Error("usage: texture <path> [-o out.png] [--mip N] [--layer N] | texture --check [text]");
+    std::vector<std::uint8_t> bytes;
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(x4::utf8_path(a.pos[1]), ec)) {
+        auto s = read_file(x4::utf8_path(a.pos[1]));
+        bytes.assign(s.begin(), s.end());
+    } else {
+        // (the path as materials and icons.xml write it, too: .tga, .png or no extension)
+        auto index = x4::IconIndex::build({}, [](const std::string& p) { return game().find(p) != nullptr; });
+        auto path = index.texture_file(a.pos[1]);
+        if (path.empty()) throw x4::Error("no texture " + a.pos[1]);
+        std::cout << path << "\n";
+        bytes = x4::read_whole(game(), path);
+    }
+    if (x4::is_gzip(bytes)) bytes = x4::gunzip(bytes);
+    std::cout << describe(x4::dds_info(bytes)) << "\n";
+    if (a.has("o"))
+        save_png(x4::decode_dds(bytes, static_cast<std::uint32_t>(number_opt(a, "mip", 0)),
+                                static_cast<std::uint32_t>(number_opt(a, "layer", 0))), a.get("o"));
+    return 0;
 }
 
 }  // namespace
@@ -341,6 +1955,13 @@ int main(int argc, char** argv) {
         };
         try {
             if (s == "--game") g_fs_options.game = x4::utf8_path(value());
+            else if (s == "--project") g_fs_options.extension_folders.push_back(x4::utf8_path(value()));
+            else if (s == "--user") g_fs_options.user_folder = x4::utf8_path(value());
+            else if (s == "--no-user") g_no_user = true;
+            else if (s == "--no-workshop") g_no_workshop = true;
+            else if (s == "--id" || s == "--name" || s == "--author" || s == "--description" || s == "--to" ||
+                     s == "--from")
+                a.opt[s.substr(2)] = value();
             else if (s == "--ext-dir") g_fs_options.extension_dirs.push_back(x4::utf8_path(value()));
             else if (s == "--nondiff") {
                 std::string m = value();
@@ -357,7 +1978,19 @@ int main(int argc, char** argv) {
                     if (c > p) g_fs_options.extension_ids.push_back(list.substr(p, c - p));
                     p = c + 1;
                 }
-            } else if (s == "-o" || s == "--replace-threshold") a.opt[s == "-o" ? "o" : s.substr(2)] = value();
+            } else if (s == "--top" || s == "--lod" || s == "--loadout" || s == "--size" || s == "--mip" ||
+                       s == "--layer") a.opt[s.substr(2)] = value();
+            else if (s == "--textures") a.opt["textures"] = value();
+            else if (s == "--equip") a.opt["equip"] += value() + "\n";  // repeatable
+            else if (s == "--bone" || s == "--replace" || s == "--group") a.opt[s.substr(2)] += value() + "\n";  // repeatable
+            else if (s == "--as" || s == "--title" || s == "--like" || s == "--skeleton" || s == "--slot" || s == "--rigid" || s == "--max-texture")
+                a.opt[s.substr(2)] = value();
+            else if (s == "--forward" || s == "--up" || s == "--scale" || s == "--picture") a.opt[s.substr(2)] = value();  // ship import
+            else if (s == "--point") a.opt["point"] += value() + "\n";  // repeatable
+            else if (s == "--clip" || s == "--speed" || s == "--loop" || s == "--way") a.opt[s.substr(2)] = value();
+            else if (s == "--duplicate" || s == "--table" || s == "--sort") a.opt[s.substr(2)] = value();
+            else if (s == "--lang" || s == "--resolve" || s == "--find") a.opt[s.substr(2)] = value();
+            else if (s == "-o" || s == "--replace-threshold") a.opt[s == "-o" ? "o" : s.substr(2)] = value();
             else if (s == "-h" || s == "--help") { std::cout << kUsage; return 0; }
             else if (s.starts_with("--")) a.opt[s.substr(2)] = "";
             else if (s.starts_with("-") && s.size() > 1) a.opt[s.substr(1)] = "";
@@ -366,6 +1999,15 @@ int main(int argc, char** argv) {
             std::cerr << "error: " << e.what() << "\n";
             return 2;
         }
+    }
+    // the player's folder: their extension choices, their extensions folder, their debug log
+    if (!g_no_user && g_fs_options.user_folder.empty()) g_fs_options.user_folder = x4::find_user_folder();
+    if (g_no_user) g_fs_options.user_folder.clear();
+    g_fs_options.workshop = !g_no_workshop;  // subscribed Steam Workshop items, ids ws_<item>
+    if (!g_fs_options.user_folder.empty()) {
+        auto user_ext = g_fs_options.user_folder.parent_path() / "extensions";
+        std::error_code ec;
+        if (std::filesystem::is_directory(user_ext, ec)) g_fs_options.extension_dirs.push_back(user_ext);
     }
     if (a.pos.empty()) {
         std::cout << kUsage;
@@ -381,6 +2023,48 @@ int main(int argc, char** argv) {
         if (c == "verify") return cmd_verify(a);
         if (c == "patch") return cmd_patch(a);
         if (c == "diff") return cmd_diff(a);
+        if (c == "new") return cmd_new(a);
+        if (c == "check") return cmd_check(a);
+        if (c == "author") return cmd_author(a);
+        if (c == "pack") return cmd_pack(a);
+        if (c == "install") return cmd_install(a);
+        if (c == "log") return cmd_log(a);
+        if (c == "icon") return cmd_icon(a);
+        if (c == "texture") return cmd_texture(a);
+        if (c == "uninstall") return cmd_uninstall(a);
+        if (c == "text") return cmd_text(a);
+        if (c == "entity") return cmd_entity(a);
+        if (c == "mission") return cmd_mission({a.pos, a.opt, {}, {}}, g_fs_options);
+        if (c == "map") return cmd_map(a);
+        if (c == "macro") return cmd_macro(a);
+        if (c == "mesh") return cmd_mesh(a);
+        if (c == "scene") return cmd_scene({a.pos, a.opt, {}, {}});
+        if (c == "ship") return cmd_ship({a.pos, a.opt, {}, {}}, g_fs_options);
+        if (c == "model") return cmd_model(a);
+        if (c == "voice") return cmd_voice({a.pos, a.opt, g_fs_options.extension_folders, {}}, game());
+        if (c == "motion") {
+            const auto projects = g_fs_options.extension_folders;
+            const auto with_project = [o = g_fs_options] { return x4::GameFs::open(o); };
+            if (a.pos.size() > 1 && (a.pos[1] == "import" || a.pos[1] == "remove") && projects.size() == 1) {  // (as for character)
+                g_fs_options.exclude_ids.push_back(x4::parse_extension(projects[0]).id);
+                g_fs_options.extension_folders.clear();
+            }
+            const int r = cmd_motion({a.pos, a.opt, projects, with_project}, game());
+            print_warnings();
+            return r;
+        }
+        if (c == "character") {
+            const auto projects = g_fs_options.extension_folders;
+            const auto with_project = [o = g_fs_options] { return x4::GameFs::open(o); };
+            if (a.pos.size() > 1 && std::set<std::string>{"import", "remove", "set", "reset", "duplicate"}.contains(a.pos[1]) && projects.size() == 1) {
+                // patches are written against the game without this project, wherever else it is installed (as `author`)
+                g_fs_options.exclude_ids.push_back(x4::parse_extension(projects[0]).id);
+                g_fs_options.extension_folders.clear();
+            }
+            const int r = cmd_character({a.pos, a.opt, projects, with_project}, game());
+            print_warnings();
+            return r;
+        }
         std::cerr << "unknown command " << c << "\n" << kUsage;
         return 2;
     } catch (const std::exception& e) {

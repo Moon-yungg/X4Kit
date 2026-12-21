@@ -21,6 +21,7 @@ struct Extension {
     bool save = false;    // savegames depend on it
     std::vector<Dependency> dependencies;
     std::filesystem::path folder;
+    std::string workshop;  // Steam Workshop item number when the id is ws_<number>; empty for every other extension
 };
 
 Extension parse_extension(const std::filesystem::path& folder);  // throws Error on a missing or malformed content.xml

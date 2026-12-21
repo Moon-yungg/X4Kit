@@ -1,0 +1,243 @@
+#include "x4/map.h"
+
+#include <algorithm>
+#include <map>
+#include <set>
+
+#include "x4/error.h"
+
+namespace x4 {
+
+namespace {
+
+// macro and connection names compare without case (docs/formats/index.md; the DLCs mix both)
+std::string lower(std::string_view s) {
+    std::string out(s);
+    for (auto& c : out)
+        if (c >= 'A' && c <= 'Z') c += 32;
+    return out;
+}
+
+pugi::xml_node position(const pugi::xml_node& connection) { return connection.child("offset").child("position"); }
+
+// "../Cluster_01_connection/Cluster_01_Sector001_connection/Zone..." -> the names, without the ".."
+std::vector<std::string> path_names(std::string_view path) {
+    std::vector<std::string> out;
+    for (std::size_t p = 0; p <= path.size();) {
+        auto end = path.find('/', p);
+        if (end == std::string_view::npos) end = path.size();
+        auto part = path.substr(p, end - p);
+        if (!part.empty() && part != "..") out.push_back(lower(part));
+        p = end + 1;
+    }
+    return out;
+}
+
+class Reader {
+public:
+    Reader(const AssetIndex& index, const OpenXml& open, const std::function<std::string(std::string_view)>& readable)
+        : index_(index), open_(open), readable_(readable) {}
+
+    GalaxyMap read(std::string_view galaxy) {
+        auto root = macro(galaxy);
+        if (!root) throw Error("the galaxy " + std::string(galaxy) + " is not in the game");
+        read_defaults();
+        for (auto c : root.child("connections").children("connection"))
+            if (std::string_view(c.attribute("ref").value()) == "clusters") read_cluster(c);
+        for (auto c : root.child("connections").children("connection")) {
+            if (std::string_view(c.attribute("ref").value()) != "destination") continue;
+            auto a = gate_sector(c.attribute("path").value()), b = gate_sector(c.child("macro").attribute("path").value());
+            if (a && b) map_.links.push_back({c.attribute("name").value(), *a, *b, false});
+            else map_.notes.push_back(std::string("gate ") + c.attribute("name").value() + ": an end is not in a sector of the map");
+        }
+        read_owners();
+        return std::move(map_);
+    }
+
+private:
+    pugi::xml_node macro(std::string_view name) {
+        auto m = index_.macros.resolve(std::string(name));
+        if (!m || !m->exists) return {};
+        auto& file = files_[m->path];
+        if (!file.doc) {
+            try {
+                file.doc = open_(m->path);
+            } catch (const Error& e) {
+                map_.notes.push_back(m->path + ": " + e.what());
+                file.doc = std::make_shared<pugi::xml_document>();
+            }
+            for (auto n : file.doc->document_element().children("macro")) file.macros.emplace(lower(n.attribute("name").value()), n);
+        }
+        auto it = file.macros.find(lower(name));
+        return it == file.macros.end() ? pugi::xml_node() : it->second;
+    }
+
+    void read_defaults() {
+        defaults_doc_ = open_("libraries/mapdefaults.xml");
+        for (auto d : defaults_doc_->document_element().children("dataset"))
+            defaults_.emplace(lower(d.attribute("macro").value()), d.child("properties"));
+        regions_doc_ = open_("libraries/region_definitions.xml");
+        for (auto r : regions_doc_->document_element().children("region")) regions_.emplace(lower(r.attribute("name").value()), r);
+    }
+
+    std::string name_of(const std::string& macro_name) {
+        auto it = defaults_.find(lower(macro_name));
+        std::string raw = it == defaults_.end() ? "" : it->second.child("identification").attribute("name").value();
+        auto name = raw.empty() ? std::string() : readable_(raw);
+        return name.empty() ? macro_name : name;
+    }
+
+    void add_region(MapSector& s, std::string_view region, std::string_view connection = {}) {
+        auto it = regions_.find(lower(region));
+        if (it == regions_.end()) return;
+        for (auto r : it->second.child("resources").children("resource"))
+            s.resources.push_back({r.attribute("ware").value(), r.attribute("yield").value(), it->second.attribute("name").value(), std::string(connection)});
+    }
+
+    void read_cluster(const pugi::xml_node& c) {
+        MapCluster cluster;
+        cluster.connection = c.attribute("name").value();
+        cluster.macro = c.child("macro").attribute("ref").value();
+        cluster.name = name_of(cluster.macro);
+        cluster.x = position(c).attribute("x").as_double();
+        cluster.z = position(c).attribute("z").as_double();
+        auto m = macro(cluster.macro);
+        if (!m) map_.notes.push_back("cluster " + cluster.macro + " has no macro");
+        const auto connection = lower(cluster.connection);
+        for (auto n : m.child("connections").children("connection")) {
+            if (std::string_view(n.attribute("ref").value()) != "sectors") continue;
+            MapSector s;
+            s.macro = n.child("macro").attribute("ref").value();
+            s.name = name_of(s.macro);
+            s.x = position(n).attribute("x").as_double();
+            s.z = position(n).attribute("z").as_double();
+            if (auto it = defaults_.find(lower(s.macro)); it != defaults_.end()) {
+                auto area = it->second.child("area");
+                s.sunlight = area.attribute("sunlight").as_double();
+                s.economy = area.attribute("economy").as_double();
+                s.security = area.attribute("security").as_double();
+            }
+            add_region(s, "globalregion_" + s.macro);  // placed by its name alone (region_definitions.xml says so)
+            sector_by_connection_[connection + "/" + lower(n.attribute("name").value())] = s.macro;
+            places_[lower(s.macro)] = lower(s.macro);
+            for (auto z : macro(s.macro).child("connections").children("connection"))
+                if (std::string_view(z.attribute("ref").value()) == "zones")
+                    places_[lower(z.child("macro").attribute("ref").value())] = lower(s.macro);
+            cluster.sectors.push_back(std::move(s));
+        }
+        if (!cluster.sectors.empty()) places_[lower(cluster.macro)] = lower(cluster.sectors[0].macro);
+        for (auto n : m.child("connections").children("connection")) {
+            std::string_view ref = n.attribute("ref").value();
+            if (ref == "regions" && !cluster.sectors.empty()) {
+                // regions hang on the cluster: the nearest sector is the one they lie in
+                auto p = position(n);
+                const double x = p.attribute("x").as_double(), z = p.attribute("z").as_double();
+                auto near = std::min_element(cluster.sectors.begin(), cluster.sectors.end(), [&](auto& a, auto& b) {
+                    auto d = [&](const MapSector& s) { return (s.x - x) * (s.x - x) + (s.z - z) * (s.z - z); };
+                    return d(a) < d(b);
+                });
+                add_region(*near, n.child("macro").child("properties").child("region").attribute("ref").value(), n.attribute("name").value());
+            } else if (ref == "sechighways") {
+                std::string from, to;
+                for (auto e : n.child("macro").child("connections").children("connection")) {
+                    auto names = path_names(e.child("macro").attribute("path").value());
+                    auto it = names.empty() ? sector_by_connection_.end() : sector_by_connection_.find(connection + "/" + names[0]);
+                    if (it == sector_by_connection_.end()) continue;
+                    (std::string_view(e.attribute("ref").value()) == "entrypoint" ? from : to) = it->second;
+                }
+                // each direction is a highway of its own: one line for both
+                if (!from.empty() && !to.empty() && from != to && highways_.insert(std::minmax(from, to)).second)
+                    map_.links.push_back({n.attribute("name").value(), from, to, true});
+            }
+        }
+        map_.clusters.push_back(std::move(cluster));
+    }
+
+    std::optional<std::string> gate_sector(std::string_view path) const {
+        auto names = path_names(path);
+        if (names.size() < 2) return std::nullopt;
+        auto it = sector_by_connection_.find(names[0] + "/" + names[1]);
+        return it == sector_by_connection_.end() ? std::nullopt : std::optional(it->second);
+    }
+
+    void read_owners() {
+        // whose stations stand there when a normal game starts; a defence station claims a sector, so it counts most
+        std::map<std::string, std::map<std::string, int>> weight;
+        std::map<std::string, std::vector<MapStation>> placed;
+        auto god = open_("libraries/god.xml");
+        for (auto list : god->document_element().children("stations"))
+            for (auto s : list.children("station")) {
+                std::string owner = s.attribute("owner").value();
+                auto place = places_.find(lower(s.child("location").attribute("macro").value()));
+                if (owner.empty() || owner == "player" || place == places_.end()) continue;
+                bool special = false;
+                for (auto q : s.child("quotas").children("quota")) special |= static_cast<bool>(q.attribute("gamestart"));
+                if (special) continue;
+                // most are of type "factory", shipyards as well: the tags of the wanted design say more
+                std::string_view tags = s.child("station").child("select").attribute("tags").value();
+                std::string type = s.attribute("type").value();
+                for (auto k : {"shipyard", "wharf", "defence", "tradestation", "piratebase"})
+                    if (tags.contains(k)) type = std::string_view(k) == "tradestation" ? "tradingstation" : k;
+                placed[place->second].push_back({s.attribute("id").value(), owner, type});
+                if (owner == "ownerless" || owner == "civilian") continue;  // landmarks and the like claim nothing
+                weight[place->second][owner] += tags.contains("defence") ? 10 : 1;
+            }
+        std::set<std::string> owners;
+        for (auto& c : map_.clusters)
+            for (auto& s : c.sectors) {
+                s.stations = std::move(placed[lower(s.macro)]);
+                auto it = weight.find(lower(s.macro));
+                if (it == weight.end()) continue;
+                s.owner = std::max_element(it->second.begin(), it->second.end(), [](auto& a, auto& b) { return a.second < b.second; })->first;
+                owners.insert(s.owner);
+            }
+        read_factions(owners);
+    }
+
+    void read_factions(const std::set<std::string>& owners) {
+        auto colors = open_("libraries/colors.xml");
+        std::map<std::string_view, pugi::xml_node> color;
+        std::map<std::string_view, std::string_view> mapping;
+        for (auto n : colors->document_element().child("colors").children("color")) color.emplace(n.attribute("id").value(), n);
+        for (auto n : colors->document_element().child("mappings").children("mapping"))
+            mapping.emplace(n.attribute("id").value(), n.attribute("ref").value());
+        auto factions = open_("libraries/factions.xml");
+        for (auto f : factions->document_element().children("faction")) {
+            if (!owners.contains(f.attribute("id").value())) continue;
+            MapFaction out;
+            out.id = f.attribute("id").value();
+            out.name = readable_(f.attribute("name").value());
+            std::string_view ref = f.child("color").attribute("ref").value();
+            for (int hops = 0; hops < 8 && mapping.contains(ref); ++hops) ref = mapping[ref];
+            if (auto c = color.find(ref); c != color.end()) {
+                auto part = [&](const char* k) { return static_cast<std::uint8_t>(std::clamp(c->second.attribute(k).as_int(), 0, 255)); };
+                out.r = part("r"), out.g = part("g"), out.b = part("b");
+            }
+            map_.factions.push_back(std::move(out));
+        }
+    }
+
+    struct File {
+        std::shared_ptr<const pugi::xml_document> doc;
+        std::map<std::string, pugi::xml_node> macros;
+    };
+    const AssetIndex& index_;
+    const OpenXml& open_;
+    const std::function<std::string(std::string_view)>& readable_;
+    GalaxyMap map_;
+    std::map<std::string, File> files_;
+    std::shared_ptr<const pugi::xml_document> defaults_doc_, regions_doc_;
+    std::map<std::string, pugi::xml_node> defaults_, regions_;
+    std::map<std::string, std::string> sector_by_connection_;  // "cluster connection/sector connection" -> macro
+    std::map<std::string, std::string> places_;                // sector, zone or cluster macro -> sector macro
+    std::set<std::pair<std::string, std::string>> highways_;
+};
+
+}  // namespace
+
+GalaxyMap load_map(const AssetIndex& index, const OpenXml& open, const std::function<std::string(std::string_view)>& readable,
+                   std::string_view galaxy) {
+    return Reader(index, open, readable).read(galaxy);
+}
+
+}  // namespace x4

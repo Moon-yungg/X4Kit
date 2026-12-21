@@ -1,0 +1,194 @@
+#include <fstream>
+
+#include "check.h"
+#include "x4/catalog.h"
+#include "x4/gamefs.h"
+
+namespace {
+
+struct FakeGame {
+    std::filesystem::path root;
+    FakeGame() {
+        root = std::filesystem::temp_directory_path() /
+               ("x4kit-game-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
+        std::filesystem::remove_all(root);
+        std::filesystem::create_directories(root / "src");
+        put(root / "version.dat", "800");
+    }
+    ~FakeGame() {
+        std::error_code ec;
+        std::filesystem::remove_all(root, ec);
+    }
+    static void put(const std::filesystem::path& p, std::string_view text) {
+        std::filesystem::create_directories(p.parent_path());
+        std::ofstream(p, std::ios::binary) << text;
+    }
+    // a base catalog with the given files
+    void base(const std::string& cat, std::vector<std::pair<std::string, std::string>> files) {
+        std::vector<x4::CatalogInput> in;
+        for (auto& [path, text] : files) {
+            auto src = root / "src" / (cat + std::to_string(in.size()));
+            put(src, text);
+            in.push_back({path, src});
+        }
+        x4::write_catalog(root / cat, in);
+    }
+    void ext(const std::string& id, const std::string& deps, std::vector<std::pair<std::string, std::string>> files) {
+        auto dir = root / "extensions" / id;
+        put(dir / "content.xml", "<content id=\"" + id + "\" version=\"100\">" + deps + "</content>");
+        for (auto& [path, text] : files) put(dir / path, text);
+    }
+};
+
+const char* kWares = "<wares><ware id='a' price='1'><production time='5'/></ware><ware id='b' price='2'/></wares>";
+
+}  // namespace
+
+TEST(gamefs_layers_deletions_and_new_files) {
+    FakeGame g;
+    g.base("01.cat", {{"libraries/wares.xml", kWares}, {"assets/old.xml", "<old/>"}});
+    g.base("02.cat", {{"assets/old.xml", ""}});  // a 0-byte entry deletes the earlier file
+    g.ext("mod_a", "", {{"md/new_script.xml", "<mdscript name='x'/>"},
+                         {"libraries/wares.xml", "<diff><replace sel=\"//ware[@id='a']/@price\">10</replace></diff>"}});
+    x4::GameFsOptions o;
+    o.game = g.root;
+    auto fs = x4::GameFs::open(o);
+    CHECK_EQ(fs->tombstones(), std::size_t(1));
+    CHECK(fs->find("assets/old.xml") == nullptr);
+    CHECK(fs->find("extensions/mod_a/md/new_script.xml") != nullptr);  // not in the base: the extension's own
+    auto m = fs->merge_xml("libraries/wares.xml");
+    CHECK_EQ(m.errors(), std::size_t(0));
+    CHECK_EQ(std::string(m.doc->select_node("//ware[@id='a']/@price").attribute().value()), std::string("10"));
+}
+
+TEST(gamefs_overlaps_between_extensions) {
+    FakeGame g;
+    g.base("01.cat", {{"libraries/wares.xml", kWares}});
+    // a loads first (b depends on it): b sees and changes what a did
+    g.ext("a", "", {{"libraries/wares.xml",
+                     "<diff><replace sel=\"//ware[@id='a']/@price\">10</replace>"
+                     "<replace sel=\"//ware[@id='b']\"><ware id='b' price='3'/></replace>"
+                     "<add sel=\"//ware[@id='a']/production\" type=\"@amount\">4</add></diff>"}});
+    g.ext("b", "<dependency id=\"a\"/>",
+          {{"libraries/wares.xml",
+            "<diff><replace sel=\"//ware[@id='a']/@price\">20</replace>"       // same attribute
+            "<add sel=\"//ware[@id='b']\" type=\"@volume\">1</add>"            // builds on a's replacement
+            "<remove sel=\"//ware[@id='a']/production\"/></diff>"}});         // overrides a's attribute inside
+    x4::GameFsOptions o;
+    o.game = g.root;
+    auto fs = x4::GameFs::open(o);
+    auto m = fs->merge_xml("libraries/wares.xml", x4::NonDiffMode::Append, true);
+    CHECK_EQ(m.errors(), std::size_t(0));
+    int same = 0, builds = 0, overrides = 0;
+    for (auto& ov : m.overlaps) {
+        CHECK_EQ(ov.earlier, std::string("a"));
+        CHECK_EQ(ov.later, std::string("b"));
+        same += ov.kind == x4::Overlap::Kind::SameAttribute;
+        builds += ov.kind == x4::Overlap::Kind::BuildsOn;
+        overrides += ov.kind == x4::Overlap::Kind::Overrides;
+    }
+    CHECK_EQ(same, 1);
+    CHECK_EQ(builds, 1);
+    CHECK_EQ(overrides, 1);
+    CHECK_EQ(m.overlaps.size(), std::size_t(3));
+    auto quiet = fs->merge_xml("libraries/wares.xml");  // not asked: no tracing
+    CHECK(quiet.overlaps.empty());
+}
+
+TEST(gamefs_project_folder_wins_and_is_active) {
+    FakeGame g;
+    g.base("01.cat", {{"libraries/wares.xml", kWares}});
+    g.ext("p", "", {{"libraries/wares.xml", "<diff><replace sel=\"//ware[@id='a']/@price\">7</replace></diff>"}});
+    auto proj = g.root / "work" / "p";
+    FakeGame::put(proj / "content.xml", "<content id=\"p\" enabled=\"0\"/>");
+    FakeGame::put(proj / "libraries" / "wares.xml", "<diff><replace sel=\"//ware[@id='a']/@price\">8</replace></diff>");
+    x4::GameFsOptions o;
+    o.game = g.root;
+    o.extension_folders = {proj};
+    auto fs = x4::GameFs::open(o);
+    auto m = fs->merge_xml("libraries/wares.xml");
+    CHECK_EQ(std::string(m.doc->select_node("//ware[@id='a']/@price").attribute().value()), std::string("8"));
+    o.exclude_ids = {"p"};
+    auto without = x4::GameFs::open(o);
+    auto m2 = without->merge_xml("libraries/wares.xml");
+    CHECK_EQ(std::string(m2.doc->select_node("//ware[@id='a']/@price").attribute().value()), std::string("1"));
+}
+
+TEST(gamefs_steam_workshop_items) {
+    FakeGame g;
+    g.base("01.cat", {{"libraries/wares.xml", kWares}});
+    // a fake Steam folder whose libraryfolders.vdf names a second library (paths escaped as Steam writes them)
+    auto steam = g.root / "steam";
+    auto lib2 = g.root / "lib two";
+    std::string escaped;
+    for (char c : lib2.string()) escaped += c == '\\' ? std::string("\\\\") : std::string(1, c);
+    FakeGame::put(steam / "steamapps" / "libraryfolders.vdf",
+                  "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"" + escaped +
+                      "\"\n\t}\n}\n");
+    auto ws1 = steam / "steamapps" / "workshop" / "content" / "392160";
+    auto ws2 = lib2 / "steamapps" / "workshop" / "content" / "392160";
+    FakeGame::put(ws1 / "111" / "content.xml", "<content id=\"ws_111\" version=\"100\"/>");
+    FakeGame::put(ws1 / "111" / "libraries" / "wares.xml",
+                  "<diff><replace sel=\"//ware[@id='a']/@price\">11</replace></diff>");
+    // content.xml id that is not the item's: the game still calls it ws_222; it depends on the other item
+    FakeGame::put(ws2 / "222" / "content.xml",
+                  "<content id=\"my_mod\" version=\"100\"><dependency id=\"ws_111\"/></content>");
+    FakeGame::put(ws2 / "222" / "libraries" / "wares.xml",
+                  "<diff><replace sel=\"//ware[@id='a']/@price\">22</replace></diff>");
+    FakeGame::put(ws2 / "333" / "sub" / "content.xml", "<content id=\"ws_333\"/>");  // not at the root: warned
+    FakeGame::put(ws2 / "readme" / "content.xml", "<content id=\"x\"/>");            // not an item number
+
+    auto folders = x4::find_workshop_folders(steam);
+    CHECK_EQ(folders.size(), std::size_t(2));
+
+    x4::GameFsOptions o;
+    o.game = g.root;
+    o.steam = steam;
+    auto off = x4::GameFs::open(o);  // off unless asked
+    CHECK(off->extensions().empty());
+
+    o.workshop = true;
+    auto fs = x4::GameFs::open(o);
+    CHECK_EQ(fs->extensions().size(), std::size_t(2));
+    CHECK_EQ(fs->load_order().size(), std::size_t(2));
+    CHECK_EQ(fs->load_order()[0].id, std::string("ws_111"));
+    CHECK_EQ(fs->load_order()[1].id, std::string("ws_222"));
+    CHECK_EQ(fs->load_order()[1].workshop, std::string("222"));
+    bool warned = false;
+    for (auto& w : fs->warnings()) warned |= w.find("333") != std::string::npos;
+    CHECK(warned);
+    auto m = fs->merge_xml("libraries/wares.xml");
+    CHECK_EQ(std::string(m.doc->select_node("//ware[@id='a']/@price").attribute().value()), std::string("22"));
+    CHECK_EQ(m.steps.back().file.owner, std::string("ws_222"));
+
+    // the player's choice applies by ws_ id; ws_222 off leaves ws_111's patch
+    auto user = g.root / "user";
+    FakeGame::put(user / "content.xml", "<content><extension id=\"ws_222\" enabled=\"false\"/></content>");
+    o.user_folder = user;
+    auto chosen = x4::GameFs::open(o);
+    CHECK_EQ(chosen->load_order().size(), std::size_t(1));
+    auto m2 = chosen->merge_xml("libraries/wares.xml");
+    CHECK_EQ(std::string(m2.doc->select_node("//ware[@id='a']/@price").attribute().value()), std::string("11"));
+
+    // an extensions\ copy with the same id (a synced or local build) is found first and wins
+    o.user_folder.clear();
+    g.ext("ws_111", "", {{"libraries/wares.xml", "<diff><replace sel=\"//ware[@id='b']/@price\">5</replace></diff>"}});
+    // the layout seen in the game (8.00): it syncs items into extensions\<author's folder> with content.xml id ws_<n>
+    FakeGame::put(g.root / "extensions" / "fbl" / "content.xml",
+                  "<content id=\"ws_444\" version=\"111\" lastupdate=\"1586440720\"/>");
+    auto both = x4::GameFs::open(o);
+    int seen111 = 0, seen444 = 0;
+    for (auto& e : both->load_order()) {
+        if (e.id == "ws_111") {
+            ++seen111;
+            CHECK_EQ(e.folder.parent_path().filename().string(), std::string("extensions"));  // the extensions\ copy
+            CHECK_EQ(e.workshop, std::string("111"));
+        }
+        if (e.id == "ws_444") {
+            ++seen444;
+            CHECK_EQ(e.workshop, std::string("444"));
+        }
+    }
+    CHECK_EQ(seen111, 1);
+    CHECK_EQ(seen444, 1);
+}

@@ -1,0 +1,185 @@
+// One entity as a page: who it is, then its sections as cards. The XML stays out of sight ("What gets written" shows
+// the patch for those who want it).
+import { lazy, Suspense, useEffect, useState } from "react";
+import { request } from "../bridge";
+import { gameLanguage, useGame, useGeneration } from "../game";
+import { t } from "../i18n";
+import { Glyph } from "../icons";
+import { fail, saveDocument } from "../shell/documents";
+import { openDocument, pinDocument } from "../shell/workbench";
+import { Button, Checkbox, cx, Dialog, ErrorState, IconButton, Section, Skeleton, TextField, toast, Toolbar, ToolbarSpacer } from "../ui";
+import { currentValue, discard, endStep, entityDoc, forgetSaved, isDirty, justSaved, redo, setField, setFields, undo, useDraft } from "./drafts";
+import { EntityIcon } from "./EntityIcon";
+import { kindById, sameValue, useKinds, type Entity, type Value } from "./model";
+import { startWidgets } from "./starts";
+import { PlainFields, RowsWidget, widgets } from "./widgets";
+
+// three.js loads with the first ship that is opened
+const ModelView = lazy(() => import("../ModelView"));
+
+export function useEntity(kind: string, id: string) {
+  const generation = useGeneration();
+  const [state, setState] = useState<{ entity: Entity | null; error: string; missing: boolean }>({ entity: null, error: "", missing: false });
+  useEffect(() => {
+    let live = true;
+    request<Entity | null>("entity.get", { kind, id, lang: gameLanguage() }).then(
+      (entity) => {
+        if (!live) return;
+        forgetSaved(entityDoc(kind, id));
+        setState({ entity, error: "", missing: !entity });
+      },
+      (e: Error) => live && setState((s) => ({ ...s, error: e.message })),
+    );
+    return () => {
+      live = false;
+    };
+  }, [kind, id, generation]);
+  return state;
+}
+
+function DuplicateDialog({ kind, entity, onClose }: { kind: string; entity: Entity; onClose: () => void }) {
+  const [name, setName] = useState(t("%1 (copy)", entity.summary.name));
+  const [id, setId] = useState(entity.summary.id + "_copy");
+  const [busy, setBusy] = useState(false);
+  const named = !!kindById(kind)?.sections.some((s) => s.fields.some((f) => f.key === "name"));
+  const valid = /^[A-Za-z0-9_]+$/.test(id) && (!named || name.trim() !== "");
+  // a game start: what the copy leaves out
+  const start = kind === "gamestart", locked = !!entity.values.unlock?.rows?.length;
+  const [open, setOpen] = useState(true);
+  const [scripts, setScripts] = useState(true);
+  const without = start ? [...(locked && open ? ["unlock"] : []), ...(scripts ? [] : ["scripts"])] : [];
+  const create = () => {
+    setBusy(true);
+    request("entity.duplicate", { kind, id: entity.summary.id, newId: id, name: named ? name.trim() : "", without, lang: gameLanguage() }).then(
+      () => {
+        onClose();
+        openDocument(entityDoc(kind, id));
+      },
+      (e: Error) => {
+        setBusy(false);
+        fail(e);
+      },
+    );
+  };
+  return (
+    <Dialog title={t("Duplicate %1", entity.summary.name)} onClose={busy ? null : onClose} size="narrow"
+      footer={<><Button onClick={onClose} disabled={busy}>{t("Cancel")}</Button><Button variant="primary" onClick={create} disabled={!valid || busy}>{t("Create")}</Button></>}>
+      {named && <div className="form-row"><span className="form-label">{t("Name")}</span><div className="form-control"><TextField value={name} onChange={setName} autoFocus ariaLabel={t("Name")} /></div></div>}
+      <div className="form-row"><span className="form-label">{t("Id")}</span><div className="form-control"><TextField value={id} onChange={setId} invalid={!valid} ariaLabel={t("Id")} /></div></div>
+      <p className="form-note">{t("The id is the internal name; players never see it.")}</p>
+      {start && locked && <Checkbox checked={open} onChange={setOpen} label={t("Open to all: the original has to be unlocked first")} />}
+      {start && <Checkbox checked={scripts} onChange={setScripts} label={t("With the story and the extras of the original")} />}
+      {start && <p className="form-note">{scripts ? t("The game's scripts for the original also run for the copy: its story, further ships, uncovered sectors.") : t("The copy is only what its form shows: no story, no further ships, no uncovered sectors.")}</p>}
+    </Dialog>
+  );
+}
+
+export function PatchDialog({ method = "entity.preview", kind, id, changes, onClose }: { method?: string; kind?: string; id: string; changes: Record<string, unknown>; onClose: () => void }) {
+  const [files, setFiles] = useState<{ path: string; diff: string }[] | null>(null);
+  useEffect(() => {
+    request<{ path: string; diff: string }[]>(method, { kind, id, changes, lang: gameLanguage() }).then(setFiles, (e: Error) => {
+      fail(e);
+      onClose();
+    });
+  }, [method, kind, id, changes, onClose]);
+  return (
+    <Dialog title={t("What gets written")} size="wide" onClose={onClose} footer={<Button onClick={onClose}>{t("Close")}</Button>}>
+      {!files ? <Skeleton /> : files.length === 0 ? <p className="form-note">{t("Nothing differs from the game.")}</p> : files.map((f) => (
+        <div key={f.path} className="patch-preview">
+          <div className="patch-path">{f.path}</div>
+          <pre>{f.diff}</pre>
+        </div>
+      ))}
+    </Dialog>
+  );
+}
+
+export function EntityDocument({ kind: kindId, id }: { kind: string; id: string }) {
+  useKinds();
+  const kind = kindById(kindId);
+  const doc = entityDoc(kindId, id);
+  const { entity: loaded, error, missing } = useEntity(kindId, id);
+  const draft = useDraft(doc);
+  const project = useGame().project;
+  const [dialog, setDialog] = useState<"" | "duplicate" | "patch">("");
+
+  if (missing) return <ErrorState title={t("%1 is not in the game any more", id)} error={t("It may belong to an extension that is switched off.")} />;
+  if (error && !loaded) return <ErrorState title={t("This could not be opened")} error={error} />;
+  if (!loaded || !kind) return <Skeleton />;
+
+  // what was just saved shows at once; the reloaded game confirms it a moment later
+  const entity: Entity = { ...loaded, values: { ...loaded.values, ...justSaved(doc) } };
+  const added = !!entity.summary.added;
+  const value = (key: string) => currentValue(entity, draft, key);
+  const game = (key: string) => (added ? undefined : (entity.game[key] ?? { text: "" }));
+  const dirty = isDirty(doc);
+  const changed = added || dirty || Object.keys(entity.values).some((k) => !sameValue(value(k), entity.game[k]));
+  const name = draft.changes.name?.text || entity.values.name?.display || entity.values.name?.text || entity.summary.name;
+  const change = (key: string, v: Parameters<typeof setField>[2]) => {
+    pinDocument(doc);
+    setField(doc, key, v, entity.values[key]);
+  };
+  const changeAll = (fields: Record<string, Value>, join?: boolean) => {
+    pinDocument(doc);
+    setFields(doc, Object.entries(fields).map(([key, v]) => ({ key, value: v, saved: entity.values[key] })), join);
+  };
+  const labelOf = (key: string) => kind.sections.flatMap((s) => s.fields).find((f) => f.key === key)?.label ?? key;
+  const remove = () =>
+    request("entity.revert", { kind: kindId, id, lang: gameLanguage() }).then(() => {
+      discard(doc);
+      toast(added ? t("%1 was removed from your mod", name) : t("%1 is back to the game's own", name), { severity: "success" });
+    }, fail);
+
+  return (
+    <div className="entity-page" onBlur={() => endStep(doc)}>
+      <Toolbar label={name} className="entity-toolbar">
+        <Button icon={Glyph.Save} variant={dirty ? "primary" : "default"} disabled={!dirty} title="Ctrl+S" onClick={() => void saveDocument(doc)}>{t("Save")}</Button>
+        <Button icon={Glyph.Discard} variant="quiet" disabled={!dirty} onClick={() => discard(doc)}>{t("Discard")}</Button>
+        <IconButton icon={Glyph.Undo} label={t("Undo")} disabled={!draft.past.length} onClick={() => undo(doc)} />
+        <IconButton icon={Glyph.Redo} label={t("Redo")} disabled={!draft.future.length} onClick={() => redo(doc)} />
+        <ToolbarSpacer />
+        <Button icon={Glyph.Duplicate} variant="quiet" disabled={!project || dirty} onClick={() => setDialog("duplicate")}>{t("Duplicate")}</Button>
+        <Button icon={Glyph.Reset} variant="quiet" disabled={!project || dirty || !changed} onClick={remove}>{added ? t("Remove from mod") : t("Reset to game")}</Button>
+        <IconButton icon={Glyph.Code} label={t("What gets written")} onClick={() => setDialog("patch")} />
+      </Toolbar>
+      <div className="entity-scroll">
+        <header className="entity-head">
+          <EntityIcon kind={kindId} icon={entity.summary.icon} size={64} />
+          <div className="entity-title">
+            <h1>{name}</h1>
+            <div className="entity-sub">
+              <span>{t(kind.label)}</span>
+              {added ? <span className="badge badge-added">{t("New in your mod")}</span> : entity.summary.modified && <span className="badge badge-changed">{t("Changed by your mod")}</span>}
+              <span className="entity-id">{id}</span>
+            </div>
+          </div>
+        </header>
+        {added && kindId === "gamestart" && (
+          <p className="form-note entity-note">{t("If the copy takes part in the scripts of its original, they expect its ship, people and place: after changing those, try the start in the game.")}</p>
+        )}
+        <div className="entity-sections">
+          {entity.macro && entity.macroPath && (
+            <Section title={t("3D model")} className="entity-section entity-section-wide">
+              <div className="entity-model"><Suspense fallback={<Skeleton />}><ModelView name={entity.macro} panel={false} /></Suspense></div>
+            </Section>
+          )}
+          {kind.sections.map((s) => {
+            // a macro value the entity does not have at all stays out of the way
+            const own = startWidgets[s.widget];
+            if (own?.hidden?.(value, game)) return null;
+            const fields = s.fields.filter((f) => own || f.type === "rows" || !s.widget || s.widget === "price" || s.widget === "place" || value(f.key).text !== "" || (entity.game[f.key]?.text ?? "") !== "");
+            if (!fields.length) return null;
+            const Widget = own?.widget ?? (s.widget ? (widgets[s.widget] ?? RowsWidget) : PlainFields);
+            return (
+              <Section key={s.id} title={t(s.label)} className={cx("entity-section", !own?.narrow && s.fields.some((f) => f.type === "rows") && "entity-section-wide")}>
+                <Widget section={{ ...s, fields }} value={value} game={game} dirty={(k) => k in draft.changes} onChange={change} onChanges={changeAll} saved={(k) => entity.values[k] ?? { text: "" }} labelOf={labelOf} />
+              </Section>
+            );
+          })}
+        </div>
+      </div>
+      {dialog === "duplicate" && <DuplicateDialog kind={kindId} entity={entity} onClose={() => setDialog("")} />}
+      {dialog === "patch" && <PatchDialog kind={kindId} id={id} changes={draft.changes} onClose={() => setDialog("")} />}
+    </div>
+  );
+}

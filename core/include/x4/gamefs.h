@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -19,8 +20,17 @@ namespace x4 {
 
 // the X4 folder: X4KIT_GAME, else the Steam libraries (app 392160); empty when not found
 std::filesystem::path find_game_folder();
+bool is_game_folder(const std::filesystem::path& folder);  // holds 01.cat and version.dat
 
-enum class Source { GameCatalog, ExtCatalog, SubstCatalog, Loose };
+// <library>/steamapps/workshop/content/392160 of every Steam library (libraryfolders.vdf) that has one; `steam`: the
+// Steam folder, empty for the installed one (registry)
+std::vector<std::filesystem::path> find_workshop_folders(const std::filesystem::path& steam = {});
+
+// the Steam Workshop items in one content/392160 folder: every numeric item folder with a content.xml at its root,
+// as extension ws_<item> (the id the game gives them, docs/formats/extensions.md "Steam Workshop")
+std::vector<Extension> scan_workshop(const std::filesystem::path& dir, std::vector<std::string>& warnings);
+
+enum class Source { GameCatalog, ExtCatalog, SubstCatalog, Loose, SubstLoose };
 
 struct FileRef {
     std::string path;   // virtual path (normalized)
@@ -28,7 +38,7 @@ struct FileRef {
     Source source = Source::GameCatalog;
     const Catalog* catalog = nullptr;
     const CatalogEntry* entry = nullptr;
-    std::filesystem::path loose;  // for Source::Loose
+    std::filesystem::path loose;  // for Source::Loose / SubstLoose
     std::uint64_t size = 0;
     std::string origin() const;   // "01.cat", "ego_dlc_boron/ext_01.cat", "mymod/libraries/wares.xml"
 };
@@ -46,6 +56,14 @@ struct GameFsOptions {
     std::vector<std::filesystem::path> extension_dirs;      // extra folders holding extensions (a project's output)
     ExtensionSelect select = ExtensionSelect::Manifest;     // Manifest: content.xml enabled flag
     std::vector<std::string> extension_ids;                 // for ExtensionSelect::List
+    std::vector<std::filesystem::path> extension_folders;   // single extensions, always active (an open project);
+                                                            // they win over an installed copy with the same id
+    std::vector<std::string> exclude_ids;                   // never active (the project while authoring its patches)
+    std::filesystem::path user_folder;  // Documents\Egosoft\X4\<id>: its content.xml (the player's enable choices)
+                                        // overrides content.xml `enabled` under ExtensionSelect::Manifest
+    bool workshop = false;              // scan the Steam Workshop items (find_workshop_folders); after every other
+                                        // source, so a synced or local copy with the same id wins
+    std::filesystem::path steam;        // Steam folder for the workshop scan; empty: the installed Steam
 };
 
 // what merge_xml does with an extension's whole (non-<diff>) XML file at a path the base already has; how the game
@@ -60,9 +78,26 @@ struct MergeStep {
     PatchReport report;
 };
 
+// two extensions changing the same part of a file; the later one is what the game sees (docs/formats/xml_diff.md,
+// "Overlaps")
+struct Overlap {
+    enum class Kind {
+        SameAttribute,  // both changed one attribute: the later value wins
+        SameNode,       // both replaced or removed one element/text: the later wins
+        Overrides,      // the later replaced or removed an element the earlier had changed inside (or added into)
+        BuildsOn,       // the later changed inside an element the earlier had replaced: depends on the earlier
+    } kind;
+    std::string target;  // the later op's target
+    std::string earlier, later;          // extension ids
+    std::string earlier_sel, later_sel;  // the two ops' selectors
+};
+
+const char* to_string(Overlap::Kind k);
+
 struct MergeResult {
     XmlDoc doc;
     std::vector<MergeStep> steps;
+    std::vector<Overlap> overlaps;  // filled when merge_xml is asked for them
     std::size_t errors() const;
 };
 
@@ -83,7 +118,8 @@ public:
     std::vector<std::uint8_t> read(const FileRef& f) const;
 
     // the document the game sees at `path`: its base with every extension's patch applied in load order
-    MergeResult merge_xml(std::string_view path, NonDiffMode mode = NonDiffMode::Append) const;
+    // `overlaps`: trace every op and report where extensions change the same parts (slower: a path per op)
+    MergeResult merge_xml(std::string_view path, NonDiffMode mode = NonDiffMode::Append, bool overlaps = false) const;
 
 private:
     struct Layer {
@@ -92,7 +128,7 @@ private:
         Layer(const Layer&) = delete;  // move-only (catalogs are owned); lets vector move instead of copy
         std::string owner;
         std::vector<std::unique_ptr<Catalog>> ext, subst;
-        std::map<std::string, std::filesystem::path> loose;
+        std::map<std::string, std::filesystem::path> loose, subst_loose;
     };
     void build_index();
 
@@ -103,6 +139,7 @@ private:
     std::vector<std::string> warnings_;
     std::map<std::string, VirtualFile> files_;
     std::size_t tombstones_ = 0;
+    std::set<std::string> projects_;  // ids from extension_folders (normalized)
 };
 
 }  // namespace x4

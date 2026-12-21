@@ -1,0 +1,29 @@
+/* Section (Section.tsx): a form page's part as a card; its heading keeps the .section-title look without the line */
+.ui-section {
+  padding: var(--space-12);
+  border-radius: var(--radius-card);
+  background: var(--card);
+  box-shadow: var(--edge-shadow);
+}
+.ui-section + .ui-section,
+* + .ui-section {
+  margin-top: var(--space-12);
+}
+.ui-section-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-8);
+  margin-bottom: var(--space-8);
+}
+.ui-section-head > .section-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  box-shadow: none;
+}
+@container (max-width: 22em) {
+  .ui-section {
+    padding: var(--space-8);
+  }
+}

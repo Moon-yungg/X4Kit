@@ -1,0 +1,392 @@
+// The field family: a labelled row (Field) and its controls - text, number (decimal comma, committed on Enter or leaving,
+// invalid input keeps the old value), select, switch, checkbox, colour and vector. Validation shows at the field.
+import { formatDecimal, parseDecimal } from './numbers';
+import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from 'react';
+import { t } from '../services/i18n';
+import { cx } from './cx';
+import { Select } from './Select';
+import { kAccentPalette, useTheme } from '../theme';
+
+// The game field a control edits (docs/UI_DESIGN.md "Onboarding": the internal name only in tooltips): its name or path
+// as the tables write it (`_maxStackCount`, `_list`, `_characterInfoOverridableFlags_Origin#1`) and a sentence from the
+// format docs (English developer documentation like the name, editors/fieldDocs.ts) when there is one.
+export interface GameField {
+  name: string;
+  doc?: string;
+}
+
+// a field tooltip: the control's own help first, then "Game field: <name>" and the docs' sentence on the next line
+export function gameFieldTip(field: GameField, help?: string): string {
+  const own = t('Game field: %1', field.name) + (field.doc ? '\n' + field.doc : '');
+  return help ? help + '\n\n' + own : own;
+}
+
+// a labelled row: label left, control right, an error (or a hint) under the control; with a game field the whole row
+// carries its tooltip (a control without its own title shows it too)
+export function Field({ label, hint, error, children, htmlFor, className, gameField }: { label: string; hint?: string; error?: string; children: ReactNode; htmlFor?: string; className?: string; gameField?: GameField }) {
+  const tip = gameField && gameFieldTip(gameField);
+  return (
+    <div className={cx('ui-field', className)} title={tip}>
+      <label className="ui-field-label" htmlFor={htmlFor} title={tip ? label + '\n\n' + tip : label}>
+        {label}
+      </label>
+      <div className="ui-field-control">
+        {children}
+        {error ? (
+          <div className="ui-field-error" role="alert">
+            {error}
+          </div>
+        ) : (
+          hint && <div className="ui-field-hint">{hint}</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+interface TextFieldProps {
+  value: string;
+  onChange?: (value: string) => void;  // per keystroke (a controlled field)
+  onCommit?: (value: string) => void | boolean;  // on Enter / leaving (false refuses: the old value shows again)
+  multiline?: boolean;  // Ctrl+Enter commits
+  readOnly?: boolean;
+  disabled?: boolean;
+  placeholder?: string;
+  invalid?: boolean;
+  autoFocus?: boolean;
+  id?: string;
+  ariaLabel?: string;
+  title?: string;
+  className?: string;
+  style?: CSSProperties;
+  // (a form's own keys - Enter runs the dialog - before the field's; preventDefault skips the field's handling)
+  onKeyDown?: (e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => void;
+  onFocus?: () => void;
+  onBlur?: () => void;  // after the commit
+  inputRef?: Ref<HTMLInputElement | HTMLTextAreaElement>;
+  list?: string;  // a <datalist> id (suggested values)
+  inputMode?: 'text' | 'decimal' | 'numeric';
+  rows?: number;
+  maxLength?: number;
+}
+
+type TextFieldExtra = Omit<
+  React.InputHTMLAttributes<HTMLInputElement | HTMLTextAreaElement>,
+  'value' | 'onChange' | 'readOnly' | 'disabled' | 'placeholder' | 'autoFocus' | 'maxLength' | 'title' | 'style' |
+    'spellCheck' | 'aria-label' | 'aria-invalid' | 'id' | 'onFocus' | 'onBlur' | 'onKeyDown'
+>;
+
+export function TextField({ value, onChange, onCommit, multiline, readOnly, disabled, placeholder, invalid, autoFocus, id, ariaLabel, title, className, style, onKeyDown, onFocus, onBlur, inputRef, list, inputMode, rows, maxLength, ...rest }: TextFieldProps & TextFieldExtra) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  const shown = onChange ? value : draft;
+  const commit = () => {
+    if (onChange || !onCommit || draft === value) return;
+    if (onCommit(draft) === false) setDraft(value);
+  };
+  const keys = (e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    onKeyDown?.(e);
+    if (e.defaultPrevented) return;
+    if (e.key === 'Escape' && !onChange && draft !== value) {
+      e.stopPropagation();  // (puts the text back; a second Escape closes the dialog)
+      setDraft(value);
+    } else if (e.key === 'Enter' && (!multiline || e.ctrlKey)) {
+      if (multiline) e.preventDefault();
+      commit();
+    }
+  };
+  const common = {
+    id,
+    value: shown,
+    readOnly,
+    disabled,
+    placeholder,
+    autoFocus,
+    maxLength,
+    title,
+    style,
+    spellCheck: false,
+    'aria-label': ariaLabel,
+    'aria-invalid': invalid || undefined,
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => (onChange ? onChange(e.target.value) : setDraft(e.target.value)),
+    onFocus,
+    onBlur: () => {
+      commit();
+      onBlur?.();
+    },
+    onKeyDown: keys,
+  };
+  return multiline ? (
+    <textarea rows={rows} ref={inputRef as React.Ref<HTMLTextAreaElement>} className={cx('ui-input', 'ui-textarea', invalid && 'ui-invalid', className)} {...rest} {...common} />
+  ) : (
+    <input ref={inputRef as React.Ref<HTMLInputElement>} list={list} inputMode={inputMode} className={cx('ui-input', invalid && 'ui-invalid', className)} {...rest} {...common} />
+  );
+}
+
+export interface NumberFieldProps {
+  value: number;
+  onCommit: (value: number) => void;
+  min?: number;
+  max?: number;
+  digits?: number;  // shown with this many decimals; a change below their rounding is no change
+  outOfRange?: 'clamp' | 'reject';  // reject: a value outside min / max keeps the old one
+  step?: number;  // ArrowUp / ArrowDown add or subtract it
+  live?: boolean;  // also commit every valid keystroke (a local preview value, not a host edit)
+  disabled?: boolean;
+  placeholder?: string;
+  title?: string;
+  ariaLabel?: string;
+  id?: string;
+  className?: string;  // replaces the field look (a panel's own compact number class)
+  style?: CSSProperties;
+}
+
+// A decimal typed as text: "0.5", "0,5" (a decimal comma, as German / French users type it) and "50 %" all read; the
+// value is taken on blur or Enter, never per keystroke (a controlled type="number" input with `Number(v) || 1` turned
+// "0." into 1 before the 5 could be typed), and input that is no finite number keeps the old value.
+export function NumberField({ value, onCommit, min, max, digits, outOfRange = 'clamp', step, live, disabled, placeholder, title, ariaLabel, id, className, style }: NumberFieldProps) {
+  const [draft, setDraft] = useState<string | null>(null);  // (null: not being typed in, the value shown)
+  const focused = useRef(false);
+  // (a new value from outside replaces the draft; a live field keeps what is being typed: "0." must not become "0")
+  useEffect(() => {
+    if (!live || !focused.current) setDraft(null);
+  }, [value, live]);
+  const format = (n: number) => formatDecimal(n, digits);
+  const accept = (n: number): number | null => {
+    const low = min ?? -Infinity, high = max ?? Infinity;
+    if (n < low || n > high) return outOfRange === 'reject' ? null : Math.min(high, Math.max(low, n));
+    return n;
+  };
+  const differs = (n: number) => Math.abs(n - value) > (digits === undefined ? 0 : Math.pow(10, -digits) / 2);
+  const commit = () => {
+    if (draft === null) return;
+    const n = parseDecimal(draft);
+    setDraft(null);
+    const v = n === null ? null : accept(n);
+    if (v !== null && differs(v)) onCommit(v);
+  };
+  const nudge = (sign: number) => {
+    const base = draft !== null ? (parseDecimal(draft) ?? value) : value;
+    const v = accept(base + sign * (step ?? 1));
+    setDraft(null);
+    if (v !== null && differs(v)) onCommit(v);
+  };
+  return (
+    <input
+      id={id}
+      className={className ?? 'ui-input ui-number'}
+      inputMode="decimal"
+      style={style}
+      title={title}
+      placeholder={placeholder}
+      aria-label={ariaLabel}
+      disabled={disabled}
+      spellCheck={false}
+      value={draft ?? format(value)}
+      onFocus={() => (focused.current = true)}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        if (!live) return;
+        const n = parseDecimal(e.target.value);
+        const v = n === null ? null : accept(n);
+        if (v !== null && differs(v)) onCommit(v);
+      }}
+      onBlur={() => {
+        focused.current = false;
+        commit();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') commit();
+        else if (e.key === 'Escape' && draft !== null) {
+          e.stopPropagation();
+          setDraft(null);
+        } else if (step !== undefined && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+          e.preventDefault();
+          nudge(e.key === 'ArrowUp' ? 1 : -1);
+        }
+      }}
+    />
+  );
+}
+
+export interface SelectOption {
+  value: string;
+  label: string;
+  disabled?: boolean;
+}
+
+export function SelectField({ value, options, onChange, disabled, ariaLabel, id, className }: { value: string; options: SelectOption[]; onChange: (value: string) => void; disabled?: boolean; ariaLabel?: string; id?: string; className?: string }) {
+  return (
+    <Select id={id} className={cx('ui-input', 'ui-select', className)} value={value} disabled={disabled} aria-label={ariaLabel} onChange={(e) => onChange(e.target.value)}>
+      {options.map((o) => (
+        <option key={o.value} value={o.value} disabled={o.disabled}>
+          {o.label}
+        </option>
+      ))}
+    </Select>
+  );
+}
+
+// an on/off setting that applies at once (a checkbox is for a choice confirmed later)
+export function Switch({ checked, onChange, label, disabled, id }: { checked: boolean; onChange: (checked: boolean) => void; label: string; disabled?: boolean; id?: string }) {
+  return (
+    <button id={id} type="button" role="switch" aria-checked={checked} className={cx('ui-switch', checked && 'ui-on')} disabled={disabled} onClick={() => onChange(!checked)}>
+      <span className="ui-switch-track" aria-hidden="true">
+        <span className="ui-switch-thumb" />
+      </span>
+      <span className="ui-switch-label">{label}</span>
+    </button>
+  );
+}
+
+// a choice confirmed later (or a row's check in a list); without a label (a grid's check column) ariaLabel names it
+export function Checkbox({ checked, onChange, label, ariaLabel, disabled, title, gameField, className, children, inputRef, indeterminate }: { checked: boolean; onChange: (checked: boolean) => void; label?: ReactNode; ariaLabel?: string; disabled?: boolean; title?: string; gameField?: GameField; className?: string; children?: ReactNode; inputRef?: React.RefObject<HTMLInputElement | null>; indeterminate?: boolean }) {
+  const inner = useRef<HTMLInputElement>(null);
+  const ref = inputRef ?? inner;
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = !!indeterminate;
+  }, [indeterminate, ref]);
+  return (
+    <label className={cx('ui-checkbox', disabled && 'ui-disabled', className)} title={gameField ? gameFieldTip(gameField, title) : title}>
+      <input ref={ref} type="checkbox" checked={checked} disabled={disabled} aria-label={ariaLabel} onChange={(e) => onChange(e.target.checked)} />
+      {label !== undefined && <span>{label}</span>}
+      {children}
+    </label>
+  );
+}
+
+// one choice of a group (the others of the group are Radios with their own `checked`); children follow the label (a
+// choice's own control, e.g. its "Choose..." button)
+export function Radio({ checked, onChange, label, disabled, title, name, children, className }: { checked: boolean; onChange: () => void; label: ReactNode; disabled?: boolean; title?: string; name?: string; children?: ReactNode; className?: string }) {
+  return (
+    <label className={cx('ui-checkbox', disabled && 'ui-disabled', className)} title={title}>
+      <input type="radio" name={name} checked={checked} disabled={disabled} onChange={onChange} />
+      <span>{label}</span>
+      {children}
+    </label>
+  );
+}
+
+export function ColorField({ value, onChange, ariaLabel, disabled, showThemeColor = true }: {
+  value: string;
+  onChange: (hex: string) => void;
+  ariaLabel: string;
+  disabled?: boolean;
+  showThemeColor?: boolean;
+}) {
+  const theme = useTheme();
+  const foreground = theme.dark ? '#ffffff' : '#000000';
+  return (
+    <span className="ui-color-field">
+      <input type="color" className="ui-color" value={value} disabled={disabled} aria-label={ariaLabel} title={ariaLabel} onChange={(e) => onChange(e.target.value)} />
+      {showThemeColor && <button type="button" className="ui-color-theme" style={{ backgroundColor: foreground }} disabled={disabled} aria-label={t('Theme color')} title={t('Theme color: black in light mode, white in dark mode')} onClick={() => onChange(foreground)} />}
+    </span>
+  );
+}
+
+export function RangeField({ label, value, min, max, step = 1, onChange, disabled, ariaLabel, displayValue, className }: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  onChange: (value: number) => void;
+  disabled?: boolean;
+  ariaLabel: string;
+  displayValue?: ReactNode;
+  className?: string;
+}) {
+  return (
+    <label className={cx('ui-range-field', className, disabled && 'ui-disabled')}>
+      <span className="ui-range-label"><span>{label}</span><output>{displayValue ?? value}</output></span>
+      <input className="ui-range" type="range" min={min} max={max} step={step} value={value} disabled={disabled}
+        aria-label={ariaLabel} onChange={(event) => onChange(Number(event.currentTarget.value))} />
+    </label>
+  );
+}
+
+export function AccentColorField({ ariaLabel, disabled, onChange }: {
+  ariaLabel: string;
+  disabled?: boolean;
+  onChange: (choice: string) => void;
+}) {
+  const theme = useTheme();
+  return (
+    <span className="ui-accent-field" role="group" aria-label={ariaLabel}>
+      <span className="ui-accent-palette">
+        {kAccentPalette.map((color) => (
+          <button
+            key={color}
+            type="button"
+            className="ui-accent-swatch"
+            style={{ backgroundColor: color }}
+            disabled={disabled}
+            aria-pressed={theme.accentChoice === color}
+            aria-label={`${ariaLabel} ${color}`}
+            title={color}
+            onClick={() => onChange(color)}
+          />
+        ))}
+      </span>
+      <span className="ui-accent-special">
+        <button
+          type="button"
+          className="ui-accent-special-option"
+          disabled={disabled}
+          aria-pressed={theme.themeAccent}
+          aria-label={t('Theme color')}
+          title={t('Theme color: black in light mode, white in dark mode')}
+          onClick={() => onChange('theme')}
+        >
+          <span className="ui-accent-theme-swatch" aria-hidden="true" />
+          {t('Theme color')}
+        </button>
+        <button
+          type="button"
+          className="ui-accent-special-option"
+          disabled={disabled}
+          aria-pressed={theme.systemAccent}
+          aria-label={t('System accent')}
+          title={t('System accent')}
+          onClick={() => onChange('system')}
+        >
+          <span className="ui-accent-system-swatch" style={{ '--ui-color-system': theme.accent } as CSSProperties} aria-hidden="true" />
+          {t('System')}
+        </button>
+      </span>
+    </span>
+  );
+}
+
+// x / y / z (or more) side by side, each committed on its own
+export function VectorField({ values, onCommit, labels = ['X', 'Y', 'Z', 'W'], digits, min, max, step, disabled, ariaLabel }: {
+  values: number[];
+  onCommit: (index: number, value: number) => void;
+  labels?: string[];
+  digits?: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  disabled?: boolean;
+  ariaLabel?: string;  // the vector's name; each part reads "<name> X"
+}) {
+  const base = useId();
+  return (
+    <span className="ui-vector" role="group" aria-label={ariaLabel}>
+      {values.map((v, i) => (
+        <NumberField
+          key={i}
+          id={`${base}-${i}`}
+          value={v}
+          digits={digits}
+          min={min}
+          max={max}
+          step={step}
+          disabled={disabled}
+          ariaLabel={`${ariaLabel ? ariaLabel + ' ' : ''}${labels[i] ?? i + 1}`}
+          onCommit={(n) => onCommit(i, n)}
+        />
+      ))}
+    </span>
+  );
+}

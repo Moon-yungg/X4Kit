@@ -1,0 +1,231 @@
+#include "entities.h"
+
+#include <cmath>
+
+#include "x4/error.h"
+#include "x4/xml.h"
+#include "x4/xml_diff.h"
+
+namespace x4host {
+
+using nlohmann::json;
+
+namespace {
+
+const char* type_name(x4::FieldType t) {
+    switch (t) {
+        case x4::FieldType::Text: return "text";
+        case x4::FieldType::Name: return "name";
+        case x4::FieldType::Number: return "number";
+        case x4::FieldType::Integer: return "integer";
+        case x4::FieldType::Bool: return "bool";
+        case x4::FieldType::Choice: return "choice";
+        case x4::FieldType::Ref: return "ref";
+        case x4::FieldType::Tags: return "tags";
+        default: return "rows";
+    }
+}
+
+json field_json(const x4::Field& f) {
+    json j = {{"key", f.key}, {"label", f.label}, {"type", type_name(f.type)}};
+    if (!f.unit.empty()) j["unit"] = f.unit;
+    if (!f.ref.empty()) j["ref"] = f.ref;
+    if (!f.ref_by.empty()) j["refByMacro"] = true;
+    if (!f.twins.empty()) j["twins"] = f.twins;
+    if (!f.help.empty()) j["help"] = f.help;
+    if (f.readonly) j["readonly"] = true;
+    if (f.optional) j["optional"] = true;
+    if (!f.fallback.empty()) j["fallback"] = f.fallback;
+    if (f.bracketed) j["bracketed"] = true;
+    if (std::isfinite(f.min)) j["min"] = f.min;
+    if (std::isfinite(f.max)) j["max"] = f.max;
+    // where the value is, for the "game field" line of the tooltip
+    j["path"] = f.path;
+    for (auto& c : f.choices) j["choices"].push_back({{"value", c.value}, {"label", c.label}});
+    for (auto& c : f.columns) j["columns"].push_back(field_json(c));
+    return j;
+}
+
+json kind_json(const x4::EntityKind& k) {
+    json sections = json::array();
+    for (auto& s : k.sections) {
+        json fields = json::array();
+        for (auto& f : s.fields) fields.push_back(field_json(f));
+        sections.push_back({{"id", s.id}, {"label", s.label}, {"widget", s.widget}, {"fields", fields}});
+    }
+    json j = {{"id", k.id}, {"label", k.label}, {"plural", k.plural}, {"area", k.area}, {"glyph", k.glyph},
+              {"macro", !k.macro_ref.empty()}, {"compare", k.compare}, {"sections", sections}};
+    if (k.lookup) j["lookup"] = true;
+    return j;
+}
+
+json value_json(const x4::EntityValue& v) {
+    json j = {{"present", v.present}, {"text", v.text}};
+    if (!v.display.empty()) j["display"] = v.display;
+    if (!v.source.empty()) j["source"] = v.source;
+    if (!v.rows.empty()) {
+        j["rows"] = json::array();
+        for (auto& row : v.rows) {
+            json r = json::object();
+            for (auto& [k, c] : row) r[k] = value_json(c);
+            j["rows"].push_back(r);
+        }
+    }
+    return j;
+}
+
+// a table's cell: null, the text alone, or both where the player reads something else
+json cell_json(const x4::EntityValue& v) {
+    if (!v.present) return nullptr;
+    if (v.display.empty()) return v.text;
+    json j = {{"text", v.text}, {"display", v.display}};
+    if (!v.source.empty()) j["source"] = v.source;
+    return j;
+}
+
+x4::EntityValue value_from(const json& j, int depth = 0) {
+    x4::EntityValue v;
+    if (depth > 4 || !j.is_object()) throw x4::Error("bad value");
+    v.text = j.value("text", std::string());
+    v.display = j.value("display", std::string());
+    if (auto rows = j.find("rows"); rows != j.end() && rows->is_array())
+        for (auto& row : *rows) {
+            std::map<std::string, x4::EntityValue> cells;
+            for (auto& [k, c] : row.items()) cells[k] = value_from(c, depth + 1);
+            v.rows.push_back(std::move(cells));
+        }
+    v.present = !v.text.empty() || !v.rows.empty();
+    return v;
+}
+
+json summary_json(const x4::EntitySummary& s) {
+    json j = {{"id", s.id}, {"name", s.name}};
+    if (!s.group.empty()) j["group"] = s.group;
+    if (!s.group_name.empty()) j["groupName"] = s.group_name;
+    if (!s.icon.empty()) j["icon"] = s.icon;
+    if (s.modified) j["modified"] = true;
+    if (s.added) j["added"] = true;
+    if (!s.macro.empty()) j["macro"] = s.macro;
+    if (!s.kind.empty()) j["kind"] = s.kind;
+    return j;
+}
+
+const x4::EntityKind& kind_of(const json& params) {
+    auto id = params.value("kind", std::string());
+    auto k = x4::find_entity_kind(id);
+    if (!k) throw x4::Error("unknown kind " + id);
+    return *k;
+}
+
+}  // namespace
+
+json changes_json(const std::vector<x4::ProjectChange>& changes) {
+    json out = json::array();
+    for (auto& c : changes) {
+        json j = {{"kind", c.kind}, {"id", c.id}, {"name", c.name}, {"path", c.path}, {"field", c.field},
+                  {"label", c.label}, {"action", c.action}, {"before", c.before}, {"after", c.after}};
+        if (!c.where.empty()) j["where"] = c.where;
+        out.push_back(std::move(j));
+    }
+    return out;
+}
+
+json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const std::string& method, const json& params) {
+    const int lang = params.value("lang", x4::kEnglish);
+    if (method == "entity.kinds") {
+        json out = json::array();
+        for (auto& k : x4::entity_kinds()) out.push_back(kind_json(k));
+        return out;
+    }
+    if (method == "entity.orders") {  // the tasks ships can have and their settings (aiscripts)
+        json out = json::object();
+        for (auto& o : *store.orders()) {
+            json settings = json::array();
+            for (auto& p : o.params) {
+                json s = {{"name", p.name}, {"type", p.type}};
+                if (!p.text.empty()) s["text"] = store.readable(p.text, lang);
+                if (!p.comment.empty()) s["comment"] = p.comment;
+                if (!p.fallback.empty()) s["fallback"] = p.fallback;
+                if (p.min) s["min"] = *p.min;
+                if (p.max) s["max"] = *p.max;
+                settings.push_back(s);
+            }
+            out[o.id] = {{"name", store.readable(o.name, lang)}, {"settings", settings}};
+        }
+        return out;
+    }
+    if (method == "entity.saveMany") {
+        std::vector<x4::EntityEdit> edits;
+        for (auto& item : params.value("items", json::array())) {
+            x4::EntityEdit e{&kind_of(item), item.value("id", std::string()), {}};
+            for (auto& [key, v] : item.value("changes", json::object()).items()) e.changes.push_back({key, value_from(v)});
+            edits.push_back(std::move(e));
+        }
+        return edits.empty() ? json::array() : write(store.edit(edits, lang));
+    }
+    auto& kind = kind_of(params);
+    if (method == "entity.table") {
+        const auto t = store.table(kind, params.value("fields", std::vector<std::string>()), lang);
+        json fields = json::array(), rows = json::array();
+        for (auto f : t.fields) fields.push_back(f->key);
+        for (auto& r : t.rows) {
+            json values = json::array(), game = json::object();  // game: what differs, by column; none at all for a new one
+            for (std::size_t i = 0; i < r.values.size(); ++i) {
+                values.push_back(cell_json(r.values[i]));
+                if (!r.game.empty() && !(r.game[i] == r.values[i])) game[std::to_string(i)] = cell_json(r.game[i]);
+            }
+            json row = {{"summary", summary_json(r.summary)}, {"values", values}};
+            if (!game.empty()) row["game"] = game;
+            rows.push_back(std::move(row));
+        }
+        return {{"fields", fields}, {"rows", rows}};
+    }
+    const auto id = params.value("id", std::string());
+    if (method == "entity.list") {
+        json out = json::array();
+        for (auto& s : store.list(kind, lang)) out.push_back(summary_json(s));
+        return out;
+    }
+    if (method == "entity.get") {
+        auto d = store.read(kind, id, lang);
+        if (!d) return nullptr;
+        json values = json::object(), game = json::object();
+        for (auto& [k, v] : d->values) values[k] = value_json(v);
+        for (auto& [k, v] : d->game_values) game[k] = value_json(v);
+        return {{"summary", summary_json(d->summary)}, {"description", d->description}, {"macro", d->macro},
+                {"macroPath", d->macro_path}, {"path", kind.file}, {"values", values}, {"game", game}};
+    }
+    if (method == "entity.save" || method == "entity.preview") {
+        std::vector<x4::EntityChange> changes;
+        for (auto& [key, v] : params.value("changes", json::object()).items()) changes.push_back({key, value_from(v)});
+        auto files = store.edit(kind, id, changes, lang);
+        if (method == "entity.save") return write(files);
+        // the patches this save would write, for "Advanced"
+        json out = json::array();
+        for (auto& [path, doc] : files)
+            out.push_back({{"path", path}, {"diff", store.own_file(path) ? x4::to_string(*doc)
+                                                 : x4::to_string(*x4::make_diff(*store.document(path, false), *doc).diff)}});
+        return out;
+    }
+    if (method == "entity.duplicate")
+        return write(store.duplicate(kind, id, params.value("newId", std::string()), params.value("name", std::string()), lang,
+                                     params.value("without", std::vector<std::string>())));
+    if (method == "entity.remove") return write(store.remove(kind, id));
+    if (method == "entity.revert") {
+        // back to the game's own: the row (and the macro) as they are without the project
+        auto d = store.read(kind, id, lang);
+        if (!d) return write(store.put_back(kind, id));  // the project took it out
+        if (d->summary.added) return write(store.remove(kind, id));
+        std::vector<x4::EntityChange> changes;
+        const auto only = params.value("field", std::string());
+        for (auto& [key, v] : d->game_values) {
+            auto f = x4::find_field(kind, key);
+            if (!f || f->readonly || (!only.empty() && !x4::reverts_with(*f, only)) || d->values[key] == v) continue;
+            changes.push_back({key, v});
+        }
+        return changes.empty() ? json::array() : write(store.edit(kind, id, changes, lang));
+    }
+    throw x4::Error("unknown method " + method);
+}
+
+}  // namespace x4host

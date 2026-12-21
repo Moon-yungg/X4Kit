@@ -1,0 +1,121 @@
+.ui-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  height: var(--height-field);
+  padding: 0 var(--space-12);
+  border: 0;
+  border-radius: var(--radius-field);
+  background: var(--raised);
+  box-shadow: var(--edge-shadow);
+  color: var(--text);
+  font: inherit;
+  white-space: nowrap;
+  cursor: default;
+}
+.ui-button:hover:not(:disabled) {
+  background: var(--hover);
+  box-shadow: var(--edge-shadow-hover);
+}
+.ui-button:focus-visible {
+  outline: 1px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.ui-button:disabled {
+  color: var(--text-disabled);
+}
+.ui-button-primary {
+  box-shadow: var(--edge-accent-shadow);
+  background: var(--accent);
+  color: var(--text-on-accent);
+}
+.ui-button-primary:hover:not(:disabled) {
+  background: var(--accent);
+  filter: brightness(1.1);
+}
+.ui-button-primary:disabled {
+  box-shadow: var(--edge-shadow);
+  background: var(--raised);
+}
+.ui-button-danger {
+  box-shadow: var(--edge-danger-shadow);
+  color: var(--danger);
+}
+.ui-button-danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+}
+.ui-button-quiet {
+  box-shadow: none;
+  background: none;
+}
+.ui-button-quiet:hover:not(:disabled) {
+  box-shadow: none;
+}
+.ui-button-glyph {
+  font-size: var(--font-14);
+}
+.ui-icon-button {
+  width: calc(var(--height-field) + var(--space-4));
+  padding: 0;
+  font-size: var(--font-14);
+}
+.ui-icon-button.ui-button-danger {
+  box-shadow: none;
+  background: none;
+}
+.ui-icon-button.ui-pressed {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+/* (a reference to another entity drawn as the text around it, accent coloured: EntityLink) */
+.ui-link {
+  display: inline;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ui-link:hover:not(:disabled) {
+  text-decoration: underline;
+}
+.ui-link:focus-visible {
+  outline: 1px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.ui-link:disabled {
+  color: inherit;
+  cursor: default;
+}
+/* (an editable value in a sentence or row: a field chip that still wraps with the words, ValueButton; text stays text
+   colour, the trailing chevron says a click opens something to change it) */
+.ui-value {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  /* (a dashed text underline, not a border: it follows the words line by line when the sentence wraps) */
+  text-decoration: underline dashed var(--accent);
+  text-decoration-thickness: var(--hairline);
+  text-underline-offset: var(--space-4);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ui-value:hover:not(:disabled) {
+  color: var(--accent);
+}
+.ui-value:focus-visible {
+  outline: var(--hairline) solid var(--focus-ring);
+  outline-offset: var(--hairline);
+}
+.ui-value:disabled {
+  color: var(--text-disabled);
+  text-decoration-color: var(--text-disabled);
+  cursor: default;
+}

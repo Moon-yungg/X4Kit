@@ -1,0 +1,521 @@
+// entities as forms: values from the merged game, edits back into documents, the patch they make
+#include <fstream>
+
+#include "check.h"
+#include "x4/catalog.h"
+#include "x4/entity.h"
+#include "x4/error.h"
+#include "x4/map.h"
+#include "x4/map_edit.h"
+#include "x4/xml_diff.h"
+
+namespace {
+
+struct World {
+    std::filesystem::path root;
+    std::shared_ptr<const x4::GameFs> game, base;
+    World() {
+        root = std::filesystem::temp_directory_path() / ("x4kit-entity-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
+        std::filesystem::remove_all(root);
+        put("version.dat", "800");
+        std::vector<x4::CatalogInput> in;
+        auto add = [&](const char* path, const char* text) {
+            auto src = "src/" + std::to_string(in.size());
+            put(src, text);
+            in.push_back({path, root / src});
+        };
+        add("libraries/wares.xml",
+            "<wares><ware id='cells' name='{20201,1}' group='energy' transport='container' volume='1'>"
+            "<price min='10' average='16' max='22'/><production time='60' amount='100' method='default' name='{20206,1}'>"
+            "<primary><ware ware='ice' amount='5'/></primary><effects><effect type='work'/></effects></production>"
+            "<owner faction='argon'/></ware><ware id='ice' name='{20201,2}' transport='solid'/>"
+            "<ware id='ship_a' name='{20101,1}' transport='ship'><component ref='ship_a_macro'/></ware></wares>");
+        add("libraries/waregroups.xml", "<groups><group id='energy' name='{20215,1}'/></groups>");
+        add("libraries/factions.xml", "<factions><faction id='argon' name='{20203,1}'><color ref='f'/></faction></factions>");
+        add("libraries/jobs.xml",
+            "<jobs><job id='patrol' name='{20201,1}'><category faction='argon' tags='[military, fighter]' size='ship_s'/>"
+            "<quota galaxy='3'/><orders><order order='Patrol' default='true'><param name='range' value='class.sector'/></order></orders>"
+            "<ship><select faction='argon' tags='[military, fighter]' size='ship_s'/></ship></job>"
+            "<job id='traffic'><masstraffic ref='x'/></job></jobs>");
+        add("libraries/modulegroups.xml", "<groups><group name='prod_a'><select macro='ship_a_macro'/></group></groups>");
+        add("libraries/modules.xml",
+            "<modules><module id='prod_a' group='prod_a'><category faction='[argon, teladi]'/><compatibilities>"
+            "<production ref='other' chance='50'/><production ware='ice' chance='20'/></compatibilities></module>"
+            "<module id='prod_b' group='prod_a'><category faction='argon'><extension faction='[split, freesplit]' hidden='1'/><note/>"
+            "<extension faction='boron' race='boron' hidden='2'/><extension hidden='3'/></category></module></modules>");
+        add("libraries/mapdefaults.xml",
+            "<defaults><dataset macro='Cluster_01_macro'><properties><identification name='{20201,1}(Cells)'/></properties></dataset>"
+            "<dataset macro='Cluster_01_Sector001_macro'><properties><identification name='{20201,2}'/><area sunlight='1.5' economy='0.5' security='0.25'/></properties></dataset>"
+            "<dataset macro='Cluster_02_Sector001_macro'><properties><identification name='{20101,1}'/><area sunlight='1'/></properties></dataset>"
+            "<dataset macro='demo_Cluster_01_macro'/></defaults>");
+        add("libraries/region_definitions.xml", "<regions><region name='rocks'><resources><resource ware='ice' yield='low'/></resources></region></regions>");
+        add("libraries/god.xml",
+            "<god><stations><station id='a' owner='argon'><location class='zone' macro='zone_a_macro'/></station>"
+            "<station id='b' owner='ownerless'><location class='sector' macro='cluster_02_sector001_macro'/></station>"
+            "<station id='c' owner='player'><location class='sector' macro='cluster_02_sector001_macro'/></station></stations></god>");
+        add("libraries/colors.xml", "<colormap><colors><color id='blue' r='1' g='2' b='300'/></colors><mappings><mapping id='f' ref='blue'/></mappings></colormap>");
+        add("maps/xu_ep2_universe/galaxy.xml",
+            "<macros><macro name='XU_EP2_universe_macro' class='galaxy'><connections>"
+            "<connection name='Cluster_01_connection' ref='clusters'><macro ref='Cluster_01_macro' connection='galaxy'/></connection>"
+            "<connection name='Cluster_02_connection' ref='clusters'><offset><position x='15000000' y='0' z='8660000'/></offset><macro ref='Cluster_02_macro' connection='galaxy'/></connection>"
+            "<connection name='Gate' ref='destination' path='../Cluster_01_connection/S1_connection/Z/g'>"
+            "<macro connection='destination' path='../../../cluster_02_connection/S1_connection/Z/g'/></connection>"
+            "<connection name='Broken' ref='destination' path='../nowhere'><macro path=''/></connection>"
+            "</connections></macro></macros>");
+        add("maps/xu_ep2_universe/clusters.xml",
+            "<macros><macro name='Cluster_01_macro' class='cluster'><connections>"
+            "<connection name='S1_connection' ref='sectors'><macro ref='Cluster_01_Sector001_macro'/></connection>"
+            "<connection name='R' ref='regions'><macro name='r'><properties><region ref='rocks'/></properties></macro></connection></connections></macro>"
+            "<macro name='Cluster_02_macro' class='cluster'><connections>"
+            "<connection name='S1_connection' ref='sectors'><macro ref='Cluster_02_Sector001_macro'/></connection></connections></macro></macros>");
+        add("maps/xu_ep2_universe/sectors.xml",
+            "<macros><macro name='Cluster_01_Sector001_macro' class='sector'><connections><connection name='z' ref='zones'>"
+            "<macro ref='Zone_A_macro'/></connection></connections></macro><macro name='Cluster_02_Sector001_macro' class='sector'/></macros>");
+        add("libraries/icons.xml", "<icons><icon name='ship_*' texture='pics\\*.tga'/></icons>");
+        add("pics/ship_a_macro.gz", "x");
+        add("libraries/races.xml", "<races/>");
+        add("index/macros.xml", "<index><entry name='ship_a_macro' value='assets\\ship_a_macro'/><entry name='xu_ep2_universe_macro' value='maps\\xu_ep2_universe\\galaxy'/>"
+            "<entry name='cluster_*_sector*' value='maps\\xu_ep2_universe\\sectors'/><entry name='cluster_*' value='maps\\xu_ep2_universe\\clusters'/></index>");
+        add("index/components.xml", "<index/>");
+        add("assets/ship_a_macro.xml",
+            "<macros><macro name='ship_a_macro' class='ship_s'><properties><identification name='{20101,1}'/><hull max='3100'/></properties></macro></macros>");
+        add("t/0001-l044.xml", "<language id='44'><page id='20201'><t id='1'>Energy Cells</t><t id='2'>Ice</t></page>"
+                               "<page id='20101'><t id='1'>Nova</t></page><page id='20203'><t id='1'>Argon</t></page></language>");
+        add("t/0001-l049.xml", "<language id='49'><page id='20201'><t id='1'>Energiezellen</t><t id='2'>Eis</t></page>"
+                               "<page id='20101'><t id='1'>Nova</t></page><page id='20203'><t id='1'>Argonen</t></page></language>");
+        x4::write_catalog(root / "01.cat", in);
+        put("mod/content.xml", "<content id='my_mod'/>");
+        reload();
+    }
+    ~World() {
+        std::error_code ec;
+        std::filesystem::remove_all(root, ec);
+    }
+    void put(const std::filesystem::path& rel, std::string_view text) {
+        std::filesystem::create_directories((root / rel).parent_path());
+        std::ofstream(root / rel, std::ios::binary) << text;
+    }
+    void reload() {
+        x4::GameFsOptions o;
+        o.game = root;
+        base = x4::GameFs::open(o);
+        o.extension_folders = {root / "mod"};
+        game = x4::GameFs::open(o);
+    }
+    x4::EntityStore store() const {
+        auto index = std::make_shared<const x4::AssetIndex>(x4::AssetIndex::load(*game));
+        return x4::EntityStore(game, base, index, "my_mod",
+                               [g = game](int l) { return std::make_shared<const x4::TextDb>(x4::TextDb::load(*g, l)); });
+    }
+    // as the editor saves: each edited document becomes the project's patch
+    std::size_t save(const x4::EditedFiles& files) {
+        std::size_t ops = 0;
+        const auto left_over = store().unused_texts(files);
+        for (auto& p : x4::write_project_files(*base, root / "mod", files)) ops += p.ops;
+        x4::write_project_files(*base, root / "mod", left_over);
+        reload();
+        return ops;
+    }
+};
+
+x4::EntityValue val(std::string text) {
+    x4::EntityValue v;
+    v.present = true;
+    v.text = std::move(text);
+    return v;
+}
+
+const x4::EntityKind& kind(const char* id) { return *x4::find_entity_kind(id); }
+
+}  // namespace
+
+TEST(entity_reads_a_ware_as_a_form) {
+    World w;
+    auto s = w.store();
+    auto list = s.list(kind("ware"), 49);
+    CHECK_EQ(list.size(), std::size_t(2));  // the ship is another kind
+    CHECK_EQ(list[0].name, std::string("Energiezellen"));
+    auto d = s.read(kind("ware"), "cells", 49);
+    CHECK(d.has_value());
+    CHECK_EQ(d->values["price_average"].text, std::string("16"));
+    auto& recipe = d->values["production"].rows.at(0);
+    CHECK_EQ(recipe["ingredients"].rows.at(0)["ware"].display, std::string("Eis"));
+    CHECK_EQ(d->values["owners"].rows.at(0)["faction"].display, std::string("Argonen"));
+}
+
+TEST(entity_edit_becomes_one_small_patch_and_a_readable_change) {
+    World w;
+    CHECK_EQ(w.save(w.store().edit(kind("ware"), "cells", {{"price_average", val("20")}}, 49)), std::size_t(1));
+    auto s = w.store();
+    auto changes = s.project_changes(49);
+    CHECK_EQ(changes.size(), std::size_t(1));
+    CHECK_EQ(changes[0].name, std::string("Energiezellen"));
+    CHECK_EQ(changes[0].label, std::string("Average price"));
+    CHECK_EQ(changes[0].before + " -> " + changes[0].after, std::string("16 -> 20"));
+    CHECK(s.list(kind("ware"), 49)[0].modified);
+    CHECK(!s.list(kind("ware"), 49)[1].modified);
+}
+
+TEST(entity_ship_edits_its_macro_file) {
+    World w;
+    auto files = w.store().edit(kind("ship"), "ship_a", {{"hull", val("5000")}}, 44);
+    CHECK_EQ(files.size(), std::size_t(1));
+    CHECK(files.contains("assets/ship_a_macro.xml"));
+    CHECK_EQ(w.save(files), std::size_t(1));
+    auto s = w.store();
+    CHECK_EQ(s.read(kind("ship"), "ship_a", 44)->values["hull"].text, std::string("5000"));
+    CHECK_EQ(s.read(kind("ship"), "ship_a", 44)->game_values["hull"].text, std::string("3100"));
+    auto c = s.project_changes(44);
+    CHECK_EQ(c.size(), std::size_t(1));
+    CHECK_EQ(c[0].kind + " " + c[0].name + " " + c[0].field, std::string("ship Nova hull"));
+}
+
+TEST(entity_rename_writes_texts_of_the_project) {
+    World w;
+    w.save(w.store().edit(kind("ware"), "cells", {{"name", val("Super (Zellen)")}}, 49));
+    CHECK_EQ(w.store().read(kind("ware"), "cells", 49)->summary.name, std::string("Super (Zellen)"));
+    CHECK_EQ(w.store().read(kind("ware"), "cells", 44)->summary.name, std::string("Super (Zellen)"));  // no other wording yet
+    auto ref = w.store().read(kind("ware"), "cells", 49)->values["name"].text;
+    w.save(w.store().edit(kind("ware"), "cells", {{"name", val("Zellen")}}, 49));  // the same text entry again
+    CHECK_EQ(w.store().read(kind("ware"), "cells", 49)->values["name"].text, ref);
+    CHECK_EQ(w.store().read(kind("ware"), "cells", 49)->summary.name, std::string("Zellen"));
+}
+
+TEST(entity_rows_keep_what_the_form_does_not_show) {
+    World w;
+    auto s = w.store();
+    auto recipes = s.read(kind("ware"), "cells", 44)->values["production"];
+    auto& ingredients = recipes.rows[0]["ingredients"].rows;
+    ingredients[0]["amount"] = val("7");
+    ingredients.push_back({{"ware", val("cells")}, {"amount", val("1")}});
+    auto files = s.edit(kind("ware"), "cells", {{"production", recipes}}, 44);
+    auto& doc = *files.at("libraries/wares.xml");
+    CHECK(doc.select_node("//ware[@id='cells']/production/effects/effect"));  // not in the form: untouched
+    CHECK_EQ(std::string(doc.select_node("//production/primary/ware[@ware='ice']/@amount").attribute().value()), std::string("7"));
+    CHECK(doc.select_node("//production/primary/ware[@ware='cells']"));
+    CHECK_EQ(w.save(files), std::size_t(2));
+}
+
+TEST(entity_duplicate_remove_and_refusals) {
+    World w;
+    w.save(w.store().duplicate(kind("ware"), "cells", "my_cells", "Meine Zellen", 49));
+    auto s = w.store();
+    auto d = s.read(kind("ware"), "my_cells", 49);
+    CHECK(d && d->summary.added);
+    CHECK_EQ(d->summary.name, std::string("Meine Zellen"));
+    CHECK_EQ(s.project_changes(49).at(0).action, std::string("added"));
+    CHECK_THROWS(s.duplicate(kind("ware"), "cells", "ice", "", 49));
+    CHECK_THROWS(s.duplicate(kind("ware"), "cells", "bad id", "", 49));
+    CHECK_THROWS(s.edit(kind("ware"), "cells", {{"price_average", val("abc")}}, 49));
+    CHECK_THROWS(s.edit(kind("ware"), "cells", {{"nope", val("1")}}, 49));
+    w.save(s.remove(kind("ware"), "ice"));
+    CHECK(!w.store().read(kind("ware"), "ice", 49));
+}
+
+TEST(entity_jobs_and_modules) {
+    World w;
+    auto s = w.store();
+    CHECK_EQ(s.list(kind("job"), 49).size(), std::size_t(1));  // mass traffic has no ship to describe
+    auto files = s.edit(kind("job"), "patrol", {{"quota_sector", val("2")}, {"ship_tags", val("[military, carrier]")}, {"rebuild", val("true")}}, 49);
+    auto& jobs = *files.at("libraries/jobs.xml");
+    CHECK_EQ(std::string(jobs.select_node("//job[@id='patrol']/quota/@sector").attribute().value()), std::string("2"));
+    CHECK_EQ(std::string(jobs.select_node("//job[@id='patrol']/modifiers/@rebuild").attribute().value()), std::string("true"));
+    w.save(files);
+    CHECK_EQ(w.store().project_changes(49).size(), std::size_t(3));
+
+    auto d = s.read(kind("moduleplan"), "prod_a", 49);
+    CHECK(d.has_value());
+    CHECK_EQ(d->summary.name, std::string("Nova"));                     // named by its group's macro
+    CHECK_EQ(d->summary.icon, std::string("module_ship_a_macro"));
+    auto rows = d->values.at("together");
+    CHECK_EQ(rows.rows.size(), std::size_t(2));
+    rows.rows[1]["chance"].text = "35";
+    auto plans = s.edit(kind("moduleplan"), "prod_a", {{"together", rows}}, 49);
+    auto& plan = *plans.at("libraries/modules.xml");
+    CHECK(plan.select_node("//production[@ref='other'][@chance='50']"));  // a row without the key attribute stays
+    CHECK(plan.select_node("//production[@ware='ice'][@chance='35']"));
+    x4::EntityValue nameless;
+    nameless.rows.push_back({{"chance", val("1")}});
+    CHECK_THROWS(s.edit(kind("job"), "patrol", {{"params", nameless}}, 49));
+}
+
+// category/extension: rows whose first column is itself an editable list, so nothing in them is a fixed key
+TEST(entity_rows_without_a_key_keep_their_elements) {
+    auto text = [](x4::EntityValue& row_cell, const char* t) { row_cell = val(t); };
+    // the extensions after an edit as "faction|race|hidden", and the operations of the patch
+    auto after = [&](auto&& edit, std::size_t ops) {
+        World w;
+        auto rows = w.store().read(kind("moduleplan"), "prod_b", 49)->values.at("extensions");
+        CHECK_EQ(rows.rows.size(), std::size_t(3));
+        edit(rows.rows);
+        CHECK_EQ(w.save(w.store().edit(kind("moduleplan"), "prod_b", {{"extensions", rows}}, 49)), ops);
+        auto s = w.store();
+        std::string out;
+        for (auto n : s.document("libraries/modules.xml")->select_nodes("//module[@id='prod_b']/category/*"))
+            out += n.node().name() == std::string_view("note") ? std::string("note ")
+                 : std::string(n.node().attribute("faction").value()) + "|" + n.node().attribute("race").value() + "|" +
+                       n.node().attribute("hidden").value() + " ";
+        if (ops) CHECK_EQ(s.project_changes(49).at(0).field, std::string("extensions"));
+        return out;
+    };
+    using Rows = decltype(x4::EntityValue::rows);
+    const std::string same = "[split, freesplit]||1 note boron|boron|2 ||3 ";
+    CHECK_EQ(after([](Rows&) {}, 0), same);
+    // one list edited, wholly replaced (faction is a key attribute to make_diff: the one element goes and comes back
+    // changed); a second column cleared is only the removal of its attribute
+    CHECK_EQ(after([&](Rows& r) { text(r[0]["factions"], "[split, freesplit, court]"); }, 2), std::string("[split, freesplit, court]||1 note boron|boron|2 ||3 "));
+    CHECK_EQ(after([&](Rows& r) { text(r[0]["factions"], "teladi"); }, 2), std::string("teladi||1 note boron|boron|2 ||3 "));
+    CHECK_EQ(after([&](Rows& r) { text(r[1]["races"], ""); }, 1), std::string("[split, freesplit]||1 note boron||2 ||3 "));
+    // deleted: the others keep what the form does not show; emptied is the same as deleted
+    CHECK_EQ(after([](Rows& r) { r.erase(r.begin()); }, 1), std::string("note boron|boron|2 ||3 "));
+    CHECK_EQ(after([&](Rows& r) { text(r[0]["factions"], ""); }, 1), std::string("note boron|boron|2 ||3 "));
+    // deleted and another one added elsewhere: the new one does not take over the old element
+    CHECK_EQ(after([](Rows& r) {
+        r.erase(r.begin());
+        r.push_back({{"factions", val("argon")}});
+    }, 2), std::string("note boron|boron|2 ||3 argon|| "));
+    CHECK_EQ(after([](Rows& r) { r.push_back({{"factions", val("")}, {"races", val("")}}); }, 0), same);  // nothing picked yet
+
+    // "My mod" names who came, not how many rows there are
+    World w;
+    auto rows = w.store().read(kind("moduleplan"), "prod_b", 49)->values.at("extensions");
+    text(rows.rows[1]["factions"], "[boron, argon]");
+    w.save(w.store().edit(kind("moduleplan"), "prod_b", {{"extensions", rows}}, 49));
+    auto c = w.store().project_changes(49).at(0);
+    CHECK_EQ(c.before, std::string("split, freesplit; boron"));
+    CHECK_EQ(c.after, std::string("split, freesplit; boron, Argonen"));
+}
+
+TEST(map_of_the_galaxy) {
+    World w;
+    auto read = [&] {
+        auto s = w.store();
+        auto index = x4::AssetIndex::load(*w.game);
+        return x4::load_map(index, [&](const std::string& p) { return s.document(p); },
+                            [&](std::string_view raw) { return s.readable(raw, 49); });
+    };
+    auto m = read();
+    CHECK_EQ(m.clusters.size(), std::size_t(2));
+    CHECK_EQ(m.clusters[0].name, std::string("Energiezellen"));  // the comment behind the reference is dropped
+    auto& first = m.clusters[0].sectors.at(0);
+    CHECK_EQ(first.name, std::string("Eis"));
+    CHECK_EQ(first.owner, std::string("argon"));                 // by a station in one of its zones
+    CHECK_EQ(first.resources.at(0).ware, std::string("ice"));
+    auto& second = m.clusters[1].sectors.at(0);
+    CHECK(second.owner.empty());                                 // ownerless and the player's own claim nothing
+    CHECK_EQ(second.stations.at(0).id, std::string("b"));
+    CHECK_EQ(m.links.size(), std::size_t(1));
+    CHECK_EQ(m.notes.size(), std::size_t(1));                    // the broken gate is told, not fatal
+    CHECK_EQ(int(m.factions.at(0).b), 255);
+
+    // a cluster without an offset gets one, before its macro as the game writes it
+    auto files = w.store().edit(kind("clusterposition"), "Cluster_01_connection", {{"x", val("30000000")}, {"z", val("0")}}, 49);
+    auto c = files.at("maps/xu_ep2_universe/galaxy.xml")->select_node("//connection[@name='Cluster_01_connection']").node();
+    CHECK_EQ(std::string(c.first_child().name()), std::string("offset"));
+    w.save(files);
+    CHECK(read().clusters[0].x == 30000000);
+    auto changes = w.store().project_changes(49);
+    CHECK_EQ(changes.at(0).name, std::string("Energiezellen"));
+    CHECK_EQ(changes.at(0).label, std::string("East"));
+    CHECK_EQ(w.store().list(kind("sector"), 49).size(), std::size_t(2));
+    CHECK_EQ(w.store().list(kind("cluster"), 49).size(), std::size_t(1));  // the demo map's is left out
+}
+
+TEST(entity_duplicated_ship_has_its_own_macro) {
+    World w;
+    w.save(w.store().duplicate(kind("ship"), "ship_a", "ship_b", "Nova II", 49));
+    CHECK(std::filesystem::exists(w.root / "mod/assets/ship_b_macro.xml"));
+    auto d = w.store().read(kind("ship"), "ship_b", 49);
+    CHECK(d && d->summary.added);
+    CHECK_EQ(d->macro, std::string("ship_b_macro"));
+    CHECK(w.store().document("libraries/icons.xml")->select_node("//icon[@name='ship_ship_b_macro'][contains(@texture,'ship_a_macro.tga')]"));
+    CHECK_EQ(d->values.at("hull").text, std::string("3100"));
+    // its hull is its own, and its name stands in the macro as well
+    w.save(w.store().edit(kind("ship"), "ship_b", {{"hull", val("9000")}}, 49));
+    auto s = w.store();
+    CHECK_EQ(s.read(kind("ship"), "ship_b", 49)->values.at("hull").text, std::string("9000"));
+    CHECK_EQ(s.read(kind("ship"), "ship_a", 49)->values.at("hull").text, std::string("3100"));
+    auto macro = s.document(d->macro_path)->select_node("//identification/@name").attribute();
+    CHECK_EQ(std::string(macro.value()), s.read(kind("ship"), "ship_b", 49)->values.at("name").text);
+    auto changes = s.project_changes(49);  // one line for all of it: no word of index and macro files
+    CHECK_EQ(changes.size(), std::size_t(1));
+    CHECK_EQ(changes.at(0).action, std::string("added"));
+    w.save(s.remove(kind("ship"), "ship_b"));
+    CHECK(!std::filesystem::exists(w.root / "mod/assets/ship_b_macro.xml"));
+    CHECK(!std::filesystem::exists(w.root / "mod/index/macros.xml"));
+    CHECK(!std::filesystem::exists(w.root / "mod/libraries/icons.xml"));
+}
+
+TEST(entity_renaming_a_ship_renames_its_macro) {
+    World w;
+    w.save(w.store().edit(kind("ship"), "ship_a", {{"name", val("Falke")}}, 49));
+    auto s = w.store();
+    auto d = s.read(kind("ship"), "ship_a", 49);
+    CHECK_EQ(s.readable(s.document(d->macro_path)->select_node("//identification/@name").attribute().value(), 49), std::string("Falke"));
+    CHECK_EQ(s.project_changes(49).size(), std::size_t(1));  // told once
+    w.save(s.edit(kind("ship"), "ship_a", {{"name", d->game_values.at("name")}}, 49));
+    CHECK(!std::filesystem::exists(w.root / "mod/assets/ship_a_macro.xml"));
+}
+
+TEST(entity_table_shows_all_of_a_kind) {
+    World w;
+    w.save(w.store().edit(kind("ship"), "ship_a", {{"hull", val("4000")}}, 49));
+    auto s = w.store();
+    auto t = s.table(kind("ship"), {"hull", "price_average"}, 49);
+    CHECK_EQ(t.rows.size(), s.list(kind("ship"), 49).size());
+    auto row = std::find_if(t.rows.begin(), t.rows.end(), [](auto& r) { return r.summary.id == "ship_a"; });
+    CHECK_EQ(row->summary.name, std::string("Nova"));
+    CHECK(row->summary.modified);  // by its macro alone
+    CHECK_EQ(row->values.at(0).text + " " + row->game.at(0).text, std::string("4000 3100"));
+    CHECK(!row->values.at(1).present);
+    // the same as the form, references by name
+    auto jobs = s.table(kind("job"), {}, 49);
+    auto d = s.read(kind("job"), "patrol", 49);
+    for (std::size_t i = 0; i < jobs.fields.size(); ++i) {
+        CHECK(jobs.rows.at(0).values.at(i) == d->values.at(jobs.fields[i]->key));
+        CHECK_EQ(jobs.rows.at(0).values.at(i).display, d->values.at(jobs.fields[i]->key).display);
+    }
+    CHECK_EQ(jobs.fields.at(0)->key + " " + jobs.rows.at(0).values.at(0).display, std::string("faction Argonen"));
+    CHECK_THROWS(s.table(kind("ware"), {"production"}, 49));
+    CHECK_THROWS(s.table(kind("ware"), {"nope"}, 49));
+}
+
+TEST(entity_edits_of_several_make_one_patch_per_file) {
+    World w;
+    const auto& ware = kind("ware");
+    auto files = w.store().edit({{&ware, "cells", {{"price_average", val("20")}, {"name", val("Zellen")}}},
+                         {&ware, "ice", {{"volume", val("8")}, {"name", val("Eisblock")}}},
+                         {&kind("ship"), "ship_a", {{"hull", val("4000")}}},
+                         {&kind("job"), "patrol", {{"quota_galaxy", val("9")}}}}, 49);
+    CHECK_EQ(files.size(), std::size_t(5));  // wares, jobs, the ship's macro, two languages
+    w.save(files);
+    auto s = w.store();
+    CHECK_EQ(s.read(ware, "cells", 49)->values.at("price_average").text, std::string("20"));
+    CHECK_EQ(s.read(ware, "cells", 49)->summary.name, std::string("Zellen"));  // each a text of its own
+    CHECK_EQ(s.read(ware, "ice", 49)->summary.name, std::string("Eisblock"));
+    CHECK_EQ(s.read(ware, "ice", 49)->values.at("volume").text, std::string("8"));
+    CHECK_EQ(s.read(kind("ship"), "ship_a", 49)->values.at("hull").text, std::string("4000"));
+    CHECK_EQ(s.project_changes(49).size(), std::size_t(6));
+    // an entity whose macro alone changes does not take another's changes of the shared file with it, in either order
+    CHECK(s.edit({{&ware, "cells", {{"volume", val("3")}}}, {&kind("ship"), "ship_a", {{"hull", val("1")}}}}, 49).contains("libraries/wares.xml"));
+    CHECK(s.edit({{&kind("ship"), "ship_a", {{"hull", val("1")}}}, {&ware, "cells", {{"volume", val("3")}}}}, 49).contains("libraries/wares.xml"));
+    try {
+        s.edit({{&ware, "cells", {{"volume", val("3")}}}, {&ware, "ice", {{"volume", val("many")}}}}, 49);
+        CHECK(false);
+    } catch (const x4::Error& e) {
+        CHECK(std::string(e.what()).starts_with("Eisblock: "));
+    }
+}
+
+TEST(entity_texts_keep_lines_and_codes) {
+    World w;
+    const std::string text = "Zeile eins (alt)\nZeile zwei \x1b#red#rot";
+    w.save(w.store().edit(kind("ware"), "cells", {{"name", val(text)}}, 49));
+    auto s = w.store();
+    CHECK_EQ(s.read(kind("ware"), "cells", 49)->values.at("name").display, text);
+    std::string raw;
+    for (auto p : s.document("t/0001-l049.xml")->document_element().children("page"))
+        if (p.attribute("id").as_uint() >= 900000) raw = p.child("t").text().get();
+    CHECK_EQ(raw, std::string(R"(Zeile eins \(alt\)\nZeile zwei \033#red#rot)"));  // ESC in octal, as in the game's files
+}
+
+TEST(map_new_cluster_with_gate_and_back) {
+    World w;
+    auto read = [&] {
+        auto s = w.store();
+        return x4::load_map(s.index(), [&](const std::string& p) { return s.document(p); }, [&](std::string_view raw) { return s.readable(raw, 49); });
+    };
+    x4::NewCluster want{"Neuland", 0, 2 * x4::kClusterHeight, "Cluster_01_macro", 1.5};
+    auto made = x4::add_cluster(w.store(), want, 49);
+    w.save(made.files);
+    auto m = read();
+    CHECK_EQ(m.clusters.size(), std::size_t(3));
+    CHECK_EQ(m.clusters[2].macro, made.id);
+    CHECK_EQ(m.clusters[2].name, std::string("Neuland"));
+    CHECK_EQ(m.clusters[2].sectors.at(0).name, std::string("Neuland"));
+    CHECK(m.clusters[2].sectors[0].sunlight == 1.5);
+    CHECK_THROWS(x4::add_cluster(w.store(), want, 49));  // the cell is taken
+    want.x = 1000;
+    CHECK_THROWS(x4::add_cluster(w.store(), want, 49));  // off the grid
+
+    const auto sector = m.clusters[2].sectors[0].macro;
+    auto gate = x4::add_gate(w.store(), sector, "Cluster_01_Sector001_macro");
+    w.save(gate.files);
+    m = read();
+    CHECK_EQ(m.links.size(), std::size_t(2));
+    CHECK_EQ(m.links[1].from, sector);
+    CHECK_EQ(m.notes.size(), std::size_t(1));  // only the broken gate of the test data
+    CHECK_THROWS(x4::add_gate(w.store(), "Cluster_01_Sector001_macro", sector));  // joined already
+    w.save(x4::add_region(w.store(), sector, "rocks").files);
+    CHECK_EQ(read().clusters[2].sectors[0].resources.size(), std::size_t(1));
+
+    // told as cluster, sector and gate: no word of zones, index and defaults
+    std::multiset<std::string> kinds;
+    for (auto& c : w.store().project_changes(49)) kinds.insert(c.kind + " " + c.action);
+    CHECK_EQ(kinds.count("cluster added"), std::size_t(1));
+    CHECK_EQ(kinds.count("gate added"), std::size_t(1));
+    CHECK_EQ(kinds.size(), std::size_t(2));
+
+    w.save(x4::remove_place(w.store(), made.id));
+    m = read();
+    CHECK_EQ(m.clusters.size(), std::size_t(2));
+    CHECK_EQ(m.links.size(), std::size_t(1));
+    CHECK(w.store().project_changes(49).empty());
+    std::size_t left = 0;
+    for (auto& f : std::filesystem::recursive_directory_iterator(w.root / "mod"))
+        if (f.is_regular_file()) ++left;
+    CHECK_EQ(left, std::size_t(1));  // content.xml
+}
+
+TEST(map_regions_and_the_games_gates) {
+    World w;
+    auto s = w.store();
+    CHECK_THROWS(x4::remove_place(s, "Cluster_01_macro"));  // the game's own
+    CHECK_THROWS(x4::add_gate(s, "Cluster_01_Sector001_macro", "Cluster_02_Sector001_macro"));
+    auto own = x4::own_region(s, "Cluster_01_macro", "R", 49);
+    w.save(own.files);
+    auto r = w.store().read(kind("region"), own.id, 49);
+    CHECK(r && r->summary.added);
+    CHECK_EQ(r->summary.name, std::string("Eis"));  // named by what is there
+    w.save(x4::remove_gate(w.store(), "Gate"));
+    CHECK(!w.store().read(kind("gate"), "Gate", 49));
+    w.save(w.store().put_back(kind("gate"), "Gate"));
+    CHECK(w.store().read(kind("gate"), "Gate", 49).has_value());
+    CHECK(!std::filesystem::exists(w.root / "mod/maps/xu_ep2_universe/galaxy.xml"));
+}
+
+TEST(entity_names_no_longer_used_go) {
+    World w;
+    const auto t49 = w.root / "mod/t/0001-l049.xml";
+    w.save(w.store().edit(kind("ware"), "cells", {{"name", val("Batterien")}}, 49));
+    w.save(w.store().edit(kind("ware"), "ice", {{"name", val("Frost")}}, 49));
+    CHECK(std::filesystem::exists(t49));
+    auto d = w.store().read(kind("ware"), "cells", 49);
+    w.save(w.store().edit(kind("ware"), "cells", {{"name", d->game_values.at("name")}}, 49));
+    CHECK_EQ(w.store().read(kind("ware"), "ice", 49)->summary.name, std::string("Frost"));  // the other one stays
+    CHECK(w.store().document("t/0001-l049.xml")->select_nodes("//t[text()='Batterien']").empty());
+    d = w.store().read(kind("ware"), "ice", 49);
+    w.save(w.store().edit(kind("ware"), "ice", {{"name", d->game_values.at("name")}}, 49));
+    CHECK(!std::filesystem::exists(t49));
+}
+
+TEST(entity_descriptions_are_sound) {
+    std::set<std::string> ids;
+    for (auto& k : x4::entity_kinds()) {
+        CHECK(ids.insert(k.id).second);
+        std::set<std::string> keys;
+        for (auto& key : k.compare) {
+            auto f = x4::find_field(k, key);
+            CHECK(f && f->type != x4::FieldType::Rows && f->type != x4::FieldType::Tags);
+        }
+        for (auto& s : k.sections)
+            for (auto& f : s.fields) {
+                CHECK(keys.insert(f.key).second);
+                CHECK(!f.label.empty());
+                CHECK(f.type != x4::FieldType::Rows || !f.columns.empty());
+                CHECK(f.part == 0 || !k.macro_ref.empty());
+                pugi::xml_document d;
+                x4::get_path(d.append_child("x"), f.path);  // parses
+            }
+    }
+}

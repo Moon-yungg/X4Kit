@@ -1,0 +1,80 @@
+# Galaxy map
+
+## Status
+
+**Working** offline (2026-12-21, game 8.00 with 7 DLCs): 126 clusters, 151 sectors, 152 gates and 26 superhighways are
+read from the merged game without a note. In the editor (background driver) a cluster was moved and a sector's
+sunlight changed and saved. Unit test `map_of_the_galaxy`. **Not tried in the running game**: neither how it takes a
+moved cluster, nor whether a running save sees one.
+
+## Where the map comes from
+
+| What | File |
+| --- | --- |
+| clusters and their place | `maps/xu_ep2_universe/galaxy.xml`: connections `ref="clusters"`, `offset/position` (none: 0, 0) |
+| sectors, superhighways, regions | the cluster macros (`clusters.xml` and the DLCs' own files, found through the macro index) |
+| zones | the sector macros |
+| gates | `galaxy.xml`: connections `ref="destination"`; both paths name cluster and sector connections |
+| names, sunlight, economy, security | `libraries/mapdefaults.xml`, one `dataset` per macro |
+| resources | `libraries/region_definitions.xml`: the regions placed in the cluster, and `globalregion_<sector macro>` |
+| stations at the start | `libraries/god.xml` |
+| faction colours | `libraries/factions.xml` through the mappings in `libraries/colors.xml` |
+
+Names in paths and macros compare without case.
+
+**Grid.** All 126 clusters lie on a hexagonal grid: x is a multiple of 15 000 000 m, z of 8 660 000 m, and both counts
+are even or both odd (`kClusterWidth`, `kClusterHeight`).
+
+**Derived, not written in the data:**
+
+- The owner of a sector is the faction with most of the stations placed there, a defence station counting ten times.
+  The game decides ownership while it runs; stations of `ownerless` and `civilian`, of the player and of single game
+  starts are left out.
+- A region hangs on its cluster, not on a sector: it is told for the nearest sector.
+
+## In the editor
+
+`frontend/src/map/`: the area "Universe" opens the map. Colour by owner, sunlight, economy, security or the best yield
+of one resource; search; a click shows owner, conditions, resources, the stations at the start and where the gates lead, with the way to the
+forms. "Move clusters" drags a cluster to a free cell; the moves are drafts like any edit until Save. The edits are
+entity kinds (`core/src/entities/universe.cpp`): `sector`, `cluster`, `region`, and `clusterposition`, which has no
+area and is changed on the map.
+
+Sectors inside a cluster are drawn evenly around its centre: their real distances differ by orders of magnitude.
+
+`map.addCluster | addSector | addGate | addRegion | ownRegion | removeRegion` change it (`entity.remove` takes out a
+`gate`, `sector` or `cluster`). `map.get {lang}` gives `{clusters:[{connection, macro, name, x, z, sectors:[{macro, name, x, z, sunlight, economy,
+security, owner, stations:[{id, owner, type}], resources:[{ware, yield, region}]}]}], links:[{from, to, highway}], factions:[{id, name,
+color}], notes[]}`.
+
+## Adding to the map
+
+`x4/map_edit.h`, on the CLI `map new-cluster | new-sector | gate | region ...`, in the editor on the map itself. The
+pattern is Egosoft's own: `ego_dlc_mini_01` adds exactly one cluster. A new cluster is
+
+- a connection in `galaxy.xml`, on a free cell of the grid;
+- a cluster, a sector and a zone macro in files of the mod's own (`maps/xu_ep2_universe/<mod>_clusters.xml` ...), named
+  `Cluster_<number>...` as the game's, the number (10000 up) derived from the mod's id;
+- one exact entry per macro in `index/macros.xml` (exact entries win over the game's `cluster_*`);
+- its `dataset`s in `mapdefaults.xml`; music, suns and planets are copied from the cluster that lends its sky;
+- the scenery: the `content` component of that cluster. **No two clusters of the game share one**, so this is the part
+  most worth a look in the game.
+
+A gate is a zone with a gate object in both sectors and a `destination` connection. Measured over the game's 304 gates:
+158 km from the sector's middle (median), 247 of 294 on the side of the other cluster, 266 of 294 turned to the middle;
+new ones follow that and keep 40 km from other gates. No gate of the game joins two sectors of one cluster, so X4Kit
+refuses it. A further sector lies 60 000 km from its neighbours (the game: 20 000 to 176 000), three to a cluster at
+most, as in the game.
+
+Taking a cluster out takes its sectors, gates (both ends), index entries, defaults and the mod's own stations there; it
+is refused while a station of the game stands there. A connection of the game can be taken out (its gates stay, dead)
+and put back in "My mod". "Change it only here" gives one place of a resource region its own copy of the definition.
+
+**All of it is checked offline only**: the merged game with the mod has the cluster, gate and region, no patch fails.
+
+## Not covered
+
+- Superhighways and the highways inside a sector, and moving a sector inside its cluster: superhighways are splines
+  with fixed ends in the cluster, which a moved sector would tear off.
+- A new station at the start: duplicate one and move it.
+- The maps of scenarios (Timelines) and demos.

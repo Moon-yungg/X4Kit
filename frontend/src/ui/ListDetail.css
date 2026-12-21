@@ -1,0 +1,13 @@
+.ui-list-detail {
+  display: grid;
+  height: 100%;
+  min-height: 0;
+}
+.ui-list-detail-list,
+.ui-list-detail-detail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}

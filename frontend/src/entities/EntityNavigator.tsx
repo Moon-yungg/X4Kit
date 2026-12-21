@@ -1,0 +1,154 @@
+// An area's side bar: its kinds of things, and the chosen kind's list by group. A click looks (preview tab), a double
+// click or an edit keeps the tab.
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { useMemo, useRef, useState } from "react";
+import { t } from "../i18n";
+import { Glyph, glyph } from "../icons";
+import { useViewState } from "../services/viewState";
+import { openDocument, pinDocument, useWorkbench } from "../shell/workbench";
+import { Button, cx, EmptyState, ErrorState, SearchField, Skeleton, useRowHeight } from "../ui";
+import "../ships/ships.css";
+import { MyShips } from "../ships/MyShips";
+import { columnsOf } from "./columns";
+import { entityDoc, isDirty, tableDoc, useDraftVersion } from "./drafts";
+import { EntityIcon } from "./EntityIcon";
+import { kindGlyph, useEntities, useKinds, type Summary } from "./model";
+
+type Line = { group: string; count: number; open: boolean } | { row: Summary };
+
+export function EntityNavigator({ area }: { area: string }) {
+  const kinds = useKinds().filter((k) => k.area === area);
+  const [chosen, setChosen] = useViewState<Record<string, string>>("navigatorKind", {});
+  const kind = kinds.find((k) => k.id === chosen[area]) ?? kinds[0];
+  const { rows, error } = useEntities(kind?.id);
+  const [query, setQuery] = useState("");
+  const [onlyMine, setOnlyMine] = useState(false);
+  const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
+  const { active } = useWorkbench();
+  useDraftVersion();
+  const height = useRowHeight();
+  const box = useRef<HTMLDivElement>(null);
+
+  const twice = useMemo(() => {
+    const seen = new Set<string>(), again = new Set<string>();
+    for (const r of rows ?? []) (seen.has(r.name) ? again : seen).add(r.name);
+    return again;
+  }, [rows]);
+  const lines = useMemo(() => {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const hits = (rows ?? []).filter((r) => (!onlyMine || r.modified || r.added) && words.every((w) => `${r.name} ${r.id}`.toLowerCase().includes(w)));
+    hits.sort((a, b) => a.name.localeCompare(b.name));
+    const groups = new Map<string, Summary[]>();
+    for (const r of hits) {
+      const g = r.groupName ? t(r.groupName) : "";
+      groups.set(g, [...(groups.get(g) ?? []), r]);
+    }
+    if (groups.size <= 1) return hits.map((row): Line => ({ row }));
+    // sizes keep the game's order; names sort; what has no group stands last
+    const order = [...groups.keys()].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : sizeRank(a) - sizeRank(b) || a.localeCompare(b)));
+    return order.flatMap((g): Line[] => {
+      const list = groups.get(g)!;
+      const open = words.length > 0 || !closed.has(g);
+      return [{ group: g, count: list.length, open }, ...(open ? list.map((row): Line => ({ row })) : [])];
+    });
+  }, [rows, query, onlyMine, closed]);
+
+  const virtual = useVirtualizer({ count: lines.length, getScrollElement: () => box.current, estimateSize: () => height, overscan: 12 });
+  const at = lines.findIndex((l) => "row" in l && kind && entityDoc(kind.id, l.row.id) === active);
+  const show = (i: number, preview: boolean) => {
+    const l = lines[i];
+    if (!l || !kind) return;
+    if ("row" in l) {
+      const doc = entityDoc(kind.id, l.row.id);
+      openDocument(doc, { preview });
+      if (!preview) pinDocument(doc);
+    } else {
+      const next = new Set(closed);
+      if (!next.delete(l.group)) next.add(l.group);
+      setClosed(next);
+    }
+  };
+  if (!kind) return <Skeleton />;
+  return (
+    <div className="navigator">
+      {area === "ships" && (  // (own models as ships: ships/ShipImport.tsx)
+        <div className="ship-new"><Button icon={Glyph.Import} variant="primary" onClick={() => openDocument("newship:new")}>{t("Import a ship")}</Button></div>
+      )}
+      {area === "ships" && (
+        <MyShips />
+      )}
+      <div className="nav-kinds" role="tablist" aria-orientation="vertical">
+        {kinds.map((k) => (
+          <button key={k.id} type="button" role="tab" aria-selected={k === kind} className={cx("nav-kind", k === kind && "nav-kind-active")}
+            onClick={() => {
+              setChosen({ ...chosen, [area]: k.id });
+              setQuery("");
+            }}>
+            <span className="ui-glyph" aria-hidden="true">{glyph(kindGlyph(k))}</span>
+            {t(k.plural)}
+            {k === kind && rows && <span className="nav-count">{rows.length.toLocaleString(document.documentElement.lang || undefined)}</span>}
+          </button>
+        ))}
+      </div>
+      <div className="nav-search">
+        <SearchField value={query} onChange={setQuery} placeholder={t("Search %1", t(kind.plural))} list={box} />
+        <button type="button" className={cx("nav-mine", onlyMine && "nav-mine-on")} aria-pressed={onlyMine} title={t("Only what your mod changes")} onClick={() => setOnlyMine(!onlyMine)}>
+          <span className="ui-glyph">{glyph(Glyph.Edit)}</span>
+        </button>
+        {columnsOf(kind).length > 0 && (
+          <button type="button" className="nav-mine" data-command="compare" title={t("Compare in a table")} aria-label={t("Compare in a table")} onClick={() => openDocument(tableDoc(kind.id))}>
+            <span className="ui-glyph">{glyph(Glyph.Table)}</span>
+          </button>
+        )}
+      </div>
+      {error ? <ErrorState title={t("The list could not be read")} error={error} />
+        : !rows ? <Skeleton />
+        : lines.length === 0 ? <EmptyState title={onlyMine ? t("Your mod changes nothing here yet") : t("Nothing found")} />
+        : (
+          <div ref={box} className="nav-list" role="listbox" aria-label={t(kind.plural)} tabIndex={0}
+            onKeyDown={(e) => {
+              const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+              if (e.key === "Enter" && at >= 0) show(at, false);
+              if (!step) return;
+              e.preventDefault();
+              let i = at + step;
+              while (lines[i] && !("row" in lines[i])) i += step;
+              if (lines[i]) {
+                show(i, true);
+                virtual.scrollToIndex(i);
+              }
+            }}>
+            <div style={{ height: virtual.getTotalSize(), position: "relative" }}>
+              {virtual.getVirtualItems().map((v) => {
+                const l = lines[v.index];
+                const style = { transform: `translateY(${v.start}px)`, height: v.size };
+                if (!("row" in l))
+                  return (
+                    <div key={"g:" + l.group} className="nav-group" style={style} onClick={() => show(v.index, true)}>
+                      <span className="ui-glyph" aria-hidden="true">{glyph(l.open ? Glyph.ChevronDown : Glyph.ChevronRight)}</span>
+                      {l.group || t("Other")}
+                      <span className="nav-count">{l.count}</span>
+                    </div>
+                  );
+                const doc = entityDoc(kind.id, l.row.id);
+                return (
+                  <div key={l.row.id} role="option" aria-selected={v.index === at} data-entity={l.row.id} title={l.row.id} style={style}
+                    className={cx("nav-row", v.index === at && "nav-row-active", l.row.modified && "nav-row-changed", l.row.added && "nav-row-added")}
+                    onClick={() => show(v.index, true)} onDoubleClick={() => show(v.index, false)}>
+                    <EntityIcon kind={kind.id} icon={l.row.icon} />
+                    <span className="nav-name">{l.row.name}{isDirty(doc) && " *"}{twice.has(l.row.name) && l.row.name !== l.row.id && <span className="nav-id">{l.row.id}</span>}</span>
+                    {(l.row.modified || l.row.added) && <span className="nav-mark" title={l.row.added ? t("New in your mod") : t("Changed by your mod")} />}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+    </div>
+  );
+}
+
+const sizeRank = (g: string) => {
+  const m = /\((XS|S|M|L|XL)\)$/.exec(g);
+  return m ? ["XS", "S", "M", "L", "XL"].indexOf(m[1]) : 9;
+};

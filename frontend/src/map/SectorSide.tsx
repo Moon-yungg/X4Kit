@@ -1,0 +1,110 @@
+// What the map tells about the chosen sector: owner, conditions, resources, where its gates lead, and the way to the forms
+import { entityDoc } from "../entities/drafts";
+import { EntityIcon } from "../entities/EntityIcon";
+import { showNumber } from "../entities/fields";
+import { t } from "../i18n";
+import { Glyph } from "../icons";
+import { openDocument } from "../shell/workbench";
+import { Button, EntityLink, IconButton } from "../ui";
+import type { Point } from "./hex";
+
+export interface Sector {
+  own: boolean;  // the open mod added it
+  macro: string; name: string; x: number; z: number; sunlight: number; economy: number; security: number;
+  owner: string; stations: { id: string; owner: string; type: string }[]; resources: { ware: string; yield: string; region: string; connection: string }[];
+}
+export interface Cluster { own: boolean; connection: string; macro: string; name: string; x: number; z: number; sectors: Sector[] }
+export interface Galaxy {
+  clusters: Cluster[];
+  links: { name: string; from: string; to: string; highway: boolean }[];
+  factions: { id: string; name: string; color: [number, number, number] }[];
+}
+export interface Placed { sector: Sector; cluster: Cluster; at: Point; radius: number }
+
+const types: Record<string, string> = { factory: "Factory", tradingstation: "Trading station", defence: "Defence station", shipyard: "Shipyard", wharf: "Wharf", piratebase: "Pirate base" };
+const stationType = (type: string) => t(types[type] ?? "Station");
+
+export function SectorSide({ placed, galaxy, find, owner, wareName, yieldName, onShow, building, onGate, onNoGate, onRegion, onNoRegion, onOwnRegion, onSector, onRemove }: {
+  placed: Placed;
+  galaxy: Galaxy;
+  find: (macro: string) => Placed | undefined;
+  owner?: { id: string; name: string };
+  wareName: (id: string) => string;
+  yieldName: (id: string) => string;
+  onShow: (p: Placed) => void;
+  building: boolean;  // a gate from here is being built: the next click on the map is its other end
+  onGate: () => void;
+  onNoGate: (name: string) => void;
+  onRegion: () => void;
+  onNoRegion: (connection: string) => void;
+  onOwnRegion: (connection: string) => void;
+  onSector: () => void;
+  onRemove: (macro: string) => void;
+}) {
+  const s = placed.sector;
+  const neighbours = galaxy.links
+    .filter((l) => l.from === s.macro || l.to === s.macro)
+    .map((l) => ({ name: l.name, highway: l.highway, to: find(l.from === s.macro ? l.to : l.from) }))
+    .filter((n) => n.to);
+  const open = (kind: string, id: string) => openDocument(entityDoc(kind, id));
+  // the same region can lie in a sector several times
+  const resources = [...new Map(s.resources.map((r) => [`${r.ware}/${r.region}/${r.connection}`, r])).values()].sort((a, b) => wareName(a.ware).localeCompare(wareName(b.ware)));
+  const facts: [string, string][] = [
+    [t("Sunlight"), showNumber(s.sunlight)],
+    [t("Economy"), showNumber(s.economy)],
+    [t("Security"), showNumber(s.security)],
+  ];
+  return (
+    <>
+      <div className="map-side-title">{s.name}{s.own && <span className="badge badge-added">{t("New")}</span>}</div>
+      <div className="map-side-buttons">
+        <Button variant="primary" icon={Glyph.Edit} onClick={() => open("sector", s.macro)}>{t("Edit sector")}</Button>
+        <Button onClick={() => open("cluster", placed.cluster.macro)}>{t("Cluster")}</Button>
+      </div>
+      {owner && (
+        <div className="map-row">
+          <EntityIcon kind="faction" id={owner.id} />
+          <EntityLink onClick={() => open("faction", owner.id)}>{owner.name}</EntityLink>
+        </div>
+      )}
+      {facts.map(([label, value]) => (
+        <div key={label} className="map-row"><span className="map-label">{label}</span><span className="map-count">{value}</span></div>
+      ))}
+      <div className="section-title">{t("Resources")}</div>
+      {!resources.length && <p className="map-note">{t("Nothing to mine here.")}</p>}
+      {resources.map((r) => (
+        <div key={r.ware + r.region + r.connection} className="map-row">
+          <EntityIcon kind="ware" id={r.ware} />
+          <EntityLink title={r.region} onClick={() => open("region", r.region)}>{wareName(r.ware)}</EntityLink>
+          <span className="map-count">{yieldName(r.yield)}</span>
+          {r.connection && <IconButton icon={Glyph.Duplicate} label={t("Change it only here")} onClick={() => onOwnRegion(r.connection)} />}
+          {r.connection && <IconButton icon={Glyph.Cancel} label={t("Take these resources out of the sector")} onClick={() => onNoRegion(r.connection)} />}
+        </div>
+      ))}
+      <Button variant="quiet" icon={Glyph.Add} className="map-add" onClick={onRegion}>{t("Add resources")}</Button>
+      <div className="section-title">{t("Stations at the start")}</div>
+      {!s.stations.length && <p className="map-note">{t("The game starts without a fixed station here.")}</p>}
+      {s.stations.map((p, i) => (
+        <div key={p.id + i} className="map-row">
+          <EntityIcon kind="faction" id={p.owner} />
+          <EntityLink title={p.id} onClick={() => open("startstation", p.id)}>{stationType(p.type)}</EntityLink>
+        </div>
+      ))}
+      <div className="section-title">{t("Connections")}</div>
+      {neighbours.map((n, i) => (
+        <div key={i} className="map-row">
+          <EntityLink onClick={() => onShow(n.to!)}>{n.to!.sector.name}</EntityLink>
+          <span className="map-count">{n.highway ? t("Superhighway") : t("Gate")}</span>
+          {!n.highway && <IconButton icon={Glyph.Cancel} label={t("Take out the connection to %1", n.to!.sector.name)} onClick={() => onNoGate(n.name)} />}
+        </div>
+      ))}
+      <Button variant={building ? "primary" : "quiet"} icon={Glyph.Add} className="map-add" aria-pressed={building} onClick={onGate}>{t("Build a gate")}</Button>
+      <div className="map-side-buttons">
+        {placed.cluster.sectors.length < 3 && <Button icon={Glyph.Add} onClick={onSector}>{t("New sector here")}</Button>}
+        {(placed.cluster.own || s.own) && (
+          <Button icon={Glyph.Delete} onClick={() => onRemove(placed.cluster.own && placed.cluster.sectors.length === 1 ? placed.cluster.macro : s.own ? s.macro : placed.cluster.macro)}>{t("Remove from mod")}</Button>
+        )}
+      </div>
+    </>
+  );
+}

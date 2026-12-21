@@ -1,0 +1,132 @@
+// Ctrl+P finds anything by its name, across every kind; ">" (or Ctrl+Shift+P) runs a command
+import { useEffect, useMemo, useRef, useState } from "react";
+import { characterDoc, entityDoc, missionDoc, myCharacterDoc } from "../entities/drafts";
+import { EntityIcon } from "../entities/EntityIcon";
+import { listEntities, useKinds, type Summary } from "../entities/model";
+import { useGeneration } from "../game";
+import { characterHint, characterName, listCharacters } from "../characters/model";
+import { listMissions } from "../missions/model";
+import { t } from "../i18n";
+import { Glyph, glyph } from "../icons";
+import { cx } from "../ui";
+import { useEscape } from "../useEscape";
+import { allCommands, shortcutText, type Command } from "./commands";
+import { openDocument } from "./workbench";
+
+let show: ((text: string | null) => void) | null = null;
+export const openPalette = (text = "") => show?.(text);
+
+type Hit = { key: string; score: number } & ({ command: Command } | { kind: string; label: string; row: Summary });
+
+export function CommandPalette() {
+  const [text, setText] = useState<string | null>(null);
+  const [at, setAt] = useState(0);
+  const [all, setAll] = useState<{ kind: string; label: string; rows: Summary[] }[]>([]);
+  const every = useKinds();
+  const kinds = useMemo(() => every.filter((k) => k.area), [every]);  // (without an area: edited elsewhere, e.g. in the map)
+  const generation = useGeneration();
+  const box = useRef<HTMLDivElement>(null);
+  show = (next) => {
+    setText(next);
+    setAt(0);
+  };
+  const open = text !== null;
+  useEscape(box, open ? () => setText(null) : null);
+  useEffect(() => {
+    if (!open || !generation) return;
+    let live = true;
+    void Promise.all(
+      kinds.map(async (k) => ({ kind: k.id, label: k.label, rows: await listEntities(k.id, generation).catch((): Summary[] => []) })),
+    ).then(async (x) => {
+      if (!live) return;
+      setAll(x);
+      // a script by its name and by each mission in it
+      const missions = await listMissions(generation).catch(() => []);
+      const rows = missions.flatMap((m) => [...new Set([m.name, ...m.missions])].map((name): Summary => ({ id: m.id, name })));
+      const people = await listCharacters(generation).catch(() => ({ characters: [], mine: [], groups: [] }));
+      const mine = people.mine.map((c): Summary => ({ id: c.id, name: c.title }));
+      const game = people.characters.map((c): Summary => ({ id: c.id, name: `${characterName(c)} (${characterHint(c)})` }));
+      if (live) setAll([...x, { kind: "mission", label: "Mission", rows }, { kind: "mycharacter", label: "Your NPC", rows: mine }, { kind: "character", label: "NPC", rows: game }]);
+    });
+    return () => {
+      live = false;
+    };
+  }, [open, kinds, generation]);
+
+  const hits = useMemo<Hit[]>(() => {
+    if (text === null) return [];
+    const words = text.replace(/^>/, "").toLowerCase().split(/\s+/).filter(Boolean);
+    // a whole name first, then a name's start, then anywhere in it, then the id and the kind
+    const score = (label: string, extra: string) => {
+      const l = label.toLowerCase(), typed = words.join(" ");
+      if (!words.every((w) => l.includes(w) || extra.includes(w))) return 0;
+      return l === typed ? 5 : l.startsWith(typed) ? 4 : words.every((w) => l.includes(w)) ? 3 : 1;
+    };
+    if (text.startsWith(">"))
+      return allCommands()
+        .filter((c) => c.enabled?.() ?? true)
+        .map((command): Hit => ({ key: command.id, command, score: words.length ? score(t(command.label), command.id.toLowerCase()) : 1 }))
+        .filter((h) => h.score)
+        .sort((a, b) => b.score - a.score);
+    if (!words.length) return [];
+    return all
+      .flatMap((k) => k.rows.map((row): Hit => ({ key: `${k.kind}:${row.id}:${row.name}`, kind: k.kind, label: k.label, row, score: score(row.name, `${row.id} ${t(k.label)}`.toLowerCase()) })))
+      .filter((h) => h.score)
+      .sort((a, b) => b.score - a.score || ("row" in a && "row" in b ? a.row.name.length - b.row.name.length : 0))
+      .slice(0, 60);
+  }, [text, all]);
+
+  if (!open) return null;
+  const take = (h: Hit | undefined) => {
+    if (!h) return;
+    setText(null);
+    if ("command" in h) h.command.run();
+    else openDocument((h.kind === "mission" ? missionDoc : h.kind === "character" ? characterDoc : h.kind === "mycharacter" ? myCharacterDoc : (id: string) => entityDoc(h.kind, id))(h.row.id));
+  };
+  return (
+    <div className="ui-dialog-backdrop palette-backdrop" onMouseDown={(e) => e.target === e.currentTarget && setText(null)}>
+      <div ref={box} className="palette" role="dialog" aria-label={t("Search")}>
+        <input
+          autoFocus
+          className="palette-input"
+          value={text}
+          placeholder={t("Search wares, ships, factions \u2026 or > for commands")}
+          aria-label={t("Search")}
+          onChange={(e) => {
+            setText(e.target.value);
+            setAt(0);
+          }}
+          onKeyDown={(e) => {
+            const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+            if (step && hits.length) {
+              e.preventDefault();
+              const next = (at + step + hits.length) % hits.length;
+              setAt(next);
+              box.current?.querySelectorAll(".palette-row")[next]?.scrollIntoView({ block: "nearest" });
+            } else if (e.key === "Enter") take(hits[at]);
+          }}
+        />
+        <div className="palette-list" role="listbox">
+          {hits.map((h, i) => (
+            <div key={h.key} role="option" aria-selected={i === at} className={cx("palette-row", i === at && "palette-row-active")} onMouseMove={() => i !== at && setAt(i)} onClick={() => take(h)}>
+              {"command" in h ? (
+                <>
+                  <span className="ui-glyph">{h.command.glyph ? glyph(h.command.glyph) : ""}</span>
+                  <span>{t(h.command.label)}</span>
+                  <span className="palette-hint">{h.command.shortcut && shortcutText(h.command.shortcut)}</span>
+                </>
+              ) : (
+                <>
+                  {h.kind === "mission" ? <span className="ui-glyph">{glyph(Glyph.Quest)}</span> : h.kind.endsWith("character") && h.kind !== "playercharacter" ? <span className="ui-glyph">{glyph(Glyph.People)}</span> : <EntityIcon kind={h.kind} icon={h.row.icon} />}
+                  <span>{h.row.name}</span>
+                  <span className="palette-hint">{t(h.label)}</span>
+                </>
+              )}
+            </div>
+          ))}
+          {text.replace(/^>/, "").trim() && !hits.length && <div className="palette-empty">{t("Nothing found")}</div>}
+        </div>
+      </div>
+    </div>
+  );
+}

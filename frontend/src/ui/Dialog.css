@@ -1,0 +1,52 @@
+.ui-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--scrim);
+}
+/* (a panel's own dialog: over that panel only, under the window's dialogs) */
+.ui-dialog-backdrop-panel {
+  position: absolute;
+  z-index: 20;
+}
+.ui-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  width: min(var(--dialog-normal), 90%);
+  max-height: 85%;
+  padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--pane);
+  box-shadow: var(--elevation-menu);
+  color: var(--text);
+  outline: none;
+}
+.ui-dialog-narrow {
+  width: min(var(--dialog-narrow), 90%);
+}
+.ui-dialog-wide {
+  width: min(var(--dialog-wide), 94%);
+}
+.ui-dialog-title {
+  color: var(--text);
+  font-size: var(--font-14);
+}
+.ui-dialog-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  padding-top: var(--space-4);
+}
+/* (a dialog body is a flex column with its own gap: the rows' own top margin (theme.css .property, ui/Field.css) would double it) */
+:is(.ui-dialog) > :is(.ui-field, .property) + :is(.ui-field, .property) {
+  margin-top: 0;
+}
+/* a section heading in a dialog body: the body's gap already stands above it, together 24 as in a panel */
+.ui-dialog > .section-title {
+  margin-top: var(--space-16);
+}

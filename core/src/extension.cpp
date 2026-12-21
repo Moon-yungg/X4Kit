@@ -34,6 +34,10 @@ Extension parse_extension(const std::filesystem::path& folder) {
     e.date = c.attribute("date").value();
     e.enabled = attr_true(c, "enabled", true);
     e.save = attr_true(c, "save", false);
+    // the game syncs subscribed items into extensions\<author's folder> with id ws_<item> (docs/formats/extensions.md)
+    if (e.id.size() > 3 && e.id.size() <= 23 && e.id.starts_with("ws_") &&
+        e.id.find_first_not_of("0123456789", 3) == std::string::npos)
+        e.workshop = e.id.substr(3);
     for (auto d : c.children("dependency")) {
         Dependency dep;
         dep.id = d.attribute("id").value();

@@ -1,0 +1,34 @@
+/* The face recorder; colours and sizes are the kit's tokens */
+:root { --capture-stage-height: min(420px, 48vh); --capture-row-height: 26px; --capture-name-width: 170px; --capture-point: rgba(120, 220, 140, 0.9); }
+.capture-privacy { margin: 0; padding: var(--space-4) var(--space-24) 0; color: var(--text-dim); }
+.capture-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-12); padding: 0 var(--space-12); }
+.capture-top > .entity-section { margin: 0; }
+.capture-screen { position: relative; height: var(--capture-stage-height); border-radius: var(--radius-card); overflow: hidden; background: var(--model-background); }
+.capture-picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.capture-off { position: absolute; inset: 0; display: flex; flex-direction: column; gap: var(--space-8); align-items: center; justify-content: center; color: var(--text-dim); }
+.capture-count { position: absolute; inset: 0; display: grid; place-items: center; font-size: calc(var(--font-16) * 6); color: var(--badge-text); background: var(--scrim); }
+.capture-players { height: var(--capture-stage-height); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-8); }
+.capture-players-two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.capture-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); padding-top: var(--space-8); }
+.ui-section-head .capture-controls { padding-top: 0; }
+.capture-said { margin: 0; font-size: var(--font-14); }
+.capture-line-now { padding: 0 var(--space-8) var(--space-8); }
+.capture-sliders { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--space-8) var(--space-24); padding: 0 var(--space-8) var(--space-8); }
+.capture-timeline { position: relative; padding: 0 var(--space-8) var(--space-8); user-select: none; }
+.capture-row { display: flex; align-items: stretch; height: var(--capture-row-height); }
+.capture-row-name { width: var(--capture-name-width); flex: none; border: 0; background: none; color: var(--text-dim); text-align: left; padding: 0 var(--space-8); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.capture-row-chosen .capture-row-name { color: var(--text); background: var(--accent-soft); }
+.capture-row-curve { position: relative; flex: 1; min-width: 0; cursor: crosshair; }
+.capture-row-curve canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.capture-span { position: absolute; top: 0; bottom: 0; background: var(--accent-soft); pointer-events: none; }
+.capture-playhead-lane { position: absolute; top: 0; bottom: var(--space-8); left: calc(var(--space-8) + var(--capture-name-width)); right: var(--space-8); pointer-events: none; }
+.capture-playhead { position: absolute; top: 0; bottom: 0; left: 0; width: 1px; background: var(--playhead); }
+.capture-lines-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); }
+.capture-grow { flex: 1; min-width: 220px; }
+.capture-voice-select .ui-combo-trigger, .capture-voice-select { max-width: 320px; }
+.capture-line-list { height: min(460px, 52vh); overflow: auto; outline: none; }
+.capture-line { position: absolute; left: 0; right: 0; display: flex; flex-direction: column; justify-content: center; padding: 0 var(--space-8); cursor: pointer; border-radius: var(--radius-field); }
+.capture-line:hover { background: var(--hover); }
+.capture-line-active, .capture-line-active:hover { background: var(--accent-soft); }
+.capture-line-text, .capture-line-who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.capture-line-who { color: var(--text-dim); font-size: var(--font-11); }

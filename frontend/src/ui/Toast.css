@@ -1,0 +1,38 @@
+.ui-toasts {
+  position: fixed;
+  right: var(--space-16);
+  bottom: calc(var(--height-toolbar) + var(--space-8));
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-8);
+  pointer-events: none;
+}
+.ui-toast {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: var(--toast-min);
+  max-width: var(--toast-max);
+  padding: var(--space-4) var(--space-4) var(--space-4) var(--space-12);
+  border: 1px solid var(--border);
+  border-left: var(--status-line) solid var(--info);
+  border-radius: var(--radius-square);
+  background: var(--raised);
+  box-shadow: var(--elevation-menu);
+  pointer-events: auto;
+}
+.ui-toast-text {
+  flex: 1;
+  min-width: 0;
+}
+.ui-toast-success {
+  border-left-color: var(--success);
+}
+.ui-toast-warning {
+  border-left-color: var(--warning);
+}
+.ui-toast-danger {
+  border-left-color: var(--danger);
+}

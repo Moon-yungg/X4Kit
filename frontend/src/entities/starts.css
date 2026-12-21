@@ -1,0 +1,44 @@
+/* The special editors of a game start (starts.tsx); colours and sizes are the kit's tokens */
+:root { --start-ship-model-height: 440px; --start-equipment-width: 340px; --chip-amount-width: 52px; --start-player-label: 104px; --task-label-width: 240px; --start-player-number: 92px; }
+.entity-note { margin: 0; padding: var(--space-4) var(--space-24); max-width: 900px; }
+.start-note { padding: 0 var(--space-8); }
+.start-chips { padding: 0 var(--space-8) var(--space-8); }
+.start-player { display: flex; gap: var(--space-12); align-items: flex-start; padding-left: var(--space-8); }
+.start-player-fields { flex: 1; min-width: 0; }
+.start-player .form-label { width: var(--start-player-label); }
+.start-player .ref-value { min-width: 0; }
+.start-player .form-control { flex-wrap: wrap; }
+.start-player .form-control input[inputmode="decimal"] { width: var(--start-player-number); }
+
+.start-ship { display: flex; flex-direction: column; gap: var(--space-12); padding: 0 var(--space-8) var(--space-8); container-type: inline-size; }
+.start-ship-head, .start-ship-name, .start-ship-named { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); }
+.start-ship-name { font-size: var(--font-16); }
+.start-ship-named { margin-left: auto; color: var(--text-dim); }
+.start-ship-body { display: flex; gap: var(--space-16); }
+.start-ship-model { flex: 1; min-width: 0; height: var(--start-ship-model-height); }
+.start-ship-equipment { width: var(--start-equipment-width); flex: none; max-height: var(--start-ship-model-height); overflow: auto; }
+.start-ship-equipment, .start-slots { display: flex; flex-direction: column; gap: var(--space-4); }
+.start-slot-title { display: flex; align-items: center; justify-content: space-between; min-height: var(--height-field); color: var(--text-dim); }
+.start-slot-one { display: grid; grid-template-columns: 48px 1fr; align-items: center; padding: var(--space-4) 0 0 var(--space-12); color: var(--text-dim); }
+.start-stray { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); }
+.chip-count { color: var(--text-dim); padding-right: var(--space-8); }
+.chip .chip-amount[inputmode="decimal"] { flex: none; width: var(--chip-amount-width); height: 20px; border: 0; border-radius: var(--radius-field); background: var(--field); color: var(--text); font: inherit; text-align: right; padding: 0 var(--space-4); }
+.start-relations > .form-note, .start-relations > button { grid-column: 1 / -1; justify-self: start; }
+.start-relations > .form-note { padding: 0 var(--space-8); }
+.start-relations .relation { grid-template-columns: 16px minmax(130px, 1.2fr) 1fr 52px 74px 24px; }
+.start-relations .relation input:not([type='range']) { width: 52px; }
+.start-relation-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.property { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-8); padding: 0 var(--space-8) var(--space-8); }
+.property-card { align-self: stretch; padding: var(--space-8); border-left: 2px solid transparent; border-radius: var(--radius-card); background: var(--pane); box-shadow: var(--edge-shadow); }
+.property-card-changed { border-left-color: var(--accent); }
+.property-head { display: flex; align-items: center; gap: var(--space-8); }
+.property-title { flex: 1; min-width: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.property-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); padding: var(--space-8) 0; }
+.twins { padding-left: var(--space-8); }
+.task-settings { padding-bottom: var(--space-8); }
+.task-settings .task-label { width: var(--task-label-width); }
+@container (max-width: 720px) {
+  .start-ship-body { flex-direction: column; }
+  .start-ship-model { flex: none; }
+  .start-ship-equipment { width: auto; max-height: none; }
+}

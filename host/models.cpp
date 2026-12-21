@@ -1,0 +1,704 @@
+#include "models.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <format>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "x4/catalog.h"
+#include "x4/character.h"
+#include "x4/error.h"
+#include "x4/icons.h"
+#include "x4/material.h"
+#include "x4/mesh.h"
+#include "x4/model.h"
+#include "x4/xac.h"
+#include "x4/xmf.h"
+
+namespace x4host {
+
+using nlohmann::json;
+
+namespace {
+
+// what one model.mesh answer may hold: at the limit 144 MB of buffers (36 bytes a vertex, 12 a triangle), 192 MB as
+// base64 and twice that as the UTF-16 message WebView2 takes. The game's largest components (a pirate station ring:
+// 2.6 M vertices, 1.5 M triangles) fit. Above it a coarser LOD is sent, else refused.
+constexpr std::size_t kMaxVertices = 3'000'000;
+constexpr std::size_t kMaxTriangles = 3'000'000;
+constexpr int kMaxLod = 3;               // the coarsest LOD the game's components list
+constexpr std::size_t kMaxNames = 1000;  // macros of one file, search hits
+
+// what a game view's files say once for every model: read on first use, dropped with the view
+struct Shared {
+    std::once_flag materials_once, equipment_once;
+    x4::MaterialLibrary materials;
+    std::vector<x4::Equipment> equipment;    // x4::load_equipment
+};
+
+std::shared_ptr<Shared> shared_of(const std::shared_ptr<const x4::GameFs>& game) {
+    static std::mutex mutex;
+    static std::weak_ptr<const x4::GameFs> owner;
+    static std::shared_ptr<Shared> kept;
+    std::lock_guard lock(mutex);
+    if (owner.lock() != game || !kept) {
+        owner = game;
+        kept = std::make_shared<Shared>();
+    }
+    return kept;
+}
+
+const x4::MaterialLibrary& materials_of(Shared& s, const x4::GameFs& fs) {
+    std::call_once(s.materials_once, [&] {
+        try {
+            s.materials = x4::MaterialLibrary::load(fs);
+        } catch (const x4::Error&) {  // a broken material library costs the look, not the model
+        }
+    });
+    return s.materials;
+}
+
+const std::vector<x4::Equipment>& equipment_of(Shared& s, const ModelContext& ctx) {
+    std::call_once(s.equipment_once, [&] { s.equipment = x4::load_equipment(*ctx.game, *ctx.index); });
+    return s.equipment;
+}
+
+std::string base64(const void* data, std::size_t size) {
+    static const char* abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    auto* d = static_cast<const std::uint8_t*>(data);
+    std::string out((size + 2) / 3 * 4, '=');
+    char* o = out.data();
+    for (std::size_t i = 0; i < size; i += 3) {
+        const std::size_t n = std::min<std::size_t>(3, size - i);
+        std::uint32_t v = d[i] << 16 | (n > 1 ? d[i + 1] << 8 : 0) | (n > 2 ? d[i + 2] : 0);
+        *o++ = abc[v >> 18];
+        *o++ = abc[v >> 12 & 63];
+        if (n > 1) *o = abc[v >> 6 & 63];
+        ++o;
+        if (n > 2) *o = abc[v & 63];
+        ++o;
+    }
+    return out;
+}
+
+template <class T>
+std::string base64(const std::vector<T>& v) {
+    return base64(v.data(), v.size() * sizeof(T));
+}
+
+json bounds_json(const x4::Bounds& b) {
+    if (b.empty) return nullptr;
+    return {{"min", b.min}, {"max", b.max}};
+}
+
+struct TooBig : x4::Error {
+    using x4::Error::Error;
+};
+
+// Gathers placed meshes into the one buffer set the page draws, exactly as x4::ObjWriter does (z negated for the
+// game's left-handed meshes, degenerate triangles left out), so the counts match `x4kit-cli model -o`
+// 16-bit float: enough for coordinates that tile a few times, at half the size. NaN and overflow become the largest
+std::uint16_t half(float f) {
+    std::uint32_t u;
+    std::memcpy(&u, &f, 4);
+    const std::uint32_t sign = u >> 16 & 0x8000;
+    const int e = static_cast<int>(u >> 23 & 0xff) - 112;
+    if (e <= 0) return static_cast<std::uint16_t>(sign);  // below 0.00006: nothing
+    if (e >= 31) return static_cast<std::uint16_t>(sign | 0x7bff);
+    const std::uint32_t rounded = (static_cast<std::uint32_t>(e) << 10 | (u >> 13 & 0x3ff)) + (u >> 12 & 1);
+    return static_cast<std::uint16_t>(sign | std::min(rounded, 0x7bffu));
+}
+constexpr float kNoUv = -30000;  // in `uvs2`: this vertex has no second coordinates
+
+class SceneWriter {
+public:
+    // describes the part it adds in `part`: its index range, material groups, counts and bounds
+    // `effects`: x4::effect_materials; "solid" are the bounds without the groups that wear them, null when none is left
+    void add(const x4::Mesh& m, const x4::Transform& t, bool left_handed, const std::set<std::string>& effects, json& part) {
+        const std::size_t n = m.vertex_count();
+        if (positions_.size() / 3 + n > kMaxVertices || (indices_.size() + m.indices.size()) / 3 > kMaxTriangles)
+            throw TooBig("too large to show");
+        const float zs = left_handed ? -1.0f : 1.0f;
+        const bool has_n = m.normals.size() == n * 3, has_uv = m.uvs.size() == n * 2;
+        const auto base = static_cast<std::uint32_t>(positions_.size() / 3);
+        const std::size_t first = indices_.size();
+        x4::Bounds b, solid;
+        auto finite = [](float f) { return std::isfinite(f) ? f : 0.0f; };  // a broken file must not poison the bounds
+        for (std::size_t v = 0; v < n; ++v) {
+            auto p = t.apply({m.positions[v * 3], m.positions[v * 3 + 1], m.positions[v * 3 + 2]});
+            p = {finite(p[0]), finite(p[1]), finite(p[2] * zs)};
+            b.add(p.data());
+            positions_.insert(positions_.end(), p.begin(), p.end());
+            std::array<float, 3> d{};
+            if (has_n) d = t.rotate({m.normals[v * 3], m.normals[v * 3 + 1], m.normals[v * 3 + 2]});
+            // signed bytes, as the game's files store them; the fourth only aligns
+            for (float f : {d[0], d[1], d[2] * zs, 0.0f})
+                normals_.push_back(static_cast<std::int8_t>(std::lround(std::clamp(finite(f), -1.0f, 1.0f) * 127)));
+            for (int c = 0; c < 2; ++c) uvs_.push_back(has_uv ? finite(m.uvs[v * 2 + c]) : 0.0f);
+        }
+        // one more set of coordinates: the third, where a hull's dirt lies, or for light the second, of its second picture
+        const bool uv1 = m.uvs1.size() == n * 2, uv2 = m.uvs2.size() == n * 2;
+        if (uv1 || uv2 || !uvs2_.empty()) {
+            uvs2_.resize(std::size_t(base) * 2, half(kNoUv));
+            const std::size_t at = uvs2_.size();
+            if (uv2)
+                for (float f : m.uvs2) uvs2_.push_back(half(f));
+            else
+                uvs2_.resize(at + n * 2, half(kNoUv));
+            if (uv1)
+                for (auto& g : m.groups)
+                    if (x4::is_effect(g, effects))
+                        for (std::size_t i = g.first; i < std::min<std::size_t>(std::size_t(g.first) + g.count, m.indices.size()); ++i)
+                            if (const std::size_t v = m.indices[i]; v < n)
+                                for (int c = 0; c < 2; ++c) uvs2_[at + v * 2 + c] = half(m.uvs1[v * 2 + c]);
+        }
+        if (uv2)
+            for (auto& g : m.groups) laid_.insert(g.material);
+        attach(colors_, m.colors, n, base, 255);  // no colours: no tint
+        if (m.finish.size() == n * 4) {
+            // p2_multimat keeps its finish apart from the masks; the page reads one set for both multimats
+            auto masks = m.masks.size() == n * 4 ? m.masks : std::vector<std::uint8_t>(n * 4);
+            for (auto& g : m.groups)
+                if (g.material.find("p2_multimat") != std::string::npos)
+                    for (std::size_t i = g.first; i < std::min<std::size_t>(std::size_t(g.first) + g.count, m.indices.size()); ++i)
+                        if (const std::size_t v = m.indices[i]; v < n)
+                            std::copy_n(&m.finish[v * 4], 3, &masks[v * 4]);
+            attach(masks_, masks, n, base, 0);
+        } else {
+            attach(masks_, m.masks, n, base, 0);  // no masks: nothing painted, no dirt
+        }
+        auto groups = m.groups;
+        if (groups.empty()) groups.push_back({{}, 0, static_cast<std::uint32_t>(m.indices.size())});
+        json out_groups = json::array();
+        for (auto& g : groups) {
+            const std::size_t group_first = indices_.size();
+            const bool effect = x4::is_effect(g, effects);
+            used_.insert(g.material);
+            const std::size_t end = std::min<std::size_t>(std::size_t(g.first) + g.count, m.indices.size());
+            for (std::size_t i = g.first; i + 3 <= end; i += 3) {
+                const std::uint32_t f[3] = {m.indices[i], m.indices[i + 1], m.indices[i + 2]};
+                if (f[0] >= n || f[1] >= n || f[2] >= n) continue;
+                if (f[0] == f[1] || f[1] == f[2] || f[0] == f[2]) continue;
+                for (auto k : f) {
+                    indices_.push_back(base + k);
+                    if (!effect) solid.add(&positions_[(base + k) * std::size_t(3)]);
+                }
+            }
+            out_groups.push_back({{"material", g.material}, {"first", group_first}, {"count", indices_.size() - group_first}, {"effect", effect}});
+        }
+        // material ranges may overlap in a broken file: the check above only covers what the file's index buffer holds
+        if (indices_.size() / 3 > kMaxTriangles) throw TooBig("too large to show");
+        no_normals_ |= !has_n && n > 0;
+        if (!b.empty) {
+            bounds_.add(b.min.data());
+            bounds_.add(b.max.data());
+        }
+        part["first"] = first;
+        part["count"] = indices_.size() - first;
+        part["vertices"] = n;
+        part["triangles"] = (indices_.size() - first) / 3;
+        part["groups"] = std::move(out_groups);
+        part["bounds"] = bounds_json(b);
+        part["solid"] = bounds_json(solid);
+    }
+
+    json result(json parts) const {
+        return {{"positions", base64(positions_)},
+                {"normals", no_normals_ ? json(nullptr) : json(base64(normals_))},  // null: the page computes them
+                {"uvs", base64(uvs_)},
+                {"uvs2", uvs2_.empty() ? json(nullptr) : json(base64(uvs2_))},
+                {"colors", colors_.empty() ? json(nullptr) : json(base64(colors_))},
+                {"masks", masks_.empty() ? json(nullptr) : json(base64(masks_))},
+                {"indices", base64(indices_)},
+                {"vertices", positions_.size() / 3},
+                {"triangles", indices_.size() / 3},
+                {"bounds", bounds_json(bounds_)},
+                {"parts", std::move(parts)}};
+    }
+
+    const std::set<std::string>& materials() const { return used_; }
+    const std::set<std::string>& laid() const { return laid_; }  // those on a mesh with a third set of coordinates
+
+private:
+    // four bytes a vertex; a buffer starts with the first mesh that has any, filled up for those before it
+    static void attach(std::vector<std::uint8_t>& out, const std::vector<std::uint8_t>& in, std::size_t n, std::size_t before,
+                       std::uint8_t fill) {
+        const bool has = in.size() == n * 4;
+        if (!has && out.empty()) return;
+        out.resize(before * 4, fill);
+        if (has) out.insert(out.end(), in.begin(), in.end());
+        else out.resize((before + n) * 4, fill);
+    }
+
+    std::vector<float> positions_, uvs_;
+    std::vector<std::int8_t> normals_;
+    std::vector<std::uint8_t> colors_, masks_;
+    std::vector<std::uint16_t> uvs2_;
+    std::set<std::string> used_, laid_;  // material names
+    std::vector<std::uint32_t> indices_;
+    x4::Bounds bounds_;
+    bool no_normals_ = false;
+};
+
+json empty_part(const std::string& name) {
+    return {{"name", name}, {"first", 0}, {"count", 0}, {"vertices", 0}, {"triangles", 0}, {"groups", json::array()}, {"bounds", nullptr}, {"solid", nullptr}};
+}
+
+// what a request names: a model file, or a macro/component (by name, or as the first one an XML file defines)
+struct Target {
+    std::string path;                // normalized, empty when only named
+    bool file = false;               // path is an .xmf/.xac
+    std::string name;                // macro or component
+    std::vector<std::string> names;  // every macro/component an XML file defines
+};
+
+Target read_target(const ModelContext& ctx, const json& params) {
+    Target t;
+    t.name = params.value("name", "");
+    t.path = x4::normalize_path(params.value("path", ""));
+    t.file = t.path.ends_with(".xmf") || t.path.ends_with(".xac");
+    if (t.file) return t;
+    if (!t.path.empty()) {
+        if (!t.path.ends_with(".xml")) throw x4::Error("not a model file: " + t.path);
+        auto doc = x4::read_index_file(*ctx.game, t.path);
+        auto root = doc->document_element();
+        const std::string kind = root.name();
+        auto take = [&](const pugi::xml_node& n) {
+            std::string name = n.attribute("name").as_string();
+            if (!name.empty() && t.names.size() < kMaxNames) t.names.push_back(std::move(name));
+        };
+        if (kind == "macros" || kind == "components")
+            for (auto n : root.children(kind == "macros" ? "macro" : "component")) take(n);
+        else if (kind == "macro" || kind == "component")
+            take(root);
+        if (t.name.empty()) {
+            if (t.names.empty()) throw x4::Error("no macro or component in " + t.path);
+            t.name = t.names.front();
+        }
+    }
+    if (t.name.empty()) throw x4::Error("a model request needs a name or a path");
+    return t;
+}
+
+// the last extension's whole file at the path, else the base, as load_model and x4kit-cli mesh read them
+const x4::FileRef& model_file(const x4::GameFs& fs, const std::string& path) {
+    auto* vf = fs.find(path);
+    if (!vf || (vf->patches.empty() && !vf->base)) throw x4::Error("not in the game files: " + path);
+    return vf->patches.empty() ? *vf->base : vf->patches.back();
+}
+
+std::string stem(const std::string& path) {
+    auto slash = path.rfind('/');
+    auto name = path.substr(slash == std::string::npos ? 0 : slash + 1);
+    return name.substr(0, name.rfind('.'));
+}
+
+// how the page is to draw a material: `kind`, the textures it needs and the values its shader reads (docs/formats/xmf.md,
+// "Materials"). Unknown names are left out: those parts stay plain
+json materials_json(const x4::MaterialLibrary& lib, const SceneWriter& w, bool actor = false) {
+    json out = json::object();
+    for (auto& name : w.materials()) {
+        const auto* m = lib.find(name);
+        if (!m) continue;
+        const auto& shader = m->shader;
+        auto has = [&](const char* s) { return shader.find(s) != std::string::npos; };
+        const char* kind = "solid";
+        if (lib.effects().contains(m->name)) kind = m->blend == "DISTORTION" ? "distortion" : "light";
+        else if (has("cornea")) kind = "cornea";  // a clear shell over the eye that only reflects
+        else if (has("_logo")) kind = "logo";     // both are filled in by the game: its owner's logo, the ship's code
+        else if (has("_idcode")) kind = "code";
+        else if (has("multimat")) kind = "multimat";
+        else if (has("unlit")) kind = "unlit";
+        else if (has("projection")) kind = "decal";
+        else if (m->blend.starts_with("ALPHA8") || m->blend.starts_with("PREALPHA")) kind = "glass";
+        else if (m->blend.starts_with("ALPHA1") || m->blend == "HAIR") kind = "cutout";
+        json maps = json::object(), values = json::object(), colors = json::object();
+        for (const char* p : {"diffuse_map", "normal_map", "smooth_map", "metal_map", "color_glow_map", "diffuse_detail_map",
+                              "color_dirt_map", "diffuse_detail3d_map", "height_map", "normal_detail_map", "diffuse2_map", "uvoffset_map"})
+            if (auto f = m->map(p); !f.empty()) maps[p] = f;
+        if (w.laid().contains(name))  // the shaders take this layer only where a mesh has the coordinates for it
+            if (auto f = m->map("diffuse_paint_map"); !f.empty()) maps["diffuse_paint_map"] = f;
+        for (auto& [k, v] : m->values)
+            if (!k.starts_with("layer")) values[k] = v;
+        for (auto& [k, v] : m->colors) colors[k] = v;
+        // characters' normal maps run up the picture, all others down (docs/formats/xac.md, "Tangents")
+        if (actor && maps.contains("normal_map") && maps["normal_map"].get<std::string>().find("_bump") == std::string::npos)
+            values["normal_up"] = 1;
+        out[name] = {{"kind", kind}, {"shader", shader}, {"maps", maps}, {"values", values}, {"colors", colors}};
+    }
+    return out;
+}
+
+// textures for the page: {files, size} -> per file {format, levels: [[width, height, bytes]], data} or null. A name
+// "layers:<file>" asks for a texture array's average colours. Block-compressed data stays as the file has it
+json textures_request(const ModelContext& ctx, const json& params) {
+    const auto files = params.value("files", std::vector<std::string>());
+    if (files.size() > 64) throw x4::Error("too many textures in one request");
+    const auto size = static_cast<std::uint32_t>(std::clamp(params.value("size", 1024), 4, 4096));
+    std::vector<json> answers(files.size());
+    std::atomic<std::size_t> next = 0;
+    auto work = [&] {
+        for (std::size_t i; (i = next++) < files.size();) {
+            try {
+                std::string name = files[i];
+                const bool layers = name.starts_with("layers:");
+                if (layers) name = name.substr(7);
+                name = x4::normalize_path(name);
+                if (!name.ends_with(".gz") && !name.ends_with(".dds")) continue;
+                const auto bytes = ctx.game->read(model_file(*ctx.game, name));
+                x4::TextureLevels t;
+                if (layers) {
+                    auto img = x4::layer_averages(bytes);
+                    t.levels.push_back({img.width, img.height, 0, img.rgba.size()});
+                    t.data = std::move(img.rgba);
+                } else {
+                    t = x4::texture_levels(bytes, size);
+                }
+                json levels = json::array();
+                for (auto& l : t.levels) levels.push_back({l.width, l.height, l.size});
+                const bool plain = layers || t.format == x4::PixelFormat::Masks;
+                answers[i] = {{"format", plain ? "RGBA" : x4::to_string(t.format)}, {"levels", levels}, {"data", base64(t.data)}};
+            } catch (const std::exception&) {
+                // a broken texture leaves its place plain; `x4kit-cli texture --check` names it
+            }
+        }
+    };
+    {
+        std::vector<std::jthread> helpers;
+        for (std::size_t t = 1; t < std::min<std::size_t>(4, files.size()); ++t) helpers.emplace_back(work);
+        work();
+    }
+    return {{"textures", answers}};
+}
+
+// an actor's visible meshes: placed by their nodes and turned right-handed, as `x4kit-cli mesh` exports them
+void add_actor(SceneWriter& w, const std::vector<std::uint8_t>& bytes, const std::set<std::string>& effects,
+               const std::string& slot, const std::string& path, json& parts) {
+    auto actor = x4::read_xac(bytes);
+    for (auto& m : actor.meshes) {
+        if (m.collision) continue;
+        auto part = empty_part(m.node < actor.nodes.size() ? actor.nodes[m.node].name : std::string());
+        part["slot"] = slot;
+        part["file"] = path;
+        const auto mesh = x4::xac_mesh_right_handed(actor, m);
+        w.add(mesh, {}, false, effects, part);
+        part["light"] = x4::is_effect(mesh, effects);
+        parts.push_back(std::move(part));
+    }
+}
+
+// a character: of each slot (head, torso, hands ...) the first model the game may pick. All are actors on one skeleton
+std::optional<x4::CharacterMacro> character_of(const ModelContext& ctx, const std::string& name) {
+    const std::string library = "libraries/character_macros.xml";
+    if (!ctx.game->find(library)) return std::nullopt;
+    // the macro index names that file for the characters it knows
+    if (auto m = ctx.index->macros.resolve(name); m ? x4::normalize_path(m->path) != library : ctx.index->components.resolve(name).has_value())
+        return std::nullopt;
+    auto doc = std::move(ctx.game->merge_xml(library).doc);
+    return doc ? x4::read_character_macro(*doc, name) : std::nullopt;
+}
+
+std::string character_file(const x4::CharacterModel& m) {
+    for (auto& ref : m.refs)
+        if (!ref.empty() && ref != "none") return x4::character_model_path(ref);
+    return {};
+}
+
+json character_mesh(const ModelContext& ctx, const x4::CharacterMacro& c) {
+    auto shared = shared_of(ctx.game);
+    auto& materials = materials_of(*shared, *ctx.game);
+    SceneWriter w;
+    json parts = json::array();
+    for (auto& m : c.models) {
+        const auto path = character_file(m);
+        if (path.empty()) continue;
+        try {
+            add_actor(w, ctx.game->read(model_file(*ctx.game, path)), materials.effects(), m.slot, path, parts);
+        } catch (const TooBig&) {
+            throw x4::Error(c.name + " is too large to show");
+        } catch (const x4::Error& e) {  // one missing piece does not hide the rest
+            auto part = empty_part(m.slot);
+            part["slot"] = m.slot;
+            part["file"] = path;
+            part["error"] = e.what();
+            parts.push_back(std::move(part));
+        }
+    }
+    auto r = w.result(std::move(parts));
+    r["materials"] = materials_json(materials, w, true);
+    r["front"] = 1;
+    r["unit"] = "cm";
+    r["lod"] = nullptr;
+    r["reduced"] = false;
+    return r;
+}
+
+json file_mesh(const ModelContext& ctx, const std::string& path) {
+    auto bytes = ctx.game->read(model_file(*ctx.game, path));
+    SceneWriter w;
+    auto shared = shared_of(ctx.game);
+    json parts = json::array();
+    const bool xac = bytes.size() >= 4 && std::memcmp(bytes.data(), "XAC ", 4) == 0;
+    if (xac) {
+        add_actor(w, bytes, materials_of(*shared, *ctx.game).effects(), {}, path, parts);
+    } else {
+        auto part = empty_part(stem(path));
+        w.add(x4::xmf_mesh(x4::read_xmf(bytes)), {}, true, materials_of(*shared, *ctx.game).effects(), part);
+        parts.push_back(std::move(part));
+    }
+    auto r = w.result(std::move(parts));
+    r["materials"] = materials_json(materials_of(*shared, *ctx.game), w, xac);
+    r["front"] = xac ? 1 : -1;
+    r["unit"] = xac ? "cm" : "m";  // docs/formats/xac.md: actors are modelled in centimetres
+    r["lod"] = nullptr;
+    r["reduced"] = false;
+    return r;
+}
+
+json paint_values(const x4::Paint& p) {
+    return {{"id", p.id}, {"faction", p.faction}, {"hue", p.hue}, {"brightness", p.brightness}, {"saturation", p.saturation},
+            {"metal", p.metal}, {"smooth", p.smooth}, {"dirt", p.dirt}, {"extradirt", p.extradirt},
+            {"pattern", p.pattern}, {"scale", p.scale}, {"strength", p.strength}, {"sharpness", p.sharpness},
+            {"invert", p.invert}, {"color", p.color}};
+}
+
+// the race that makes a ship, whose paint it wears unless another owner is picked: a macro does not know its owner
+std::string maker_race(const ModelContext& ctx, const std::string& name) {
+    auto mac = x4::find_macro(*ctx.game, *ctx.index, name);
+    if (!mac) return {};
+    auto doc = x4::read_index_file(*ctx.game, mac->match.path);
+    for (auto n : doc->document_element().children("macro"))
+        if (x4::normalize_path(n.attribute("name").as_string()) == x4::normalize_path(mac->info.name))
+            return n.child("properties").child("identification").attribute("makerrace").as_string();
+    return {};
+}
+
+// the shaders enlarge a paint's pattern by a factor for the ship's class (U_pattern_class_scale), which the engine sets and
+// no file tells: these are chosen by eye, so that a camouflage is one on a carrier, too
+float pattern_scale(const ModelContext& ctx, const std::string& name) {
+    auto mac = x4::find_macro(*ctx.game, *ctx.index, name);
+    if (!mac) return 1;
+    const auto& c = mac->info.cls;
+    return c == "ship_m" ? 2.0f : c == "ship_l" ? 5.0f : c == "ship_xl" ? 10.0f : 1.0f;
+}
+
+// {lang} -> every faction whose ships have a paint: its name, the logo's texture, and its paints, the default first
+json owners_request(const ModelContext& ctx) {
+    json out = json::array();
+    std::optional<x4::IconIndex> icons;
+    if (ctx.game->find("libraries/icons.xml")) icons = x4::IconIndex::load(*ctx.game);
+    for (auto& f : x4::faction_looks(*ctx.game)) {
+        json paints = json::array();
+        for (auto& p : f.paints) paints.push_back(paint_values(p));
+        out.push_back({{"id", f.id}, {"name", f.name.empty() ? f.id : ctx.resolve_text(f.name)}, {"race", f.race},
+                       {"logo", icons && !f.icon.empty() ? icons->find(f.icon).file : std::string()}, {"paints", paints}});
+    }
+    return {{"owners", out}};
+}
+
+json uv_animations_json(const std::vector<x4::UvAnimation>& list) {
+    json out = json::array();
+    for (auto& a : list) {
+        auto keys = [](const std::vector<x4::UvAnimation::Key>& v) {
+            json k = json::array();
+            for (auto& x : v) k.push_back({x.frame, x.value});
+            return k;
+        };
+        out.push_back({{"set", a.set}, {"start", a.start}, {"end", a.end}, {"u", keys(a.u_offset)}, {"v", keys(a.v_offset)},
+                       {"turn", keys(a.rotation)}, {"tileU", keys(a.u_tile)}, {"tileV", keys(a.v_tile)}});
+    }
+    return out;
+}
+
+json mesh_request(const ModelContext& ctx, const json& params) {
+    auto t = read_target(ctx, params);
+    if (t.file) {
+        try {
+            return file_mesh(ctx, t.path);
+        } catch (const TooBig&) {
+            throw x4::Error(std::format("{} is too large to show: more than {} vertices or {} triangles", t.path, kMaxVertices, kMaxTriangles));
+        }
+    }
+    if (auto c = character_of(ctx, t.name)) return character_mesh(ctx, *c);
+    const int wanted = std::clamp(params.value("lod", 0), 0, kMaxLod);
+    const bool connected = params.value("connected", false);
+    x4::ModelOptions opt;
+    if (connected) {
+        for (auto& [slot, macro] : params.value("equip", std::map<std::string, std::string>())) opt.equip[slot] = macro;
+        for (auto& slot : params.value("only", std::vector<std::string>())) opt.only.insert(slot);
+    }
+    auto shared = shared_of(ctx.game);
+    auto& materials = materials_of(*shared, *ctx.game);
+    auto& effects = materials.effects();
+    const std::string maker = maker_race(ctx, t.name);
+    // with everything attached in the wanted detail, else coarser; when that never fits (a carrier's docks), without what
+    // hangs on attached parts (the docking bays, thousands of small parts), then the model alone
+    enum class Take { All, Direct, Own };
+    for (Take take : connected ? std::vector{Take::All, Take::Direct, Take::Own} : std::vector{Take::Own}) {
+        opt.connected = take != Take::Own;
+        if (!opt.connected) opt.equip.clear(), opt.only.clear();
+        for (int lod = wanted; lod <= kMaxLod; ++lod) {
+            opt.lod = lod;
+            auto m = x4::load_model(*ctx.game, *ctx.index, t.name, opt);
+            try {
+                SceneWriter w;
+                json parts = json::array();
+                for (std::size_t i = 0; i < m.parts.size(); ++i) {
+                    auto& p = m.parts[i];
+                    if (take == Take::Direct && p.slot.find('/') != std::string::npos) continue;
+                    auto part = empty_part(p.name);
+                    part["parent"] = p.parent;
+                    part["ref"] = p.ref;
+                    part["file"] = p.file;
+                    part["error"] = p.error;
+                    part["slot"] = p.slot;
+                    part["light"] = x4::is_effect(m.meshes[i], effects);
+                    part["hidden"] = p.invisible;
+                    if (!p.uv_animations.empty()) part["moves"] = uv_animations_json(p.uv_animations);
+                    if (m.meshes[i].vertex_count()) w.add(m.meshes[i], p.world, true, effects, part);
+                    m.meshes[i] = {};  // copied: do not hold a big model twice
+                    parts.push_back(std::move(part));
+                }
+                auto r = w.result(std::move(parts));
+                r["materials"] = materials_json(materials, w);
+                r["maker"] = maker;
+                r["patternScale"] = pattern_scale(ctx, t.name);
+                r["front"] = -1;
+                r["unit"] = "m";
+                r["lod"] = lod;
+                r["reduced"] = lod != wanted;
+                r["left"] = !connected || take == Take::All ? "" : take == Take::Direct ? "nested" : "all";
+                r["limit"] = std::min(kMaxVertices, kMaxTriangles);
+                return r;
+            } catch (const TooBig&) {
+            }
+        }
+    }
+    throw x4::Error(std::format("{} is too large to show: more than {} vertices or {} triangles at LOD {}", t.name, kMaxVertices, kMaxTriangles, kMaxLod));
+}
+
+// a ship's equipment slots and what fits each: slots with the same choices share one entry of `fits`
+json slots_request(const ModelContext& ctx, const json& params) {
+    auto t = read_target(ctx, params);
+    json r = {{"macro", ""}, {"loadout", ""}, {"slots", json::array()}, {"fits", json::array()}, {"items", json::array()}};
+    if (t.file || !x4::find_macro(*ctx.game, *ctx.index, t.name)) return r;  // a component or a mesh: nothing to equip
+    auto ship = x4::equipment_slots(*ctx.game, *ctx.index, t.name);
+    r["macro"] = ship.macro;
+    r["loadout"] = ship.loadout;
+    if (ship.slots.empty()) return r;
+    auto shared = shared_of(ctx.game);
+    auto& all = equipment_of(*shared, ctx);
+    std::map<std::vector<std::size_t>, std::size_t> fits;  // choices -> index in r["fits"]
+    std::map<std::size_t, std::size_t> item;               // index in `all` -> index in r["items"]
+    for (auto& s : ship.slots) {
+        std::vector<std::size_t> fit;
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            if (!x4::equipment_fits(s.tags, all[i].tags)) continue;
+            auto [it, fresh] = item.try_emplace(i, item.size());
+            if (fresh)
+                r["items"].push_back({{"macro", all[i].macro}, {"name", all[i].name.empty() ? "" : ctx.resolve_text(all[i].name)},
+                                      {"icon", "upgrade_" + all[i].macro}, {"sold", !all[i].ware.empty()}});
+            fit.push_back(it->second);
+        }
+        auto [it, fresh] = fits.try_emplace(fit, fits.size());
+        if (fresh) r["fits"].push_back(fit);
+        r["slots"].push_back({{"name", s.name}, {"kind", s.kind}, {"size", s.size}, {"group", s.group}, {"macro", s.macro},
+                              {"fits", it->second}});
+    }
+    return r;
+}
+
+json info_request(const ModelContext& ctx, const json& params) {
+    auto t = read_target(ctx, params);
+    json files = json::array();
+    auto add_file = [&](const char* role, const std::string& path, const std::string& origin) {
+        files.push_back({{"role", role}, {"path", path}, {"source", origin}});
+    };
+    if (t.file) {
+        auto& ref = model_file(*ctx.game, t.path);
+        add_file("mesh", t.path, ref.origin());
+        return {{"kind", "file"}, {"name", stem(t.path)}, {"display", ""}, {"class", ""}, {"component", ""},
+                {"names", json::array()}, {"files", files}, {"parts", json::array()}};
+    }
+    if (auto c = character_of(ctx, t.name)) {
+        for (auto& m : c->models)
+            if (auto path = character_file(m); !path.empty()) add_file("mesh", path, "");
+        std::string display;
+        if (auto mac = x4::find_macro(*ctx.game, *ctx.index, t.name)) display = mac->info.ident_name;
+        if (display.starts_with("@")) display.clear();  // "@random": named when it appears
+        return {{"kind", "character"}, {"name", c->name}, {"display", display.empty() ? display : ctx.resolve_text(display)}, {"class", c->cls}, {"component", c->component},
+                {"names", t.names}, {"files", files}, {"parts", json::array()}};
+    }
+    json r = {{"kind", "component"}, {"name", t.name}, {"display", ""}, {"class", ""}, {"names", t.names}};
+    std::string component = t.name;
+    if (auto mac = x4::find_macro(*ctx.game, *ctx.index, t.name)) {
+        r["kind"] = "macro";
+        r["name"] = mac->info.name;
+        r["class"] = mac->info.cls;
+        auto& name = mac->info.ident_name.empty() ? mac->info.ident_basename : mac->info.ident_name;
+        if (!name.empty()) r["display"] = ctx.resolve_text(name);
+        component = mac->info.component;
+        add_file("macro", mac->match.path, mac->origin);
+    }
+    r["component"] = component;
+    json parts = json::array();
+    if (auto m = component.empty() ? std::nullopt : ctx.index->components.resolve(component); m && m->exists) {
+        std::string origin;
+        auto doc = x4::read_index_file(*ctx.game, m->path, &origin);
+        add_file("component", m->path, origin);
+        if (auto node = x4::find_component(*doc, component)) {
+            if (r["kind"] == "component") r["class"] = node.attribute("class").as_string();
+            auto geometry = x4::normalize_path(node.child("source").attribute("geometry").as_string());
+            if (!geometry.empty()) add_file("geometry", geometry, "");
+            for (auto con : node.child("connections").children("connection"))
+                for (auto part : con.child("parts").children("part"))
+                    parts.push_back({{"name", part.attribute("name").as_string()},
+                                     {"parent", con.attribute("parent").as_string()},
+                                     {"ref", part.attribute("ref").as_string()}});
+        }
+    } else if (r["kind"] == "component") {
+        throw x4::Error("no macro or component named " + t.name);
+    }
+    r["files"] = files;
+    r["parts"] = parts;
+    return r;
+}
+
+// macro names, then component names, containing the text: what the model browser lists
+json search_request(const ModelContext& ctx, const json& params) {
+    const std::string query = params.value("query", "");
+    json results = json::array();
+    std::size_t total = 0;
+    if (!query.empty())
+        for (auto kind : {x4::IndexKind::Macros, x4::IndexKind::Components})
+            for (auto* e : ctx.index->table(kind).find(query)) {
+                if (!e->exists) continue;
+                if (++total <= kMaxNames)
+                    results.push_back({{"kind", kind == x4::IndexKind::Macros ? "macro" : "component"}, {"name", e->name},
+                                       {"path", e->path}, {"owner", e->owner}});
+            }
+    return {{"total", total}, {"results", results}};
+}
+
+}  // namespace
+
+json handle_model(const ModelContext& ctx, const std::string& method, const json& params) {
+    if (method == "model.mesh") return mesh_request(ctx, params);
+    if (method == "model.info") return info_request(ctx, params);
+    if (method == "model.owners") return owners_request(ctx);
+    if (method == "model.textures") return textures_request(ctx, params);
+    if (method == "model.slots") return slots_request(ctx, params);
+    if (method == "model.search") return search_request(ctx, params);
+    throw x4::Error("unknown method " + method);
+}
+
+}  // namespace x4host

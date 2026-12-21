@@ -1,0 +1,29 @@
+.ui-skeleton {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-4) var(--space-8);
+}
+.ui-skeleton-row {
+  display: flex;
+  align-items: center;
+  height: var(--height-row);
+}
+.ui-skeleton-bar {
+  height: var(--space-8);
+  border-radius: var(--radius-full);
+  background: var(--hover);
+  animation: ui-skeleton-pulse 1.2s ease-in-out infinite alternate;
+}
+@keyframes ui-skeleton-pulse {
+  from {
+    opacity: 0.5;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-skeleton-bar {
+    animation: none;
+  }
+}

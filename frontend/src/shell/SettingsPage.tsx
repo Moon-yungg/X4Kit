@@ -1,0 +1,128 @@
+// Settings as one tab of cards (Ctrl+comma, the gear of the activity bar), as CDKit's: every change applies at once and
+// is kept. The look is the page's own (view state), folders and defaults are the host's (settings.ts).
+import { useState, type ReactNode } from "react";
+import { useDensity, type Density } from "../density";
+import { useGame } from "../game";
+import { languages, languageSetting, setLanguage, t, useLanguage, type LanguageSetting } from "../i18n";
+import { Glyph } from "../icons";
+import { openProject, pickFolder } from "../project";
+import { changeSettings, useSettings, type Place, type Refused, type SettingValues } from "../settings";
+import { setAccentColor, setThemeMode, useTheme, type ThemeMode } from "../theme";
+import { AccentColorField, Banner, Button, EntityLink, Field, Section, SelectField, Skeleton, Spinner, Switch, TextField } from "../ui";
+import { allCommands, shortcutText } from "./commands";
+import { fail } from "./documents";
+
+const languageNames: Record<(typeof languages)[number], string> = { en: "English", de: "Deutsch" };  // each in itself
+
+function refusal(what: Refused): string {
+  if (what === "game") return t("This is not the X4 folder: it holds neither 01.cat nor version.dat. Choose the folder \u201CX4 Foundations\u201D, where X4.exe is.");
+  if (what === "user") return t("This is not your X4 folder: it holds no config.xml. It is the folder with a number as its name in Documents\\Egosoft\\X4.");
+  return t("This folder does not exist.");
+}
+
+// a folder with where it comes from, a way to choose another and one back to the found one
+function Folder({ label, hint, place, option, setting, title, busy, onSet }: {
+  label: string;
+  hint: string;
+  place: Place;
+  option?: string;  // the command line's, which wins
+  setting: "gameFolder" | "userFolder";
+  title: string;
+  busy: boolean;
+  onSet: (values: SettingValues) => Promise<Refused | null>;
+}) {
+  const [error, setError] = useState("");
+  const fixed = place.by === "commandLine";
+  const set = (folder: string | null) => {
+    setError("");
+    onSet({ [setting]: folder }).then((refused) => refused && setError(`${folder}: ${refusal(refused)}`), (e: Error) => setError(e.message));
+  };
+  const from = fixed ? t("Given by %1 on the command line, which goes before the setting.", option ?? "") : place.by === "setting" ? t("Chosen by you.") : place.by === "found" ? t("Found automatically.") : t("Not found.");
+  return (
+    <Field label={label} hint={`${from} ${hint}`} error={error || undefined}>
+      <span className="settings-row" data-setting={setting}>
+        <span className="settings-folder">{place.folder || "\u2013"}</span>
+        <Button icon={Glyph.Folder} disabled={fixed || busy} onClick={() => void pickFolder(title).then((f) => f && set(f), fail)}>{t("Choose\u2026")}</Button>
+        <Button icon={Glyph.Search} disabled={fixed || busy || place.by !== "setting"} onClick={() => set(null)}>{t("Find again")}</Button>
+      </span>
+    </Field>
+  );
+}
+
+const Row = ({ label, children }: { label: string; children: ReactNode }) => <Field label={label}>{children}</Field>;
+
+export function SettingsPage() {
+  useLanguage();
+  const game = useGame();
+  const theme = useTheme();
+  const [density, setDensity] = useDensity();
+  const settings = useSettings(game.project?.folder);
+  const [busy, setBusy] = useState(false);
+  const [folderError, setFolderError] = useState("");
+  const set = (values: SettingValues) => {
+    setBusy(true);
+    return changeSettings(values).finally(() => setBusy(false));
+  };
+  const setModFolder = (folder: string | null) => {
+    setFolderError("");
+    set({ modFolder: folder }).then((refused) => refused && setFolderError(`${folder}: ${refusal(refused)}`), (e: Error) => setFolderError(e.message));
+  };
+  const recent = settings?.recentProjects ?? [];
+  const keys = allCommands().filter((c) => c.shortcut);
+  return (
+    <div className="start settings">
+      <div className="start-inner">
+        <h1>{t("Settings")}</h1>
+        <p className="start-lead">{t("Every change applies at once.")}</p>
+        <Section title={t("Language and appearance")}>
+          <Row label={t("Language")}>
+            <SelectField ariaLabel={t("Language")} value={languageSetting()} onChange={(v) => void setLanguage(v as LanguageSetting).catch(fail)}
+              options={[{ value: "system", label: t("Like Windows") }, ...languages.map((l) => ({ value: l, label: languageNames[l] }))]} />
+          </Row>
+          <Row label={t("Colours")}>
+            <SelectField ariaLabel={t("Colours")} value={theme.mode} onChange={(v) => setThemeMode(v as ThemeMode)}
+              options={[{ value: "system", label: t("Like Windows") }, { value: "dark", label: t("Dark") }, { value: "light", label: t("Light") }]} />
+          </Row>
+          <Row label={t("Accent colour")}><AccentColorField ariaLabel={t("Accent colour")} onChange={setAccentColor} /></Row>
+          <Row label={t("Density")}>
+            <SelectField ariaLabel={t("Density")} value={density} onChange={(v) => setDensity(v as Density)}
+              options={[{ value: "compact", label: t("Compact: more on the screen") }, { value: "comfortable", label: t("Comfortable: more room") }]} />
+          </Row>
+        </Section>
+        {!settings ? <Skeleton /> : (
+          <>
+            <Section title={t("Game")} actions={busy && <span className="settings-busy"><Spinner />{t("Reading the game")}</span>}>
+              {game.state === "error" && !busy && <Banner severity="danger">{game.noGame ? t("X4 was not found.") : game.error}</Banner>}
+              <Folder label={t("X4 folder")} hint={t("X4Kit only reads it.")} place={settings.game} option="--game" setting="gameFolder" title={t("Choose the folder \u201CX4 Foundations\u201D")} busy={busy} onSet={set} />
+              <Folder label={t("Your X4 data")} hint={t("Says which extensions you switched on in the game.")} place={settings.user} setting="userFolder" title={t("Choose your folder in Documents\\Egosoft\\X4")} busy={busy} onSet={set} />
+              <Row label={t("Steam Workshop")}>
+                <Switch label={t("Include the mods you subscribed to")} checked={settings.workshop} disabled={busy} onChange={(on) => void set({ workshop: on }).catch(fail)} />
+              </Row>
+            </Section>
+            <Section title={t("New mods")} hint={t("Filled in when you make a new mod.")}>
+              <Row label={t("Author")}>
+                <TextField ariaLabel={t("Author")} value={settings.author ?? ""} onCommit={(v) => void set({ author: v.trim() || null }).catch(fail)} />
+              </Row>
+              <Field label={t("Save in")} error={folderError || undefined}>
+                <span className="settings-row" data-setting="modFolder">
+                  <span className="settings-folder">{settings.modFolder || t("Ask every time")}</span>
+                  <Button icon={Glyph.Folder} disabled={busy} onClick={() => void pickFolder(t("Where should new mods be kept?")).then((f) => f && setModFolder(f), fail)}>{t("Choose\u2026")}</Button>
+                  <Button disabled={busy || !settings.modFolder} onClick={() => setModFolder(null)}>{t("Ask every time")}</Button>
+                </span>
+              </Field>
+            </Section>
+            <Section title={t("Recent mods")} actions={<Button icon={Glyph.Delete} disabled={busy || !recent.length} onClick={() => void set({ recentProjects: null }).catch(fail)}>{t("Clear list")}</Button>}
+              hint={recent.length ? t("Clearing the list deletes no mod.") : t("No mods opened yet.")}>
+              {recent.map((r) => <div key={r} className="settings-recent"><EntityLink onClick={() => openProject(r).catch(fail)}>{r}</EntityLink></div>)}
+            </Section>
+          </>
+        )}
+        <Section title={t("Keyboard shortcuts")}>
+          <dl className="settings-keys">
+            {keys.map((c) => <div key={c.id}><dt>{t(c.label)}</dt><dd><kbd>{shortcutText(c.shortcut!)}</kbd></dd></div>)}
+          </dl>
+        </Section>
+      </div>
+    </div>
+  );
+}

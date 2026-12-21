@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.26)
-project(X4Kit VERSION 0.1.0 LANGUAGES CXX)
+project(X4Kit VERSION 0.9.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,6 +9,7 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
 option(X4K_BUILD_TESTS "Build the unit tests" ON)
+option(X4K_BUILD_EDITOR "Build the editor X4Kit.exe (host/ + frontend/)" ON)
 
 if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
@@ -28,8 +29,59 @@ if(MSVC)
     target_compile_options(pugixml PRIVATE /utf-8 /EHsc)
 endif()
 
+if(NOT EXISTS ${CMAKE_SOURCE_DIR}/third_party/zlib/inflate.c)
+    message(FATAL_ERROR "third_party/zlib is missing: run python scripts/setup_deps.py")
+endif()
+# zlib without its gz file layer: inflate for *.xmf buffers and .gz textures, deflate for the PNGs X4Kit writes
+add_library(zlib STATIC
+    third_party/zlib/adler32.c
+    third_party/zlib/compress.c
+    third_party/zlib/crc32.c
+    third_party/zlib/deflate.c
+    third_party/zlib/inffast.c
+    third_party/zlib/inflate.c
+    third_party/zlib/inftrees.c
+    third_party/zlib/trees.c
+    third_party/zlib/zutil.c
+)
+target_include_directories(zlib PUBLIC third_party/zlib)
+
+if(NOT EXISTS ${CMAKE_SOURCE_DIR}/third_party/bcdec/bcdec.h)
+    message(FATAL_ERROR "third_party/bcdec is missing: run python scripts/setup_deps.py")
+endif()
+if(NOT EXISTS ${CMAKE_SOURCE_DIR}/third_party/stb/stb_dxt.h OR NOT EXISTS ${CMAKE_SOURCE_DIR}/third_party/json/single_include/nlohmann/json.hpp)
+    message(FATAL_ERROR "third_party/stb or third_party/json is missing: run python scripts/setup_deps.py")
+endif()
+if(NOT EXISTS ${CMAKE_SOURCE_DIR}/third_party/meshoptimizer/src/simplifier.cpp)
+    message(FATAL_ERROR "third_party/meshoptimizer is missing: run python scripts/setup_deps.py")
+endif()
+# meshoptimizer: only the simplifier
+add_library(meshoptimizer STATIC third_party/meshoptimizer/src/simplifier.cpp third_party/meshoptimizer/src/allocator.cpp)
+target_include_directories(meshoptimizer PUBLIC third_party/meshoptimizer/src)
+
+if(NOT EXISTS ${CMAKE_SOURCE_DIR}/third_party/ufbx/ufbx.c OR NOT EXISTS ${CMAKE_SOURCE_DIR}/third_party/jolt/Jolt/Jolt.h)
+    message(FATAL_ERROR "third_party/ufbx or third_party/jolt is missing: run python scripts/setup_deps.py")
+endif()
+add_library(ufbx STATIC third_party/ufbx/ufbx.c)
+target_include_directories(ufbx PUBLIC third_party/ufbx)
+# Jolt: only what builds and writes collision shapes; std::vector, since its 64-bit sizes are what the game's files hold.
+# The game was built with fast floating point: with it the hulls' volumes agree to the last bit as well
+set(X4K_JOLT ${CMAKE_SOURCE_DIR}/third_party/jolt/Jolt)
+file(GLOB X4K_JOLT_SOURCES ${X4K_JOLT}/AABBTree/*.cpp ${X4K_JOLT}/Geometry/*.cpp ${X4K_JOLT}/TriangleSplitter/*.cpp
+    ${X4K_JOLT}/Physics/Collision/*.cpp ${X4K_JOLT}/Physics/Collision/Shape/*.cpp ${X4K_JOLT}/ObjectStream/*.cpp)
+add_library(jolt STATIC ${X4K_JOLT_SOURCES} ${X4K_JOLT}/Core/Color.cpp ${X4K_JOLT}/Core/Factory.cpp ${X4K_JOLT}/Core/IssueReporting.cpp
+    ${X4K_JOLT}/Core/Memory.cpp ${X4K_JOLT}/Core/RTTI.cpp ${X4K_JOLT}/Core/StringTools.cpp ${X4K_JOLT}/Physics/Body/MassProperties.cpp)
+target_include_directories(jolt SYSTEM PUBLIC third_party/jolt)
+target_compile_definitions(jolt PUBLIC JPH_USE_STD_VECTOR)
+if(MSVC)
+    target_compile_options(jolt PRIVATE /EHsc /fp:fast)
+endif()
+
 add_subdirectory(core)
 add_subdirectory(apps/x4kit)
+if(X4K_BUILD_EDITOR AND WIN32)
+    add_subdirectory(host)
+endif()
 
 if(X4K_BUILD_TESTS)
     enable_testing()

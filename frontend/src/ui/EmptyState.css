@@ -1,0 +1,24 @@
+.ui-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-8);
+  padding: var(--space-24) var(--space-16);
+  color: var(--text-dim);
+  text-align: center;
+}
+.ui-empty-icon {
+  font-size: var(--font-20);
+}
+.ui-empty-title {
+  color: var(--text);
+  font-size: var(--font-14);
+}
+.ui-empty-text {
+  max-width: var(--text-measure);
+}
+.ui-empty-error .ui-empty-icon {
+  color: var(--danger);
+}

@@ -1,0 +1,147 @@
+/* The design system's element-level rules (loaded before theme.css, so a panel's own class still wins at equal
+   specificity): the icon-font glyph inside ui controls. */
+.ui-glyph {
+  font-family: 'X4Kit Icons';
+  font-size: var(--font-14);
+  line-height: 1;
+}
+
+/* Text-entry and selection controls use square corners throughout the app. Keep checkboxes, sliders and colour swatches
+   on their own shapes; the custom combo trigger is a select control even though it is a button. */
+input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='button']):not([type='submit']):not([type='reset']),
+select,
+textarea,
+.ui-combo-trigger {
+  border-radius: var(--radius-input);
+}
+
+/* Shared controls: browser-native check marks and range thumbs vary between platforms, so draw them from our tokens. */
+input[type='checkbox'] {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border: 1px solid var(--text-dim);
+  border-radius: 3px;
+  background: var(--bg);
+  vertical-align: middle;
+  cursor: pointer;
+}
+input[type='checkbox']::after {
+  content: '';
+  color: var(--text-on-accent);
+  font-family: 'X4Kit Icons';
+  font-size: 11px;
+  line-height: 1;
+}
+input[type='checkbox']:checked,
+input[type='checkbox']:indeterminate {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+input[type='checkbox']:checked::after {
+  content: '\f294';
+}
+input[type='checkbox']:indeterminate::after {
+  content: '\ebcf';
+}
+input[type='checkbox']:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+input[type='checkbox']:focus-visible {
+  outline: 1px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+input[type='checkbox']:disabled {
+  border-color: var(--text-disabled);
+  background: var(--pane);
+  cursor: default;
+}
+input[type='checkbox']:disabled:checked {
+  background: var(--text-disabled);
+}
+
+input[type='range'] {
+  appearance: none;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+input[type='range']::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: var(--radius-full);
+  background: var(--border);
+}
+input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4.5px;
+  border: 1px solid var(--text-dim);
+  border-radius: var(--radius-full);
+  background: var(--raised);
+  box-shadow: 0 0 0 2px transparent;
+}
+input[type='range']::-moz-range-track {
+  height: 3px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--border);
+}
+input[type='range']::-moz-range-progress {
+  height: 3px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+}
+input[type='range']::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--text-dim);
+  border-radius: var(--radius-full);
+  background: var(--raised);
+}
+input[type='range']:hover:not(:disabled)::-webkit-slider-thumb,
+input[type='range']:focus-visible::-webkit-slider-thumb {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+input[type='range']:hover:not(:disabled)::-moz-range-thumb,
+input[type='range']:focus-visible::-moz-range-thumb {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+input[type='range']:focus-visible {
+  outline: none;
+}
+input[type='range']:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+input[type='range']:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* One page-drawn tooltip for native title hints. services/tooltips.ts temporarily suppresses the browser popup. */
+.ui-tooltip {
+  position: fixed;
+  z-index: 20000;
+  max-width: min(420px, calc(100vw - 16px));
+  padding: var(--space-4) var(--space-8);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-field);
+  background: var(--raised);
+  box-shadow: var(--elevation-menu);
+  color: var(--text);
+  font: inherit;
+  line-height: 1.4;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}

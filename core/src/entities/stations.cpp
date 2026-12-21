@@ -1,0 +1,187 @@
+// Stations: the modules one builds (a ware plus its macro) and how the factions plan their own stations with them
+#include <string_view>
+
+#include "entities.h"
+
+namespace x4 {
+
+namespace {
+
+// "module_arg_prod_foodrations_01", "module_gen_stor_...": the kind of module is the third word of the id
+const char* module_group(const pugi::xml_node& w) {
+    std::string_view id = w.attribute("id").value();
+    for (int skip = 0; skip < 2; ++skip) {
+        auto at = id.find('_');
+        if (at == std::string_view::npos) return L("Other");
+        id.remove_prefix(at + 1);
+    }
+    auto word = id.substr(0, id.find('_'));
+    if (word == "prod" || word == "proc") return L("Production");
+    if (word == "stor") return L("Storage");
+    if (word == "hab" || word == "welfare") return L("Habitats");
+    if (word == "conn") return L("Connections");
+    if (word == "dock" || word == "pier") return L("Docks and piers");
+    if (word == "def") return L("Defence");
+    if (word == "build" || word == "equip") return L("Shipyards and wharfs");
+    if (word == "tradestation") return L("Trading stations");
+    return L("Other");
+}
+
+bool has_word(std::string_view list, std::string_view word) {
+    for (std::size_t p = 0; p < list.size();) {
+        auto end = list.find(' ', p);
+        if (end == std::string_view::npos) end = list.size();
+        if (list.substr(p, end - p) == word) return true;
+        p = end + 1;
+    }
+    return false;
+}
+
+Field stat(const char* key, const char* label, const char* path, const char* unit = "", const char* help = "") {
+    return {.key = key, .label = label, .type = FieldType::Number, .path = std::string("properties/") + path, .part = 1,
+            .unit = unit, .help = help, .min = 0};
+}
+
+}  // namespace
+
+void add_station_kinds(std::vector<EntityKind>& kinds) {
+    EntityKind module;
+    module.id = "module";
+    module.label = L("Station module");
+    module.plural = L("Station modules");
+    module.area = "stations";
+    module.glyph = "Factory";
+    module.file = "libraries/wares.xml";
+    module.rows = "/wares/ware";
+    module.description = "@description";
+    module.macro_ref = "component/@ref";
+    module.icon_prefix = "module_";
+    module.group_of = module_group;
+    module.accept = [](const pugi::xml_node& w) { return has_word(w.attribute("tags").value(), "module"); };
+    auto recipes = ware_recipes_section();
+    recipes.label = L("Construction cost");
+    auto owners = ware_owners_section();
+    owners.label = L("Blueprint sold by");
+    module.sections = {
+        {"general", L("General"), "", {
+            {.key = "name", .label = L("Name"), .type = FieldType::Name, .path = "@name"},
+            {.key = "description", .label = L("Description"), .type = FieldType::Name, .path = "@description"},
+            {.key = "maker", .label = L("Built by"), .type = FieldType::Ref, .path = "properties/identification/@makerrace", .part = 1, .ref = "race"},
+            {.key = "licence", .label = L("Licence"), .path = "restriction/@licence", .help = L("The licence the player needs for the blueprint.")},
+            {.key = "tags", .label = L("Tags"), .type = FieldType::Tags, .path = "@tags"},
+        }},
+        {"stats", L("Properties"), "stats", {
+            stat("hull", L("Hull"), "hull/@max", L("MJ")),
+            {.key = "produces", .label = L("Produces"), .type = FieldType::Ref, .path = "properties/production/queue/@ware", .part = 1,
+             .ref = "ware", .readonly = true},
+            stat("cargo", L("Storage space"), "cargo/@max", L("m³")),
+            {.key = "cargo_tags", .label = L("Stores"), .type = FieldType::Tags, .path = "properties/cargo/@tags", .part = 1,
+             .help = L("container, liquid, solid or condensate")},
+            stat("workers", L("Workers needed"), "workforce/@max", "", L("With all of them the module works at its best.")),
+            stat("housing", L("Housing for workers"), "workforce/@capacity"),
+            {.key = "housing_race", .label = L("Home of"), .type = FieldType::Ref, .path = "properties/workforce/@race", .part = 1, .ref = "race"},
+            stat("units", L("Drone storage"), "storage/@unit"),
+            stat("radar", L("Radar range"), "radar/@range", L("m")),
+            stat("secrecy", L("Secrecy level"), "secrecy/@level"),
+            stat("explosion", L("Explosion damage"), "explosiondamage/@value", L("MJ"), L("Damage to its surroundings when it is destroyed.")),
+        }},
+        ware_price_section(),
+        recipes,
+        owners,
+    };
+    module.compare = {"maker", "hull", "cargo", "workers", "housing", "price_average"};
+    kinds.push_back(module);
+
+    EntityKind plan;
+    plan.id = "moduleplan";
+    plan.label = L("Station planning");
+    plan.plural = L("Station planning");
+    plan.area = "stations";
+    plan.glyph = "Boxes";
+    plan.file = "libraries/modules.xml";
+    plan.rows = "/modules/module";
+    plan.name_macro = [](const pugi::xml_node& m, const std::function<std::shared_ptr<const pugi::xml_document>(const std::string&)>& open) {
+        auto groups = open("libraries/modulegroups.xml");
+        auto group = groups->document_element().find_child_by_attribute("group", "name", m.attribute("group").value());
+        return std::string(group.child("select").attribute("macro").value());
+    };
+    plan.icon_prefix = "module_";
+    plan.sections = {
+        {"general", L("Who builds it"), "", {
+            {.key = "factions", .label = L("Factions"), .type = FieldType::Tags, .path = "category/@faction", .ref = "faction",
+             .help = L("The factions that use this module for their own stations."), .bracketed = true},
+            {.key = "races", .label = L("Races"), .type = FieldType::Tags, .path = "category/@race", .ref = "race", .bracketed = true},
+            {.key = "ware", .label = L("Produces"), .type = FieldType::Ref, .path = "category/@ware", .ref = "ware"},
+            {.key = "tags", .label = L("Tags"), .type = FieldType::Tags, .path = "category/@tags", .bracketed = true},
+            {.key = "group", .label = L("Module group"), .path = "@group", .readonly = true},
+        }},
+        // each DLC adds its factions as an element of its own, so that the base game's list stays as it is
+        {"extensions", L("Also used by"), "rows", {
+            {.key = "extensions", .label = L("Also used by"), .type = FieldType::Rows, .path = "category/extension",
+             .help = L("The expansions add their factions and races here, one row each."),
+             .columns = {{.key = "factions", .label = L("Factions"), .type = FieldType::Tags, .path = "@faction", .ref = "faction", .bracketed = true},
+                         {.key = "races", .label = L("Races"), .type = FieldType::Tags, .path = "@race", .ref = "race", .bracketed = true}}},
+        }},
+        {"limits", L("How many"), "", {
+            {.key = "limit", .label = L("Usually per station"), .type = FieldType::Integer, .path = "compatibilities/limits/@production", .min = 0},
+            {.key = "maxlimit", .label = L("At most per station"), .type = FieldType::Integer, .path = "compatibilities/maxlimits/@production", .min = 0},
+        }},
+        {"together", L("Built together with"), "rows", {
+            {.key = "together", .label = L("Built together with"), .type = FieldType::Rows, .path = "compatibilities/production",
+             .columns = {{.key = "ware", .label = L("Production of"), .type = FieldType::Ref, .path = "@ware", .ref = "ware"},
+                         {.key = "chance", .label = L("Chance"), .type = FieldType::Integer, .path = "@chance", .unit = L("%"), .min = 0, .max = 100}}},
+        }},
+    };
+    plan.compare = {"ware", "limit", "maxlimit"};
+    kinds.push_back(plan);
+
+    // the stations a new game places before anything is built (libraries/god.xml)
+    EntityKind start;
+    start.id = "startstation";
+    start.label = L("Station at the start");
+    start.plural = L("Stations at the start");
+    start.area = "stations";
+    start.glyph = "Factory";
+    start.file = "libraries/god.xml";
+    start.rows = "/god/stations/station";
+    start.name = "";
+    start.group = "@owner";
+    start.sections = {
+        {"general", L("General"), "", {
+            {.key = "owner", .label = L("Owner"), .type = FieldType::Ref, .path = "@owner", .ref = "faction", .twins = {"design_faction"}},
+            {.key = "race", .label = L("Race"), .type = FieldType::Ref, .path = "@race", .ref = "race"},
+            {.key = "type", .label = L("Type"), .type = FieldType::Choice, .path = "@type",
+             .choices = {{"factory", L("Factory")}, {"tradingstation", L("Trading station")}, {"defence", L("Defence station")},
+                         {"shipyard", L("Shipyard")}, {"wharf", L("Wharf")}, {"piratebase", L("Pirate base")}}},
+            {.key = "active", .label = L("Active from the start"), .type = FieldType::Bool, .path = "@startactive", .fallback = "true"},
+        }},
+        {"location", L("Where"), "place", {
+            {.key = "location_class", .label = L("Area"), .type = FieldType::Choice, .path = "location/@class",
+             .choices = {{"sector", L("Sector")}, {"zone", L("Zone")}}},
+            {.key = "location_macro", .label = L("Place"), .type = FieldType::Ref, .path = "location/@macro", .ref = "sector"},
+            {.key = "x", .label = L("East"), .type = FieldType::Number, .path = "position/@x", .unit = L("m"),
+             .help = L("Metres from the centre of the sector or zone.")},
+            {.key = "y", .label = L("Height"), .type = FieldType::Number, .path = "position/@y", .unit = L("m")},
+            {.key = "z", .label = L("North"), .type = FieldType::Number, .path = "position/@z", .unit = L("m")},
+            {.key = "yaw", .label = L("Turned by"), .type = FieldType::Number, .path = "position/@yaw", .unit = L("°")},
+        }},
+        {"design", L("What it looks like"), "", {
+            {.key = "design_faction", .label = L("Design of"), .type = FieldType::Ref, .path = "station/select/@faction", .ref = "faction",
+             .help = L("The game picks one of this faction's designs that has the tags below.")},
+            {.key = "design_tags", .label = L("Kind of station"), .type = FieldType::Tags, .path = "station/select/@tags", .bracketed = true},
+            {.key = "plan", .label = L("Construction plan"), .path = "station/@constructionplan", .help = L("One certain design instead, in quotes: 'ter_defence'.")},
+            {.key = "macro", .label = L("Finished station"), .path = "station/@macro", .help = L("The internal name of a station that is not built from modules.")},
+            {.key = "loadout", .label = L("Equipment, exactly"), .type = FieldType::Number, .path = "station/loadout/level/@exact",
+             .help = L("0 is the weakest equipment, 1 the best."), .min = 0, .max = 1},
+        }},
+        {"quota", L("How many"), "", {
+            {.key = "quota_galaxy", .label = L("In the whole galaxy"), .type = FieldType::Integer, .path = "quotas/quota/@galaxy", .min = 0},
+            {.key = "quota_sector", .label = L("Per sector"), .type = FieldType::Integer, .path = "quotas/quota/@sector", .min = 0},
+            {.key = "quota_zone", .label = L("Per zone"), .type = FieldType::Integer, .path = "quotas/quota/@zone", .min = 0},
+        }},
+    };
+    start.compare = {"owner", "race", "type", "active", "quota_galaxy", "quota_sector"};
+    kinds.push_back(start);
+}
+
+}  // namespace x4

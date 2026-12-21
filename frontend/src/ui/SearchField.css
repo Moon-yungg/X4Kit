@@ -1,0 +1,40 @@
+.ui-search {
+  --ui-search-icon-inset: var(--space-4);
+  --ui-search-icon-gap: var(--space-8);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+.ui-search-glyph {
+  position: absolute;
+  left: var(--ui-search-icon-inset);
+  display: grid;
+  place-items: center;
+  width: 1em;
+  height: 1em;
+  color: var(--text-dim);
+  pointer-events: none;
+}
+.ui-search .ui-search-input {
+  padding-inline-start: calc(var(--ui-search-icon-inset) + 1em + var(--ui-search-icon-gap));
+  padding-right: calc(var(--height-field) - 2 * var(--hairline));
+}
+.ui-search-clear {
+  position: absolute;
+  right: var(--hairline);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(var(--height-field) - 2 * var(--hairline));
+  height: calc(var(--height-field) - 2 * var(--hairline));
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-field);
+  background: none;
+  color: var(--text-dim);
+}
+.ui-search-clear:hover {
+  background: var(--hover);
+  color: var(--text);
+}

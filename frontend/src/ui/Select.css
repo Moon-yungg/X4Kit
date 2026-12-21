@@ -1,0 +1,95 @@
+.ui-combo {
+  display: contents;
+}
+.ui-combo-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  min-width: 0;
+  text-align: left;
+  cursor: default;
+}
+.ui-combo-trigger.ui-input,
+.ui-combo-trigger.text-input {
+  padding-right: var(--space-8);
+}
+.ui-combo-trigger:focus-visible {
+  border-color: var(--focus-ring);
+  outline: 1px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.ui-combo-trigger:disabled {
+  color: var(--text-disabled);
+  cursor: default;
+}
+.ui-combo-value {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-combo-chevron {
+  flex: none;
+  color: var(--text-dim);
+}
+.ui-combo-trigger:disabled .ui-combo-chevron {
+  color: var(--text-disabled);
+}
+.ui-combo-native {
+  display: none;
+}
+.ui-combo-popup {
+  position: fixed;
+  z-index: 5000;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-field);
+  background: var(--pane);
+  box-shadow: var(--elevation-menu);
+  outline: none;
+}
+.ui-combo-option {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 var(--space-8);
+  overflow: hidden;
+  border-radius: var(--radius-field);
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: default;
+}
+.ui-combo-option:hover,
+.ui-combo-option.ui-active {
+  background: var(--hover);
+}
+.ui-combo-option.ui-current {
+  color: var(--text);
+}
+.ui-combo-option.ui-current::after {
+  content: '\f294';
+  font-family: 'X4Kit Icons';
+  font-size: var(--font-12);
+  line-height: 1;
+  flex: none;
+  margin-left: auto;
+  padding-left: var(--space-8);
+  color: var(--text);
+}
+.ui-combo-option.ui-disabled {
+  color: var(--text-disabled);
+}
+.ui-combo-option.ui-disabled:hover {
+  background: transparent;
+}
+.ui-combo-group {
+  padding: var(--space-4) var(--space-8) var(--space-2);
+  color: var(--text-dim);
+  font-size: var(--font-11);
+}

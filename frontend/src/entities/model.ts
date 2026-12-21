@@ -1,0 +1,167 @@
+// Entities as the host describes them (core/include/x4/entity.h, host/entities.cpp): kinds, lists, one entity's values
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { request } from "../bridge";
+import { gameLanguage, useGame, useGeneration } from "../game";
+import { Glyph } from "../icons";
+
+export type FieldType = "text" | "name" | "number" | "integer" | "bool" | "choice" | "ref" | "tags" | "rows";
+
+export interface Field {
+  key: string;
+  label: string;  // catalog key
+  type: FieldType;
+  path: string;
+  unit?: string;
+  ref?: string;
+  refByMacro?: boolean;  // the value is the macro of what it points to, not the id
+  help?: string;
+  fallback?: string;  // what the game takes when the value is not there
+  readonly?: boolean;
+  optional?: boolean;  // a reference that may be emptied
+  twins?: string[];  // fields that usually hold the same
+  bracketed?: boolean;  // tags written "[a, b]"
+  min?: number;
+  max?: number;
+  choices?: { value: string; label: string }[];
+  columns?: Field[];
+}
+export interface Section {
+  id: string;
+  label: string;
+  widget: string;
+  fields: Field[];
+}
+export interface Kind {
+  id: string;
+  label: string;
+  plural: string;
+  area: string;
+  glyph: keyof typeof Glyph;
+  macro: boolean;
+  lookup?: boolean;  // only to name and pick references: no page of its own
+  sections: Section[];
+  compare?: string[];  // the table's columns to begin with (columns.ts)
+}
+export interface Value {
+  present?: boolean;
+  text: string;
+  display?: string;
+  source?: string;  // a name's text with its forms by gender, for editing
+  rows?: Row[];
+  was?: string;  // missions: the text the edit started from; the host refuses to overwrite another one
+}
+export type Row = Record<string, Value>;
+export interface Summary {
+  id: string;
+  name: string;
+  group?: string;
+  groupName?: string;
+  icon?: string;
+  modified?: boolean;
+  added?: boolean;
+  macro?: string;
+  kind?: string;  // a lookup kind's row: the kind that has a page for it
+}
+export interface Entity {
+  summary: Summary;
+  description: string;
+  macro: string;
+  macroPath: string;
+  path: string;
+  values: Record<string, Value>;
+  game: Record<string, Value>;
+}
+
+// values are equal when what would be written is: the readable display does not count
+export function sameValue(a: Value | undefined, b: Value | undefined): boolean {
+  if ((a?.text ?? "") !== (b?.text ?? "")) return false;
+  const x = a?.rows ?? [], y = b?.rows ?? [];
+  return x.length === y.length && x.every((row, i) => {
+    const keys = new Set([...Object.keys(row), ...Object.keys(y[i])]);
+    return [...keys].every((k) => sameValue(row[k], y[i][k]));
+  });
+}
+export const textValue = (text: string, display?: string): Value => ({ text, ...(display ? { display } : {}) });
+
+let kinds: Kind[] = [];
+const kindListeners = new Set<() => void>();
+export async function loadKinds(): Promise<void> {
+  if (kinds.length) return;
+  kinds = await request<Kind[]>("entity.kinds");
+  kindListeners.forEach((l) => l());
+}
+export const useKinds = () =>
+  useSyncExternalStore((l) => {
+    kindListeners.add(l);
+    return () => {
+      kindListeners.delete(l);
+    };
+  }, () => kinds);
+export const kindById = (id: string) => kinds.find((k) => k.id === id);
+export const kindGlyph = (k: Kind | undefined) => (k && Glyph[k.glyph]) ?? Glyph.Cube;
+
+// one list per kind and load of the game, shared by the navigator, the pickers and the palette
+const lists = new Map<string, { generation: number; promise: Promise<Summary[]>; rows?: Summary[] }>();
+export function listEntities(kind: string, generation: number): Promise<Summary[]> {
+  const known = lists.get(kind);
+  if (known?.generation === generation) return known.promise;
+  const entry = {
+    generation,
+    promise: request<Summary[]>("entity.list", { kind, lang: gameLanguage() }),
+    rows: known?.rows,
+  } as { generation: number; promise: Promise<Summary[]>; rows?: Summary[] };
+  entry.promise.then((rows) => (entry.rows = rows), () => lists.delete(kind));
+  lists.set(kind, entry);
+  return entry.promise;
+}
+export function useEntities(kind: string | undefined): { rows: Summary[] | null; error: string } {
+  const generation = useGeneration();
+  const ready = useGame().state === "ready";
+  const [state, setState] = useState<{ kind?: string; rows: Summary[] | null; error: string }>({ rows: null, error: "" });
+  useEffect(() => {
+    if (!kind || !ready) return;
+    let live = true;
+    listEntities(kind, generation).then(
+      (rows) => live && setState({ kind, rows, error: "" }),
+      (e: Error) => live && setState({ kind, rows: null, error: e.message }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [kind, generation, ready]);
+  // (another kind's rows never show for a moment; the old rows of the same kind do while a reload runs)
+  return state.kind === kind ? state : { rows: (kind && lists.get(kind)?.rows) || null, error: "" };
+}
+
+// one row of a kind's list by id, for references (nothing is asked for without an id)
+export function useSummary(kind: string | undefined, id: string | undefined): Summary | undefined {
+  const { rows } = useEntities(id ? kind : undefined);
+  return useMemo(() => (rows ? byId(rows).get(id ?? "") ?? byMacro(rows).get((id ?? "").toLowerCase()) : undefined), [rows, id]);
+}
+const indexes = new WeakMap<Summary[], Map<string, Summary>>();
+function byId(rows: Summary[]): Map<string, Summary> {
+  let index = indexes.get(rows);
+  if (!index) indexes.set(rows, (index = new Map(rows.map((r) => [r.id, r]))));
+  return index;
+}
+// (macros compare without case, and a sector's id is one)
+const macroIndexes = new WeakMap<Summary[], Map<string, Summary>>();
+function byMacro(rows: Summary[]): Map<string, Summary> {
+  let index = macroIndexes.get(rows);
+  if (!index) macroIndexes.set(rows, (index = new Map(rows.map((r) => [(r.macro ?? r.id).toLowerCase(), r]))));
+  return index;
+}
+
+// what a reference writes for the picked row (macro names go in lower case, as the game's files have them)
+export const refText = (field: Field, id: string, row: Summary | undefined) => (field.refByMacro ? (row?.macro ?? id).toLowerCase() : id);
+// where a reference leads: the kind and id of the page, or nothing when there is none
+export function pageOf(kind: string | undefined, row: Summary | undefined, id: string): { kind: string; id: string } | null {
+  const known = kind ? kindById(kind) : undefined;
+  if (!known) return null;
+  if (known.lookup) return row?.kind ? { kind: row.kind, id: row.id } : null;
+  return { kind: known.id, id: row?.id ?? id };
+}
+
+// the twins of a changed field that still hold what it held before
+export const twinsLeft = (twins: string[], before: string, now: string, value: (key: string) => string): string[] =>
+  before === now ? [] : twins.filter((k) => value(k) === before);

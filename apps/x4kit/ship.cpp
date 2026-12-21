@@ -1,0 +1,425 @@
+// x4kit-cli ship: own ship models in and out of the game (docs/SHIPS.md); mesh --rewrite, the proof of the XMF writer
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <format>
+#include <iostream>
+#include <map>
+#include <set>
+#include <mutex>
+#include <cstdio>
+#include <fstream>
+#include <ranges>
+#include <thread>
+
+#include "commands.h"
+#include "x4/collision.h"
+#include "x4/error.h"
+#include "x4/extension.h"
+#include "x4/scene.h"
+#include "x4/entity.h"
+#include "x4/index.h"
+#include "x4/ship.h"
+#include "x4/text.h"
+#include "x4/xmf.h"
+
+// every .xmf read and written again on all cores: must come out byte for byte (docs/formats/xmf.md, "Writing")
+int xmf_rewrite(const x4::GameFs& fs, const std::string& filter) {
+    std::vector<const x4::FileRef*> files;
+    for (auto& [path, vf] : fs.files()) {
+        if (!path.ends_with(".xmf") || path.find(filter) == path.npos) continue;
+        const auto& f = vf.patches.empty() ? *vf.base : vf.patches.back();
+        if (f.size) files.push_back(&f);
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    std::atomic<std::size_t> next = 0, same = 0, content = 0;
+    std::atomic<std::uint64_t> bytes = 0;
+    std::mutex out;
+    std::size_t shown = 0;
+    auto work = [&] {
+        for (std::size_t i; (i = next++) < files.size();) {
+            const auto& f = *files[i];
+            std::string wrong;
+            try {
+                const auto b = fs.read(f);
+                bytes += b.size();
+                const auto read = x4::read_xmf(b);
+                const auto w = x4::write_xmf(read);
+                if (w == b) {
+                    ++same;
+                    continue;
+                }
+                std::size_t at = 0;
+                while (at < w.size() && at < b.size() && w[at] == b[at]) ++at;
+                const auto again = x4::read_xmf(w);
+                bool equal = again.buffers.size() == read.buffers.size();
+                for (std::size_t k = 0; equal && k < read.buffers.size(); ++k) equal = again.buffers[k].data == read.buffers[k].data;
+                content += equal;
+                wrong = std::format("differs from byte {} of {} (written {}; the geometry is {})", at, b.size(), w.size(), equal ? "the same" : "NOT the same");
+            } catch (const std::exception& e) {
+                wrong = e.what();
+            }
+            std::lock_guard lock(out);
+            if (++shown <= 40) std::cout << f.path << ": " << wrong << "\n";
+        }
+    };
+    std::vector<std::jthread> threads;
+    for (unsigned i = 0; i < std::max(1u, std::thread::hardware_concurrency() * 3 / 4); ++i) threads.emplace_back(work);
+    threads.clear();
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    std::cout << std::format("{} of {} XMF files written byte for byte, {} more with the same geometry; {:.2f} GB in {:.0f} s\n", same.load(),
+                             files.size(), content.load(), bytes / 1e9, secs);
+    return same == files.size() ? 0 : 1;
+}
+
+// every part's collision shapes worked out from its collision mesh and set against the game's (docs/formats/jcs.md)
+int jcs_check(const x4::GameFs& fs, const std::string& filter) {
+    std::vector<std::string> stems;
+    for (auto& [path, vf] : fs.files())
+        if (path.ends_with("-hull.jcs") && path.find(filter) != path.npos) stems.push_back(path.substr(0, path.size() - 9));
+    std::atomic<std::size_t> next = 0;
+    std::mutex lock;
+    std::map<std::string, std::pair<std::size_t, std::string>> facts;
+    auto fact = [&](std::string what, const std::string& example) {
+        std::lock_guard g(lock);
+        auto& f = facts[std::move(what)];
+        if (!f.first++) f.second = example;
+    };
+    auto read = [&](const std::string& path) -> std::vector<std::uint8_t> {
+        const auto* vf = fs.find(path);
+        if (!vf) return {};
+        const auto& f = vf->patches.empty() ? *vf->base : vf->patches.back();
+        return f.size ? fs.read(f) : std::vector<std::uint8_t>{};
+    };
+    auto work = [&] {
+        for (std::size_t i; (i = next++) < stems.size();) {
+            const auto& stem = stems[i];
+            const auto hull = read(stem + "-hull.jcs"), mesh = read(stem + "-mesh.jcs"), c0 = read(stem + "-collision.xmf");
+            const auto c1 = read(stem + "-collision1.xmf");
+            if (hull.empty()) continue;
+            try {
+                const auto h = x4::read_trusted_jcs(hull);
+                fact(std::format("hull: type {}{}", h.type, h.type == 7 ? std::format(" (compound of {:3})", h.children) : ""), stem);
+                if (c0.empty()) {
+                    fact("hull: no collision mesh", stem);
+                    continue;
+                }
+                const auto m0 = x4::xmf_mesh(x4::read_xmf(c0));
+                if (h.type == 7) {  // as many pieces as the collision mesh has parts that share no corner?
+                    std::vector<std::uint32_t> up(m0.vertex_count());
+                    for (std::uint32_t k = 0; k < up.size(); ++k) up[k] = k;
+                    auto root = [&](std::uint32_t k) { while (up[k] != k) k = up[k] = up[up[k]]; return k; };
+                    std::map<std::array<float, 3>, std::uint32_t> at;
+                    for (std::uint32_t k = 0; k < up.size(); ++k) {
+                        auto [it, fresh] = at.try_emplace({m0.positions[k * 3], m0.positions[k * 3 + 1], m0.positions[k * 3 + 2]}, k);
+                        if (!fresh) up[root(k)] = root(it->second);
+                    }
+                    for (std::size_t k = 0; k + 2 < m0.indices.size(); k += 3) up[root(m0.indices[k])] = root(m0.indices[k + 1]), up[root(m0.indices[k + 2])] = root(m0.indices[k + 1]);
+                    std::set<std::uint32_t> parts;
+                    for (std::uint32_t k = 0; k < up.size(); ++k) parts.insert(root(k));
+                    fact(parts.size() == h.children ? "compound: one piece per separate part of the collision mesh" : std::format("compound: {} pieces than the mesh has separate parts", h.children > parts.size() ? "more" : "fewer"), std::format("{} {} of {}", stem, h.children, parts.size()));
+                }
+                if (h.type == 6) {
+                    const auto own = x4::write_hull_jcs({m0.positions});
+                    std::size_t off = 0;
+                    if (own.size() == hull.size())
+                        for (std::size_t k = 0; k < own.size(); ++k) off += own[k] != hull[k];
+                    fact(own.size() != hull.size() ? "hull: another size" : off == 0 ? "hull: the same bytes" : off <= 8 ? "hull: the same but for rounding (up to 8 bytes)" : "hull: the same size, other bytes", stem);
+                }
+                if (mesh.empty()) {
+                    fact("mesh: none", stem);
+                    continue;
+                }
+                const auto m = x4::read_trusted_jcs(mesh);
+                const auto m1 = c1.empty() ? m0 : x4::xmf_mesh(x4::read_xmf(c1));
+                const auto own = x4::write_mesh_jcs(m1.positions, m1.indices);
+                const auto o = x4::read_trusted_jcs(own);
+                bool box = true;
+                for (std::size_t k = 0; k < 3; ++k) box &= std::abs(o.min[k] - m.min[k]) < 1e-3f * (1 + std::abs(m.min[k])) && std::abs(o.max[k] - m.max[k]) < 1e-3f * (1 + std::abs(m.max[k]));
+                if (o.triangles != m.triangles) fact(std::format("mesh: {}", m.triangles == x4::read_trusted_jcs(x4::write_mesh_jcs(m0.positions, m0.indices)).triangles ? "from collision, not collision1" : c1.empty() ? "fewer triangles than collision has" : "neither"), std::format("{} game {} ours {} of {}", stem, m.triangles, o.triangles, m1.indices.size() / 3));
+                fact(own == mesh ? "mesh: the same bytes"
+                     : o.triangles == m.triangles && box ? std::format("mesh: the same triangle count and box, {}", own.size() == mesh.size() ? "same size" : "sorted differently")
+                                                         : "mesh: another triangle count or box",
+                     stem);
+            } catch (const std::exception& e) {
+                fact(std::string("failed: ") + e.what(), stem);
+            }
+        }
+    };
+    std::vector<std::jthread> threads;
+    for (unsigned i = 0; i < std::max(1u, std::thread::hardware_concurrency() * 3 / 4); ++i) threads.emplace_back(work);
+    threads.clear();
+    for (auto& [what, n] : facts) std::cout << std::format("{:6}  {}   e.g. {}\n", n.first, what, n.second);
+    return 0;
+}
+
+// what X4Kit reads from a model file of any format: the import's first step, shown alone
+int cmd_scene(const CommandLine& a) {
+    if (a.pos.size() < 2) throw x4::Error("usage: scene <model.glb|.gltf|.fbx|.obj> [--allow-outside]");
+    x4::SceneOptions o;
+    o.allow_outside = a.has("allow-outside");
+    o.clips = a.has("clips");
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto g = x4::read_scene(x4::utf8_path(a.pos[1]), o);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    const auto global = x4::gltf_global(g);
+    std::size_t tris = 0, verts = 0;
+    float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+    for (std::size_t n = 0; n < g.nodes.size(); ++n) {
+        if (g.nodes[n].mesh < 0) continue;
+        const auto& m = global[n];
+        for (auto& p : g.meshes[static_cast<std::size_t>(g.nodes[n].mesh)].primitives) {
+            tris += p.indices.size() / 3, verts += p.vertex_count();
+            for (std::size_t i = 0; i < p.vertex_count(); ++i)
+                for (int k = 0; k < 3; ++k) {
+                    const float v = m[k] * p.positions[i * 3] + m[4 + k] * p.positions[i * 3 + 1] + m[8 + k] * p.positions[i * 3 + 2] + m[12 + k];
+                    lo[k] = std::min(lo[k], v), hi[k] = std::max(hi[k], v);
+                }
+        }
+    }
+    std::cout << std::format("{} ({}), read in {:.0f} ms\n{} nodes, {} meshes, {} vertices, {} triangles, {} materials, {} pictures, {} skins{}\n",
+                             a.pos[1], g.generator, ms, g.nodes.size(), g.meshes.size(), verts, tris, g.materials.size(), g.images.size(),
+                             g.skins.size(), x4::scene_has_skeleton(g) ? " (a skeleton with weights)" : "");
+    if (tris) std::cout << std::format("size {:.3f} x {:.3f} x {:.3f} m, from ({:.3f}, {:.3f}, {:.3f})\n", hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], lo[0], lo[1], lo[2]);
+    for (auto& m : g.materials) {
+        auto pic = [&](int i) { return i < 0 ? std::string("-") : g.images[static_cast<std::size_t>(i)].name + (g.images[static_cast<std::size_t>(i)].bytes.empty() ? " (missing)" : ""); };
+        std::cout << std::format("  material {}: colour {:.2f} {:.2f} {:.2f}, base {}, normal {}, roughness {}, metal {}, glow {}{}\n", m.name, m.base_color[0], m.base_color[1],
+                                 m.base_color[2], pic(m.base_image), pic(m.normal_image), pic(m.roughness_image >= 0 ? m.roughness_image : m.metal_rough_image),
+                                 pic(m.metallic_image), pic(m.emissive_image), m.alpha ? ", see-through" : "");
+    }
+    for (auto& c : g.clips) {
+        float end = 0;
+        for (auto& ch : c.channels) end = std::max(end, ch.times.empty() ? 0.0f : ch.times.back());
+        std::cout << std::format("  clip {}: {} channels, {:.2f} s\n", c.name, c.channels.size(), end);
+    }
+    for (auto& n : g.notes) std::cout << "note: " << n.str() << "\n";
+    return 0;
+}
+
+// ---- x4kit-cli ship: import, export, list, remove (docs/SHIPS.md) ----
+
+namespace {
+
+struct Views {
+    std::shared_ptr<const x4::GameFs> with, without;
+    std::shared_ptr<const x4::AssetIndex> index;
+    std::unique_ptr<x4::EntityStore> store;
+    std::filesystem::path folder;
+    std::string project;
+};
+
+Views open_views(const x4::GameFsOptions& options, bool need_project) {
+    Views v;
+    v.with = v.without = x4::GameFs::open(options);
+    if (options.extension_folders.size() == 1) {
+        v.folder = options.extension_folders[0];
+        v.project = x4::parse_extension(v.folder).id;
+        auto o = options;
+        o.extension_folders.clear();
+        o.exclude_ids.push_back(v.project);
+        v.without = x4::GameFs::open(o);
+    } else if (need_project) {
+        throw x4::Error("name the mod: --project <folder>");
+    }
+    v.index = std::make_shared<x4::AssetIndex>(x4::AssetIndex::load(*v.with));
+    auto texts = [known = std::make_shared<std::map<int, std::shared_ptr<const x4::TextDb>>>(), game = v.with](int l) {
+        auto& t = (*known)[l];
+        if (!t) t = std::make_shared<x4::TextDb>(x4::TextDb::load(*game, l));
+        return t;
+    };
+    v.store = std::make_unique<x4::EntityStore>(v.with, v.without, v.index, v.project, texts);
+    return v;
+}
+
+std::vector<std::string> option_values(const CommandLine& a, const std::string& name) {
+    std::vector<std::string> out;
+    std::string at;
+    for (char c : a.get(name) + "\n") {
+        if (c != '\n') at += c;
+        else if (!at.empty()) out.push_back(std::exchange(at, {}));
+    }
+    return out;
+}
+
+void print_fit(const x4::ShipFit& fit, const x4::ShipTemplate& like) {
+    const auto& b = fit.bounds;
+    std::cout << std::format("hull: {} triangles, {:.2f} x {:.2f} x {:.2f} m (template {:.2f} x {:.2f} x {:.2f} m), scale {:.4f}\n", fit.triangles,
+                             b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2], like.bounds.max[0] - like.bounds.min[0],
+                             like.bounds.max[1] - like.bounds.min[1], like.bounds.max[2] - like.bounds.min[2], fit.scale);
+    for (auto& p : fit.points)
+        std::cout << std::format("  {:<8} {:<34} ({:8.2f} {:8.2f} {:8.2f}){}\n", x4::to_string(p.kind), p.name, p.place.pos[0], p.place.pos[1], p.place.pos[2],
+                                 p.partner.empty() ? "" : "  pairs with " + p.partner);
+    for (auto& n : fit.notes) std::cout << "note: " << n.str() << "\n";
+    for (auto& c : fit.checks) std::cout << "check: " << c.str() << "\n";
+}
+
+x4::ShipImportOptions import_options(const CommandLine& a, const std::string& id) {
+    x4::ShipImportOptions o;
+    o.id = id;
+    o.like = a.get("like");
+    if (a.has("forward")) o.forward = x4::parse_axis(a.get("forward"));
+    if (a.has("up")) o.up = x4::parse_axis(a.get("up"));
+    o.fit = !a.has("no-fit");
+    o.centre = !a.has("no-centre");
+    if (a.has("scale")) o.scale = std::stof(a.get("scale"));
+    if (a.has("max-texture")) o.max_texture = std::stof(a.get("max-texture"));
+    o.name = a.get("name");
+    o.description = a.get("description");
+    o.allow_outside = a.has("allow-outside");
+    if (a.has("picture")) {
+        std::ifstream f(x4::utf8_path(a.get("picture")), std::ios::binary);
+        o.picture.assign(std::istreambuf_iterator<char>(f), {});
+        if (o.picture.empty()) throw x4::Error("cannot read " + a.get("picture"));
+    }
+    for (auto& p : option_values(a, "point")) {  // name=x,y,z
+        const auto eq = p.find('=');
+        if (eq == p.npos) throw x4::Error("--point <connection>=<x>,<y>,<z>");
+        x4::Transform t;
+        std::sscanf(p.c_str() + eq + 1, "%f,%f,%f", &t.pos[0], &t.pos[1], &t.pos[2]);
+        o.points[p.substr(0, eq)] = t;
+    }
+    return o;
+}
+
+}  // namespace
+
+int cmd_ship(const CommandLine& a, const x4::GameFsOptions& options) {
+    const std::string sub = a.pos.size() > 1 ? a.pos[1] : "";
+    if (sub == "templates") {
+        auto v = open_views(options, false);
+        auto db = x4::TextDb::load(*v.with, 44);
+        for (auto& c : x4::ship_templates(*v.with, *v.index)) std::cout << c.size << "\t" << c.ware << "\t" << x4::resolve_text(db, c.name) << "\n";
+        return 0;
+    }
+    if (sub == "points" && a.pos.size() > 2) {
+        auto v = open_views(options, false);
+        const auto t = x4::read_ship_template(*v.with, *v.index, a.pos[2]);
+        std::cout << std::format("{} ({}), component {}, hull {} triangles, {:.2f} x {:.2f} x {:.2f} m\n", t.ware, t.macro, t.component, t.hull.indices.size() / 3,
+                                 t.bounds.max[0] - t.bounds.min[0], t.bounds.max[1] - t.bounds.min[1], t.bounds.max[2] - t.bounds.min[2]);
+        for (auto& p : t.points)
+            std::cout << std::format("  {:<8} {:<34} ({:8.2f} {:8.2f} {:8.2f}){}\n", x4::to_string(p.kind), p.name, p.place.pos[0], p.place.pos[1], p.place.pos[2],
+                                     p.partner.empty() ? "" : "  pairs with " + p.partner);
+        return 0;
+    }
+    if (sub == "export" && a.pos.size() > 2) {
+        if (!a.has("o")) throw x4::Error("usage: ship export <ware|macro> -o out.glb");
+        auto v = open_views(options, false);
+        const auto g = x4::export_ship(*v.with, *v.index, a.pos[2]);
+        const auto bytes = x4::write_glb(g);
+        std::ofstream(x4::utf8_path(a.get("o")), std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        std::size_t points = 0;
+        for (auto& n : g.nodes) points += n.mesh < 0;
+        std::cout << a.get("o") << ": " << g.meshes.size() << " meshes, " << points << " points, " << g.images.size() << " pictures, " << bytes.size() << " bytes\n";
+        return 0;
+    }
+    if (sub == "list") {
+        auto v = open_views(options, true);
+        for (auto& s : x4::project_ships(v.folder))
+            std::cout << s.id << "\t" << s.ware << "\tlike " << s.like << "\t" << s.source << "\t" << s.triangles << " triangles\n";
+        return 0;
+    }
+    if (sub == "remove" && a.pos.size() > 2) {
+        auto v = open_views(options, true);
+        x4::remove_ship(*v.store, *v.without, v.folder, a.pos[2]);
+        std::cout << "removed " << a.pos[2] << "\n";
+        return 0;
+    }
+    if (sub == "import" && a.pos.size() > 2) {
+        if (!a.has("as") || !a.has("like")) throw x4::Error("usage: ship import <model> --project <mod> --as <id> --like <ship ware> [--forward +z] [--up +y] ...");
+        auto v = open_views(options, !a.has("dry-run"));
+        auto o = import_options(a, a.get("as"));
+        const auto file = x4::utf8_path(a.pos[2]);
+        const auto t0 = std::chrono::steady_clock::now();
+        x4::SceneOptions so;
+        so.allow_outside = o.allow_outside;
+        const auto model = x4::read_scene(file, so);
+        const auto like = x4::read_ship_template(*v.with, *v.index, o.like);
+        // named empties in the model (as `ship export` writes them) place points exactly
+        {
+            const auto global = x4::gltf_global(model);
+            std::set<std::string> names;
+            for (auto& p : like.points) names.insert(p.name);
+            x4::ShipImportOptions probe = o;
+            probe.points.clear();
+            const auto rough = x4::fit_ship(model, like, probe);
+            for (std::size_t n = 0; n < model.nodes.size(); ++n)
+                if (model.nodes[n].mesh < 0 && names.contains(model.nodes[n].name) && !o.points.contains(model.nodes[n].name)) {
+                    const auto& g = global[n];
+                    o.points[model.nodes[n].name] = x4::ship_point_from_model({g[12], g[13], g[14]}, rough, o);
+                }
+        }
+        const auto fit = x4::fit_ship(model, like, o);
+        print_fit(fit, like);
+        if (a.has("dry-run")) return 0;
+        auto files = x4::import_ship(*v.store, *v.with, v.project, model, like, o, [](std::size_t d, std::size_t n) { std::cerr << "\r" << d << "/" << n << std::flush; });
+        std::cerr << "\n";
+        x4::ProjectShip notes;
+        notes.id = o.id, notes.ware = files.ware, notes.like = like.ware, notes.options = o, notes.triangles = fit.triangles;
+        std::error_code ec;
+        notes.source = std::filesystem::absolute(file, ec).u8string() | std::ranges::to<std::string>();
+        notes.source_size = std::filesystem::file_size(file, ec);
+        notes.source_time = std::filesystem::last_write_time(file, ec).time_since_epoch().count();
+        for (auto& n : files.notes) std::cout << "note: " << n.str() << "\n";
+        const auto written = x4::write_ship(*v.without, v.folder, files, notes);
+        for (auto& w : written) std::cout << "  " << w << "\n";
+        std::cout << std::format("{} as {} ({}), {} files in {:.1f} s\n", a.pos[2], files.ware, files.macro, written.size(),
+                                 std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+        return 0;
+    }
+    throw x4::Error("usage: ship import|export|points|templates|list|remove ... (docs/CLI.md, \"Ships\")");
+}
+
+// how the game's meshes hold their tangent frame, counted over its files: the tangent against u, and the normal's
+// fourth byte the sign that turns cross(normal, tangent) along v (what the ship import writes; docs/formats/xmf.md)
+int xmf_frames(const x4::GameFs& fs, const std::string& filter) {
+    std::size_t files = 0, tris = 0, t_against_u = 0, b_along_v = 0, b_along_v_inverted = 0;
+    for (auto& [path, vf] : fs.files()) {
+        if (!path.ends_with("-lod0.xmf") || path.find(filter) == path.npos || !vf.base) continue;
+        try {
+            const auto f = x4::read_xmf(fs.read(vf.patches.empty() ? *vf.base : vf.patches.back()));
+            const x4::XmfBuffer* vb = nullptr;
+            std::uint32_t on = 0, ot = 0, ou = 0;
+            bool n = false, t = false, u = false;
+            for (auto& b : f.buffers)
+                for (auto& e : b.elements) {
+                    if (e.usage == x4::kNormal && e.type == x4::kD3dColor) vb = &b, on = e.offset, n = true;
+                    if (e.usage == x4::kTangent && e.type == x4::kD3dColor) ot = e.offset, t = true;
+                    if (e.usage == x4::kTexcoord && e.usage_index == 0 && e.type == x4::kFloat2) ou = e.offset, u = true;
+                }
+            if (!vb || !n || !t || !u) continue;
+            const auto m = x4::xmf_mesh(f);
+            ++files;
+            auto frame = [&](std::uint32_t v, std::uint32_t off) {
+                const std::uint8_t* p = vb->data.data() + std::size_t(v) * vb->item_size + off;
+                return std::array<float, 4>{p[2] / 127.5f - 1, p[1] / 127.5f - 1, p[0] / 127.5f - 1, p[3] / 127.5f - 1};
+            };
+            (void)ou;
+            for (std::size_t k = 0; k + 2 < m.indices.size(); k += 3) {
+                const std::uint32_t i[3] = {m.indices[k], m.indices[k + 1], m.indices[k + 2]};
+                float e1[3], e2[3];
+                for (int c = 0; c < 3; ++c) e1[c] = m.positions[i[1] * 3 + c] - m.positions[i[0] * 3 + c], e2[c] = m.positions[i[2] * 3 + c] - m.positions[i[0] * 3 + c];
+                const float s1 = m.uvs[i[1] * 2] - m.uvs[i[0] * 2], t1 = m.uvs[i[1] * 2 + 1] - m.uvs[i[0] * 2 + 1];
+                const float s2 = m.uvs[i[2] * 2] - m.uvs[i[0] * 2], t2 = m.uvs[i[2] * 2 + 1] - m.uvs[i[0] * 2 + 1];
+                const float det = s1 * t2 - s2 * t1;
+                if (std::abs(det) < 1e-10f) continue;
+                float du[3], dv[3];
+                for (int c = 0; c < 3; ++c) du[c] = (e1[c] * t2 - e2[c] * t1) / det, dv[c] = (e2[c] * s1 - e1[c] * s2) / det;
+                const auto N = frame(i[0], on), T = frame(i[0], ot);
+                const float B[3] = {(N[1] * T[2] - N[2] * T[1]) * (N[3] >= 0 ? 1.0f : -1.0f), (N[2] * T[0] - N[0] * T[2]) * (N[3] >= 0 ? 1.0f : -1.0f),
+                                    (N[0] * T[1] - N[1] * T[0]) * (N[3] >= 0 ? 1.0f : -1.0f)};
+                ++tris;
+                t_against_u += T[0] * du[0] + T[1] * du[1] + T[2] * du[2] < 0;
+                b_along_v += B[0] * dv[0] + B[1] * dv[1] + B[2] * dv[2] > 0;
+                b_along_v_inverted += -(B[0] * dv[0] + B[1] * dv[1] + B[2] * dv[2]) > 0;
+            }
+        } catch (const std::exception&) {
+        }
+    }
+    std::cout << std::format("{} files, {} triangles with texture coordinates: tangent against u {:.2f} %, cross(N, T) * sign(normal w) along v {:.2f} % "
+                             "(the opposite sign: {:.2f} %)\n",
+                             files, tris, 100.0 * t_against_u / std::max<std::size_t>(tris, 1), 100.0 * b_along_v / std::max<std::size_t>(tris, 1),
+                             100.0 * b_along_v_inverted / std::max<std::size_t>(tris, 1));
+    return 0;
+}

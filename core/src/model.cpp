@@ -1,0 +1,577 @@
+// Component -> placed part meshes (docs/formats/xmf.md, "Models")
+#include "x4/model.h"
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+
+#include "x4/catalog.h"
+#include "x4/error.h"
+#include "x4/gamefs.h"
+#include "x4/index.h"
+#include "x4/material.h"
+#include "x4/xmf.h"
+
+namespace x4 {
+namespace {
+
+float attr_f(const pugi::xml_node& n, const char* a, float def) { return n.attribute(a).as_float(def); }
+
+Transform read_offset(const pugi::xml_node& connection) {
+    Transform t;
+    auto off = connection.child("offset");
+    if (auto p = off.child("position")) t.pos = {attr_f(p, "x", 0), attr_f(p, "y", 0), attr_f(p, "z", 0)};
+    if (auto q = off.child("quaternion")) {
+        t.rot = {attr_f(q, "qx", 0), attr_f(q, "qy", 0), attr_f(q, "qz", 0), attr_f(q, "qw", 1)};
+        float len2 = t.rot[0] * t.rot[0] + t.rot[1] * t.rot[1] + t.rot[2] * t.rot[2] + t.rot[3] * t.rot[3];
+        if (len2 > 1e-12f) {  // the files write 7 digits: renormalize so long chains do not drift
+            float inv = 1.0f / std::sqrt(len2);
+            for (auto& c : t.rot) c *= inv;
+        } else {
+            t.rot = {0, 0, 0, 1};
+        }
+    }
+    return t;
+}
+
+struct ComponentDoc {
+    XmlDoc doc;
+    pugi::xml_node node;
+    std::string file, geometry;
+
+    struct Connection {
+        pugi::xml_node node;
+        Transform world;    // in the component's space
+        std::string error;  // unresolved parent
+    };
+    std::vector<Connection> connections;  // file order
+
+    const Connection* find(std::string_view name) const {
+        const auto key = normalize_path(name);
+        for (auto& c : connections)
+            if (normalize_path(c.node.attribute("name").as_string()) == key) return &c;
+        return nullptr;
+    }
+};
+
+// `parent` names a part; the connection holding that part carries this one. Walked as a chain, not recursively: a
+// hostile file could nest as deep as it likes.
+void place_connections(ComponentDoc& c) {
+    std::map<std::string, std::size_t> by_part;  // part name (normalized) -> its connection
+    for (auto con : c.node.child("connections").children("connection")) {
+        for (auto part : con.child("parts").children("part"))
+            by_part[normalize_path(part.attribute("name").as_string())] = c.connections.size();
+        c.connections.push_back({con, read_offset(con), {}});
+    }
+    std::vector<int> state(c.connections.size(), 0);  // 0 todo, 1 on the chain, 2 placed
+    for (std::size_t i = 0; i < c.connections.size(); ++i) {
+        std::vector<std::size_t> chain;
+        std::optional<std::size_t> at = i;
+        while (at && state[*at] == 0) {
+            state[*at] = 1;
+            chain.push_back(*at);
+            const std::string parent = c.connections[*at].node.attribute("parent").as_string();
+            at.reset();
+            if (parent.empty()) break;
+            if (auto it = by_part.find(normalize_path(parent)); it != by_part.end()) at = it->second;
+            else c.connections[chain.back()].error = "parent part not found: " + parent;
+        }
+        if (at && state[*at] == 1) {  // back onto this chain
+            c.connections[chain.back()].error = "parent cycle";
+            at.reset();
+        }
+        for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+            if (at) c.connections[*it].world = c.connections[*at].world * c.connections[*it].world;
+            state[*it] = 2;
+            at = *it;
+        }
+    }
+}
+
+ComponentDoc open_component(const GameFs& fs, const AssetIndex& ix, std::string_view name) {
+    auto m = ix.components.resolve(name);
+    if (!m) throw Error(std::format("component {} is not in index/components.xml", name));
+    if (!m->exists) throw Error(std::format("component {}: its file {} does not exist", name, m->path));
+    ComponentDoc c;
+    c.file = m->path;
+    c.doc = read_index_file(fs, m->path);
+    c.node = find_component(*c.doc, name);
+    if (!c.node) throw Error(std::format("component {} is not in {}", name, m->path));
+    c.geometry = normalize_path(c.node.child("source").attribute("geometry").as_string());
+    place_connections(c);
+    return c;
+}
+
+// the file a binary path loads: the last extension's whole file at that path, else the base (research: non-XML files
+// are replaced, not patched; docs/formats/extensions.md)
+std::vector<std::uint8_t> read_vfs(const GameFs& fs, const std::string& path) {
+    auto* vf = fs.find(path);
+    if (!vf) throw Error("not in the game files: " + path);
+    if (!vf->patches.empty()) return fs.read(vf->patches.back());
+    if (!vf->base) throw Error("no base file: " + path);
+    return fs.read(*vf->base);
+}
+
+std::set<std::string> words(std::string_view s) {
+    std::set<std::string> out;
+    std::string w;
+    for (char c : s) {
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+            if (!w.empty()) out.insert(std::move(w));
+            w.clear();
+        } else {
+            w += c;
+        }
+    }
+    if (!w.empty()) out.insert(std::move(w));
+    return out;
+}
+
+// a component's own side of the joint: its one connection tagged "component"
+const ComponentDoc::Connection* component_connection(const ComponentDoc& c) {
+    for (auto& con : c.connections)
+        if (words(con.node.attribute("tags").as_string()).contains("component")) return &con;
+    return nullptr;
+}
+
+const char* tags_of(const ComponentDoc::Connection& c) { return c.node.attribute("tags").as_string(); }
+
+bool fits(const ComponentDoc::Connection& slot, const ComponentDoc::Connection& equipment) {
+    return equipment_fits(tags_of(slot), tags_of(equipment));
+}
+
+std::string slot_kind(const std::set<std::string>& tags) {
+    if (tags.contains("part")) return {};  // geometry
+    for (auto k : {"engine", "weapon", "turret", "shield"})  // a thruster has no slot: <virtualmacros>, no model
+        if (tags.contains(k)) return k;
+    return {};
+}
+
+constexpr int kMaxDepth = 8;               // attached macros inside attached macros; the game's L/XL ships nest 2 deep
+constexpr std::size_t kMaxAttached = 4096; // a macro that contains itself several times would grow without end
+
+struct Loader {
+    const GameFs& fs;
+    const AssetIndex& ix;
+    const ModelOptions& opt;
+    Model model;
+
+    // each file is opened once, however often a turret or a shared part repeats
+    std::map<std::string, std::pair<std::unique_ptr<ComponentDoc>, std::string>> components;  // or the error
+    std::map<std::string, std::pair<Mesh, std::string>> meshes;
+    struct Macro {
+        std::optional<ResolvedMacro> found;
+        std::string error;
+        XmlDoc doc;
+        pugi::xml_node loadout;  // its own <loadout id="default">
+    };
+    std::map<std::string, Macro> macros;
+    XmlDoc library;  // libraries/loadouts.xml
+    bool meshes_wanted = true;  // false: only what is attached where
+    std::map<std::string, std::string> equip = {};  // ModelOptions::equip, normalized slot names
+    std::set<std::string> only = {};
+
+    const ComponentDoc* component(const std::string& name, std::string* error = nullptr) {
+        auto [it, fresh] = components.try_emplace(normalize_path(name));
+        if (fresh) {
+            try {
+                it->second.first = std::make_unique<ComponentDoc>(open_component(fs, ix, name));
+            } catch (const Error& e) {
+                it->second.second = e.what();
+            }
+        }
+        if (error) *error = it->second.second;
+        return it->second.first.get();
+    }
+
+    Macro& macro(const std::string& name) {
+        auto [it, fresh] = macros.try_emplace(normalize_path(name));
+        if (fresh) it->second.found = find_macro(fs, ix, name, &it->second.error);
+        return it->second;
+    }
+
+    pugi::xml_node own_loadout(Macro& m, std::string_view id) {
+        if (!m.found) return {};
+        if (!m.doc) m.doc = read_index_file(fs, m.found->match.path);
+        for (auto n : m.doc->document_element().children("macro")) {
+            if (normalize_path(n.attribute("name").as_string()) != normalize_path(m.found->info.name)) continue;
+            for (auto l : n.child("properties").child("loadouts").children("loadout"))
+                if (l.attribute("id").as_string() == id) return l;
+        }
+        return {};
+    }
+
+    pugi::xml_node root_loadout(Macro& m) {
+        if (opt.loadout == "none") return {};
+        const std::string id = opt.loadout.empty() ? "default" : opt.loadout;
+        if (auto l = own_loadout(m, id)) {
+            model.loadout = id + " (macro)";
+            return l;
+        }
+        if (fs.find("libraries/loadouts.xml")) library = std::move(fs.merge_xml("libraries/loadouts.xml").doc);
+        if (library)
+            for (auto l : library->document_element().children("loadout")) {
+                if (opt.loadout.empty() ? normalize_path(l.attribute("macro").as_string()) != normalize_path(m.found->info.name)
+                                        : l.attribute("id").as_string() != id)
+                    continue;
+                model.loadout = std::string(l.attribute("id").as_string()) + " (libraries/loadouts.xml)";
+                return l;
+            }
+        if (!opt.loadout.empty()) throw Error(std::format("no loadout {} for {}", id, m.found->info.name));
+        return {};
+    }
+
+    // <uv_animation mapchannel="1"><uv_property name="u_offset"><key frame value>: between keys straight lines, also for
+    // bezier ones (their handles are not read)
+    static std::vector<UvAnimation> read_uv_animations(const pugi::xml_node& connection, const pugi::xml_node& part) {
+        std::vector<UvAnimation> out;
+        pugi::xml_node loop;
+        for (auto a : connection.child("animations").children("animation"))
+            if (std::string_view(a.attribute("name").as_string()).starts_with("loop")) {
+                loop = a;
+                break;
+            }
+        const float start = attr_f(loop, "start", 0), end = attr_f(loop, "end", 0);
+        if (!loop || !std::isfinite(start) || !std::isfinite(end) || end <= start) return out;
+        for (auto a : part.child("uv_animations").children("uv_animation")) {
+            UvAnimation anim;
+            anim.set = a.attribute("mapchannel").as_int(1) - 1;
+            if (anim.set < 0 || anim.set > 3 || out.size() >= 8) continue;
+            anim.start = start, anim.end = end;
+            bool moves = false;
+            for (auto p : a.children("uv_property")) {
+                const std::string_view name = p.attribute("name").as_string();
+                auto* keys = name == "u_offset" ? &anim.u_offset : name == "v_offset" ? &anim.v_offset
+                           : name == "rotation_angle" ? &anim.rotation : name == "u_tile" ? &anim.u_tile
+                           : name == "v_tile" ? &anim.v_tile : nullptr;
+                if (!keys) continue;
+                for (auto k : p.children("key"))
+                    if (const float f = attr_f(k, "frame", 0), v = attr_f(k, "value", 0);
+                        std::isfinite(f) && std::isfinite(v) && keys->size() < 1000)
+                        keys->push_back({f, keys == &anim.rotation ? v * 0.01745329252f : v});  // written in degrees
+                std::stable_sort(keys->begin(), keys->end(), [](auto& x, auto& y) { return x.frame < y.frame; });
+                for (auto& k : *keys) moves |= k.value != keys->front().value;
+            }
+            if (moves) out.push_back(std::move(anim));
+        }
+        return out;
+    }
+
+    void add_parts(const ComponentDoc& c, const Transform& base, const std::string& slot) {
+        if (!meshes_wanted) return;
+        for (auto& con : c.connections)
+            for (auto part : con.node.child("parts").children("part")) add_part(c, con, part, base, slot);
+    }
+
+    void add_part(const ComponentDoc& c, const ComponentDoc::Connection& con, const pugi::xml_node& part,
+                  const Transform& base, const std::string& slot) {
+        ModelPart p;
+        p.name = part.attribute("name").as_string();
+        p.connection = con.node.attribute("name").as_string();
+        p.parent = con.node.attribute("parent").as_string();
+        p.ref = part.attribute("ref").as_string();
+        p.slot = slot;
+        p.local = read_offset(con.node);
+        p.world = base * con.world;
+        p.invisible = words(tags_of(con)).contains("collisiononly") || normalize_path(p.name).starts_with("triggerpart") ||
+                      normalize_path(p.name).starts_with("damagearea");
+        for (auto shadow : {"shadow_box", "shadowbox", "shadowcaster", "shadow_catcher", "shadowcatcher"})
+            if (normalize_path(p.name).find(shadow) != std::string::npos) p.invisible = true;
+        p.uv_animations = read_uv_animations(con.node, part);
+        pugi::xml_node lods = part.child("lods");
+        std::string geometry = c.geometry, file_part = p.name;
+        if (!p.ref.empty()) {
+            auto dot = p.ref.find('.');
+            if (dot == std::string::npos) {
+                p.error = "ref without a part name: " + p.ref;
+            } else if (auto* rc = component(p.ref.substr(0, dot))) {
+                geometry = rc->geometry;
+                file_part = p.ref.substr(dot + 1);
+                for (auto& rcon : rc->connections)
+                    for (auto rpart : rcon.node.child("parts").children("part"))
+                        if (normalize_path(rpart.attribute("name").as_string()) == normalize_path(file_part)) {
+                            lods = rpart.child("lods");
+                            if (p.uv_animations.empty()) p.uv_animations = read_uv_animations(rcon.node, rpart);
+                        }
+            } else {
+                p.error = "ref component not found: " + p.ref.substr(0, dot);
+            }
+        }
+        p.has_lods = static_cast<bool>(lods);
+        if (p.error.empty()) {
+            const std::string path = geometry + "/" + normalize_path(file_part);
+            if (opt.collision) {
+                if (fs.find(path + "-collision.xmf")) p.file = path + "-collision.xmf";
+                else p.error = "no -collision.xmf";
+            } else {
+                // the wanted LOD, else the nearest lower one; a part without <lods> may still have LOD files
+                // (DLC xref parts such as thruster_ship_s_02 list none but ship -lod0.xmf)
+                for (int i = opt.lod; i >= 0 && p.file.empty(); --i) {
+                    bool listed = !lods;
+                    for (auto l : lods.children("lod"))
+                        if (l.attribute("index").as_int(-1) == i) listed = true;
+                    std::string f = std::format("{}-lod{}.xmf", path, i);
+                    if (listed && fs.find(f)) p.file = f;
+                }
+                if (p.file.empty())
+                    p.error = p.has_lods ? std::format("no LOD file <= {}", opt.lod) : "no <lods> and no LOD file";
+            }
+        }
+        if (p.error.empty()) p.error = con.error;
+        model.meshes.emplace_back();
+        if (!p.file.empty()) {
+            auto [it, fresh] = meshes.try_emplace(p.file);
+            if (fresh) {
+                try {
+                    it->second.first = xmf_mesh(read_xmf(read_vfs(fs, p.file)));
+                } catch (const Error& e) {
+                    it->second.second = e.what();
+                }
+            }
+            if (!it->second.second.empty()) p.error = it->second.second;
+            model.meshes.back() = it->second.first;
+            p.vertices = model.meshes.back().vertex_count();
+            p.triangles = model.meshes.back().indices.size() / 3;
+        }
+        model.parts.push_back(std::move(p));
+    }
+
+    // attaches `name` to `slot`: the two connections meet, so the child's origin is slot * (its connection)^-1
+    void attach(const ComponentDoc::Connection* slot, const Transform& base, const std::string& where,
+                const std::string& name, const std::string& child_connection, bool equipment, int depth) {
+        ModelAttachment a;
+        a.slot = where;
+        a.macro = name;
+        a.equipment = equipment;
+        auto fail = [&](std::string why) {
+            a.error = std::move(why);
+            model.attachments.push_back(std::move(a));
+        };
+        if (model.attachments.size() >= kMaxAttached) return;
+        if (depth == 0 && !only.empty() && !only.contains(normalize_path(where))) return;
+        if (!slot) return fail("the component has no such connection");
+        if (depth > kMaxDepth) return fail("nested too deep");
+        auto& m = macro(name);
+        if (!m.found) return fail(m.error);
+        a.component = m.found->info.component;
+        std::string error;
+        auto* c = component(a.component, &error);
+        if (!c) return fail(a.component.empty() ? "the macro has no component" : error);
+        // the tagged connection wins over the one the macro names: launch tubes are attached by the name of a part's
+        // connection, which would move them 13 m out of their opening in the hull (docs/formats/xmf.md)
+        auto* mate = component_connection(*c);
+        if (!mate && !child_connection.empty()) mate = c->find(child_connection);
+        a.world = base * slot->world;
+        if (mate) a.world = a.world * mate->world.inverse();
+        const std::size_t index = model.attachments.size(), before = model.parts.size();
+        const Transform world = a.world;
+        model.attachments.push_back(std::move(a));
+        add_parts(*c, world, where);
+        model.attachments[index].parts = model.parts.size() - before;
+        connect(m, *c, world, where, own_loadout(m, opt.loadout == "none" ? "" : "default"), depth + 1);
+    }
+
+    void check_choices(const ComponentDoc& c) {
+        for (auto& [con, name] : equip) {
+            auto* s = c.find(con);
+            if (!s || slot_kind(words(tags_of(*s))).empty())
+                throw Error(std::format("{} has no equipment slot {}", model.macro, con));
+            if (name.empty()) continue;
+            auto& em = macro(name);
+            if (!em.found) throw Error(em.error);
+            std::string error;
+            auto* ec = component(em.found->info.component, &error);
+            if (!ec) throw Error(error);
+            auto* mate = component_connection(*ec);
+            if (!mate || slot_kind(words(tags_of(*mate))).empty()) throw Error(name + " is not equipment");
+            if (!fits(*s, *mate))
+                throw Error(std::format("{} (\"{}\") does not fit slot {} (\"{}\")", name, tags_of(*mate), con, tags_of(*s)));
+        }
+    }
+
+    // everything attached to one macro: its <connections>, then its equipment into the slots still free
+    void connect(Macro& m, const ComponentDoc& c, const Transform& base, const std::string& slot,
+                 const pugi::xml_node& loadout, int depth) {
+        std::set<const ComponentDoc::Connection*> used;
+        auto where = [&](const std::string& con) { return slot.empty() ? con : slot + "/" + con; };
+        if (depth == 0)
+            for (auto& [con, name] : equip) {  // chosen by hand (checked by check_choices)
+                auto* s = c.find(con);
+                used.insert(s);
+                if (!name.empty()) attach(s, base, where(s->node.attribute("name").as_string()), name, {}, true, depth);
+            }
+        for (auto& con : m.found->info.connections) {
+            if (con.macro.empty()) continue;
+            auto* s = c.find(con.ref);
+            if (depth == 0 && equip.contains(normalize_path(con.ref))) continue;
+            used.insert(s);
+            attach(s, base, where(con.ref), con.macro, con.connection, false, depth);
+        }
+        for (auto e : loadout.child("macros").children()) {  // <engine macro path="../con_engine_01"/>
+            const std::string path = e.attribute("path").as_string();
+            const std::string con = path.substr(path.rfind('/') + 1);
+            const std::string name = e.attribute("macro").as_string();
+            if (name.empty()) continue;
+            auto* s = c.find(con);
+            if (s && !used.insert(s).second) continue;  // one slot, one item: the first stays
+            attach(s, base, where(con), name, {}, true, depth);
+        }
+        for (auto e : loadout.child("groups").children()) {  // <turrets macro group="group_mid_top" exact="2"/>
+            const std::string name = e.attribute("macro").as_string();
+            const std::string group = normalize_path(e.attribute("group").as_string());
+            if (name.empty()) continue;
+            auto& em = macro(name);
+            auto* ec = em.found ? component(em.found->info.component) : nullptr;
+            auto* mate = ec ? component_connection(*ec) : nullptr;
+            // research: without a count the group is filled; a range takes its upper end
+            unsigned left = e.attribute("exact").as_uint(e.attribute("max").as_uint(~0u));
+            for (auto& s : c.connections) {
+                if (!left || !mate) break;
+                const auto groups = words(s.node.attribute("group").as_string());
+                if (!std::any_of(groups.begin(), groups.end(), [&](auto& g) { return normalize_path(g) == group; })) continue;
+                if (used.contains(&s) || !fits(s, *mate)) continue;
+                used.insert(&s);
+                --left;
+                attach(&s, base, where(s.node.attribute("name").as_string()), name, {}, true, depth);
+            }
+        }
+    }
+};
+
+}  // namespace
+
+bool equipment_fits(std::string_view slot_tags, std::string_view equipment_tags) {
+    const auto offered = words(slot_tags);
+    bool any = false;  // a connection without tags asks for nothing, but is no equipment either
+    for (auto& t : words(equipment_tags)) {
+        if (t == "component") continue;
+        if (!offered.contains(t)) return false;
+        any = true;
+    }
+    return any;
+}
+
+Model load_model(const GameFs& fs, const AssetIndex& ix, std::string_view name, const ModelOptions& opt) {
+    Loader l{fs, ix, opt};
+    for (auto& [slot, macro] : opt.equip) l.equip[normalize_path(slot)] = macro;
+    for (auto& slot : opt.only) l.only.insert(normalize_path(slot));
+    std::string component(name);
+    auto& mac = l.macro(component);
+    if (mac.found && !mac.found->info.component.empty()) {
+        l.model.macro = mac.found->info.name;
+        component = mac.found->info.component;
+    }
+    std::string error;
+    auto* c = l.component(component, &error);
+    if (!c) throw Error(error);
+    l.model.component = c->node.attribute("name").as_string();
+    l.model.component_file = c->file;
+    l.model.geometry = c->geometry;
+    if (l.only.empty()) l.add_parts(*c, {}, {});
+    if (!opt.connected || l.model.macro.empty()) {
+        if (!opt.equip.empty()) throw Error(std::format("{} takes no equipment: only a macro with its connected parts does", name));
+        return std::move(l.model);
+    }
+    l.check_choices(*c);
+    l.connect(mac, *c, {}, {}, l.root_loadout(mac), 0);
+    return std::move(l.model);
+}
+
+EquipmentSlots equipment_slots(const GameFs& fs, const AssetIndex& ix, std::string_view name, const std::string& loadout) {
+    ModelOptions opt;
+    opt.loadout = loadout;
+    Loader l{fs, ix, opt};
+    l.meshes_wanted = false;
+    auto& mac = l.macro(std::string(name));
+    if (!mac.found) throw Error(mac.error);
+    std::string error;
+    auto* c = l.component(mac.found->info.component, &error);
+    if (!c) throw Error(mac.found->info.component.empty() ? std::format("{} has no component", name) : error);
+    EquipmentSlots out;
+    out.macro = mac.found->info.name;
+    for (auto& con : c->connections) {
+        const auto tags = words(tags_of(con));
+        EquipmentSlot s;
+        s.kind = slot_kind(tags);
+        if (s.kind.empty() || tags.contains("component")) continue;
+        s.name = con.node.attribute("name").as_string();
+        s.tags = tags_of(con);
+        for (auto size : {"extrasmall", "small", "medium", "large", "extralarge"})
+            if (tags.contains(size)) s.size = size;
+        for (auto& g : words(con.node.attribute("group").as_string())) s.group += (s.group.empty() ? "" : " ") + g;
+        l.only.insert(normalize_path(s.name));
+        out.slots.push_back(std::move(s));
+    }
+    if (out.slots.empty()) return out;
+    l.connect(mac, *c, {}, {}, l.root_loadout(mac), 0);
+    out.loadout = l.model.loadout;
+    for (auto& a : l.model.attachments)
+        for (auto& s : out.slots)
+            if (a.error.empty() && normalize_path(s.name) == normalize_path(a.slot)) s.macro = a.macro;
+    return out;
+}
+
+std::vector<Equipment> load_equipment(const GameFs& fs, const AssetIndex& ix) {
+    static const std::set<std::string> classes = {"engine", "weapon", "turret", "shieldgenerator", "missilelauncher",
+                                                  "missileturret", "bomblauncher"};
+    std::map<std::string, std::string> wares;  // macro (normalized) -> ware
+    if (fs.find("libraries/wares.xml")) {
+        auto doc = std::move(fs.merge_xml("libraries/wares.xml").doc);
+        if (doc)
+            for (auto w : doc->document_element().children("ware")) {
+                if (!words(w.attribute("tags").as_string()).contains("equipment") &&
+                    std::string_view(w.attribute("transport").as_string()) != "equipment")
+                    continue;
+                const auto macro = normalize_path(w.child("component").attribute("ref").as_string());
+                if (!macro.empty()) wares.try_emplace(macro, w.attribute("id").as_string());
+            }
+    }
+    ModelOptions opt;
+    Loader l{fs, ix, opt};
+    std::vector<Equipment> out;
+    std::set<std::string> seen;
+    for (auto& e : ix.macros.entries()) {
+        const auto key = normalize_path(e.name);
+        auto ware = wares.find(key);
+        if (e.wildcard || (ware == wares.end() && e.path.find("assets/props/") == std::string::npos)) continue;
+        if (!seen.insert(key).second) continue;
+        auto& m = l.macro(e.name);
+        if (!m.found || !classes.contains(m.found->info.cls)) continue;
+        auto* c = l.component(m.found->info.component);
+        auto* mate = c ? component_connection(*c) : nullptr;
+        if (!mate || slot_kind(words(tags_of(*mate))).empty()) continue;  // thrusters have no model and no slot
+        out.push_back({m.found->info.name, m.found->info.cls, m.found->info.ident_name.empty() ? m.found->info.ident_basename
+                                                                                               : m.found->info.ident_name,
+                       ware == wares.end() ? std::string() : ware->second, tags_of(*mate)});
+    }
+    return out;
+}
+
+std::set<std::string> effect_materials(const GameFs& fs) { return MaterialLibrary::load(fs).effects(); }
+
+bool is_effect(const MeshGroup& group, const std::set<std::string>& effects) {
+    return effects.contains(normalize_path(group.material));
+}
+
+bool is_effect(const Mesh& mesh, const std::set<std::string>& effects) {
+    bool any = false;
+    for (auto& g : mesh.groups) {
+        if (!g.count) continue;
+        if (!is_effect(g, effects)) return false;
+        any = true;
+    }
+    return any;
+}
+
+void add_model(ObjWriter& out, const Model& m) {
+    for (std::size_t i = 0; i < m.parts.size(); ++i)
+        if (m.meshes[i].vertex_count())
+            out.add(m.meshes[i], m.parts[i].slot.empty() ? m.parts[i].name : m.parts[i].slot + "." + m.parts[i].name,
+                    m.parts[i].world);
+}
+
+}  // namespace x4

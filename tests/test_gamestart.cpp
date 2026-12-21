@@ -1,0 +1,333 @@
+// game starts and loadouts as forms (core/src/entities/gamestarts.cpp), and what the engine learned for them: references
+// by macro, elements in the schema's order, going back to the game's values without a leftover
+#include <fstream>
+
+#include "check.h"
+#include "x4/catalog.h"
+#include "x4/entity.h"
+#include "x4/xml_diff.h"
+
+namespace {
+
+struct World {
+    std::filesystem::path root;
+    std::shared_ptr<const x4::GameFs> game, base;
+    World() {
+        root = std::filesystem::temp_directory_path() / ("x4kit-starts-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
+        std::filesystem::remove_all(root);
+        put("version.dat", "800");
+        std::vector<x4::CatalogInput> in;
+        auto add = [&](const char* path, const char* text) {
+            auto src = "src/" + std::to_string(in.size());
+            put(src, text);
+            in.push_back({path, root / src});
+        };
+        add("libraries/gamestarts.xml",
+            "<gamestarts><groups><group group='1' name='{1,1}'/><group group='2'/><group group='1' name='{1,2}'/></groups>"
+            "<gamestart id='fight' name='{1,3}' description='{1,4}' image='gamestart_a' group='1'>"
+            "<info><item name='{1,5}' value='{1,6}'/><item/><item name='@player'/></info><cutscene ref='c' voice='v'/>"
+            "<location galaxy='g' zone='zone001_cluster_01_sector001_macro'><position x='1' z='2'/></location>"
+            "<player macro='hero_macro' money='5000' name='{1,6}'>"
+            "<ship macro='ship_a_macro'><loadout><macros><engine macro='engine_a_macro' path='../con_engine_01'/>"
+            "<engine macro='engine_a_macro' path='../con_engine_02'/>"
+            "<weapon macro='gun_a_macro' path='../con_weapon_01' optional='true'/><shield macro='story_macro' path='../con_shield_01'/></macros>"
+            "<virtualmacros><thruster macro='engine_a_macro'/></virtualmacros></loadout></ship>"
+            "<inventory><ware ware='knife' amount='1'/></inventory><theme paint='p'/></player></gamestart>"
+            "<gamestart id='station' name='{1,3}' group='2'><location station='hq_macro' faction='player'><player disembarked='true'><position x='1'/></player>"
+            "<interior room='r'/></location><player macro='hero_macro'><theme paint='p'/></player></gamestart>"
+            "<gamestart id='advert'><info/></gamestart></gamestarts>");
+        add("libraries/loadouts.xml", "<loadouts><loadout id='basic' macro='ship_a_macro'><macros/></loadout></loadouts>");
+        add("libraries/wares.xml",
+            "<wares><ware id='knife' name='{1,7}' transport='inventory'/><ware id='fighter' name='{1,8}' transport='ship'><component ref='ship_a_macro'/></ware>"
+            "<ware id='engine_a' name='{1,9}' transport='equipment' tags='engine equipment'><component ref='Engine_A_macro'/></ware>"
+            "<ware id='module_a' name='{1,9}' transport='container' tags='module'><component ref='m_macro'/></ware>"
+            "<ware id='secret' name='{1,9}' transport='equipment' tags='equipment noblueprint'/></wares>");
+        add("libraries/character_macros.xml", "<macros><macro name='hero_macro' class='player'><properties><identification name='{1,6}' race='argon' female='true'/></properties></macro>"
+                                              "<macro name='npc_macro' class='npc'/></macros>");
+        add("libraries/mapdefaults.xml", "<defaults><dataset macro='Cluster_01_Sector001_macro'><properties><identification name='{1,10}'/></properties></dataset></defaults>");
+        add("libraries/factions.xml", "<factions><faction id='argon'/><faction id='player'/></factions>");
+        add("libraries/races.xml", "<races/>");
+        add("libraries/icons.xml", "<icons><icon name='gamestart_a'/><icon name='other'/></icons>");
+        add("libraries/people.xml", "<peopledefinitions/>");
+        add("libraries/constructionplans.xml", "<plans><plan id='wharf' name='{1,1}'/></plans>");
+        add("libraries/god.xml", "<god><stations><station id='hq'><quotas><quota galaxy='1' gamestart='station'/><quota galaxy='1' gamestart='other'/></quotas></station></stations></god>");
+        add("index/macros.xml", "<index><entry name='story_macro' value='assets\\story_macro'/></index>");
+        add("index/components.xml", "<index/>");
+        add("assets/story_macro.xml", "<macros><macro name='story_macro' class='shieldgenerator'><properties><identification name='{1,11}'/></properties></macro></macros>");
+        add("t/0001-l044.xml", "<language id='44'><page id='1'><t id='1'>Foundations</t><t id='2'>Vendetta</t><t id='3'>The Warrior</t><t id='4'>A story</t>"
+                               "<t id='5'>Name</t><t id='6'>Aman</t><t id='7'>Knife</t><t id='8'>Perseus</t><t id='9'>Engine Mk1</t><t id='10'>Trinity</t>"
+                               "<t id='11'>Story Shield</t></page></language>");
+        x4::write_catalog(root / "01.cat", in);
+        put("mod/content.xml", "<content id='my_mod'/>");
+        reload();
+    }
+    ~World() {
+        std::error_code ec;
+        std::filesystem::remove_all(root, ec);
+    }
+    void put(const std::filesystem::path& rel, std::string_view text) {
+        std::filesystem::create_directories((root / rel).parent_path());
+        std::ofstream(root / rel, std::ios::binary) << text;
+    }
+    void reload() {
+        x4::GameFsOptions o;
+        o.game = root;
+        base = x4::GameFs::open(o);
+        o.extension_folders = {root / "mod"};
+        game = x4::GameFs::open(o);
+    }
+    // the files just put become the game's second catalog
+    void repack(std::initializer_list<const char*> paths) {
+        std::vector<x4::CatalogInput> in;
+        for (auto* p : paths) in.push_back({p, root / p});
+        x4::write_catalog(root / "02.cat", in);
+        reload();
+    }
+    x4::EntityStore store() const {
+        auto index = std::make_shared<const x4::AssetIndex>(x4::AssetIndex::load(*game));
+        return x4::EntityStore(game, base, index, "my_mod",
+                               [g = game](int l) { return std::make_shared<const x4::TextDb>(x4::TextDb::load(*g, l)); });
+    }
+    std::size_t save(const x4::EditedFiles& files) {
+        std::size_t ops = 0;
+        for (auto& p : x4::write_project_files(*base, root / "mod", files)) ops += p.ops;
+        reload();
+        return ops;
+    }
+    bool patched() const { return std::filesystem::exists(root / "mod/libraries/gamestarts.xml"); }
+};
+
+x4::EntityValue val(std::string text) {
+    x4::EntityValue v;
+    v.present = !text.empty();
+    v.text = std::move(text);
+    return v;
+}
+x4::EntityValue rows(std::vector<std::map<std::string, x4::EntityValue>> r) {
+    x4::EntityValue v;
+    v.present = true;
+    v.rows = std::move(r);
+    return v;
+}
+const x4::EntityKind& start() { return *x4::find_entity_kind("gamestart"); }
+
+}  // namespace
+
+TEST(gamestart_reads_as_a_form) {
+    World w;
+    auto s = w.store();
+    auto list = s.list(start(), 44);
+    CHECK_EQ(list.size(), std::size_t(2));  // the advert has no player
+    CHECK_EQ(list[0].name, std::string("The Warrior"));
+    CHECK_EQ(list[0].group_name, std::string("Foundations"));
+    CHECK_EQ(list[0].icon, std::string("gamestart_a"));
+    CHECK_EQ(list[1].group_name, std::string());  // its heading has no text
+    auto v = s.read(start(), "fight", 44)->values;
+    CHECK_EQ(v["ship"].display, std::string("Perseus"));  // a macro, named by the ware that sells it
+    CHECK_EQ(v["engines"].rows.at(0)["macro"].display, std::string("Engine Mk1"));  // names compare without case
+    CHECK_EQ(v["shields"].rows.at(0)["macro"].display, std::string("Story Shield"));  // nobody sells it: its own file
+    CHECK_EQ(v["weapons"].rows.at(0)["macro"].display, std::string());
+    CHECK_EQ(v["zone"].display, std::string("Trinity"));  // a zone reads as its sector
+    CHECK_EQ(v["character"].display, std::string("Aman"));
+}
+
+TEST(gamestart_edits_make_small_patches_and_leave_nothing_behind) {
+    World w;
+    const auto game = w.store().read(start(), "fight", 44)->values;
+    CHECK_EQ(w.save(w.store().edit(start(), "fight", {{"money", val("9000")}}, 44)), std::size_t(1));
+    CHECK_EQ(w.save(w.store().edit(start(), "fight", {{"zone", val("")}, {"sector", val("cluster_02_sector001_macro")}}, 44)), std::size_t(3));
+    // other equipment, an emptied slot, a ware more, things the start had no element for
+    auto engines = rows({{{"slot", val("../con_engine_01")}, {"macro", val("engine_b_macro")}}});
+    w.save(w.store().edit(start(), "fight", {{"engines", engines}, {"jobs", val("false")}, {"facts", rows({})}, {"inventory", rows({})},
+        {"relations", rows({{{"faction", val("argon")}, {"otherfaction", val("player")}, {"relation", val("0.1")}}})}}, 44));
+    auto now = w.store().read(start(), "fight", 44)->values;
+    CHECK_EQ(now["engines"].rows.size(), std::size_t(1));
+    CHECK_EQ(now["money"].text, std::string("9000"));
+    auto doc = w.store().document("libraries/gamestarts.xml");
+    auto row = doc->select_node("//gamestart[@id='fight']").node();
+    CHECK_EQ(std::string(row.select_node("player/ship/loadout/macros/weapon/@optional").attribute().value()), std::string("true"));
+    CHECK_EQ(std::string(row.last_child().name()), std::string("universe"));
+    // the game's own values again, all in one save: no trace, also not an empty <universe> or engines behind the weapons
+    std::vector<x4::EntityChange> back;
+    for (auto& [key, v] : game)
+        if (!x4::find_field(start(), key)->readonly) back.push_back({key, v});
+    CHECK_EQ(w.save(w.store().edit(start(), "fight", back, 44)), std::size_t(0));
+    CHECK(!w.patched());
+}
+
+TEST(gamestart_new_elements_take_the_schemas_place) {
+    World w;
+    w.save(w.store().edit(start(), "station", {{"ship", val("ship_a_macro")}, {"x", val("5")}, {"crew_marines", val("3")},
+        {"engines", rows({{{"slot", val("../con_engine_01")}, {"macro", val("engine_a_macro")}}})}}, 44));
+    auto doc = w.store().document("libraries/gamestarts.xml");
+    auto row = doc->select_node("//gamestart[@id='station']").node();
+    CHECK_EQ(std::string(row.child("location").first_child().name()), std::string("position"));
+    CHECK_EQ(std::string(row.child("player").first_child().name()), std::string("ship"));
+    CHECK_EQ(std::string(row.child("player").last_child().name()), std::string("theme"));
+    auto loadout = row.select_node("player/ship/loadout").node();
+    CHECK_EQ(std::string(loadout.first_child().name()), std::string("macros"));
+    CHECK_EQ(std::string(loadout.child("crew").child("crew").attribute("role").value()), std::string("marine"));
+    // clearing the marines takes their element along; the engines stay
+    w.save(w.store().edit(start(), "station", {{"crew_marines", val("")}}, 44));
+    doc = w.store().document("libraries/gamestarts.xml");
+    loadout = doc->select_node("//gamestart[@id='station']/player/ship/loadout").node();
+    CHECK(loadout && !loadout.child("crew") && loadout.child("macros"));
+}
+
+TEST(gamestart_duplicate_is_complete) {
+    World w;
+    w.save(w.store().duplicate(start(), "fight", "mine", "My Start", 44));
+    auto s = w.store();
+    auto doc = s.document("libraries/gamestarts.xml");
+    auto a = doc->select_node("//gamestart[@id='fight']").node(), b = doc->select_node("//gamestart[@id='mine']").node();
+    CHECK(b);
+    for (auto x = a.first_child(), y = b.first_child(); x || y; x = x.next_sibling(), y = y.next_sibling()) CHECK(x && y && x4::xml_equal(x, y));
+    auto d = *s.read(start(), "mine", 44);
+    CHECK(d.summary.added);
+    CHECK_EQ(d.summary.name, std::string("My Start"));
+    CHECK_EQ(d.description, std::string());
+    CHECK_EQ(d.values["description"].display, std::string("A story"));
+    // the copy is edited like any other, and removing it leaves the mod without a patch
+    w.save(w.store().edit(start(), "mine", {{"money", val("1")}}, 44));
+    CHECK_EQ(w.store().read(start(), "fight", 44)->values["money"].text, std::string("5000"));
+    w.save(w.store().remove(start(), "mine"));
+    CHECK(!w.patched());
+}
+
+TEST(gamestart_references_offer_what_fits) {
+    World w;
+    auto s = w.store();
+    auto blueprints = s.list(*x4::find_entity_kind("blueprint"), 44);
+    CHECK_EQ(blueprints.size(), std::size_t(2));  // the module and the engine, not the secret or the ship without a tag
+    CHECK_EQ(blueprints[0].kind, std::string("engine"));  // the kind whose page it has
+    CHECK_EQ(blueprints[0].macro, std::string("Engine_A_macro"));
+    CHECK_EQ(blueprints[1].icon, std::string("module_m_macro"));
+    CHECK_EQ(s.list(*x4::find_entity_kind("startgroup"), 44).size(), std::size_t(1));
+    CHECK_EQ(s.list(*x4::find_entity_kind("playercharacter"), 44).size(), std::size_t(1));
+    CHECK_EQ(s.list(*x4::find_entity_kind("startpicture"), 44).size(), std::size_t(1));
+    CHECK_EQ(s.list(*x4::find_entity_kind("loadout"), 44).at(0).group_name, std::string("Perseus"));
+}
+
+TEST(gamestart_changes_in_plain_words) {
+    World w;
+    w.save(w.store().edit(start(), "fight", {{"inventory", rows({{{"ware", val("knife")}, {"amount", val("3")}}})}, {"ship", val("story_macro")}}, 44));
+    auto changes = w.store().project_changes(44);
+    CHECK_EQ(changes.size(), std::size_t(2));  // the lookup kinds of the same files report nothing of their own
+    CHECK_EQ(changes[0].before + " -> " + changes[0].after, std::string("Perseus -> Story Shield"));
+    CHECK_EQ(changes[1].before + " -> " + changes[1].after, std::string("1 Knife -> 3 Knife"));
+    // equipment that came with another ship is part of that change, and so is the zone a sector replaces
+    w.save(w.store().edit(start(), "fight", {{"engines", rows({})}, {"zone", val("")}, {"sector", val("cluster_02_sector001_macro")}}, 44));
+    changes = w.store().project_changes(44);
+    CHECK_EQ(changes.size(), std::size_t(3));
+    CHECK_EQ(changes[0].field + ": " + changes[0].before + " -> " + changes[0].after, std::string("sector: Trinity -> cluster_02_sector001_macro"));
+    CHECK(x4::reverts_with(*x4::find_field(start(), "engines"), "ship") && x4::reverts_with(*x4::find_field(start(), "ship"), "ship"));
+    CHECK(!x4::reverts_with(*x4::find_field(start(), "ship"), "engines"));
+}
+
+TEST(gamestart_copy_gets_the_stations_of_its_original) {
+    World w;
+    w.save(w.store().duplicate(start(), "station", "mine", "", 44));
+    auto s = w.store();
+    auto god = s.document("libraries/god.xml");
+    CHECK_EQ(god->select_nodes("//quota").size(), std::size_t(3));
+    CHECK_EQ(god->select_nodes("//quota[@gamestart='mine'][@galaxy='1']").size(), std::size_t(1));
+    auto changes = s.project_changes(44);
+    CHECK_EQ(changes.size(), std::size_t(1));  // the station's quota is part of the new start
+    CHECK_EQ(changes[0].action, std::string("added"));
+    w.save(w.store().remove(start(), "mine"));
+    CHECK(!std::filesystem::exists(w.root / "mod/libraries/god.xml"));
+    CHECK(!w.patched());
+}
+
+TEST(gamestart_leaves_the_station) {
+    World w;
+    const auto game = w.store().read(start(), "station", 44)->values;
+    std::vector<x4::EntityChange> leave, back;
+    for (auto& key : {"aboard", "interior", "at_station", "at_faction"}) {
+        leave.push_back({key, {}});
+        back.push_back({key, game.at(key)});
+    }
+    w.save(w.store().edit(start(), "station", leave, 44));
+    auto changes = w.store().project_changes(44);
+    CHECK_EQ(changes.size(), std::size_t(1));  // one thing to take back
+    CHECK_EQ(changes[0].field, std::string("aboard"));
+    auto doc = w.store().document("libraries/gamestarts.xml");
+    auto place = doc->select_node("//gamestart[@id='station']/location").node();
+    CHECK(place && !place.first_child() && !place.first_attribute());
+    w.save(w.store().edit(start(), "station", back, 44));  // with the positions the form does not show
+    CHECK(!w.patched());
+}
+
+TEST(gamestart_copy_joins_the_scripts_of_its_original) {
+    World w;
+    const std::string script =
+        "<mdscript name='GS'><cues><cue name='Start' namespace='this' module='fight'><conditions><event_cue_signalled cue='x'/></conditions>"
+        "<actions><do_if value=\"not player.module == 'fight' and $a\"/></actions></cue>"
+        "<cue name='Bare' module='fight'><actions/></cue><cue name='Other' module='station'/>"
+        "<cue name='Story'><conditions><check_value value=\"player.module != 'fight' or (player.module=='station')\"/></conditions></cue></cues></mdscript>";
+    w.put("md/gs.xml", script);
+    w.put("md/silent.xml", "<mdscript name='S'><cues><cue name='A'/></cues></mdscript>");
+    w.repack({"md/gs.xml", "md/silent.xml"});
+    auto at = [&](const char* path) {
+        auto doc = w.store().document("md/gs.xml");
+        return std::string(doc->select_node(path).attribute().value());
+    };
+    w.save(w.store().duplicate(start(), "fight", "one", "", 44));
+    w.save(w.store().duplicate(start(), "one", "two", "", 44));  // a copy of a copy joins as well
+    CHECK(!std::filesystem::exists(w.root / "mod/md/silent.xml"));
+    CHECK_EQ(at("//cue[@name='Start']/@module"), std::string());
+    CHECK_EQ(at("//cue[@name='Start']/conditions/check_value/@value"),
+             std::string("(player.module == 'fight' or (player.module == 'one' or player.module == 'two'))"));
+    CHECK_EQ(at("//do_if/@value"), std::string("not (player.module == 'fight' or (player.module == 'one' or player.module == 'two')) and $a"));
+    CHECK_EQ(at("//cue[@name='Story']//check_value/@value"),
+             std::string("(player.module != 'fight' and (player.module != 'one' and player.module != 'two')) or (player.module=='station')"));
+    CHECK_EQ(at("//cue[@name='Other']/@module"), std::string("station"));
+    CHECK_EQ(w.store().project_changes(44).size(), std::size_t(2));  // the two starts, not the script
+    // they leave without a trace, the first copy before its own copy
+    w.save(w.store().remove(start(), "one"));
+    CHECK_EQ(at("//do_if/@value"), std::string("not (player.module == 'fight' or player.module == 'two') and $a"));
+    w.save(w.store().remove(start(), "two"));
+    CHECK(!std::filesystem::exists(w.root / "mod/md/gs.xml"));
+    // only what the form shows, when asked for
+    w.save(w.store().duplicate(start(), "fight", "bare", "", 44, {"scripts", "facts"}));
+    CHECK(!std::filesystem::exists(w.root / "mod/md/gs.xml"));
+    CHECK(w.store().read(start(), "bare", 44)->values["facts"].rows.empty());
+}
+
+TEST(gamestart_further_ships_and_modifications) {
+    World w;
+    auto engines = rows({{{"slot", val("../con_engine_01")}, {"macro", val("engine_a_macro")}}});
+    w.save(w.store().edit(start(), "fight", {
+        {"property_ships", rows({{{"id", val("ship_1")}, {"ship", val("ship_a_macro")}, {"count", val("2")}, {"engines", engines}, {"sector", val("cluster_01_sector001_macro")}, {"x", val("5")}}})},
+        {"property_stations", rows({{{"id", val("station_1")}, {"macro", val("s_macro")}, {"plan", val("wharf")}}})},
+        {"paint", val("blue")}, {"mod_ship", val("m")}, {"mod_weapon", val("n")}, {"skill_piloting", val("9")}}, 44));
+    auto doc = w.store().document("libraries/gamestarts.xml");
+    auto ship = doc->select_node("//gamestart[@id='fight']/player/property/ship").node();
+    CHECK_EQ(std::string(ship.first_child().name()), std::string("location"));  // the schema's order
+    CHECK_EQ(std::string(ship.last_child().name()), std::string("loadout"));
+    CHECK_EQ(std::string(ship.previous_sibling().name()), std::string("station"));
+    auto own = doc->select_node("//gamestart[@id='fight']/player/ship").node();
+    CHECK_EQ(std::string(own.child("modification").child("equipment").first_child().name()), std::string("weapon"));
+    auto d = *w.store().read(start(), "fight", 44);
+    CHECK_EQ(d.values["property_ships"].rows.at(0)["sector"].display, std::string("Trinity"));
+    CHECK_EQ(d.values["property_ships"].rows.at(0)["engines"].rows.at(0)["macro"].display, std::string("Engine Mk1"));
+    CHECK_THROWS(w.store().edit(start(), "fight", {{"skill_piloting", val("16")}}, 44));
+    std::vector<x4::EntityChange> back;
+    for (auto key : {"property_ships", "property_stations", "paint", "mod_ship", "mod_weapon", "skill_piloting"}) back.push_back({key, d.game_values[key]});
+    w.save(w.store().edit(start(), "fight", back, 44));
+    CHECK(!w.patched());
+}
+
+TEST(tasks_and_their_settings) {
+    World w;
+    w.put("aiscripts/patrol.xml", "<aiscript name='p'><order id='Patrol' name='{1,3}'><params>"
+          "<param name='maxbuy' type='number' default='0' text='{1,7}' comment='c'><input_param name='min' value='1'/><input_param name='max' value='[x].max'/></param>"
+          "<param type='bool'/></params></order></aiscript>");
+    w.put("aiscripts/helper.xml", "<aiscript name='h'/>");
+    w.put("aiscripts/broken.xml", "<aiscript><order id=");
+    w.repack({"aiscripts/patrol.xml", "aiscripts/helper.xml", "aiscripts/broken.xml"});
+    auto orders = *w.store().orders();
+    CHECK_EQ(orders.size(), std::size_t(1));
+    CHECK_EQ(orders[0].params.size(), std::size_t(1));
+    CHECK(orders[0].params[0].min == 1 && !orders[0].params[0].max);
+}

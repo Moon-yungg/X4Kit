@@ -26,4 +26,7 @@ Findings that only live in a chat, a commit message or a scratch folder are lost
   in the repo.
 - Do not start the game or run in-game tests unless the user asks.
 - Parsers treat input as hostile (`x4::Error` on failure).
-- `build.bat` must pass and `build\release\bin\x4kit-cli verify --roundtrip` must stay "all good".
+- `build.bat` must pass and `build\release\bin\x4kit-cli verify --roundtrip` must stay "all good". UI changes also
+  pass `npm run typecheck` and `npm run test` in `frontend/` and keep the editor rules in CLAUDE.md (UI thread, every
+  string in every language, no bold, system file icons). Check the editor with `scripts/ui/drive.mjs`, in the
+  background: never drive the user's screen, mouse or keyboard.

@@ -1,0 +1,84 @@
+/* The mission page: names and texts on top, then the course as a list of steps; colours and sizes are the kit's tokens */
+:root { --mission-new-height: min(66vh, 720px); --mission-indent: 18px; --mission-names-width: 240px; --mission-names-height: 330px; --mission-width: 1240px; --mission-search-width: 230px; }
+.mission-search { padding-top: var(--space-8); }
+.nav-row > .mission-count { margin-left: auto; font-variant-numeric: tabular-nums; }
+.nav-row > .mission-count + .nav-mark { margin-left: 0; }
+
+.mission-value { min-width: 0; margin: 0; padding: 0; border: 0; }
+.mission-top { max-width: var(--mission-width); box-sizing: border-box; padding-bottom: 1px; }
+.mission-icon { width: 64px; height: 64px; }
+.mission-icon .ui-glyph { font-size: 30px; }
+.mission-note { padding: 0 var(--space-24) var(--space-8); }
+.mission-entries { margin: var(--space-8) var(--space-24) var(--space-16); }
+.mission-split { display: grid; grid-template-columns: var(--mission-names-width) minmax(0, 1fr); gap: var(--space-16); align-items: start; }
+@container (max-width: 700px) {
+  .mission-split { grid-template-columns: minmax(0, 1fr); }
+}
+.mission-names { display: flex; flex-direction: column; max-height: var(--mission-names-height); overflow: auto; }
+.mission-name { display: flex; align-items: center; gap: var(--space-8); flex: none; min-height: 28px; padding: 0 var(--space-8); border: 0; border-radius: var(--radius-field); background: none; color: var(--text-dim); text-align: left; cursor: pointer; }
+.mission-name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mission-name:hover { background: var(--hover); }
+.mission-name-active, .mission-name-active:hover { background: var(--accent-soft); color: var(--text); }
+.mission-form { min-width: 0; }
+
+.mission-bar { flex: none; display: flex; white-space: nowrap; overflow: hidden; align-items: center; gap: var(--space-4) var(--space-16); padding: var(--space-4) var(--space-16) var(--space-4) var(--space-24); border-bottom: 1px solid var(--border); }
+.mission-bar > .mission-steps { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.mission-bar > :nth-child(2) { flex: 0 1 var(--mission-search-width); min-width: 110px; }
+.mission-course { position: relative; max-width: var(--mission-width); margin-bottom: var(--space-24); }
+.mission-row { position: absolute; top: 0; left: 0; right: 0; box-sizing: border-box; padding-right: var(--space-24); padding-bottom: var(--space-4); }
+
+.mission-cue { border-radius: var(--radius-card); border-left: 2px solid transparent; }
+.mission-cue-open { background: var(--card); box-shadow: var(--edge-shadow); }
+.mission-cue-changed { border-left-color: var(--accent); }
+.mission-cue-head { display: flex; align-items: center; gap: var(--space-8); width: 100%; min-height: 32px; padding: 0 var(--space-12) 0 var(--space-8); border: 0; border-radius: var(--radius-card); background: none; color: var(--text); text-align: left; cursor: pointer; }
+.mission-cue-head:hover { background: var(--hover); }
+.mission-cue-title { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mission-headline { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
+.mission-kinds { flex: none; display: flex; gap: var(--space-8); color: var(--text-disabled); }
+.mission-cue-body { padding: 0 var(--space-12) var(--space-12) var(--space-24); }
+.mission-trigger { display: flex; gap: var(--space-8); padding: 0 0 var(--space-8) var(--space-4); color: var(--text-dim); }
+.mission-trigger-label { flex: none; color: var(--text-disabled); }
+
+.mission-conditions { flex: 1; min-width: 0; }
+.mission-when-words { color: var(--text); overflow-wrap: anywhere; }
+.mission-when-group { color: var(--text-dim); }
+.mission-words { min-width: 0; color: var(--text-dim); overflow-wrap: anywhere; }
+
+/* the steps of one cue hang on a line, in the order the game carries them out */
+.mission-step { position: relative; display: flex; gap: var(--space-12); padding-bottom: var(--space-8); }
+.mission-step:not(:last-child)::before { content: ""; position: absolute; left: 11px; top: 24px; bottom: 0; width: 1px; background: var(--border); }
+.mission-step-glyph { flex: none; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: var(--radius-full); background: var(--raised); color: var(--text-dim); }
+.mission-step[data-step='offer'] .mission-step-glyph, .mission-step[data-step='mission'] .mission-step-glyph, .mission-step[data-step='objective'] .mission-step-glyph { background: var(--accent-soft); color: var(--text); }
+.mission-step[data-step='reward'] .mission-step-glyph, .mission-step[data-step='end'] .mission-step-glyph { background: var(--success-soft); color: var(--text); }
+.mission-step-body { flex: 1; min-width: 0; }
+.mission-step-head { display: flex; align-items: center; gap: var(--space-8); min-height: 24px; }
+.mission-caption { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
+.mission-condition { flex: none; padding: 0 6px; border-radius: var(--radius-full); background: var(--raised); color: var(--text-dim); font-size: var(--font-11); cursor: help; }
+.mission-computed-note { padding: 3px 0 3px var(--space-8); color: var(--text-disabled); }
+.mission-entries > .hint { margin-bottom: var(--space-8); }
+.mission-computed input { font-family: var(--font-mono); font-size: var(--font-12); color: var(--text-dim); }
+
+/* what may be done with a step: out of the way until the step is pointed at */
+.mission-actions { flex: none; display: inline-flex; margin-left: auto; opacity: 0; }
+.mission-step-head:hover .mission-actions, .mission-cue-line:hover .mission-actions, .mission-actions:focus-within { opacity: 1; }
+.mission-cue-line { display: flex; align-items: center; }
+.mission-cue-line > .mission-cue-head { flex: 1; min-width: 0; }
+.mission-add { margin-left: 28px; }
+.mission-split-dialog { min-height: 300px; }
+.mission-split-dialog .mission-names { max-height: none; }
+.mission-name > .ui-glyph { flex: none; overflow: visible; }
+.mission-new-title { margin: var(--space-12) 0 var(--space-4); }
+.mission-new-step { border-radius: var(--radius-card); background: var(--card); box-shadow: var(--edge-shadow); margin-bottom: var(--space-4); }
+.mission-new-head { display: flex; align-items: center; padding-right: var(--space-8); }
+.mission-new-body { padding: 0 var(--space-12) var(--space-12) var(--space-24); }
+.mission-new-add { display: flex; flex-wrap: wrap; gap: var(--space-8); padding: var(--space-8) 0; }
+.mission-new-scroll { max-height: var(--mission-new-height); overflow: auto; padding-right: var(--space-8); }
+.mission-step-head[hidden] { display: none; }
+.nav-row.mission-pay-row { padding-left: var(--space-8); }
+.mission-pay input { width: 84px; text-align: right; }
+.mission-pay-sum { color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mission-pay-changed > td:first-child, .mission-share.mission-pay-changed { box-shadow: inset 2px 0 var(--accent); }
+.mission-share { display: flex; align-items: center; gap: var(--space-8); min-height: 30px; padding: 0 var(--space-8); }
+.mission-share > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mission-share > .rows-cell { margin-left: auto; flex: none; color: var(--text-dim); }
+.mission-share input { width: 74px; text-align: right; }

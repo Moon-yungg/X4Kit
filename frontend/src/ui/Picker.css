@@ -1,0 +1,84 @@
+.ui-picker {
+  width: min(var(--picker-width), 90vw);
+}
+.ui-picker-with-preview {
+  width: min(var(--picker-wide), 94vw);
+}
+.ui-picker-body {
+  display: flex;
+  gap: var(--space-8);
+  min-height: 0;
+}
+.ui-picker-list {
+  position: relative;
+  flex: 1 1 0;
+  height: min(var(--picker-list-height), 50vh);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-field);
+  outline: none;
+}
+.ui-picker-list:focus-visible {
+  border-color: var(--focus-ring);
+}
+.ui-picker-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  overflow: hidden;
+  padding: 0 var(--space-8);
+  white-space: nowrap;
+}
+.ui-picker-row:hover {
+  background: var(--hover);
+}
+.ui-picker-row.ui-selected {
+  background: var(--accent-soft);
+}
+.ui-picker-row-checked .ui-picker-check {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.ui-picker-check {
+  display: inline-grid;
+  place-content: center;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--text-dim);
+  border-radius: 3px;
+  color: var(--text-on-accent);
+  font-family: 'X4Kit Icons';
+  font-size: 11px;
+  line-height: 1;
+}
+.ui-picker-check.checked::after {
+  content: '\f294';
+}
+.ui-picker-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ui-picker-hint,
+.ui-picker-note {
+  color: var(--text-dim);
+}
+.ui-picker-note {
+  padding: var(--space-8);
+}
+.ui-picker-error {
+  color: var(--danger);
+}
+.ui-picker-preview {
+  flex: 0 0 var(--preview-width);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-field);
+  padding: var(--space-8);
+}
+.ui-picker-note-line {
+  color: var(--text-dim);
+}

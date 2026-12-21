@@ -1,0 +1,172 @@
+// "My mod": every change in plain words, by entity, each one click away from its page or from going back; then build
+// and install
+import { useEffect, useMemo, useState } from "react";
+import { request } from "../bridge";
+import { characterHint, characterName, groupName, useCharacters, type Characters } from "../characters/model";
+import { partName } from "../characters/parts";
+import { fileStem, gameAnimationName, myAnimationDoc, useAnimations, whoHasIt } from "../animation/model";
+import { characterDoc, entityDoc, missionDoc, myCharacterDoc } from "../entities/drafts";
+import { EntityIcon } from "../entities/EntityIcon";
+import { showNumber } from "../entities/fields";
+import { gameLanguage, useGame, useGeneration } from "../game";
+import { t } from "../i18n";
+import { Glyph, glyph } from "../icons";
+import { closeProject, installProject, packProject, pickFolder } from "../project";
+import { Button, cx, EmptyState, EntityLink, IconButton, Skeleton, toast } from "../ui";
+import { fail } from "./documents";
+import { newMod, openMod } from "./ModDialogs";
+import { openDocument } from "./workbench";
+
+export interface Change {
+  kind: string;
+  id: string;
+  name: string;
+  path: string;
+  field: string;
+  label: string;
+  action: "added" | "changed" | "removed";
+  before: string;
+  after: string;
+  where?: string;  // missions: the step the value stands in
+}
+
+export function useChanges(): Change[] | null {
+  const generation = useGeneration();
+  const folder = useGame().project?.folder;
+  const [changes, setChanges] = useState<Change[] | null>(null);
+  useEffect(() => {
+    if (!folder || !generation) {
+      setChanges(folder ? null : []);
+      return;
+    }
+    request<Change[]>("project.changes", { lang: gameLanguage() }).then(setChanges, (e: Error) => {
+      setChanges([]);
+      fail(e);
+    });
+  }, [generation, folder]);
+  return changes;
+}
+
+const shown = (text: string) => {
+  const measured = /^(-?\d+(?:\.\d+)?) ([A-Za-z]+)$/.exec(text);  // a mission's "50000 Cr"
+  if (measured) return `${showNumber(Number(measured[1]))} ${measured[2]}`;
+  const n = Number(text);
+  return text === "" ? "\u2013" : Number.isFinite(n) ? showNumber(n) : text.length > 60 ? text.slice(0, 57) + "\u2026" : text;
+};
+
+// characters and their groups come as ids: names are made here (characters/model.ts)
+const isCharacter = (c: Change) => c.kind === "character" || c.kind === "mycharacter";
+function characterWords(people: Characters | null, field: string, ids: string): string {
+  if (field === "look") return [...new Set(ids.split(",").filter(Boolean).map((ref) => partName(ref)))].join(", ");
+  return ids.split(",").filter(Boolean).map((id) => {
+    if (field === "groups") return groupName(people?.groups.find((g) => g.id === id), id);
+    const c = people?.characters.find((x) => x.id === id);
+    return c ? `${characterName(c)} (${characterHint(c)})` : id;
+  }).join("; ");
+}
+const documentOf = (c: Change) =>
+  c.kind === "animation" ? myAnimationDoc(c.id) : c.kind === "gate" || c.kind === "regionplace" ? "map" : c.kind === "mission" ? missionDoc(c.id) : c.kind === "character" ? characterDoc(c.id) : c.kind === "mycharacter" ? myCharacterDoc(c.id) : c.kind === "voiceline" ? "facerecorder:" + c.id : c.kind ? entityDoc(c.kind, c.id) : "file:" + c.path;
+function revertCharacter(c: Change, field?: string): Promise<unknown> {
+  if (c.kind === "character" && c.field === "look") return request("character.setLook", { id: c.id });
+  if (c.kind === "character") return request("character.setGroups", { id: c.id, groups: c.before.split(",").filter((g) => g.includes(".")), lang: gameLanguage() });
+  return field ? request("character.update", { id: c.id, changes: { [field]: [] }, lang: gameLanguage() }) : request("character.remove", { id: c.id });
+}
+
+function ChangeList({ changes }: { changes: Change[] }) {
+  const people = useCharacters().data;
+  const moves = useAnimations().data;
+  const groups = useMemo(() => {
+    const m = new Map<string, Change[]>();
+    for (const c of changes) {
+      const key = `${c.kind}:${c.id || c.path}`;
+      m.set(key, [...(m.get(key) ?? []), c]);
+    }
+    return [...m.values()].sort((a, b) => a[0].name.localeCompare(b[0].name));
+  }, [changes]);
+  const revert = (c: Change, field?: string) =>
+    (c.kind === "animation" ? request("animation.remove", { id: c.id }) : c.kind === "character" && !field ? (groups.find((g) => g[0] === c) ?? []).reduce<Promise<unknown>>((p, x) => p.then(() => revertCharacter(x)), Promise.resolve())
+      : isCharacter(c) ? revertCharacter(c, field) : c.kind === "voiceline" ? request("voice.remove", { key: c.id }) : c.kind === "regionplace" ? request("map.removeRegion", { cluster: c.id.split("/")[0], connection: c.id.split("/")[1] }) : request(c.kind === "mission" ? (c.action === "added" ? "mission.remove" : "mission.revert") : "entity.revert", { kind: c.kind, id: c.id, ...(field ? { field, key: field } : {}), lang: gameLanguage() })).then(() => {
+      toast(t("Taken back"), { severity: "success" });
+    }, fail);
+  return (
+    <div className="changes">
+      {groups.map((list) => {
+        const c = list[0];
+        return (
+          <div key={c.kind + c.id + c.path} className="change-group">
+            <div className="change-head">
+              {c.kind === "mission" || isCharacter(c) || c.kind === "voiceline" || c.kind === "animation" ? <span className="ui-glyph" aria-hidden="true">{glyph(isCharacter(c) ? Glyph.People : c.kind === "voiceline" ? Glyph.Chat : c.kind === "animation" ? Glyph.PersonWalking : Glyph.Quest)}</span> : c.kind && <EntityIcon kind={c.kind} id={c.id} />}
+              <EntityLink disabled={c.action === "removed"} onClick={() => openDocument(documentOf(c))}>{c.kind === "character" ? characterWords(people, "replace", c.id) : c.kind === "mission" ? t(c.name) : c.name}</EntityLink>
+              {c.action === "added" && <span className="badge badge-added">{t("New")}</span>}
+              {c.action === "removed" && <span className="badge badge-removed">{t("Removed")}</span>}
+              {c.kind && (
+                <IconButton icon={Glyph.Reset} label={c.action === "removed" ? t("Put %1 back", c.name) : c.action === "added" ? t("Remove from mod") : t("Take back all changes of %1", c.name)} onClick={() => void revert(c)} />
+              )}
+            </div>
+            {list.filter((x) => x.field && isCharacter(x)).map((x) => (
+              <div key={x.field} className="change-row">
+                <span className="change-label">{t(x.label)}</span>
+                {x.before && <span className="change-before">{characterWords(people, x.field, x.before)}</span>}
+                {x.kind === "character" && <span className="change-arrow" aria-hidden="true">{"\u2192"}</span>}
+                <span className="change-after change-words">{characterWords(people, x.field, x.after) || "\u2013"}</span>
+                <IconButton icon={Glyph.Reset} label={t("Take back: %1", t(x.label))} onClick={() => void revert(x, x.field)} />
+              </div>
+            ))}
+            {list.filter((x) => x.field && x.kind === "animation").map((x) => (
+              <div key={x.field} className="change-row">
+                <span className="change-label">{t(x.label)}</span>
+                <span className="change-after change-words">{x.field === "replace" ? x.after.split(",").map((p) => {
+                  const a = moves?.animations.find((g) => g.path === p);
+                  return a ? `${gameAnimationName(a)} (${whoHasIt(a)})` : fileStem(p);
+                }).join("; ") : x.after}</span>
+              </div>
+            ))}
+            {list.filter((x) => x.field && !isCharacter(x) && x.kind !== "animation").map((x) => (
+              <div key={x.field} className="change-row">
+                <span className="change-label" title={x.where && t(x.where)}>{t(x.label)}{x.where && <span className="change-where">{t(x.where)}</span>}</span>
+                <span className="change-before" title={t(x.before)}>{shown(t(x.before))}</span>
+                <span className="change-arrow" aria-hidden="true">{"\u2192"}</span>
+                <span className="change-after" title={t(x.after)}>{shown(t(x.after))}</span>
+                <IconButton icon={Glyph.Reset} label={t("Take back: %1", t(x.label))} onClick={() => void revert(x, x.field)} />
+              </div>
+            ))}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export function ModNavigator() {
+  const project = useGame().project;
+  const changes = useChanges();
+  const pack = async () => {
+    const out = await pickFolder(t("Where should the finished mod go?"));
+    if (out) toast(t("Built in %1", (await packProject(out)).folder), { severity: "success", duration: 0 });
+  };
+  const install = async () => {
+    const to = await pickFolder(t("Choose X4's extensions folder"));
+    if (to) toast(t("Installed. It is on the next time you start X4: %1", (await installProject(to)).folder), { severity: "success", duration: 0 });
+  };
+  if (!project)
+    return (
+      <EmptyState icon={Glyph.Project} title={t("No mod is open")} text={t("Your changes are kept in a mod.")} action={{ label: t("New mod"), icon: Glyph.Add, onClick: () => void newMod() }}>
+        <Button variant="quiet" onClick={() => void openMod().catch(fail)}>{t("Open mod")}</Button>
+      </EmptyState>
+    );
+  return (
+    <div className="navigator">
+      <div className="mod-head">
+        <div className="mod-name">{project.name || project.id}</div>
+        <div className="mod-actions">
+          <Button icon={Glyph.Install} variant="primary" onClick={() => void install().catch(fail)}>{t("Install")}</Button>
+          <Button icon={Glyph.Archive} onClick={() => void pack().catch(fail)}>{t("Build")}</Button>
+          <Button icon={Glyph.CheckMark} onClick={() => openDocument("check")}>{t("Check")}</Button>
+          <IconButton icon={Glyph.Power} label={t("Close mod")} onClick={() => void closeProject().catch(fail)} />
+        </div>
+      </div>
+      <div className={cx("section-title", "nav-section")}>{t("Changes")}</div>
+      {!changes ? <Skeleton /> : changes.length ? <ChangeList changes={changes} /> : <EmptyState title={t("Nothing changed yet")} text={t("What you save shows up here.")} />}
+    </div>
+  );
+}

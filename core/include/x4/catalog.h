@@ -47,6 +47,15 @@ private:
     std::unordered_map<std::string, std::size_t> index_;
 };
 
+struct CatalogInput {
+    std::string path;              // virtual path as it will be written (forward slashes)
+    std::filesystem::path source;  // file on disk
+};
+
+// Writes `cat` and the .dat beside it from `files`, in the given order (mtime from the source file, md5 of its bytes).
+// Writes to temporary names first so a failure leaves no half catalog; throws Error on bad paths or I/O errors.
+void write_catalog(const std::filesystem::path& cat, const std::vector<CatalogInput>& files);
+
 // the data catalogs of a folder with the given prefix ("" for 01.cat.., "ext_", "subst_"), in load order; *_sig.cat
 // (signatures) are not data catalogs and are skipped
 std::vector<std::filesystem::path> list_catalogs(const std::filesystem::path& folder, std::string_view prefix);

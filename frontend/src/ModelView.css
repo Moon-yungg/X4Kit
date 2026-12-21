@@ -1,0 +1,3 @@
+/* the 3D view over the whole window (ModelView.tsx); below dialogs, which its equipment column opens */
+:root { --model-large-layer: 400; --model-space: #050609; --model-sun: #fff3e2; }
+.model-view.model-view-large { position: fixed; inset: 0; z-index: var(--model-large-layer); width: auto; height: auto; background: var(--pane); }

@@ -1,0 +1,13 @@
+/* A pane divider (Sash.tsx): a thin line with a wider grab area, the accent while hovered or focused. */
+.ui-sash {
+  flex: none;
+  width: var(--space-4);
+  border-left: 1px solid var(--border);
+  cursor: col-resize;
+  outline: none;
+  touch-action: none;
+}
+.ui-sash:hover,
+.ui-sash:focus-visible {
+  border-left-color: var(--accent);
+}

@@ -1,0 +1,98 @@
+# Language texts (t/0001-lNNN.xml)
+
+## Status
+
+- Files, ids, language set: **offline** (game 8.00, version.dat 800, 2026-12-21): 16 languages, each 71 096 texts in
+  470 pages with the same `{page,id}` set; `x4kit-cli text --languages`.
+- Reference syntax `{page,id}` / `{,id}`: **offline**. Resolving all 71 096 English texts leaves 30 references that
+  point nowhere (Egosoft's own, e.g. `{20118,61}`), none unresolved by depth, and real ware names
+  (`libraries/wares.xml` `name="{20201,701}"`) read "Energy Cells" / "Energiezellen" / "Энергоэлементы".
+- Comment stripping `(...)` and the escapes `\( \) \n \NNN \' \"`: **research, strong** (patterns below hold across
+  all files; the result reads like the game's UI text). `\-` as a soft hyphen: **research** (German only, 3 098 times,
+  always inside compounds). Unmatched `(`: **open** (4 texts in Chinese, closed by a full-width `）`; X4Kit keeps them).
+- Missing text shown as `=ReadText<page>-<id>=`: **research** (format string in X4.exe next to
+  `Referenced TextDB entry %d-%d does not exist!`; not seen on screen).
+- How DLC and mod texts combine: **offline** for what the installed DLCs do (see below); later-page-wins per `{page,id}`
+  when pages repeat is **research** (no repeated page in the data).
+- Fallback language: **research**. No id is missing in any language, so the game's own fallback never shows. But
+  where Egosoft has no translation it writes the English text into the file: Bulgarian (359) differs from English in
+  only 1 366 of 71 096 texts, Ukrainian (380) in 8 200 (`text 20201 701 --lang 359` reads "Energy Cells"). X4Kit
+  therefore falls back to English (44) for ids a language lacks (a mod that ships only English texts).
+
+## Files
+
+`t/0001-lNNN.xml`, NNN the language id with three digits; all 16 live in the base `09.cat`:
+
+| id | language | id | language |
+| --- | --- | --- | --- |
+| 7 | Russian | 55 | Portuguese (Brazil) |
+| 33 | French | 81 | Japanese |
+| 34 | Spanish | 82 | Korean |
+| 39 | Italian | 86 | Chinese (simplified) |
+| 42 | Czech | 88 | Chinese (traditional) |
+| 44 | English | 90 | Turkish |
+| 48 | Polish | 359 | Bulgarian (mostly English text) |
+| 49 | German | 380 | Ukrainian (mostly English text) |
+
+(language names from the telephone country codes the ids follow; the files themselves carry only `<language id>`.)
+No `t/0001.xml` without a language suffix exists in the base game, the DLCs or the installed mods; X4Kit does not
+read one.
+
+```xml
+<language id="44">
+  <page id="20201" title="Wares" descr="..." voice="no">
+    <t id="701">Energy Cells</t>
+```
+
+Ids are plain decimals; X4Kit takes 0 .. 2^32-1 (the largest seen is `302930504`) and skips others. `<t>` holds text
+only (entities as usual in XML).
+
+## DLC and mod texts
+
+The texts of boron, split, terran, pirate, timelines and mini_01 are already in the base files (pages like 20101 hold
+every ship). Only `ego_dlc_ventures` ships `t/0001-lNNN.xml` for all 16 languages in its `ext_02.cat`: whole
+`<language>` files (no `<diff>`) with 23 new pages (50101, 52001 ... 55102, 934 texts in English), none of them in
+the base. `GameFs::merge_xml` appends their pages (non-diff files at base paths, formats/extensions.md), and
+`TextDb::add` reads pages in document order, so a page or text an extension repeats would replace the base's. A mod
+can add texts the same way, or with a `<diff>` (`<add sel="/language">`, `<replace sel="//page[@id='S']/t[@id='S']">`);
+both go through the merge. No installed mod here ships texts, so this path is untested against real mod data.
+
+## Resolving a text
+
+What `x4::resolve_text` does, in one left-to-right pass over the raw text:
+
+| Written | Becomes | Evidence (English file unless noted) |
+| --- | --- | --- |
+| `{page,id}`, also `{page, id}` | the referenced text, itself resolved (in its own page context) | 10 375 texts; 166 with a space |
+| `{,id}` | a text on the same page as the text being resolved; left as written without a page (a value from game data) | 568 texts, e.g. `{10099,2001}` |
+| `{1}`, `{8}` ... (no comma) | unchanged: placeholders the game fills | 34 texts on page 10099 |
+| `(...)` unescaped | dropped: a note for translators; runs to the matching `)`, nested pairs allowed | 32 345 texts; 58 nested, e.g. `{1004,97}` |
+| `\(` `\)` | `(` `)` literally | `{1001,509}` `$KEY$ \(Left\)(for left Shift or Ctrl key)` -> `$KEY$ (Left)` |
+| `\n` | line break | 2 655 |
+| `\NNN` (3 octal digits) | that character: `\033` ESC (markup lead: `\033[icon]`, `\033#colour#`, `\033X`), `\053` `+`, `\061` `1` | 78 `\033`; `\053` stands where a leading `+` would otherwise be read as a sign |
+| `\-` | U+00AD soft hyphen | German only, 3 098 (`Kamera\-ansicht`) |
+| `\'` `\"` `\x` | the character itself | 2 019 `\'`, 414 `\"`, a few stray ones in translations |
+
+| `[mp:he\|fp:she]` | one of the forms, by gender: `m` or `f` of the player (`p`), speaker (`s`), recipient (`r`) or somebody spoken of (`t`) | see below |
+
+**Forms by gender** (research, strong): X4.exe has the eight conditions `fr: mr: ft: mt: fp: mp: fs: ms:` in
+`XLib::TextDB::ConvertTextDBString`. English uses them 11 times, German 384, French about 640, Russian 210. The order is free
+(`[fp:assistante\|mp:assistant]`), conditions combine (`[mp:ms:tous\|...\|fp:fs:toutes]`, French only), a form may hold
+escapes. Other brackets (`[WIP]`, `[NT-65421]`) are text. X4Kit does not know who is meant, so it shows the form for a man
+(`ResolveOptions::female` for a woman); forms edit as written (`gender_forms = false`: `EntityValue::source`, mission texts),
+so that a changed name keeps both.
+
+Format strings (`%s`, `%d`, `%%`) and `$NAME$` variables stay as written: the game substitutes them later. A comment
+holding such a variable (`%s($OBJECT_NAME$)`) labels the argument and goes too.
+
+Safety: references nest at most 16 deep (deeper stays as written: a cycle), at most 100 000 references are expanded
+per call, and the result is cut at 1 MiB on a UTF-8 boundary. A missing reference becomes `=ReadText<page>-<id>=`.
+With a fallback database (English) a missing id is looked up there; references inside the fallback text still prefer
+the chosen language.
+
+## Open
+
+- Unmatched `(`; what the game shows for a reference loop; whether the fallback really is English (a mod text only in
+  English shown with German selected would settle it).
+- `{,id}` resolution inside a referenced text uses the referenced text's page; consistent with the data, not observed.
+- The 30 dangling references, e.g. `{1026,3906}` -> `{1002,21008}`: whether the game shows them as `=ReadText...=`.
