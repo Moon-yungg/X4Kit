@@ -220,6 +220,7 @@ your own mod out while authoring it).
 | `new <dir> --id <id> [--name N] [--author A] [--description D]` | write a project's content.xml |
 | `author <dir> <path> <edited.xml> [--short]` | write the project's patch for `<path>` against the game without the project |
 | `check <dir>` | apply the project on top of the game and the active extensions, report per file and every overlap with another extension |
+| `unpack <packed> <dir>` | the source form of a packed extension: every file of its `ext_` catalogs at its path, `subst_` files under `subst/`, loose files as they are; a later catalog wins as in the game. `pack` builds it again |
 | `pack <dir> <out>` | build `<out>/<id>/`: content.xml, ext_01 and subst_01 catalogs, loose UI files |
 | `install <built> --to <folder>` | copy a pack output into an extensions folder; replaces only a folder X4Kit installed |
 | `uninstall <id> --from <folder>` | remove an extension X4Kit installed there (pack's marker), nothing else |

@@ -29,7 +29,7 @@ import { MapView, movedClusters } from "../map/MapView";
 import { MissionDocument } from "../missions/MissionDocument";
 import { kRewards, useMissions } from "../missions/model";
 import { TextView } from "../TextView";
-import { Button, cx, Dialog, IconButton, toast } from "../ui";
+import { Button, cx, Dialog, IconButton, toast, Boundary } from "../ui";
 import { AboutPage } from "./AboutPage";
 import { CheckPage } from "./CheckPage";
 import { SettingsPage } from "./SettingsPage";
@@ -228,7 +228,7 @@ const panels: Record<string, FunctionComponent<IDockviewPanelProps<any>>> = {
 // (a tab is no child of the app: each hears of a new language itself)
 export const documentComponents = Object.fromEntries(Object.entries(panels).map(([id, Panel]) => [id, (props: IDockviewPanelProps<any>) => {
   useLanguage();
-  return <Panel {...props} />;
+  return <Boundary><Panel {...props} /></Boundary>;
 }]));
 export const tabComponents = { document: DocumentTab };
 export const activeDocument = () => dockApi()?.activePanel?.id ?? "";

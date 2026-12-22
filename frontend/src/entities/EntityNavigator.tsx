@@ -6,13 +6,14 @@ import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { useViewState } from "../services/viewState";
 import { openDocument, pinDocument, useWorkbench } from "../shell/workbench";
-import { Button, cx, EmptyState, ErrorState, SearchField, Skeleton, useRowHeight } from "../ui";
+import { Button, cx, EmptyState, ErrorState, GameText, SearchField, Skeleton, useRowHeight } from "../ui";
 import "../ships/ships.css";
 import { MyShips } from "../ships/MyShips";
 import { columnsOf } from "./columns";
 import { entityDoc, isDirty, tableDoc, useDraftVersion } from "./drafts";
 import { EntityIcon } from "./EntityIcon";
 import { kindGlyph, useEntities, useKinds, type Summary } from "./model";
+import { useGalaxyMembers } from "../map/galaxyChoice";
 
 type Line = { group: string; count: number; open: boolean } | { row: Summary };
 
@@ -20,7 +21,14 @@ export function EntityNavigator({ area }: { area: string }) {
   const kinds = useKinds().filter((k) => k.area === area);
   const [chosen, setChosen] = useViewState<Record<string, string>>("navigatorKind", {});
   const kind = kinds.find((k) => k.id === chosen[area]) ?? kinds[0];
-  const { rows, error } = useEntities(kind?.id);
+  const { rows: all, error } = useEntities(kind?.id);
+  // sectors and clusters: those of the galaxy chosen on the map (a mod may bring a galaxy of its own)
+  const members = useGalaxyMembers(kind?.id === "sector" || kind?.id === "cluster");
+  const rows = useMemo(() => {
+    if (!all || !members || (kind?.id !== "sector" && kind?.id !== "cluster")) return all;
+    const of = kind.id === "sector" ? members.sectors : members.clusters;
+    return of.size ? all.filter((r) => of.has(r.id.toLowerCase())) : all;
+  }, [all, members, kind?.id]);
   const [query, setQuery] = useState("");
   const [onlyMine, setOnlyMine] = useState(false);
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
@@ -136,7 +144,7 @@ export function EntityNavigator({ area }: { area: string }) {
                     className={cx("nav-row", v.index === at && "nav-row-active", l.row.modified && "nav-row-changed", l.row.added && "nav-row-added")}
                     onClick={() => show(v.index, true)} onDoubleClick={() => show(v.index, false)}>
                     <EntityIcon kind={kind.id} icon={l.row.icon} />
-                    <span className="nav-name">{l.row.name}{isDirty(doc) && " *"}{twice.has(l.row.name) && l.row.name !== l.row.id && <span className="nav-id">{l.row.id}</span>}</span>
+                    <span className="nav-name">{l.row.marked ? <GameText text={l.row.marked} /> : l.row.name}{isDirty(doc) && " *"}{twice.has(l.row.name) && l.row.name !== l.row.id && <span className="nav-id">{l.row.id}</span>}</span>
                     {(l.row.modified || l.row.added) && <span className="nav-mark" title={l.row.added ? t("New in your mod") : t("Changed by your mod")} />}
                   </div>
                 );

@@ -324,7 +324,7 @@ json Ships::handle(const ShipContext& ctx, const std::string& method, const json
                     o.points[g->nodes[n].name] = x4::ship_point_from_model({global[n][12], global[n][13], global[n][14]}, rough, o);
         }
         tell("fit");
-        auto files = x4::import_ship(*ctx.store, *ctx.game, project.id, *g, *t, o, [&](std::size_t d, std::size_t a) { tell("pictures", d, a); });
+        auto files = x4::import_ship(*ctx.store, *ctx.game, project.dir, *g, *t, o, [&](std::size_t d, std::size_t a) { tell("pictures", d, a); });
         x4::ProjectShip notes;
         notes.id = o.id, notes.ware = files.ware, notes.like = t->ware, notes.source = source, notes.triangles = x4::fit_ship(*g, *t, o).triangles;
         o.picture.clear();  // (written; the notes keep no pictures)

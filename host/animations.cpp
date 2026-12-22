@@ -179,7 +179,7 @@ json Animations::handle(const AnimationContext& ctx, const std::string& method, 
                     if (const auto [size, time] = file_stamp(x4::utf8_path(a.source)); size) state = size == a.source_size && time == a.source_time ? "same" : "changed";
                 j["state"] = state;
                 j["script"] = x4::animation_script(a);
-                j["path"] = x4::normalize_path("extensions/" + ctx.project->id + "/" + x4::animation_file_path(a.id, a.face));
+                j["path"] = x4::normalize_path("extensions/" + ctx.project->dir + "/" + x4::animation_file_path(a.id, a.face));
                 mine.push_back(std::move(j));
             }
         return {{"animations", list}, {"mine", mine}};
@@ -329,7 +329,7 @@ json Animations::handle(const AnimationContext& ctx, const std::string& method, 
         if (!a.recorded) std::tie(a.source_size, a.source_time) = file_stamp(x4::utf8_path(a.source));
         const auto m = make(a);
         const auto bytes = x4::animation_file(a, m.made, m.who->skeleton, m.game ? &*m.game : nullptr, m.mix);
-        x4::write_animation(*ctx.base, project.folder, x4::place_animation(docs, project.id, a, all), a, bytes);
+        x4::write_animation(*ctx.base, project.folder, x4::place_animation(docs, project.dir, a, all), a, bytes);
         ctx.reload();
         return {{"id", a.id}, {"notes", messages_json(m.made.notes)}, {"script", x4::animation_script(a)}};
     }
@@ -337,7 +337,7 @@ json Animations::handle(const AnimationContext& ctx, const std::string& method, 
         const auto id = params.value("id", std::string());
         const auto all = x4::project_animations(project.folder);
         if (std::none_of(all.begin(), all.end(), [&](auto& x) { return x.id == id; })) throw x4::Error("no such animation");
-        x4::delete_animation(*ctx.base, project.folder, x4::remove_animation(docs, project.id, id), id);
+        x4::delete_animation(*ctx.base, project.folder, x4::remove_animation(docs, project.dir, id), id);
         ctx.reload();
         return true;
     }

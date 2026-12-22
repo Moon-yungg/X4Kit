@@ -2,7 +2,7 @@
 // name. three.js comes with this module only: the shell imports it lazily (React.lazy), so it loads on first use.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { request } from "./bridge";
-import { changedSlots, type Choices, type Slots } from "./equipment";
+import { changedSlots, plainSlots, type Choices, type Slots } from "./equipment";
 import { EquipmentPanel } from "./EquipmentPanel";
 import { t } from "./i18n";
 import { kBackdrops } from "./useEscape";
@@ -59,20 +59,20 @@ const number = (n: number, digits = 0) => n.toLocaleString(document.documentElem
 export interface ModelViewProps {
   name?: string;  // a macro or component, or a character macro (libraries/character_macros.xml)
   path?: string;  // or a virtual path: .xmf, .xac, or an XML file defining macros or components
+  plan?: string;  // or a whole station: a construction plan's id (libraries/constructionplans.xml), its modules put together
   generation?: number;  // a new value reads the model again (the game was reloaded)
   panel?: boolean;  // the side panel with the facts and the part list; default true
   equip?: Choices;  // the page around it decides what hangs in the slots (memoized); then nothing is chosen here
 }
 
 // Stands alone: it asks the host itself, and fills the box it is put in, which has to have a height
-export default function ModelView({ name, path, generation = 0, panel = true, equip: given }: ModelViewProps) {
+export default function ModelView({ name, path, plan, generation = 0, panel = true, equip: given }: ModelViewProps) {
   // an XML file may define several macros or components: the first unless another is picked
   const [picked, setPicked] = useState("");
   const [info, setInfo] = useState<Info | null>(null);
   const [model, setModel] = useState<Shown | null>(null);
   const [slots, setSlots] = useState<{ view: string; data: Slots } | null>(null);
   const [connected, setConnected] = useState(true);
-  const [picking, setPicking] = useState(false);  // the equipment column
   const [error, setError] = useState("");
   const [lod, setLod] = useState(0);
   const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set());
@@ -101,7 +101,7 @@ export default function ModelView({ name, path, generation = 0, panel = true, eq
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [large]);
-  const target = useMemo(() => ({ name: picked || name || "", path: path ?? "" }), [picked, name, path]);
+  const target = useMemo(() => ({ name: picked || name || "", path: path ?? "", plan: plan ?? "" }), [picked, name, path, plan]);
   const view = JSON.stringify([target, generation]);
   const data = model?.view === view ? model : null;
   // choices belong to the model they were made for
@@ -159,7 +159,7 @@ export default function ModelView({ name, path, generation = 0, panel = true, eq
     if (!shownView) return;
     let live = true;
     const lang = document.documentElement.lang === "de" ? 49 : 44;
-    request<Slots>("model.slots", { ...target, lang }).then((d) => live && setSlots({ view: shownView, data: d }), () => {});
+    request<Slots>("model.slots", { ...target, lang }).then(plainSlots).then((d) => live && setSlots({ view: shownView, data: d }), () => {});
     return () => {
       live = false;
     };
@@ -250,6 +250,20 @@ export default function ModelView({ name, path, generation = 0, panel = true, eq
 
   const parts = data?.parts ?? [];
   const lit = useMemo(() => !!data?.parts.some(hasLight), [data]);
+  // a ship is shown as in the game, plumes and lights on; other models (stations, props) start without them. Once per
+  // model, when both its info and its parts are in (they come in either order); after that the switch is the user's
+  const effectsFor = useRef("");
+  useEffect(() => {
+    if (!info || !data || effectsFor.current === data.view) return;
+    effectsFor.current = data.view;
+    const on = info.class.startsWith("ship");
+    setEffects(on);
+    setHidden((h) => {
+      const next = new Set(h);
+      for (const p of data.parts) if (p.light && !p.hidden) on ? next.delete(p.id) : next.add(p.id);
+      return next;
+    });
+  }, [info, data]);
   const size = useMemo(() => {
     const b = boundsOf(data?.parts ?? []);
     return b && [b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z].map((v) => number(v, 2));
@@ -286,9 +300,6 @@ export default function ModelView({ name, path, generation = 0, panel = true, eq
               <input type="checkbox" checked={connected} onChange={(e) => setConnected(e.target.checked)} />
               {t("Show equipment")}
             </label>
-          )}
-          {equipment && !given && (
-            <Button aria-pressed={picking} aria-expanded={picking} onClick={() => setPicking(!picking)}>{t("Choose equipment")}</Button>
           )}
           {info?.kind !== "file" && info?.kind !== "character" && (
             <select className="model-select" value={lod} onChange={(e) => setLod(Number(e.target.value))} aria-label={t("model.lod")}>
@@ -330,7 +341,8 @@ export default function ModelView({ name, path, generation = 0, panel = true, eq
         )}
         <div className="model-canvas" ref={canvas} />
       </div>
-      {picking && equipment && (
+      {/* the equipment column, always beside a model that has slots, unless the page around it chooses */}
+      {equipment && !given && (
         <EquipmentPanel
           data={equipment}
           choices={equip}

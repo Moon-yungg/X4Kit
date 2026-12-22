@@ -6,6 +6,7 @@ import {
   PMREMGenerator, Scene, SphereGeometry, Texture, Vector3, WebGLRenderer, type Object3D,
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { wheelZoomsAlways } from "../orbitWheel";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -76,6 +77,7 @@ export class ShipStage {
     this.scene.add(this.camera, this.markers);
     host.appendChild(this.renderer.domElement);
     this.orbit = new OrbitControls(this.camera, this.renderer.domElement);
+    wheelZoomsAlways(this.orbit);
     this.orbit.addEventListener("change", this.draw);
     this.gizmo = new TransformControls(this.camera, this.renderer.domElement);
     this.gizmo.addEventListener("change", this.draw);

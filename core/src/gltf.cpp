@@ -436,6 +436,7 @@ struct Loader {
             r.double_sided = flag(m, "doubleSided");
             const std::string alpha = text(m, "alphaMode");
             r.alpha = alpha == "MASK" || alpha == "BLEND";
+            r.blend = alpha == "BLEND";
             out.materials.push_back(std::move(r));
         }
     }
@@ -830,7 +831,8 @@ std::vector<std::uint8_t> write_glb(const GltfFile& g) {
         if (m.emissive_image >= 0) j["emissiveTexture"]["index"] = m.emissive_image;
         j["emissiveFactor"] = m.emissive;
         if (m.double_sided) j["doubleSided"] = true;
-        if (m.alpha) j["alphaMode"] = "MASK";
+        if (m.blend) j["alphaMode"] = "BLEND";
+        else if (m.alpha) j["alphaMode"] = "MASK";
         doc["materials"].push_back(std::move(j));
     }
     bin.resize((bin.size() + 3) / 4 * 4);

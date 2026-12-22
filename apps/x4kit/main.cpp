@@ -83,6 +83,7 @@ macros (index/macros.xml + index/components.xml merged: name -> file; docs/forma
                                      (--deep: also parse each file and check it holds the named macro/component)
 
 entities (wares, ships, factions ... as forms, docs/ENTITIES.md; --lang N names them, default English 44)
+  entity --coverage [kind] [--all]   attributes of the game's rows (and macros) that no form field reaches, by rows
   entity --kinds                     the kinds and the fields each has
   entity <kind> [--find <text>]      every entity of a kind: id, name, group; * changed, + added by the project
   entity <kind> --table [<field>,...] [--sort [-]<field>]
@@ -209,6 +210,8 @@ projects (an extension in source form: content.xml + files at their game paths, 
                                      merged without the project
   check <dir>                        apply the project on top of the game and the active extensions; lists
                                      where it and other extensions change the same nodes
+  unpack <packed> <dir>              the source form of a packed extension (ext_/subst_ catalogs) as a project:
+                                     every file at its path, subst files under subst/, the mod's patches as written
   pack <dir> <out>                   build <out>/<id>/ (content.xml, ext_01.cat/.dat, subst_01, loose ui/)
   install <built> --to <folder>      copy a pack output into an extensions folder (replaces only its own)
   uninstall <id> --from <folder>     remove an extension install put there
@@ -652,6 +655,20 @@ int cmd_check(const Args& a) {
     return errors ? 1 : 0;
 }
 
+int cmd_unpack(const Args& a) {
+    if (a.pos.size() < 3) throw x4::Error("usage: unpack <packed extension> <new project dir>");
+    int shown = -1;
+    auto r = x4::unpack_extension(x4::utf8_path(a.pos[1]), x4::utf8_path(a.pos[2]), [&](std::uint64_t done, std::uint64_t total) {
+        const int percent = total ? static_cast<int>(done * 100 / total) : 100;
+        if (percent / 10 != shown / 10) std::cerr << percent << " %\n";
+        shown = percent;
+    });
+    std::cout << "unpacked " << r.ext << " files from ext catalogs, " << r.subst << " from subst catalogs (into subst/), "
+              << r.loose << " loose, " << r.bytes / 1'000'000 << " MB\n";
+    for (auto& n : r.notes) std::cout << "note: " << n << "\n";
+    return 0;
+}
+
 int cmd_pack(const Args& a) {
     if (a.pos.size() < 3) throw x4::Error("usage: pack <project dir> <out dir>");
     auto r = x4::pack_project(x4::utf8_path(a.pos[1]), x4::utf8_path(a.pos[2]));
@@ -753,7 +770,7 @@ int cmd_log(const Args& a) {
             // the log names extension models without their extensions/<id>/ prefix
             std::vector<std::string> found;
             std::vector<std::string> candidates{m};
-            for (auto& e : fs->load_order()) candidates.push_back("extensions/" + x4::normalize_path(e.id) + "/" + m);
+            for (auto& e : fs->load_order()) candidates.push_back("extensions/" + x4::normalize_path(e.dir) + "/" + m);
             for (auto& c : candidates)
                 for (auto ext : {".xac", ".xmf", ".xml"})
                     if (auto vf = fs->find(c + ext); vf && vf->base) found.push_back(vf->path + " (" + vf->base->origin() + ")");
@@ -1781,6 +1798,80 @@ int cmd_entity(const Args& a) {
         }
         return 0;
     }
+    if (a.has("coverage")) {
+        // which attributes of the game's rows (and their macros) no form field reaches: per kind, by how many rows have one
+        ProjectStore ps;
+        auto& store = *ps.store;
+        auto plain = [](std::string p) {  // "station/select[1]/@tags" -> "station/select/@tags"
+            std::string out;
+            int depth = 0;
+            for (char c : p) {
+                if (c == '[') ++depth;
+                else if (c == ']') --depth;
+                else if (depth == 0) out += c;
+            }
+            return out;
+        };
+        const std::string only = a.pos.size() > 1 ? a.pos[1] : "";
+        for (auto& k : x4::entity_kinds()) {
+            if (!only.empty() && k.id != only) continue;
+            std::set<std::string> covered[2];
+            std::vector<std::string> repeated[2];  // Rows fields: everything below them counts as reached
+            auto mark = [&](int part, const std::string& path) { if (!path.empty()) covered[part].insert(plain(path)); };
+            mark(0, "@" + k.id_attribute);
+            if (k.name.starts_with("@")) mark(0, k.name);
+            mark(0, k.description);
+            mark(0, k.group);
+            mark(0, k.macro_ref);
+            mark(k.icon_part, k.icon);
+            for (auto& s : k.sections)
+                for (auto& f : s.fields) {
+                    if (f.type == x4::FieldType::Rows) repeated[f.part].push_back(plain(f.path));
+                    else mark(f.part, f.path);
+                }
+            auto doc = store.document(k.file);
+            if (!doc) continue;
+            std::map<std::string, int> seen[2];
+            std::size_t rows = 0;
+            auto walk = [&](auto& self, const pugi::xml_node& n, const std::string& at, int part, std::set<std::string>& here) -> void {
+                for (auto attr : n.attributes()) here.insert((at.empty() ? "" : at + "/") + "@" + attr.name());
+                for (auto c : n.children())
+                    if (c.type() == pugi::node_element) self(self, c, (at.empty() ? "" : at + "/") + c.name(), part, here);
+            };
+            for (auto x : doc->select_nodes(k.rows.c_str())) {
+                auto row = x.node();
+                if (k.accept && !k.accept(row)) continue;
+                ++rows;
+                std::set<std::string> here;
+                walk(walk, row, "", 0, here);
+                for (auto& h : here) ++seen[0][h];
+                if (!k.macro_ref.empty())
+                    if (auto e = store.read(k, row.attribute(k.id_attribute.c_str()).value(), x4::kEnglish); e && !e->macro_path.empty())
+                        if (const auto& mp = e->macro_path; !mp.empty())
+                        if (auto md = store.document(mp)) {
+                            std::set<std::string> in_macro;
+                            walk(walk, md->select_node("/macros/macro").node(), "", 1, in_macro);
+                            for (auto& h : in_macro) ++seen[1][h];
+                        }
+            }
+            std::vector<std::tuple<int, int, std::string>> missing;
+            std::size_t total = 0;
+            for (int part : {0, 1})
+                for (auto& [path, n] : seen[part]) {
+                    if (part == 1 && (path == "@name" || path == "@class" || path.starts_with("component/"))) continue;
+                    ++total;
+                    if (covered[part].contains(path)) continue;
+                    if (std::any_of(repeated[part].begin(), repeated[part].end(), [&](auto& r) { return path.starts_with(r + "/") || path == r; })) continue;
+                    missing.emplace_back(n, part, path);
+                }
+            std::sort(missing.begin(), missing.end(), [](auto& x, auto& y) { return std::get<0>(x) > std::get<0>(y); });
+            std::cout << k.id << "\t" << rows << " rows\t" << total << " attributes\t" << missing.size() << " without a field\n";
+            const std::size_t shown = a.has("all") ? missing.size() : std::min<std::size_t>(missing.size(), 12);
+            for (std::size_t i = 0; i < shown; ++i)
+                std::cout << "    " << std::get<0>(missing[i]) << "\t" << (std::get<1>(missing[i]) ? "macro: " : "") << std::get<2>(missing[i]) << "\n";
+        }
+        return 0;
+    }
     const bool changes = a.has("changes"), whole = a.has("duplicate") || a.has("remove"), save = a.pos.size() > 3 || whole;
     const auto projects = g_fs_options.extension_folders;
     if ((changes || save) && projects.size() != 1) throw x4::Error("this needs exactly one --project <dir>");
@@ -2027,6 +2118,7 @@ int main(int argc, char** argv) {
         if (c == "check") return cmd_check(a);
         if (c == "author") return cmd_author(a);
         if (c == "pack") return cmd_pack(a);
+        if (c == "unpack") return cmd_unpack(a);
         if (c == "install") return cmd_install(a);
         if (c == "log") return cmd_log(a);
         if (c == "icon") return cmd_icon(a);

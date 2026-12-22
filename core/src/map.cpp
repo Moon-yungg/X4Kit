@@ -207,6 +207,13 @@ private:
             MapFaction out;
             out.id = f.attribute("id").value();
             out.name = readable_(f.attribute("name").value());
+            // the colour as written in place (<color r="0" g="85" b="255"/>, as the Star Wars mod does), else by reference
+            if (auto own = f.child("color"); own.attribute("r") || own.attribute("g") || own.attribute("b")) {
+                auto part = [&](const char* k) { return static_cast<std::uint8_t>(std::clamp(own.attribute(k).as_int(), 0, 255)); };
+                out.r = part("r"), out.g = part("g"), out.b = part("b");
+                map_.factions.push_back(std::move(out));
+                continue;
+            }
             std::string_view ref = f.child("color").attribute("ref").value();
             for (int hops = 0; hops < 8 && mapping.contains(ref); ++hops) ref = mapping[ref];
             if (auto c = color.find(ref); c != color.end()) {

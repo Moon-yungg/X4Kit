@@ -442,7 +442,7 @@ int do_import(const CommandLine& a, const x4::GameFs& fs) {
     p.source.assign(text.begin(), text.end());
     p.source_size = std::filesystem::file_size(source);
     p.source_time = std::filesystem::last_write_time(source).time_since_epoch().count();
-    const auto mod = x4::parse_extension(a.projects[0]).id;
+    const auto mod = x4::parse_extension(a.projects[0]).dir;
     for (auto& w : x4::write_animation(fs, a.projects[0], x4::place_animation(documents_of(a, fs), mod, p, x4::project_animations(a.projects[0])), p, file)) std::cout << "wrote " << w << "\n";
     if (const auto s = x4::animation_script(p); !s.empty()) std::cout << "a script starts it with: " << s << "\n";
     return 0;
@@ -452,7 +452,7 @@ int do_remove(const CommandLine& a, const x4::GameFs& fs) {
     if (a.pos.size() != 3 || a.projects.size() != 1) throw x4::Error("usage: motion remove <id> --project <mod>");
     const auto all = x4::project_animations(a.projects[0]);
     if (std::none_of(all.begin(), all.end(), [&](auto& x) { return x.id == a.pos[2]; })) throw x4::Error("the project has no animation " + a.pos[2]);
-    x4::delete_animation(fs, a.projects[0], x4::remove_animation(documents_of(a, fs), x4::parse_extension(a.projects[0]).id, a.pos[2]), a.pos[2]);
+    x4::delete_animation(fs, a.projects[0], x4::remove_animation(documents_of(a, fs), x4::parse_extension(a.projects[0]).dir, a.pos[2]), a.pos[2]);
     std::cout << a.pos[2] << " removed\n";
     return 0;
 }

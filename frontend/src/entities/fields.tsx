@@ -1,5 +1,6 @@
 // One field of an entity form: its control by type, its unit, whether the mod changes it, and the way back to the
 // game's own value
+import { Translations } from "./Translations";
 import { useState } from "react";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
@@ -183,7 +184,12 @@ export function FieldControl({ field, value, onChange }: { field: Field; value: 
     case "name": {
       const shown = value.source ?? value.display ?? value.text;
       const long = shown.length > 70 || field.key === "description";
-      return <TextField ariaLabel={label} value={shown} multiline={long} rows={long ? 4 : undefined} onCommit={(v) => v === shown || !v.trim() ? undefined : onChange(textValue(v))} />;
+      return (
+        <div className="name-field">
+          <TextField ariaLabel={label} value={shown} multiline={long} rows={long ? 4 : undefined} onCommit={(v) => v === shown || !v.trim() ? undefined : onChange(textValue(v))} />
+          <Translations field={field.key} multiline={long} />
+        </div>
+      );
     }
     default:
       return <TextField ariaLabel={label} value={value.text} readOnly={field.readonly} onCommit={(v) => onChange(textValue(v))} />;

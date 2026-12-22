@@ -1,4 +1,5 @@
 // Entities as the host describes them (core/include/x4/entity.h, host/entities.cpp): kinds, lists, one entity's values
+import { hasGameMarkup, plainText } from "../ui/GameText";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { request } from "../bridge";
 import { gameLanguage, useGame, useGeneration } from "../game";
@@ -53,7 +54,8 @@ export interface Value {
 export type Row = Record<string, Value>;
 export interface Summary {
   id: string;
-  name: string;
+  name: string;  // plain: the game's colour codes left out
+  marked?: string;  // the name with them, when it has any (shown with <GameText>)
   group?: string;
   groupName?: string;
   icon?: string;
@@ -100,6 +102,9 @@ export const useKinds = () =>
 export const kindById = (id: string) => kinds.find((k) => k.id === id);
 export const kindGlyph = (k: Kind | undefined) => (k && Glyph[k.glyph]) ?? Glyph.Cube;
 
+// a name with the game's colour codes: plain for search, sort and tabs, the marked one kept for showing
+export const plainSummary = (s: Summary): Summary => (hasGameMarkup(s.name) ? { ...s, marked: s.name, name: plainText(s.name) } : s);
+
 // one list per kind and load of the game, shared by the navigator, the pickers and the palette
 const lists = new Map<string, { generation: number; promise: Promise<Summary[]>; rows?: Summary[] }>();
 export function listEntities(kind: string, generation: number): Promise<Summary[]> {
@@ -107,7 +112,7 @@ export function listEntities(kind: string, generation: number): Promise<Summary[
   if (known?.generation === generation) return known.promise;
   const entry = {
     generation,
-    promise: request<Summary[]>("entity.list", { kind, lang: gameLanguage() }),
+    promise: request<Summary[]>("entity.list", { kind, lang: gameLanguage() }).then((rows) => rows.map(plainSummary)),
     rows: known?.rows,
   } as { generation: number; promise: Promise<Summary[]>; rows?: Summary[] };
   entry.promise.then((rows) => (entry.rows = rows), () => lists.delete(kind));

@@ -41,20 +41,25 @@ Field stat(const char* key, const char* label, const char* path, const char* uni
             .unit = unit, .help = help, .min = 0};
 }
 
-// "ship_arg_s_fighter_01_a", "weapon_gen_m_laser_01_mk1": the size is the third word of the id
+// "ship_arg_s_fighter_01_a", "weapon_gen_m_laser_01_mk1": the size is the third word of the id; mods also write it
+// second ("shield_s_gnkastro", "shield_l_station_gen" in the Star Wars mod). Else the store asks the macro.
 const char* size_group(const pugi::xml_node& w) {
+    std::vector<std::string_view> words;
     std::string_view id = w.attribute("id").value();
-    for (int skip = 0; skip < 2; ++skip) {
-        auto at = id.find('_');
-        if (at == std::string_view::npos) return L("Other");
-        id.remove_prefix(at + 1);
-    }
-    auto size = id.substr(0, id.find('_'));
-    if (size == "xs") return L("Very small (XS)");
-    if (size == "s") return L("Small (S)");
-    if (size == "m") return L("Medium (M)");
-    if (size == "l") return L("Large (L)");
-    if (size == "xl") return L("Very large (XL)");
+    for (std::size_t at; (at = id.find('_')) != std::string_view::npos; id.remove_prefix(at + 1)) words.push_back(id.substr(0, at));
+    words.push_back(id);
+    auto label = [](std::string_view size) -> const char* {
+        if (size == "xs") return L("Very small (XS)");
+        if (size == "s") return L("Small (S)");
+        if (size == "m") return L("Medium (M)");
+        if (size == "l") return L("Large (L)");
+        if (size == "xl") return L("Very large (XL)");
+        return nullptr;
+    };
+    if (words.size() > 3)
+        if (auto s = label(words[2])) return s;
+    if (words.size() > 2)
+        if (auto s = label(words[1])) return s;
     return L("Other");
 }
 

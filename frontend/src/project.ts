@@ -5,6 +5,7 @@ export interface ProjectInfo {
   id: string;
   name: string;
   folder: string;
+  packed?: boolean;  // its files are in catalogs: it is shown, but edited in its unpacked form
 }
 
 export interface CheckMessage {
@@ -27,6 +28,7 @@ export interface CheckResult {
 }
 
 export const pickFolder = (title: string) => request<string | null>("dialog.pickFolder", { title });
+export const unpackProject = (from: string, to: string) => request<ProjectInfo>("project.unpack", { from, to });
 export const openProject = (path: string) => request<ProjectInfo>("project.open", { path });
 export const newProject = (p: { path: string; id: string; name: string; author: string }) =>
   request<ProjectInfo>("project.new", p);

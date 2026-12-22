@@ -1,7 +1,9 @@
 #pragma once
 // X4Kit projects: an extension in source form (content.xml + files at their game paths), built into the layout the
 // game loads (ext_01.cat/.dat, subst_01.cat/.dat, loose UI files). docs/PROJECTS.md
+#include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -34,6 +36,21 @@ struct PackResult {
 // Builds `project` into <out>/<id>/. Every XML file must parse. A folder already there is replaced only when an
 // earlier pack made it (marker file), never otherwise. Throws Error.
 PackResult pack_project(const std::filesystem::path& project, const std::filesystem::path& out);
+
+struct UnpackResult {
+    std::size_t ext = 0, subst = 0, loose = 0;  // files written
+    std::uint64_t bytes = 0;
+    std::vector<std::string> notes;  // what the source form cannot keep as it was
+};
+
+// The source form of a packed extension (ext_NN.cat, subst_NN.cat, loose files beside them), as a project that
+// pack_project builds again: every file byte for byte at its path, a later catalog winning as in the game; subst files
+// under subst/. `out` must not exist or be empty. `progress(done, total)` in bytes; throws Error, also when the drive
+// has too little room. docs/PROJECTS.md "Packed mods"
+UnpackResult unpack_extension(const std::filesystem::path& packed, const std::filesystem::path& out,
+                              const std::function<void(std::uint64_t, std::uint64_t)>& progress = {});
+// whether a folder holds a packed extension (its files in catalogs) rather than a project
+bool is_packed_extension(const std::filesystem::path& folder);
 
 // Copies a folder built by pack_project into <extensions_dir>/<id>/ and returns the files written. An existing folder
 // there is replaced only when it carries pack's marker (an earlier install), never a folder made otherwise.

@@ -75,7 +75,7 @@ class Editor {
 public:
     explicit Editor(const EntityStore& store) : store_(store), source_([&store](const std::string& p, bool with) { return store.document(p, with); }) {
         if (store.project().empty()) throw Error("no project is open");
-        for (char c : store.project()) {
+        for (char c : store.project_dir()) {
             const bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
             mark_ += ok ? c : c >= 'A' && c <= 'Z' ? char(c + 32) : '_';
         }
@@ -93,7 +93,7 @@ public:
 
     // the project's own file for one class of macros, made when missing: "extensions/<id>/maps/xu_ep2_universe/<id>_zones.xml"
     std::string own_path(const char* what) const {
-        const auto id = normalize_path(store_.project());
+        const auto id = normalize_path(store_.project_dir());
         return "extensions/" + id + "/maps/xu_ep2_universe/" + mark_ + "_" + what + ".xml";
     }
     pugi::xml_node own_root(const char* what) {

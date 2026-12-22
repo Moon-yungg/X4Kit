@@ -6,6 +6,7 @@ import {
   Scene, SkeletonHelper, Texture, Vector3, WebGLRenderer, type Object3D,
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { wheelZoomsAlways } from "../orbitWheel";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { bytes } from "../gameMaterials";
@@ -56,6 +57,7 @@ export class View {
     this.scene.add(this.camera);
     host.appendChild(this.renderer.domElement);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    wheelZoomsAlways(this.controls);
     this.controls.addEventListener("change", this.draw);
     this.resize = new ResizeObserver(this.layout);
     this.resize.observe(host);

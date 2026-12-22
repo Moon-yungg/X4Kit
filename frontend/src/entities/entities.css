@@ -117,6 +117,9 @@
 .rows-grid td { padding: 2px var(--space-8); border-top: 1px solid var(--border); }
 .patch-preview pre { margin: 0 0 var(--space-12); padding: var(--space-12); overflow: auto; max-height: 50vh; background: var(--view); font: var(--font-12) var(--font-mono); user-select: text; }
 .patch-path { color: var(--text-dim); margin-bottom: var(--space-4); }
+.patch-part { color: var(--text-dim); margin: var(--space-4) 0; }
+.patch-added { border-left: 2px solid var(--success); }
+.patch-taken { border-left: 2px solid var(--danger); background: var(--code-removed-line); }
 
 /* the equipment column takes width from the 3D view: the box grows in height for it */
 :root { --entity-model-height: 340px; --entity-model-height-equipping: min(600px, 72vh); }
@@ -155,3 +158,17 @@
 .compare-columns { max-height: 50vh; overflow: auto; }
 .compare-columns .ui-checkbox { display: flex; min-height: 24px; }
 .compare-section { margin: var(--space-8) 0 var(--space-4); color: var(--text-dim); font-size: var(--font-11); }
+
+/* a job's ships: icon, name, share */
+.job-ships { display: flex; flex-direction: column; gap: var(--space-4); }
+.job-ship { display: flex; align-items: center; gap: var(--space-8); }
+.job-ship-share { margin-left: auto; color: var(--text-dim); }
+.job-ship-macro { color: var(--text-dim); }
+
+/* a text field with its translations below it */
+.name-field { display: flex; flex-direction: column; gap: var(--space-4); }
+.translations { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-4); }
+.translations-list { display: flex; flex-direction: column; gap: var(--space-8); width: 100%; }
+.translations-row { display: flex; flex-direction: column; gap: var(--space-2); }
+.translations-lang { color: var(--text-dim); }
+.translations-missing { color: var(--warning); }

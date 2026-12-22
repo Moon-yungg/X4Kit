@@ -10,9 +10,13 @@ export interface GameState {
   folder?: string;
   version?: string;
   extensions?: { id: string; name: string; version: string }[];
+  // every extension found: `game` whether the game loads it (your choice in its menu, else its content.xml), `on` whether
+  // X4Kit does (its own switch in the settings goes first)
+  installed?: { id: string; name: string; description: string; folder: string; game: boolean; on: boolean; egosoft: boolean; project: boolean; workshop: string }[];
   project?: ProjectInfo | null;
   error?: string;
   noGame?: boolean;  // an error because there is no X4 folder
+  notice?: { missingProject?: string } | null;  // the mod open last time is not where it was
 }
 
 let game: GameState = { state: "loading" };

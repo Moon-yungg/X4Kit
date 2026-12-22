@@ -133,8 +133,24 @@ button.status-item:hover { background: var(--hover); color: var(--text); }
 .settings-keys dd { margin: 0 0 0 auto; }
 .settings-keys kbd { padding: 1px var(--space-8); border-radius: var(--radius-field); background: var(--raised); font: inherit; }
 .check .ui-banner { margin-top: var(--space-16); }
+.check-group { padding: var(--space-8) 0; }
+.check-group + .check-group, .check-group + .check-row { border-top: var(--hairline) solid var(--border); }
+.check-group-text { color: var(--text-dim); margin: var(--space-4) 0; }
 .check-summary { color: var(--text-dim); }
 .check-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-8); padding: var(--space-4) 0; }
 .check-row + .check-row { border-top: var(--hairline) solid var(--border); }
 .check-text { width: 100%; padding-left: var(--space-24); color: var(--text-dim); overflow-wrap: anywhere; }
 .check-target { font-family: var(--font-mono); font-size: var(--font-11); user-select: text; }
+
+/* a packed mod: the way to its editable form */
+.mod-packed { margin: var(--space-4); }
+.mod-packed .ui-banner-text { display: flex; flex-direction: column; gap: var(--space-4); align-items: flex-start; }
+.mod-progress { color: var(--text-dim); }
+
+/* a mod being opened, where it was asked for */
+.mod-opening { display: flex; gap: var(--space-8); align-items: flex-start; padding: var(--space-16); border-radius: var(--radius-card); background: var(--card); box-shadow: var(--edge-shadow); max-width: 520px; }
+.mod-opening-text { color: var(--text-dim); margin-top: var(--space-4); }
+
+/* the extensions X4Kit reads, each with its switch */
+.settings-extension { display: flex; align-items: center; justify-content: space-between; gap: var(--space-16); padding: var(--space-4) 0; }
+.settings-extension-facts { color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

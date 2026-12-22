@@ -10,6 +10,7 @@ import { t } from "../i18n";
 import { Glyph } from "../icons";
 import { fail } from "../shell/documents";
 import { openDocument } from "../shell/workbench";
+import { setGalaxyChoice, useGalaxyChoice } from "./galaxyChoice";
 import { askForMod } from "../shell/ModDialogs";
 import { EntityPicker } from "../entities/EntityPicker";
 import { NewPlaceDialog } from "./MapDialogs";
@@ -21,23 +22,25 @@ import "./map.css";
 const positionDoc = (c: Cluster) => entityDoc("clusterposition", c.connection);
 export const movedClusters = () => dirtyDocs().filter((doc) => doc.startsWith("entity:clusterposition:"));
 
-function useGalaxy() {
+function useGalaxy(wanted: string) {
   const generation = useGeneration();
   const ready = useGame().state === "ready";
   const [state, setState] = useState<{ galaxy: Galaxy | null; error: string }>({ galaxy: null, error: "" });
   useEffect(() => {
     if (!ready) return;
     let live = true;
-    request<Galaxy>("map.get", { lang: gameLanguage() }).then(
+    request<Galaxy>("map.get", { lang: gameLanguage(), galaxy: wanted }).then(
       (galaxy) => live && setState({ galaxy, error: "" }),
       (e: Error) => live && setState((s) => ({ ...s, error: e.message })),
     );
     return () => {
       live = false;
     };
-  }, [generation, ready]);
+  }, [generation, ready, wanted]);
   return state;
 }
+// "swi_galaxy_macro" -> "swi galaxy"
+const galaxyLabel = (macro: string) => macro.replace(/_macro$/i, "").replace(/_/g, " ");
 
 // a game colour can be nearly black (they are made to glow): keep the hue, lift it to a visible brightness
 function visible([r, g, b]: [number, number, number]): string {
@@ -62,7 +65,9 @@ type Tool = "" | "move" | "cluster" | "gate";
 interface View { x: number; y: number; scale: number }  // the map point in the middle, pixels per unit
 
 export function MapView({ onSave }: { onSave: () => void }) {
-  const { galaxy, error } = useGalaxy();
+  // the galaxy shown: "" lets the host take the one most game starts use
+  const wanted = useGalaxyChoice(), setWanted = setGalaxyChoice;
+  const { galaxy, error } = useGalaxy(wanted);
   const kinds = useKinds();
   const wares = useEntities("ware").rows;
   const drafts = useDraftVersion();
@@ -228,9 +233,15 @@ export function MapView({ onSave }: { onSave: () => void }) {
       <Toolbar label={t("Galaxy map")} className="entity-toolbar">
         <Button icon={Glyph.Save} variant={moved.length ? "primary" : "default"} disabled={!moved.length} title="Ctrl+S" onClick={onSave}>{t("Save")}</Button>
         <Button icon={Glyph.Discard} variant="quiet" disabled={!moved.length} onClick={() => moved.forEach(discard)}>{t("Discard")}</Button>
-        <Button variant={moving ? "primary" : "quiet"} aria-pressed={moving} onClick={() => setTool(moving ? "" : "move")}>{t("Move clusters")}</Button>
-        <Button variant={tool === "cluster" ? "primary" : "quiet"} icon={Glyph.Add} aria-pressed={tool === "cluster"} onClick={() => setTool(tool === "cluster" ? "" : "cluster")}>{t("New cluster")}</Button>
+        {galaxy?.editable !== false && <>
+          <Button variant={moving ? "primary" : "quiet"} aria-pressed={moving} onClick={() => setTool(moving ? "" : "move")}>{t("Move clusters")}</Button>
+          <Button variant={tool === "cluster" ? "primary" : "quiet"} icon={Glyph.Add} aria-pressed={tool === "cluster"} onClick={() => setTool(tool === "cluster" ? "" : "cluster")}>{t("New cluster")}</Button>
+        </>}
         <ToolbarSpacer />
+        {(galaxy?.galaxies.length ?? 0) > 0 && (
+          <SelectField ariaLabel={t("Galaxy")} value={galaxy!.galaxy} onChange={setWanted} className="map-mode"
+            options={galaxy!.galaxies.map((g) => ({ value: g.macro, label: t("%1 (%2 game starts)", galaxyLabel(g.macro), g.starts) }))} />
+        )}
         <SelectField ariaLabel={t("Colour by")} value={mode} onChange={setMode} className="map-mode"
           options={[
             { value: "owner", label: t("Owner") }, { value: "sunlight", label: t("Sunlight") },

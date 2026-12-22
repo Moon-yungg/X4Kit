@@ -1,5 +1,7 @@
 #include "x4/gamefs.h"
 
+#include <algorithm>
+
 #include <cstdlib>
 #include <fstream>
 #include <regex>
@@ -174,7 +176,13 @@ std::unique_ptr<GameFs> GameFs::open(const GameFsOptions& options) {
             continue;
         }
         if (excluded.contains(key)) continue;
-        bool on = forced.contains(key) || options.select == ExtensionSelect::All ||
+        bool on = false;
+        if (auto o = std::find_if(options.overrides.begin(), options.overrides.end(), [&](auto& kv) { return normalize_path(kv.first) == key; });
+            o != options.overrides.end() && !forced.contains(key) && options.select == ExtensionSelect::Manifest) {
+            if (o->second) active.push_back(e);
+            continue;
+        }
+        on = forced.contains(key) || options.select == ExtensionSelect::All ||
                   (options.select == ExtensionSelect::Manifest &&
                    (player.contains(e.id) ? player.at(e.id) : e.enabled)) ||
                   (options.select == ExtensionSelect::List && wanted.contains(key));
@@ -185,6 +193,7 @@ std::unique_ptr<GameFs> GameFs::open(const GameFsOptions& options) {
     for (auto& e : fs->active_) {
         Layer l;
         l.owner = e.id;
+        l.dir = e.dir;
         for (auto& cat : list_catalogs(e.folder, "ext_")) l.ext.push_back(std::make_unique<Catalog>(Catalog::open(cat)));
         for (auto& cat : list_catalogs(e.folder, "subst_")) l.subst.push_back(std::make_unique<Catalog>(Catalog::open(cat)));
         const bool project = fs->projects_.contains(normalize_path(e.id));
@@ -246,7 +255,7 @@ void GameFs::build_index() {
             std::error_code ec;
             own[key] = {key, l.owner, Source::Loose, nullptr, nullptr, p, std::filesystem::file_size(p, ec)};
         }
-        const std::string prefix = "extensions/" + normalize_path(l.owner) + "/";
+        const std::string prefix = "extensions/" + normalize_path(l.dir) + "/";
         for (auto& [key, ref] : own) {
             auto it = files_.find(key);
             bool targets_existing = (it != files_.end() && it->second.base) || key.starts_with("extensions/");

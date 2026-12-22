@@ -174,7 +174,8 @@ TEST(entity_rename_writes_texts_of_the_project) {
     World w;
     w.save(w.store().edit(kind("ware"), "cells", {{"name", val("Super (Zellen)")}}, 49));
     CHECK_EQ(w.store().read(kind("ware"), "cells", 49)->summary.name, std::string("Super (Zellen)"));
-    CHECK_EQ(w.store().read(kind("ware"), "cells", 44)->summary.name, std::string("Super (Zellen)"));  // no other wording yet
+    // the other languages keep the game's wording: changing the German name is no English one
+    CHECK_EQ(w.store().read(kind("ware"), "cells", 44)->summary.name, std::string("Energy Cells"));
     auto ref = w.store().read(kind("ware"), "cells", 49)->values["name"].text;
     w.save(w.store().edit(kind("ware"), "cells", {{"name", val("Zellen")}}, 49));  // the same text entry again
     CHECK_EQ(w.store().read(kind("ware"), "cells", 49)->values["name"].text, ref);
@@ -499,6 +500,48 @@ TEST(entity_names_no_longer_used_go) {
     CHECK(!std::filesystem::exists(t49));
 }
 
+TEST(entity_changes_of_a_file_the_game_lacks_are_told) {
+    // a mod made with a DLC the player does not have patches files that are not there: listed, not read
+    World w;
+    w.put("mod/extensions/ego_dlc_none/md/setup.xml", "<diff><add sel='/mdscript'/></diff>");
+    w.reload();
+    auto changes = w.store().project_changes(49);
+    CHECK_EQ(changes.size(), std::size_t(1));
+    CHECK_EQ(changes.at(0).action, std::string("missing"));
+    CHECK(w.store().unused_texts({}).empty());
+}
+
+TEST(entity_save_adds_to_the_mods_own_patch) {
+    // a mod's patch is its author's work: a new value is added to it, comments and order stay
+    World w;
+    // (blank lines, odd indents and trailing blanks are the author's too: every save keeps them)
+    const std::string mine = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<diff>\n  <!-- author: no ice -->\n\n"
+                             "     <replace sel=\"/wares/ware[@id='ice']/@transport\">container</replace>   \n\n</diff>\n";
+    w.put("mod/libraries/wares.xml", mine);
+    w.reload();
+    auto read = [&] {
+        std::ifstream in(w.root / "mod/libraries/wares.xml", std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    w.save(w.store().edit(kind("ware"), "cells", {{"price_average", val("20")}}, 49));
+    auto once = read();
+    CHECK(once.starts_with(mine.substr(0, mine.rfind("</diff>"))));  // the author's text, unchanged
+    CHECK(once.find("price/@average\">20</replace>") != std::string::npos);
+    w.save(w.store().edit(kind("ware"), "cells", {{"price_average", val("21")}}, 49));
+    auto twice = read();
+    CHECK(twice.find(">20<") == std::string::npos);  // the value it set is changed in place, not added again
+    CHECK(twice.find("price/@average\">21</replace>") != std::string::npos);
+    CHECK(twice.find("author: no ice") != std::string::npos);
+    CHECK(twice.starts_with(mine.substr(0, mine.rfind("</diff>"))));  // a value changed in place: only its own bytes
+    // set back: the patch is byte for byte the author's again
+    w.save(w.store().edit(kind("ware"), "cells", {{"price_average", w.store().read(kind("ware"), "cells", 49)->game_values.at("price_average")}}, 49));
+    CHECK(read() == mine);
+    // the mod's own change, reverted in the form, makes its patch say so
+    auto d = w.store().read(kind("ware"), "ice", 49);
+    w.save(w.store().edit(kind("ware"), "ice", {{"transport", d->game_values.at("transport")}}, 49));
+    CHECK_EQ(w.store().read(kind("ware"), "ice", 49)->values.at("transport").text, std::string("solid"));
+}
+
 TEST(entity_descriptions_are_sound) {
     std::set<std::string> ids;
     for (auto& k : x4::entity_kinds()) {
@@ -518,4 +561,23 @@ TEST(entity_descriptions_are_sound) {
                 x4::get_path(d.append_child("x"), f.path);  // parses
             }
     }
+}
+
+TEST(entity_job_ships_follow_ships_and_groups) {
+    // a job's <select faction tags size> -> ships.xml categories -> shipgroups.xml macros
+    auto ships = x4::parse_xml(R"(<ships>
+  <ship id="arg_trader_m" group="g_trader_m"><category tags="[trader, container, mission]" faction="[argon, hatikvah]" size="ship_m"/></ship>
+  <ship id="arg_trader_l" group="g_trader_l"><category tags="[trader, container]" faction="[argon]" size="ship_l"/></ship>
+  <ship id="par_trader_m" group="g_par_m"><category tags="[trader, container]" faction="[paranid]" size="ship_m"/></ship>
+</ships>)", "ships");
+    auto groups = x4::parse_xml(R"(<groups>
+  <group name="g_trader_m"><select macro="ship_a_macro" weight="40"/><select macro="ship_b_macro" weight="10"/></group>
+  <group name="g_trader_l"><select macro="ship_c_macro"/></group>
+  <group name="g_par_m"><select macro="ship_d_macro"/></group>
+</groups>)", "groups");
+    auto found = x4::job_ships(*ships, *groups, "hatikvah", "[trader, container]", "ship_m");
+    CHECK_EQ(found.size(), std::size_t(2));
+    CHECK(found[0].macro == "ship_a_macro" && found[0].weight == 40 && found[0].entry == "arg_trader_m");
+    CHECK_EQ(x4::job_ships(*ships, *groups, "argon", "trader", "").size(), std::size_t(3));  // any size
+    CHECK(x4::job_ships(*ships, *groups, "argon", "[trader, mission]", "ship_l").empty());   // every tag must be there
 }

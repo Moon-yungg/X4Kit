@@ -1,16 +1,18 @@
 // One entity as a page: who it is, then its sections as cards. The XML stays out of sight ("What gets written" shows
 // the patch for those who want it).
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { request } from "../bridge";
 import { gameLanguage, useGame, useGeneration } from "../game";
 import { t } from "../i18n";
 import { Glyph } from "../icons";
 import { fail, saveDocument } from "../shell/documents";
 import { openDocument, pinDocument } from "../shell/workbench";
-import { Button, Checkbox, cx, Dialog, ErrorState, IconButton, Section, Skeleton, TextField, toast, Toolbar, ToolbarSpacer } from "../ui";
+import { Button, Checkbox, cx, Dialog, ErrorState, GameText, IconButton, Section, Skeleton, TextField, toast, Toolbar, ToolbarSpacer } from "../ui";
 import { currentValue, discard, endStep, entityDoc, forgetSaved, isDirty, justSaved, redo, setField, setFields, undo, useDraft } from "./drafts";
 import { EntityIcon } from "./EntityIcon";
-import { kindById, sameValue, useKinds, type Entity, type Value } from "./model";
+import { JobShips } from "./JobShips";
+import { EntityPlace } from "./Translations";
+import { kindById, plainSummary, sameValue, useKinds, type Entity, type Value } from "./model";
 import { startWidgets } from "./starts";
 import { PlainFields, RowsWidget, widgets } from "./widgets";
 
@@ -22,7 +24,7 @@ export function useEntity(kind: string, id: string) {
   const [state, setState] = useState<{ entity: Entity | null; error: string; missing: boolean }>({ entity: null, error: "", missing: false });
   useEffect(() => {
     let live = true;
-    request<Entity | null>("entity.get", { kind, id, lang: gameLanguage() }).then(
+    request<Entity | null>("entity.get", { kind, id, lang: gameLanguage() }).then((e) => e && { ...e, summary: plainSummary(e.summary) }).then(
       (entity) => {
         if (!live) return;
         forgetSaved(entityDoc(kind, id));
@@ -74,24 +76,44 @@ function DuplicateDialog({ kind, entity, onClose }: { kind: string; entity: Enti
   );
 }
 
+// per file: the plain patch (missions), or for an entity what the mod already changes of it ("mine", as its author
+// wrote it) and what saving adds or takes out
+type PatchFile = { path: string; diff?: string; mine?: string[]; added?: string; taken?: string[] };
+
 export function PatchDialog({ method = "entity.preview", kind, id, changes, onClose }: { method?: string; kind?: string; id: string; changes: Record<string, unknown>; onClose: () => void }) {
-  const [files, setFiles] = useState<{ path: string; diff: string }[] | null>(null);
+  const [files, setFiles] = useState<PatchFile[] | null>(null);
   useEffect(() => {
-    request<{ path: string; diff: string }[]>(method, { kind, id, changes, lang: gameLanguage() }).then(setFiles, (e: Error) => {
+    request<PatchFile[]>(method, { kind, id, changes, lang: gameLanguage() }).then(setFiles, (e: Error) => {
       fail(e);
       onClose();
     });
   }, [method, kind, id, changes, onClose]);
+  const empty = files?.every((f) => !f.diff && !f.mine?.length && !f.added && !f.taken?.length);
   return (
     <Dialog title={t("What gets written")} size="wide" onClose={onClose} footer={<Button onClick={onClose}>{t("Close")}</Button>}>
-      {!files ? <Skeleton /> : files.length === 0 ? <p className="form-note">{t("Nothing differs from the game.")}</p> : files.map((f) => (
+      {!files ? <Skeleton /> : empty ? <p className="form-note">{t("Nothing differs from the game.")}</p> : files.map((f) => (
         <div key={f.path} className="patch-preview">
           <div className="patch-path">{f.path}</div>
-          <pre>{f.diff}</pre>
+          {f.diff !== undefined && <pre>{f.diff}</pre>}
+          {!!f.mine?.length && <><div className="patch-part">{t("What your mod already changes here")}</div><pre>{f.mine.join("\n")}</pre></>}
+          {!!f.taken?.length && <><div className="patch-part">{t("Saving takes out")}</div><pre className="patch-taken">{f.taken.join("\n")}</pre></>}
+          {!!f.added && <><div className="patch-part">{t("Saving adds")}</div><pre className="patch-added">{f.added.trimEnd()}</pre></>}
+          {f.diff === undefined && !f.added && !f.taken?.length && <p className="form-note">{t("Your unsaved changes add nothing here.")}</p>}
         </div>
       ))}
     </Dialog>
   );
+}
+
+// A whole station to show: a plan's own page, or a start station by its plan ('ter_defence', in quotes) or finished macro;
+// one the game picks by faction and kind has no model of its own
+function wholeStation(kind: string, id: string, entity: Entity): { plan?: string; name?: string } | null {
+  if (kind === "stationplan") return { plan: id };
+  if (kind !== "startstation") return null;
+  const plan = (entity.values.plan?.text ?? "").replace(/^['"]|['"]$/g, "").trim();
+  if (plan) return { plan };
+  const macro = entity.values.macro?.text?.trim();
+  return macro ? { name: macro } : null;
 }
 
 export function EntityDocument({ kind: kindId, id }: { kind: string; id: string }) {
@@ -102,6 +124,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
   const draft = useDraft(doc);
   const project = useGame().project;
   const [dialog, setDialog] = useState<"" | "duplicate" | "patch">("");
+  const place = useMemo(() => ({ kind: kindId, id }), [kindId, id]);
 
   if (missing) return <ErrorState title={t("%1 is not in the game any more", id)} error={t("It may belong to an extension that is switched off.")} />;
   if (error && !loaded) return <ErrorState title={t("This could not be opened")} error={error} />;
@@ -146,7 +169,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
         <header className="entity-head">
           <EntityIcon kind={kindId} icon={entity.summary.icon} size={64} />
           <div className="entity-title">
-            <h1>{name}</h1>
+            <h1><GameText text={name} /></h1>
             <div className="entity-sub">
               <span>{t(kind.label)}</span>
               {added ? <span className="badge badge-added">{t("New in your mod")}</span> : entity.summary.modified && <span className="badge badge-changed">{t("Changed by your mod")}</span>}
@@ -157,7 +180,13 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
         {added && kindId === "gamestart" && (
           <p className="form-note entity-note">{t("If the copy takes part in the scripts of its original, they expect its ship, people and place: after changing those, try the start in the game.")}</p>
         )}
+        <EntityPlace.Provider value={place}>
         <div className="entity-sections">
+          {!(entity.macro && entity.macroPath) && wholeStation(kindId, id, entity) && (
+            <Section title={t("3D model")} className="entity-section entity-section-wide">
+              <div className="entity-model"><Suspense fallback={<Skeleton />}><ModelView {...wholeStation(kindId, id, entity)!} panel={false} /></Suspense></div>
+            </Section>
+          )}
           {entity.macro && entity.macroPath && (
             <Section title={t("3D model")} className="entity-section entity-section-wide">
               <div className="entity-model"><Suspense fallback={<Skeleton />}><ModelView name={entity.macro} panel={false} /></Suspense></div>
@@ -176,7 +205,9 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
               </Section>
             );
           })}
+          {kindId === "job" && <JobShips values={{ faction: value("faction"), ship_faction: value("ship_faction"), ship_tags: value("ship_tags"), ship_size: value("ship_size") }} />}
         </div>
+        </EntityPlace.Provider>
       </div>
       {dialog === "duplicate" && <DuplicateDialog kind={kindId} entity={entity} onClose={() => setDialog("")} />}
       {dialog === "patch" && <PatchDialog kind={kindId} id={id} changes={draft.changes} onClose={() => setDialog("")} />}

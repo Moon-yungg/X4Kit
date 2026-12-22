@@ -72,6 +72,9 @@ x4::GameFsOptions with_settings(const x4::GameFsOptions& command_line, const jso
     if (o.game.empty()) o.game = folder_of(settings, "gameFolder");
     if (o.user_folder.empty()) o.user_folder = folder_of(settings, "userFolder");
     if (o.user_folder.empty()) o.user_folder = x4::find_user_folder();
+    if (auto own = settings.find("extensions"); own != settings.end() && own->is_object())
+        for (auto& [id, on] : own->items())
+            if (on.is_boolean()) o.overrides[id] = on.get<bool>();
     auto workshop = settings.find("workshop");
     o.workshop = workshop == settings.end() || !workshop->is_boolean() || workshop->get<bool>();
     // as the CLI: the extensions the game reads beside the player's folder
@@ -87,12 +90,17 @@ std::string change_settings(json& settings, const json& values) {
     auto next = settings;
     for (auto& [key, value] : values.items()) {
         const bool folder = key == "gameFolder" || key == "userFolder" || key == "modFolder";
-        if (!folder && key != "author" && key != "workshop" && key != "recentProjects") throw x4::Error("unknown setting " + key);
+        if (!folder && key != "author" && key != "workshop" && key != "recentProjects" && key != "extensions") throw x4::Error("unknown setting " + key);
         if (value.is_null() || value == "") {
             next.erase(key);
             continue;
         }
-        if (key == "workshop" ? !value.is_boolean() : key == "recentProjects" ? !value.is_array() : !value.is_string())
+        if (key == "extensions") {  // {id: on}: X4Kit's own choice; an id left out follows the game
+            if (!value.is_object()) throw x4::Error("bad value for extensions");
+            for (auto& [id, on] : value.items())
+                if (!on.is_boolean() || id.empty() || id.size() > 200) throw x4::Error("bad value for extensions");
+        }
+        if (key == "workshop" ? !value.is_boolean() : key == "recentProjects" ? !value.is_array() : key == "extensions" ? !value.is_object() : !value.is_string())
             throw x4::Error("bad value for " + key);
         if (folder) {
             auto path = x4::utf8_path(value.get<std::string>());

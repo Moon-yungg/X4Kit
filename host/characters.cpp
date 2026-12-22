@@ -162,7 +162,7 @@ json list(const CharacterContext& ctx, int lang) {
         for (auto& c : x4::project_characters(ctx.project->folder)) {
             mine.push_back(mine_json(c));
             own.insert(x4::character_macro(c.place.id));
-            looks[x4::normalize_path("extensions/" + ctx.project->id + "/assets/characters/" + c.place.id + "/" + c.place.id)] = c.place.id;
+            looks[x4::normalize_path("extensions/" + ctx.project->dir + "/assets/characters/" + c.place.id + "/" + c.place.id)] = c.place.id;
         }
     // each macro with what it takes from the one it is based on; looked up here, since read_character_macro searches the
     // whole document for every name
@@ -478,8 +478,8 @@ json Characters::handle(const CharacterContext& ctx, const std::string& method, 
         c.triangles = r.triangles;
         c.lod_triangles = r.lod_triangles;
         std::tie(c.source_size, c.source_time) = stamp;
-        auto out = x4::place_character(docs, project.id, c.place, lang, &r.actor);
-        x4::add_character_files(out, docs, project.id, r, *g, c, [&](std::size_t done, std::size_t all) { tell("pictures", done, all); });
+        auto out = x4::place_character(docs, project.dir, c.place, lang, &r.actor);
+        x4::add_character_files(out, docs, project.dir, r, *g, c, [&](std::size_t done, std::size_t all) { tell("pictures", done, all); });
         tell("write");
         x4::write_character(*ctx.base, project.folder, out, c);
         ctx.reload();
@@ -492,14 +492,14 @@ json Characters::handle(const CharacterContext& ctx, const std::string& method, 
         auto c = x4::project_character(project.folder, id);
         if (!c) throw x4::Error("no such character");
         read_place(c->place, params.value("changes", json::object()));
-        auto out = x4::place_character(docs, project.id, c->place, lang);
+        auto out = x4::place_character(docs, project.dir, c->place, lang);
         x4::write_character(*ctx.base, project.folder, out, *c);
         ctx.reload();
         return {{"id", id}, {"notes", messages_json(out.notes)}};
     }
     if (method == "character.remove") {
         if (!x4::project_character(project.folder, id)) throw x4::Error("no such character");
-        x4::delete_character(*ctx.base, project.folder, x4::remove_character(docs, project.id, id, project.folder), id);
+        x4::delete_character(*ctx.base, project.folder, x4::remove_character(docs, project.dir, id, project.folder), id);
         ctx.reload();
         return true;
     }
@@ -509,7 +509,7 @@ json Characters::handle(const CharacterContext& ctx, const std::string& method, 
         read_place(c.place, params);
         if (x4::project_character(project.folder, id)) throw x4::MessageError({x4::L("Your mod already has an NPC with the id %1."), {id}});
         if (c.place.look.empty()) c.place.look = x4::character_look(*ctx.store->document(kMacros), c.place.like);
-        x4::write_character(*ctx.base, project.folder, x4::place_character(docs, project.id, c.place, lang), c);
+        x4::write_character(*ctx.base, project.folder, x4::place_character(docs, project.dir, c.place, lang), c);
         ctx.reload();
         return {{"id", id}};
     }

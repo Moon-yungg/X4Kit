@@ -2,7 +2,7 @@
 // its equipment, wares as chips, relations in the points the player sees. A loadout uses the ship's.
 import { lazy, Suspense, useEffect, useMemo, useState, type ComponentType } from "react";
 import { request } from "../bridge";
-import { sizeShort, type Slot, type Slots } from "../equipment";
+import { plainSlots, sizeShort, type Slot, type Slots } from "../equipment";
 import { gameLanguage, useGeneration } from "../game";
 import { GameIcon } from "../GameIcon";
 import { t } from "../i18n";
@@ -191,7 +191,7 @@ function useSlots(ship: string): Slots | null {
   useEffect(() => {
     if (!ship) return;
     let live = true;
-    request<Slots>("model.slots", { name: ship, lang: gameLanguage() }).then(
+    request<Slots>("model.slots", { name: ship, lang: gameLanguage() }).then(plainSlots).then(
       (data) => live && setState({ ship, data }),
       () => live && setState({ ship, data: { macro: ship, loadout: "", slots: [], fits: [], items: [] } }),
     );
@@ -222,7 +222,7 @@ const copyOf = (values: Values, keys: readonly string[]): Values =>
 
 // equipment for a ship just chosen: the game's own loadout for it, else something basic; supplies and software stay
 export async function equipmentFor(ship: string, now: (key: string) => Value): Promise<Values> {
-  const data = await request<Slots>("model.slots", { name: ship, lang: gameLanguage() });
+  const data = plainSlots(await request<Slots>("model.slots", { name: ship, lang: gameLanguage() }));
   const id = namedLoadout(data.loadout);
   const own = id ? await request<Entity | null>("entity.get", { kind: "loadout", id, lang: gameLanguage() }) : null;
   const size = shipSize(ship);

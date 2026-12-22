@@ -1,7 +1,9 @@
 #include "x4/project.h"
 
 #include <algorithm>
+#include <chrono>
 #include <fstream>
+#include <map>
 
 #include "x4/error.h"
 #include "x4/extension.h"
@@ -47,6 +49,89 @@ ProjectFiles scan_project(const std::filesystem::path& project) {
     return out;
 }
 
+bool is_packed_extension(const std::filesystem::path& folder) {
+    return !list_catalogs(folder, "ext_").empty() || !list_catalogs(folder, "subst_").empty();
+}
+
+UnpackResult unpack_extension(const std::filesystem::path& packed, const std::filesystem::path& out,
+                              const std::function<void(std::uint64_t, std::uint64_t)>& progress) {
+    parse_extension(packed);  // throws without a content.xml
+    std::error_code ec;
+    if (std::filesystem::exists(out, ec) && !std::filesystem::is_empty(out, ec))
+        throw Error(out.string() + " is not empty: unpack goes into a new folder");
+    // every file once: the last catalog of a kind that has it wins, as the game reads them
+    struct Source {
+        const Catalog* catalog;
+        const CatalogEntry* entry;
+    };
+    std::vector<Catalog> catalogs;
+    std::map<std::string, Source> ext, subst;
+    for (auto [prefix, into] : {std::pair{"ext_", &ext}, std::pair{"subst_", &subst}})
+        for (auto& cat : list_catalogs(packed, prefix)) catalogs.push_back(Catalog::open(cat));
+    std::size_t at = 0;
+    for (auto [prefix, into] : {std::pair{"ext_", &ext}, std::pair{"subst_", &subst}})
+        for (std::size_t n = list_catalogs(packed, prefix).size(); n > 0; --n, ++at)
+            for (auto& e : catalogs[at].entries()) (*into)[e.key] = {&catalogs[at], &e};
+    std::uint64_t total = 0, done = 0;
+    for (auto* group : {&ext, &subst})
+        for (auto& [key, s] : *group) total += s.entry->size;
+    std::vector<std::filesystem::path> loose;
+    for (auto& f : std::filesystem::recursive_directory_iterator(packed, ec)) {
+        if (!f.is_regular_file()) continue;
+        auto rel = std::filesystem::relative(f.path(), packed).generic_string();
+        const auto name = f.path().filename().string();
+        const bool catalog = rel.find('/') == std::string::npos && (name.ends_with(".cat") || name.ends_with(".dat"));
+        if (catalog || rel == "content.xml" || name.starts_with(".")) continue;
+        loose.push_back(f.path());
+        total += f.file_size();
+    }
+    if (auto room = std::filesystem::space(out.has_parent_path() ? out.parent_path() : out, ec); !ec && room.available < total + total / 20)
+        throw Error("not enough room: " + std::to_string(total / 1'000'000) + " MB needed, " +
+                    std::to_string(room.available / 1'000'000) + " MB free");
+
+    UnpackResult r;
+    std::filesystem::create_directories(out);
+    std::filesystem::copy_file(packed / "content.xml", out / "content.xml");
+    // the published folder name: the mod's own paths (index entries, materials) say extensions/<it>/
+    {
+        auto u = packed.filename().u8string();
+        std::ofstream(out / ".x4kit-folder") << std::string(u.begin(), u.end()) << "\n";
+    }
+    auto write = [&](const std::filesystem::path& dest, const Source& s) {
+        // (a path that escapes the folder would be a hostile catalog)
+        if (s.entry->key.find("..") != std::string::npos || s.entry->key.starts_with("/"))
+            throw Error("bad path in " + s.catalog->cat_path().string() + ": " + s.entry->path);
+        std::filesystem::create_directories(dest.parent_path());
+        auto bytes = s.catalog->read(*s.entry);
+        std::ofstream(dest, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        // the catalog's time again, so that a new pack writes the same lines
+        std::filesystem::last_write_time(dest, std::chrono::clock_cast<std::chrono::file_clock>(
+                                                   std::chrono::sys_seconds(std::chrono::seconds(s.entry->mtime))), ec);
+        done += s.entry->size;
+        r.bytes += s.entry->size;
+        if (progress) progress(done, total);
+    };
+    for (auto& [key, s] : ext) {
+        if (is_loose_ui(key) || key.starts_with("subst/"))
+            r.notes.push_back(s.entry->path + ": in a catalog, but its path makes the source form treat it otherwise");
+        write(out / utf8_path(s.entry->path), s);
+        ++r.ext;
+    }
+    for (auto& [key, s] : subst) {
+        write(out / "subst" / utf8_path(s.entry->path), s);
+        ++r.subst;
+    }
+    for (auto& f : loose) {
+        auto dest = out / std::filesystem::relative(f, packed);
+        std::filesystem::create_directories(dest.parent_path());
+        std::filesystem::copy_file(f, dest);
+        done += std::filesystem::file_size(f);
+        ++r.loose;
+        if (progress) progress(done, total);
+    }
+    return r;
+}
+
 void create_project(const std::filesystem::path& dir, const NewProject& p) {
     if (p.id.empty()) throw Error("a project needs an id");
     if (std::filesystem::exists(dir / "content.xml")) throw Error((dir / "content.xml").string() + " exists already");
@@ -78,7 +163,7 @@ PackResult pack_project(const std::filesystem::path& project, const std::filesys
             if (normalize_path(f.path).ends_with(".xml")) load_xml_file(f.source);
 
     PackResult r;
-    r.folder = out / utf8_path(ext.id);
+    r.folder = out / utf8_path(ext.dir);
     if (std::filesystem::exists(r.folder)) {
         if (!std::filesystem::exists(r.folder / kMarker))
             throw Error(r.folder.string() + " exists and was not made by x4kit pack; not replacing it");
@@ -86,6 +171,8 @@ PackResult pack_project(const std::filesystem::path& project, const std::filesys
     }
     std::filesystem::create_directories(r.folder);
     std::filesystem::copy_file(project / "content.xml", r.folder / "content.xml");
+    // the name it is published under goes with it: an install of a renamed build still lands there
+    std::ofstream(r.folder / ".x4kit-folder") << ext.dir << "\n";
     if (!files.ext.empty()) write_catalog(r.folder / "ext_01.cat", files.ext);
     if (!files.subst.empty()) write_catalog(r.folder / "subst_01.cat", files.subst);
     for (auto& f : files.loose) {
@@ -105,7 +192,7 @@ std::vector<std::filesystem::path> install_extension(const std::filesystem::path
     if (!std::filesystem::exists(built / kMarker))
         throw Error(built.string() + " is not a folder built by x4kit pack; install takes pack's output");
     auto ext = parse_extension(built);
-    auto dest = extensions_dir / utf8_path(ext.id);
+    auto dest = extensions_dir / utf8_path(ext.dir);
     if (std::filesystem::exists(dest)) {
         if (!std::filesystem::exists(dest / kMarker))
             throw Error(dest.string() + " exists and was not installed by x4kit; not replacing it");

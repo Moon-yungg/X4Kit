@@ -68,7 +68,9 @@ private:
     std::shared_ptr<const x4::MissionStore> missions(const Views& v, const std::string& project_id);
     // each edited document becomes the project's patch (or its file when it is the project's own); one reload after all
     nlohmann::json write_files(const Views& v, const x4::Extension& project, const x4::EditedFiles& files);
-    void remember_project(const std::filesystem::path& folder);  // the recent list in settings.json
+    void remember_project(const std::filesystem::path& folder);
+    void forget_open_project();
+    std::string start_note_;  // the mod that was open last and is not there any more (game state "notice")  // the recent list in settings.json
     nlohmann::json change_settings(const nlohmann::json& values);
 
     std::function<void(std::string)> send_;

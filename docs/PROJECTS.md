@@ -28,6 +28,23 @@ replaces only a folder with that marker. Every XML file must parse, or nothing i
 `x4kit-cli new` makes the project depend on the installed game version and on every installed DLC as optional, so it
 loads after them (their content is what most patches change).
 
+## Packed mods
+
+A mod as it is published keeps its files in catalogs (`ext_01.cat/.dat`, `subst_01.cat/.dat`). X4Kit opens one to read
+it, but does not write into it: a single file cannot be replaced inside a catalog, and a catalog's patches are the
+author's work. `x4kit-cli unpack <packed> <dir>` (in the editor: "Unpack to edit" in My mod) writes the source form:
+every file of the `ext_` catalogs at its path, a later catalog winning as in the game, `subst_` files under `subst/`,
+loose files as they are, each at its catalog time. `pack` builds the same catalogs again.
+
+Saving keeps the author's patches (`project_patch`): of a patch that is there, the operations this edit needs are added
+at its end, the text before them untouched (comments, order, `if`); a `replace` of a value the patch already sets takes
+the new value in place; an operation on the edited element that the edit takes back goes. The result is checked like
+`make_diff`: applied to the game it must give exactly the edited file, with no more misses than the patch had (an
+operation for a DLC this game lacks stays). Otherwise nothing is written and the save says so: the whole difference
+over an author's patch would copy everything it changes into new operations.
+A patch X4Kit wrote itself (byte for byte what it would write now) is written anew. A whole file at a game path (no
+`<diff>`) is the author's own and is not touched.
+
 ## Authoring a patch
 
 ```

@@ -519,7 +519,90 @@ json uv_animations_json(const std::vector<x4::UvAnimation>& list) {
     return out;
 }
 
+// A whole station from its construction plan (libraries/constructionplans.xml): every module's model at the plan's
+// offset (position, then yaw, pitch and roll in degrees). The modules alone, without what hangs on them; coarser
+// detail when the whole does not fit
+json plan_mesh(const ModelContext& ctx, const std::string& id, int wanted) {
+    auto plans = ctx.game->merge_xml("libraries/constructionplans.xml").doc;
+    pugi::xml_node plan;
+    for (auto p : plans->document_element().children("plan"))
+        if (std::string_view(p.attribute("id").value()) == id) plan = p;
+    if (!plan) throw x4::Error("no station plan " + id);
+    auto shared = shared_of(ctx.game);
+    auto& materials = materials_of(*shared, *ctx.game);
+    auto& effects = materials.effects();
+    auto place = [](const pugi::xml_node& entry) {
+        x4::Transform t;
+        auto off = entry.child("offset");
+        if (auto p = off.child("position")) t.pos = {p.attribute("x").as_float(), p.attribute("y").as_float(), p.attribute("z").as_float()};
+        if (auto q = off.child("quaternion")) {
+            t.rot = {q.attribute("qx").as_float(), q.attribute("qy").as_float(), q.attribute("qz").as_float(), q.attribute("qw").as_float(1)};
+        } else if (auto r = off.child("rotation")) {
+            // yaw about y, pitch about x, roll about z, in that order
+            constexpr float kRad = 3.14159265f / 360.0f;  // half angle
+            const float y = r.attribute("yaw").as_float() * kRad, p = r.attribute("pitch").as_float() * kRad, z = r.attribute("roll").as_float() * kRad;
+            x4::Transform yaw{{0, 0, 0}, {0, std::sin(y), 0, std::cos(y)}}, pitch{{0, 0, 0}, {std::sin(p), 0, 0, std::cos(p)}},
+                roll{{0, 0, 0}, {0, 0, std::sin(z), std::cos(z)}};
+            t.rot = (yaw * pitch * roll).rot;
+        }
+        return t;
+    };
+    for (int lod = std::clamp(wanted, 0, kMaxLod); lod <= kMaxLod; ++lod) {
+        try {
+            SceneWriter w;
+            json parts = json::array();
+            for (auto entry : plan.children("entry")) {
+                const std::string macro = entry.attribute("macro").value();
+                const std::string slot = std::string(entry.attribute("index").value()) + ":" + macro;
+                x4::ModelOptions opt;
+                opt.lod = lod;
+                opt.connected = false;
+                x4::Model m;
+                try {
+                    m = x4::load_model(*ctx.game, *ctx.index, macro, opt);
+                } catch (const x4::Error& e) {
+                    auto part = empty_part(macro);
+                    part["slot"] = slot;
+                    part["error"] = e.what();
+                    parts.push_back(std::move(part));
+                    continue;
+                }
+                const auto at = place(entry);
+                for (std::size_t i = 0; i < m.parts.size(); ++i) {
+                    auto& p = m.parts[i];
+                    auto part = empty_part(p.name);
+                    part["parent"] = p.parent;
+                    part["ref"] = p.ref;
+                    part["file"] = p.file;
+                    part["error"] = p.error;
+                    part["slot"] = slot;
+                    part["light"] = x4::is_effect(m.meshes[i], effects);
+                    part["hidden"] = p.invisible;
+                    if (!p.uv_animations.empty()) part["moves"] = uv_animations_json(p.uv_animations);
+                    if (m.meshes[i].vertex_count()) w.add(m.meshes[i], at * p.world, true, effects, part);
+                    m.meshes[i] = {};
+                    parts.push_back(std::move(part));
+                }
+            }
+            auto r = w.result(std::move(parts));
+            r["materials"] = materials_json(materials, w);
+            r["maker"] = "";
+            r["patternScale"] = 1;
+            r["front"] = -1;
+            r["unit"] = "m";
+            r["lod"] = lod;
+            r["reduced"] = lod != wanted;
+            r["left"] = "";
+            r["limit"] = std::min(kMaxVertices, kMaxTriangles);
+            return r;
+        } catch (const TooBig&) {
+        }
+    }
+    throw x4::Error(std::format("the station {} is too large to show: more than {} vertices or {} triangles at LOD {}", id, kMaxVertices, kMaxTriangles, kMaxLod));
+}
+
 json mesh_request(const ModelContext& ctx, const json& params) {
+    if (auto plan = params.value("plan", std::string()); !plan.empty()) return plan_mesh(ctx, plan, params.value("lod", 0));
     auto t = read_target(ctx, params);
     if (t.file) {
         try {

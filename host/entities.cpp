@@ -1,6 +1,7 @@
 #include "entities.h"
 
 #include <cmath>
+#include <set>
 
 #include "x4/error.h"
 #include "x4/xml.h"
@@ -137,6 +138,26 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
         for (auto& k : x4::entity_kinds()) out.push_back(kind_json(k));
         return out;
     }
+    if (method == "entity.jobShips") {
+        // the ships a job's selection can spawn, with their pages: {faction, tags, size} as the form has them
+        auto ships = store.document("libraries/ships.xml"), groups = store.document("libraries/shipgroups.xml");
+        if (!ships || !groups) return json::array();
+        std::map<std::string, const x4::EntitySummary*> by_macro;
+        const auto list = store.list(*x4::find_entity_kind("ship"), lang);
+        for (auto& s : list) by_macro.emplace(x4::normalize_path(s.macro), &s);
+        std::map<std::string, json> out;  // by macro: one line however many groups name it
+        for (auto& j : x4::job_ships(*ships, *groups, params.value("faction", std::string()), params.value("tags", std::string()),
+                                     params.value("size", std::string()))) {
+            auto key = x4::normalize_path(j.macro);
+            auto [it, fresh] = out.try_emplace(key, json{{"macro", j.macro}, {"weight", 0}, {"groups", json::array()}});
+            it->second["weight"] = it->second["weight"].get<int>() + j.weight;
+            it->second["groups"].push_back(j.entry);
+            if (auto s = by_macro.find(key); s != by_macro.end() && fresh) it->second["ship"] = summary_json(*s->second);
+        }
+        json result = json::array();
+        for (auto& [k, v] : out) result.push_back(std::move(v));
+        return result;
+    }
     if (method == "entity.orders") {  // the tasks ships can have and their settings (aiscripts)
         json out = json::object();
         for (auto& o : *store.orders()) {
@@ -181,6 +202,21 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
         return {{"fields", fields}, {"rows", rows}};
     }
     const auto id = params.value("id", std::string());
+    if (method == "entity.texts") {
+        // one text field in every language the game has: what the player reads there (empty when it has no wording)
+        auto d = store.read(kind, id, lang);
+        if (!d) return nullptr;
+        const auto key = params.value("key", std::string());
+        auto v = d->values.find(key);
+        const std::string raw = v == d->values.end() ? std::string() : v->second.text;
+        json out = json::array();
+        for (int l : x4::TextDb::languages(store.base())) {
+            auto text = raw.empty() ? std::string() : store.readable(raw, l);
+            if (text.starts_with("=ReadText")) text.clear();
+            out.push_back({{"lang", l}, {"text", text}});
+        }
+        return out;
+    }
     if (method == "entity.list") {
         json out = json::array();
         for (auto& s : store.list(kind, lang)) out.push_back(summary_json(s));
@@ -198,13 +234,28 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
     if (method == "entity.save" || method == "entity.preview") {
         std::vector<x4::EntityChange> changes;
         for (auto& [key, v] : params.value("changes", json::object()).items()) changes.push_back({key, value_from(v)});
-        auto files = store.edit(kind, id, changes, lang);
+        auto files = changes.empty() ? x4::EditedFiles{} : store.edit(kind, id, changes, lang);
         if (method == "entity.save") return write(files);
-        // the patches this save would write, for "Advanced"
+        // per file: what the mod already changes of this entity, and what this save adds or takes out
         json out = json::array();
-        for (auto& [path, doc] : files)
-            out.push_back({{"path", path}, {"diff", store.own_file(path) ? x4::to_string(*doc)
-                                                 : x4::to_string(*x4::make_diff(*store.document(path, false), *doc).diff)}});
+        std::set<std::string> seen;
+        for (auto& [path, doc] : files) {
+            seen.insert(path);
+            json f = {{"path", path}, {"mine", store.patch_lines(kind, id, path)}, {"added", ""}, {"taken", json::array()}};
+            if (!doc) f["added"] = "";
+            else if (store.own_file(path) || store.project_folder().empty()) f["added"] = x4::to_string(*doc);
+            else {
+                auto p = x4::project_patch(store.base(), store.project_folder(), path, *doc);
+                f["added"] = p.fresh;
+                f["taken"] = p.taken;
+            }
+            out.push_back(f);
+        }
+        auto d = store.read(kind, id, lang);
+        for (const std::string& path : {kind.file, d ? d->macro_path : std::string()})
+            if (!path.empty() && !seen.contains(path))
+                if (auto lines = store.patch_lines(kind, id, path); !lines.empty())
+                    out.push_back({{"path", path}, {"mine", lines}, {"added", ""}, {"taken", json::array()}});
         return out;
     }
     if (method == "entity.duplicate")

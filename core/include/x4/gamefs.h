@@ -61,6 +61,9 @@ struct GameFsOptions {
     std::vector<std::string> exclude_ids;                   // never active (the project while authoring its patches)
     std::filesystem::path user_folder;  // Documents\Egosoft\X4\<id>: its content.xml (the player's enable choices)
                                         // overrides content.xml `enabled` under ExtensionSelect::Manifest
+    // X4Kit's own on/off per extension id, over the player's choice and content.xml (the editor's setting "extensions");
+    // the game itself does not see it
+    std::map<std::string, bool> overrides;
     bool workshop = false;              // scan the Steam Workshop items (find_workshop_folders); after every other
                                         // source, so a synced or local copy with the same id wins
     std::filesystem::path steam;        // Steam folder for the workshop scan; empty: the installed Steam
@@ -127,6 +130,7 @@ private:
         Layer(Layer&&) = default;
         Layer(const Layer&) = delete;  // move-only (catalogs are owned); lets vector move instead of copy
         std::string owner;
+        std::string dir;  // Extension::dir: its own files are extensions/<dir>/...
         std::vector<std::unique_ptr<Catalog>> ext, subst;
         std::map<std::string, std::filesystem::path> loose, subst_loose;
     };

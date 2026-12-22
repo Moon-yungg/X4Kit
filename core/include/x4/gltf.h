@@ -31,6 +31,7 @@ struct GltfMaterial {
     int roughness_image = -1, metallic_image = -1, occlusion_image = -1;
     bool double_sided = false;
     bool alpha = false;  // alpha mode MASK or BLEND
+    bool blend = false;  // written as BLEND (see-through by its alpha), not MASK
 };
 
 // what one morph target moves: only the vertices it moves, in rising order

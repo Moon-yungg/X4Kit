@@ -353,7 +353,7 @@ int cmd_ship(const CommandLine& a, const x4::GameFsOptions& options) {
         const auto fit = x4::fit_ship(model, like, o);
         print_fit(fit, like);
         if (a.has("dry-run")) return 0;
-        auto files = x4::import_ship(*v.store, *v.with, v.project, model, like, o, [](std::size_t d, std::size_t n) { std::cerr << "\r" << d << "/" << n << std::flush; });
+        auto files = x4::import_ship(*v.store, *v.with, v.store->project_dir(), model, like, o, [](std::size_t d, std::size_t n) { std::cerr << "\r" << d << "/" << n << std::flush; });
         std::cerr << "\n";
         x4::ProjectShip notes;
         notes.id = o.id, notes.ware = files.ware, notes.like = like.ware, notes.options = o, notes.triangles = fit.triangles;

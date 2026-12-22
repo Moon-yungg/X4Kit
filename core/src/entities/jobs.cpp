@@ -1,5 +1,8 @@
 // Jobs: the ships the game keeps flying for each faction (libraries/jobs.xml)
 #include "entities.h"
+#include <map>
+#include <cctype>
+#include <algorithm>
 
 namespace x4 {
 
@@ -172,4 +175,53 @@ void add_job_kinds(std::vector<EntityKind>& kinds) {
     kinds.push_back(ships);
 }
 
+namespace {
+
+// "[trader, container]", "trader" -> lower-case words
+std::vector<std::string> words_of(std::string_view list) {
+    std::vector<std::string> out;
+    std::string word;
+    for (char c : list) {
+        if (c == '[' || c == ']' || c == ',' || c == ' ' || c == '\t') {
+            if (!word.empty()) out.push_back(std::move(word)), word.clear();
+        } else {
+            word += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+    }
+    if (!word.empty()) out.push_back(std::move(word));
+    return out;
+}
+
+}  // namespace
+
+std::vector<JobShip> job_ships(const pugi::xml_document& ships, const pugi::xml_document& groups, std::string_view faction,
+                               std::string_view tags, std::string_view size) {
+    const auto wanted = words_of(tags);
+    const auto who = words_of(faction);
+    std::string want_size;
+    for (char c : size) want_size += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    std::map<std::string, std::vector<std::pair<std::string, int>>> members;  // group -> macros
+    for (auto g : groups.document_element().children("group"))
+        for (auto s : g.children("select"))
+            members[g.attribute("name").value()].emplace_back(s.attribute("macro").value(), std::max(1, s.attribute("weight").as_int(1)));
+    std::vector<JobShip> out;
+    for (auto ship : ships.document_element().children("ship")) {
+        auto cat = ship.child("category");
+        const auto have = words_of(cat.attribute("tags").value());
+        if (!std::all_of(wanted.begin(), wanted.end(), [&](auto& w) { return std::find(have.begin(), have.end(), w) != have.end(); })) continue;
+        const auto factions = words_of(cat.attribute("faction").value());
+        if (!who.empty() && !factions.empty() &&
+            !std::any_of(who.begin(), who.end(), [&](auto& f) { return std::find(factions.begin(), factions.end(), f) != factions.end(); }))
+            continue;
+        std::string sz;
+        for (char c : std::string_view(cat.attribute("size").value())) sz += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (!want_size.empty() && !sz.empty() && sz != want_size) continue;
+        const std::string group = ship.attribute("group").value();
+        if (auto it = members.find(group); it != members.end())
+            for (auto& [macro, weight] : it->second) out.push_back({macro, group, ship.attribute("id").value(), weight});
+    }
+    return out;
+}
+
 }  // namespace x4
+

@@ -1,21 +1,59 @@
 // Making and opening a mod. `askForMod` is the way in from Save: it resolves once a mod is open.
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { gameWhen } from "../game";
 import { t } from "../i18n";
 import { Glyph } from "../icons";
 import { newProject, openProject, pickFolder, type ProjectInfo } from "../project";
 import { readSettings } from "../settings";
-import { Button, Dialog, TextField } from "../ui";
+import { setWorkbench } from "./workbench";
+import { Button, Dialog, Spinner, TextField, toast } from "../ui";
 
 let show: ((v: { saving: boolean; done: (ok: boolean) => void } | null) => void) | null = null;
 export const newMod = () => new Promise<boolean>((done) => show?.({ saving: false, done }));
 export const askForMod = () => new Promise<boolean>((done) => show?.({ saving: true, done }));
 
-export async function openMod(): Promise<boolean> {
-  const folder = await pickFolder(t("Choose the folder of your mod"));
-  if (!folder) return false;
-  await opened(await openProject(folder));
+// The mod being opened, shown where it was asked for (the start page, My mod) until the game is read with it
+let opening: string | null = null;
+const openingListeners = new Set<() => void>();
+const setOpening = (folder: string | null) => {
+  opening = folder;
+  openingListeners.forEach((l) => l());
+};
+export const useOpening = () =>
+  useSyncExternalStore((l) => (openingListeners.add(l), () => void openingListeners.delete(l)), () => opening);
+export const folderName = (folder: string) => folder.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? folder;
+
+// `folder`: one already known (a recent mod); else the user picks it
+export async function openMod(folder?: string): Promise<boolean> {
+  folder ??= (await pickFolder(t("Choose the folder of your mod"))) ?? undefined;
+  if (!folder || opening) return false;
+  setOpening(folder);
+  let mod: ProjectInfo;
+  try {
+    mod = await openProject(folder);
+    await opened(mod);
+  } finally {
+    setOpening(null);
+  }
+  if (mod.packed)
+    toast(t("This mod is packed, so X4Kit only reads it. Unpack it once to change it."), {
+      duration: 0,
+      action: { label: t("Unpack to edit"), run: () => setWorkbench({ area: "mod", navigator: true }) },
+    });
   return true;
+}
+
+// in place of the buttons that open a mod while one is being opened
+export function OpeningNote({ folder }: { folder: string }) {
+  return (
+    <div className="mod-opening" role="status">
+      <Spinner />
+      <div>
+        <div>{t("Opening %1 \u2026", folderName(folder))}</div>
+        <div className="mod-opening-text">{t("X4Kit reads the game with the mod in it. A large mod takes a minute.")}</div>
+      </div>
+    </div>
+  );
 }
 // the host answers at once and loads in the background: done when the game is read with the mod in it, or cannot be
 const opened = (mod: ProjectInfo) => gameWhen((g) => g.state === "error" || (g.state === "ready" && !!g.extensions?.some((e) => e.id === mod.id)));

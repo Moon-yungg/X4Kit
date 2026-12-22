@@ -14,7 +14,7 @@ export const areas: Area[] = [
   { id: "economy", label: "Economy", glyph: Glyph.Money },
   { id: "ships", label: "Ships and equipment", glyph: Glyph.Ship },
   { id: "stations", label: "Stations", glyph: Glyph.Factory },
-  { id: "jobs", label: "NPC ships", glyph: Glyph.Timer },
+  { id: "jobs", label: "Jobs", glyph: Glyph.Timer },
   { id: "factions", label: "Factions", glyph: Glyph.Flag },
   { id: "characters", label: "NPCs", glyph: Glyph.People },
   { id: "missions", label: "Missions", glyph: Glyph.Quest },

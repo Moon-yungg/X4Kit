@@ -117,6 +117,7 @@ export function FaceRecorder({ doc }: { doc: string }) {
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const [neutralSet, setNeutralSet] = useState(false);
+  const [neutralGuessed, setNeutralGuessed] = useState(false);  // taken by itself when the camera came on, not by the button
   const [fresh, setFresh] = useState(false);  // recorded or changed since the last save
 
   const player = useRef<AnimationPlayerHandle>(null);
@@ -129,6 +130,7 @@ export function FaceRecorder({ doc }: { doc: string }) {
   const tracker = useRef<Tracker | null>(null);
   const live = useRef({ neutral: null as { face: Float32Array; turn: Turn } | null, calibrating: [] as Look[], filters: new Map<string, OneEuro>(), last: undefined as Float64Array | undefined, frames: [] as Frame[], grab: false, began: 0, looks: 0, ms: 0, since: 0, stop: 0 });
   const time = useRef(0);
+  const guessing = useRef(false);
 
   // ---- what is chosen ----
   useEffect(() => {
@@ -259,6 +261,8 @@ export function FaceRecorder({ doc }: { doc: string }) {
     live.current.neutral = { face: median(looks.map((l) => l.face)), turn };
     live.current.last = undefined;
     setNeutralSet(true);
+    setNeutralGuessed(guessing.current);
+    guessing.current = false;
   };
 
   const stopCamera = useCallback(() => {
@@ -299,6 +303,13 @@ export function FaceRecorder({ doc }: { doc: string }) {
     if (!camera || !tracker.current) return;
     let stopped = false;
     const v = video.current!, tr = tracker.current, l = live.current;
+    // the NPC follows at once: the first pictures stand for the neutral face until "Look neutral" or the countdown takes a
+    // better one
+    if (!l.neutral) {
+      l.calibrating = [];
+      l.grab = true;
+      guessing.current = true;
+    }
     const next = () => !stopped && v.requestVideoFrameCallback(async () => {
       if (stopped) return;
       try {
@@ -581,7 +592,7 @@ export function FaceRecorder({ doc }: { doc: string }) {
                 <IconButton icon={Glyph.Power} label={t("Turn the camera off")} disabled={phase === "recording"} onClick={stopCamera} />
               </div>
             )}
-            {camera && <p className="form-note">{neutralSet ? t("Mirrored, like a mirror: the NPC moves the side you really move.") : t("First look neutral: relaxed, mouth closed. The countdown does it, too.")}</p>}
+            {camera && <p className="form-note">{!neutralSet ? t("Look into the camera for a moment: relaxed, mouth closed.") : neutralGuessed ? t("The NPC follows your face. For finer movements, look relaxed with your mouth closed and press \u201CLook neutral\u201D.") : t("Mirrored, like a mirror: the NPC moves the side you really move.")}</p>}
           </Section>
           <Section title={npcName} className="entity-section capture-stage" actions={<Button variant="quiet" icon={Glyph.People} disabled={busy} onClick={() => setPicking("npc")}>{t("Another NPC")}</Button>}>
             <div className={compare && original ? "capture-players capture-players-two" : "capture-players"}>

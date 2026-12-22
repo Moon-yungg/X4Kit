@@ -5,7 +5,7 @@ import { useGame, useGeneration } from "../game";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { checkProject, type CheckResult } from "../project";
-import { Banner, EmptyState, EntityLink, ErrorState, Section, Skeleton } from "../ui";
+import { Banner, Button, EmptyState, EntityLink, ErrorState, Section, Skeleton } from "../ui";
 import { FileIcon } from "../FileIcon";
 import { openDocument } from "./workbench";
 
@@ -15,6 +15,21 @@ const File = ({ path }: { path: string }) => (
     <EntityLink title={path} onClick={() => openDocument("file:" + path)}>{path}</EntityLink>
   </>
 );
+
+// many files with the same finding: one sentence, the first few paths, the rest on request
+function ProblemGroup({ paths, title, text }: { paths: string[]; title: (n: string) => string; text: string }) {
+  const [all, setAll] = useState(false);
+  if (!paths.length) return null;
+  const shown = all ? paths : paths.slice(0, 5);
+  return (
+    <div className="check-group">
+      <div className="check-group-title">{title(paths.length.toLocaleString(document.documentElement.lang || undefined))}</div>
+      <div className="check-group-text">{text}</div>
+      {shown.map((p) => <div key={p} className="check-row"><File path={p} /></div>)}
+      {paths.length > shown.length && <Button variant="quiet" onClick={() => setAll(true)}>{t("Show all %1", paths.length)}</Button>}
+    </div>
+  );
+}
 
 export function CheckPage() {
   const project = useGame().project;
@@ -52,12 +67,12 @@ export function CheckPage() {
         </p>
         {(failed.length > 0 || result.problems.length > 0) && (
           <Section title={t("Problems")}>
-            {result.problems.map((p) => (
-              <div key={p.path} className="check-row">
-                <File path={p.path} />
-                <div className="check-text">{p.problem === "missingBase" ? t("The game has no such file to change.") : t("Only XML files can be changed in parts: the game ignores this one.")}</div>
-              </div>
-            ))}
+            <ProblemGroup paths={result.problems.filter((p) => p.problem === "missingBase").map((p) => p.path)}
+              title={(n) => t("%1 changes of files your game does not have", n)}
+              text={t("Mostly files of a DLC you do not have. The game skips these changes; with the DLC they take effect.")} />
+            <ProblemGroup paths={result.problems.filter((p) => p.problem === "notXml").map((p) => p.path)}
+              title={(n) => t("%1 pictures, models or sounds at the game's own paths", n)}
+              text={t("Files that are no XML cannot be patched. In an ext catalog they most likely do not replace the game's file; that is what subst catalogs are for. Not tried in the game yet.")} />
             {failed.map((f) => (
               <div key={f.path} className="check-row">
                 <File path={f.path} />

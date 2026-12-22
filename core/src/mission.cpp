@@ -906,6 +906,12 @@ std::shared_ptr<const pugi::xml_document> MissionStore::document(const std::stri
     return documents_.emplace(key, doc).first->second;
 }
 
+std::string MissionStore::project_dir() const {
+    for (auto& e : game_->extensions())
+        if (!project_.empty() && e.id == project_) return e.dir;
+    return project_;
+}
+
 bool MissionStore::touched(const std::string& path) const {
     if (project_.empty() || game_ == base_) return false;
     auto vf = game_->find(path);
@@ -1429,7 +1435,7 @@ EditedFiles MissionStore::create(const NewMission& mission, int lang) const {
     if (mission.file.empty() || mission.file.size() > 60 || !std::all_of(mission.file.begin(), mission.file.end(), [](char c) { return is_word(c); }))
         throw Error("a file name holds letters, digits and _ only");
     if (mission.steps.empty()) throw Error("a mission needs at least one step");
-    const auto path = "extensions/" + normalize_path(project_) + "/md/" + lower(mission.file) + ".xml";
+    const auto path = "extensions/" + normalize_path(project_dir()) + "/md/" + lower(mission.file) + ".xml";
     if (game_->find(path) || game_->find("md/" + lower(mission.file) + ".xml")) throw Error("there is a script " + lower(mission.file) + ".xml already");
     DocumentSource source = [this](const std::string& p, bool with_project) { return document(p, with_project); };
     EditedFiles files;

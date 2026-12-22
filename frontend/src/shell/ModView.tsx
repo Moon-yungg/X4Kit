@@ -1,7 +1,7 @@
 // "My mod": every change in plain words, by entity, each one click away from its page or from going back; then build
 // and install
 import { useEffect, useMemo, useState } from "react";
-import { request } from "../bridge";
+import { on, request } from "../bridge";
 import { characterHint, characterName, groupName, useCharacters, type Characters } from "../characters/model";
 import { partName } from "../characters/parts";
 import { fileStem, gameAnimationName, myAnimationDoc, useAnimations, whoHasIt } from "../animation/model";
@@ -11,10 +11,10 @@ import { showNumber } from "../entities/fields";
 import { gameLanguage, useGame, useGeneration } from "../game";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
-import { closeProject, installProject, packProject, pickFolder } from "../project";
-import { Button, cx, EmptyState, EntityLink, IconButton, Skeleton, toast } from "../ui";
+import { closeProject, installProject, packProject, pickFolder, unpackProject } from "../project";
+import { Banner, Button, cx, EmptyState, EntityLink, IconButton, Skeleton, toast } from "../ui";
 import { fail } from "./documents";
-import { newMod, openMod } from "./ModDialogs";
+import { newMod, openMod, OpeningNote, useOpening } from "./ModDialogs";
 import { openDocument } from "./workbench";
 
 export interface Change {
@@ -24,7 +24,7 @@ export interface Change {
   path: string;
   field: string;
   label: string;
-  action: "added" | "changed" | "removed";
+  action: "added" | "changed" | "removed" | "missing";
   before: string;
   after: string;
   where?: string;  // missions: the step the value stands in
@@ -99,6 +99,7 @@ function ChangeList({ changes }: { changes: Change[] }) {
               <EntityLink disabled={c.action === "removed"} onClick={() => openDocument(documentOf(c))}>{c.kind === "character" ? characterWords(people, "replace", c.id) : c.kind === "mission" ? t(c.name) : c.name}</EntityLink>
               {c.action === "added" && <span className="badge badge-added">{t("New")}</span>}
               {c.action === "removed" && <span className="badge badge-removed">{t("Removed")}</span>}
+              {c.action === "missing" && <span className="badge badge-removed" title={t("It changes a file that is not in your game, e.g. of a DLC you do not have. The game skips it.")}>{t("Not in your game")}</span>}
               {c.kind && (
                 <IconButton icon={Glyph.Reset} label={c.action === "removed" ? t("Put %1 back", c.name) : c.action === "added" ? t("Remove from mod") : t("Take back all changes of %1", c.name)} onClick={() => void revert(c)} />
               )}
@@ -137,8 +138,39 @@ function ChangeList({ changes }: { changes: Change[] }) {
   );
 }
 
+// A packed mod (catalogs) is read, not written: its source form is a folder of loose files, where X4Kit adds to the
+// author's patches and from which Build makes the catalogs again
+function PackedNote() {
+  const project = useGame().project!;
+  const [percent, setPercent] = useState<number | null>(null);
+  useEffect(() => on<{ percent: number }>("unpack", (d) => setPercent(d.percent)), []);
+  const unpack = async () => {
+    const parent = await pickFolder(t("Where should the editable copy of the mod go?"));
+    if (!parent) return;
+    const to = `${parent}/${project.folder.replace(/[\\/]+$/, "").split(/[\\/]/).pop()}_source`;
+    setPercent(0);
+    try {
+      await unpackProject(project.folder, to);
+      toast(t("Unpacked: you now work in %1", to), { severity: "success", duration: 0 });
+    } catch (e) {
+      fail(e as Error);
+    } finally {
+      setPercent(null);
+    }
+  };
+  return (
+    <Banner severity="info" className="mod-packed">
+      <div>{t("This mod is packed: its files are in catalogs, so X4Kit only reads it. To change it, unpack it once into a folder; Build makes the catalogs again. Your patches stay as you wrote them, X4Kit only adds to them.")}</div>
+      {percent === null
+        ? <Button variant="primary" icon={Glyph.Folder} onClick={() => void unpack()}>{t("Unpack to edit")}</Button>
+        : <div className="mod-progress">{t("Unpacking: %1 %", percent)}</div>}
+    </Banner>
+  );
+}
+
 export function ModNavigator() {
   const project = useGame().project;
+  const opening = useOpening();
   const changes = useChanges();
   const pack = async () => {
     const out = await pickFolder(t("Where should the finished mod go?"));
@@ -148,6 +180,7 @@ export function ModNavigator() {
     const to = await pickFolder(t("Choose X4's extensions folder"));
     if (to) toast(t("Installed. It is on the next time you start X4: %1", (await installProject(to)).folder), { severity: "success", duration: 0 });
   };
+  if (opening) return <div className="navigator"><OpeningNote folder={opening} /></div>;
   if (!project)
     return (
       <EmptyState icon={Glyph.Project} title={t("No mod is open")} text={t("Your changes are kept in a mod.")} action={{ label: t("New mod"), icon: Glyph.Add, onClick: () => void newMod() }}>
@@ -165,6 +198,7 @@ export function ModNavigator() {
           <IconButton icon={Glyph.Power} label={t("Close mod")} onClick={() => void closeProject().catch(fail)} />
         </div>
       </div>
+      {project.packed && <PackedNote />}
       <div className={cx("section-title", "nav-section")}>{t("Changes")}</div>
       {!changes ? <Skeleton /> : changes.length ? <ChangeList changes={changes} /> : <EmptyState title={t("Nothing changed yet")} text={t("What you save shows up here.")} />}
     </div>

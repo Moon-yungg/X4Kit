@@ -1,6 +1,10 @@
 #include "x4/entity.h"
 
 #include <algorithm>
+#include <iterator>
+#include <optional>
+#include <fstream>
+#include <sstream>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -34,13 +38,176 @@ DiffOptions project_diff_options(std::string_view path) {
     return o;
 }
 
+std::optional<std::pair<std::size_t, std::size_t>> patch_op_span(std::string_view text, pugi::xml_node e, bool whole_line) {
+    const std::string_view name = e.name();
+    if (e.offset_debug() < 1) return std::nullopt;
+    std::size_t from = static_cast<std::size_t>(e.offset_debug()) - 1;
+    if (from >= text.size() || text[from] != '<' || text.substr(from + 1, name.size()) != name) return std::nullopt;
+    std::size_t limit = text.rfind("</diff>");
+    for (auto n = e.next_sibling(); n; n = n.next_sibling())
+        if (n.offset_debug() > 0) { limit = static_cast<std::size_t>(n.offset_debug()) - 1; break; }
+    if (limit == std::string_view::npos || limit <= from) return std::nullopt;
+    const std::string close = "</" + std::string(name) + ">";
+    std::size_t to;
+    if (auto c = text.substr(0, limit).rfind(close); c != std::string_view::npos && c > from) to = c + close.size();
+    else if (auto s = text.find("/>", from); s != std::string_view::npos && s < limit) to = s + 2;
+    else return std::nullopt;
+    if (whole_line) {  // a line that held only this operation goes with it
+        std::size_t f = from, g = to;
+        while (f > 0 && (text[f - 1] == ' ' || text[f - 1] == '\t')) --f;
+        while (g < text.size() && (text[g] == ' ' || text[g] == '\t' || text[g] == '\r')) ++g;
+        if ((f == 0 || text[f - 1] == '\n') && g < text.size() && text[g] == '\n') return std::pair{f, g + 1};
+    }
+    return std::pair{from, to};
+}
+
+ProjectPatch project_patch(const GameFs& base, const std::filesystem::path& project, const std::string& path,
+                           const pugi::xml_document& edited) {
+    const auto options = project_diff_options(path);
+    auto merged = base.merge_xml(path).doc;
+    auto full = make_diff(*merged, edited, options);
+    if (!full.ops) return {};
+    auto whole = [&] { return ProjectPatch{to_string(*full.diff), full.ops, full.ops, true}; };
+    const auto dest = project / utf8_path(path);
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(dest, ec)) {
+        auto all = to_string(*full.diff);
+        return {all, full.ops, full.ops, false, all, {}};
+    }
+
+    std::ifstream in(dest, std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(in)), {});
+    XmlDoc mine;
+    try {
+        mine = parse_xml(text, path);
+    } catch (const Error&) {
+        throw Error(path + ": the mod's patch here does not parse; X4Kit does not write over it");
+    }
+    if (!is_diff_document(*mine)) throw Error(path + ": the mod has a whole file here, not a patch; X4Kit leaves it as it is");
+    // the game file as the mod's patch makes it, alone on top of the game: what this edit changes from
+    auto now = clone(*merged);
+    // operations that miss here (a DLC this game lacks) are the author's too: they stay, and the check below allows
+    // exactly as many misses as before
+    const auto misses = apply_diff(*now, mine->document_element()).errors();
+    // never the whole difference over an author's patch: that would copy everything it changes into new operations
+    auto keep_out = [&] { return Error(path + ": X4Kit could not add this change to the mod's patch without changing what it does; nothing was written"); };
+    // a patch X4Kit wrote itself (it would write the very same text) is simply written anew: nothing of an author's
+    // to keep, and taking something back then shortens it instead of adding the opposite
+    if (to_string(*make_diff(*merged, *now, options).diff) == text) {
+        auto all = to_string(*full.diff);
+        return {all, full.ops, full.ops, false, all, {}};
+    }
+    auto delta = make_diff(*now, edited, options);
+    std::size_t count = 0;
+    for (auto op : mine->document_element().children()) count += op.type() == pugi::node_element;
+    if (!delta.ops) return {text, count, 0, false, {}, {}};
+
+    // Every change goes into the author's text as a cut at one operation's bytes: the rest of the file (indents, blank
+    // lines, comments) stays as written. An operation's bytes: from its '<' to the end of its element.
+    struct Cut {
+        std::size_t from, to;
+        std::string with;
+    };
+    std::vector<Cut> cuts;
+    std::vector<std::string> taken;
+    std::string fresh;
+    auto span = [&](pugi::xml_node e, bool whole_line) -> std::pair<std::size_t, std::size_t> {
+        if (auto s = patch_op_span(text, e, whole_line)) return *s;
+        throw keep_out();
+    };
+
+    // Taking something back: an operation of the patch on the very place this edit changes (an import that goes again,
+    // a value set back) goes when the edit is nearer without it; only those, so that a long patch stays cheap to check
+    {
+        std::vector<std::string> places;  // "…[@id='x']" of each changed element
+        for (auto op : delta.diff->document_element().children()) {
+            std::string_view sel = op.attribute("sel").value();
+            if (auto end = sel.find("]/"); end != std::string_view::npos) places.emplace_back(sel.substr(0, end + 1));
+            else places.emplace_back(sel);
+        }
+        auto touches = [&](std::string_view sel) {
+            return std::any_of(places.begin(), places.end(), [&](const std::string& p) { return sel.starts_with(p) || p.starts_with(sel); });
+        };
+        std::vector<pugi::xml_node> ops;
+        for (auto op : mine->document_element().children())
+            if (op.type() == pugi::node_element && touches(op.attribute("sel").value())) ops.push_back(op);
+        std::size_t best = delta.ops;
+        for (auto it = ops.rbegin(); it != ops.rend() && ops.size() <= 64; ++it) {
+            pugi::xml_document trial;
+            trial.reset(*mine);
+            // the same operation in the copy: by its place among the root's children
+            std::size_t index = 0;
+            for (auto n = mine->document_element().first_child(); n != *it; n = n.next_sibling()) ++index;
+            auto victim = trial.document_element().first_child();
+            for (std::size_t i = 0; i < index; ++i) victim = victim.next_sibling();
+            trial.document_element().remove_child(victim);
+            auto doc = clone(*merged);
+            if (apply_diff(*doc, trial.document_element()).errors() > misses) continue;
+            auto rest = make_diff(*doc, edited, options);
+            if (rest.ops >= best) continue;
+            best = rest.ops;
+            auto [f, g] = span(*it, true);
+            cuts.push_back({f, g, {}});
+            if (auto s = patch_op_span(text, *it, false)) taken.emplace_back(text.substr(s->first, s->second - s->first));
+            mine->document_element().remove_child(*it);
+            now = std::move(doc);
+            delta = std::move(rest);
+            --count;
+        }
+    }
+
+    // a value the mod replaces already takes the new one in place; everything else goes at the end
+    std::string added;
+    for (auto op : delta.diff->document_element().children()) {
+        if (op.type() != pugi::node_element) continue;
+        pugi::xml_node earlier;
+        if (std::string_view(op.name()) == "replace")
+            for (auto e : mine->document_element().children("replace"))
+                if (std::string_view(e.attribute("sel").value()) == op.attribute("sel").value() && !e.attribute("if")) earlier = e;
+        std::ostringstream one;
+        if (earlier) {
+            op.print(one, "", pugi::format_raw | pugi::format_no_declaration, pugi::encoding_utf8);
+            auto [f, g] = span(earlier, false);
+            cuts.push_back({f, g, one.str()});
+            taken.emplace_back(text.substr(f, g - f));
+            fresh += one.str() + "\n";
+        } else {
+            op.print(one, "  ", pugi::format_indent | pugi::format_no_declaration, pugi::encoding_utf8, 1);
+            added += one.str();
+            std::ostringstream flat;
+            op.print(flat, "  ", pugi::format_indent | pugi::format_no_declaration, pugi::encoding_utf8);
+            fresh += flat.str();
+        }
+    }
+    auto close = text.rfind("</diff>");
+    if (close == std::string::npos) throw keep_out();
+    if (!added.empty()) cuts.push_back({close, close, added});
+    std::sort(cuts.begin(), cuts.end(), [](const Cut& x, const Cut& y) { return x.from > y.from; });
+    std::string out = text;
+    std::size_t floor = std::string::npos;
+    for (auto& c : cuts) {
+        if (c.to > floor) throw keep_out();  // (two cuts over the same bytes)
+        out.replace(c.from, c.to - c.from, c.with);
+        floor = c.from;
+    }
+    // the result must be exactly the edit, with no more misses than before; otherwise nothing is written
+    auto check = clone(*merged);
+    try {
+        auto again = parse_xml(out, path);
+        if (apply_diff(*check, again->document_element()).errors() > misses || !xml_equal(*check, edited)) throw keep_out();
+    } catch (const Error&) {
+        throw keep_out();
+    }
+    return {out, count + delta.ops, delta.ops, false, fresh, taken};
+}
+
 std::vector<WrittenPatch> write_project_files(const GameFs& base, const std::filesystem::path& project, const EditedFiles& files) {
     // the project's own files are named by its id in the game's file tree and stand at the rest of the path in its folder
-    const std::string own = "extensions/" + normalize_path(parse_extension(project).id) + "/";
-    std::vector<std::pair<std::string, DiffResult>> patches;
+    const std::string own = "extensions/" + normalize_path(parse_extension(project).dir) + "/";
+    // every patch is made before the first is written: a failure leaves the project as it was
+    std::vector<std::pair<std::string, ProjectPatch>> patches;
     for (auto& [path, doc] : files)
-        if (!path.starts_with(own))
-            patches.emplace_back(path, make_diff(*base.merge_xml(path).doc, *doc, project_diff_options(path)));
+        if (!path.starts_with(own)) patches.emplace_back(path, project_patch(base, project, path, *doc));
     std::vector<WrittenPatch> out;
     for (auto& [path, doc] : files) {
         if (!path.starts_with(own)) continue;
@@ -49,11 +216,15 @@ std::vector<WrittenPatch> write_project_files(const GameFs& base, const std::fil
         else std::filesystem::remove(dest);
         out.push_back({path, doc ? std::size_t(1) : 0});
     }
-    for (auto& [path, d] : patches) {
+    for (auto& [path, p] : patches) {
         auto dest = project / utf8_path(path);
-        if (d.ops) save_xml(*d.diff, dest);
-        else std::filesystem::remove(dest);
-        out.push_back({path, d.ops});
+        if (p.text.empty()) {
+            std::filesystem::remove(dest);
+        } else if (p.added || p.whole || p.ops != 0) {
+            std::filesystem::create_directories(dest.parent_path());
+            std::ofstream(dest, std::ios::binary) << p.text;
+        }
+        out.push_back({path, p.ops});
     }
     return out;
 }
@@ -285,8 +456,66 @@ pugi::xml_node EntityStore::find_row(const pugi::xml_document& doc, const Entity
 
 bool EntityStore::exists(const std::string& path) const { return game_->find(normalize_path(path)) != nullptr; }
 
+std::string EntityStore::project_dir() const {
+    for (auto& e : game_->extensions())
+        if (!project_.empty() && e.id == project_) return e.dir;
+    return project_;
+}
+
+std::filesystem::path EntityStore::project_folder() const {
+    for (auto& e : game_->extensions())
+        if (!project_.empty() && e.id == project_) return e.folder;
+    return {};
+}
+
+std::vector<std::string> EntityStore::patch_lines(const EntityKind& kind, std::string_view id, const std::string& path) const {
+    const auto folder = project_folder();
+    if (folder.empty() || own_file(path)) return {};
+    std::ifstream in(folder / utf8_path(path), std::ios::binary);
+    if (!in) return {};
+    std::string text((std::istreambuf_iterator<char>(in)), {});
+    XmlDoc mine;
+    try {
+        mine = parse_xml(text, path);
+    } catch (const Error&) {
+        return {};
+    }
+    if (!is_diff_document(*mine)) return {};
+    // the row before and after the mod: a remove finds it only in the first, a change of an added one only in the second
+    std::vector<std::pair<std::shared_ptr<const pugi::xml_document>, pugi::xml_node>> rows;
+    for (bool with : {false, true}) {
+        auto doc = document(path, with);
+        if (auto row = doc ? find_row(*doc, kind, id) : pugi::xml_node()) rows.emplace_back(doc, row);
+    }
+    auto within = [](pugi::xml_node n, pugi::xml_node row) {
+        for (; n; n = n.parent())
+            if (n == row) return true;
+        return false;
+    };
+    const std::string row_name = kind.rows.substr(kind.rows.rfind('/') + 1);
+    std::vector<std::string> out;
+    for (auto op : mine->document_element().children()) {
+        if (op.type() != pugi::node_element) continue;
+        bool hit = false;
+        // an add of the row itself
+        for (auto c : op.children(row_name.c_str()))
+            hit = hit || std::string_view(c.attribute(kind.id_attribute.c_str()).value()) == id;
+        for (auto& [doc, row] : rows) {
+            if (hit) break;
+            try {
+                for (auto& x : doc->select_nodes(op.attribute("sel").value()))
+                    if (within(x.attribute() ? x.parent() : x.node(), row)) { hit = true; break; }
+            } catch (...) {  // (a selector pugixml cannot read is no line of this entity)
+            }
+        }
+        if (!hit) continue;
+        if (auto s = patch_op_span(text, op, false)) out.emplace_back(text.substr(s->first, s->second - s->first));
+    }
+    return out;
+}
+
 bool EntityStore::own_file(std::string_view path) const {
-    return !project_.empty() && path.starts_with("extensions/" + normalize_path(project_) + "/");
+    return !project_.empty() && path.starts_with("extensions/" + normalize_path(project_dir()) + "/");
 }
 
 // the row a reference names, in the game view: by its id, or by what `ref_by` reads (without case, as macros compare)
@@ -309,6 +538,55 @@ pugi::xml_node EntityStore::referenced(const Field& f, const EntityKind& kind, c
     }
     auto it = rows->find(lower_ascii(value));
     return it == rows->end() ? pugi::xml_node() : it->second;
+}
+
+const char* EntityStore::group_of_macro(const EntityKind& kind, const pugi::xml_node& row) const {
+    try {
+        const auto path = macro_path(kind, row, nullptr);
+        if (path.empty() || !game_->find(normalize_path(path))) return nullptr;
+        auto doc = document(path);
+        const std::string_view cls = doc->select_node("/macros/macro").node().attribute("class").value();
+        if (cls == "ship_xs") return "Very small (XS)";
+        if (cls == "ship_s") return "Small (S)";
+        if (cls == "ship_m") return "Medium (M)";
+        if (cls == "ship_l") return "Large (L)";
+        if (cls == "ship_xl") return "Very large (XL)";
+        // station modules: the macro class says what it is ("buildmodule" for the Star Wars mod's wharfs)
+        if (cls == "production" || cls == "processingmodule") return "Production";
+        if (cls == "storage") return "Storage";
+        if (cls == "habitation" || cls == "welfaremodule") return "Habitats";
+        if (cls == "connectionmodule") return "Connections";
+        if (cls == "dockarea" || cls == "pier") return "Docks and piers";
+        if (cls == "defencemodule") return "Defence";
+        if (cls == "buildmodule") return "Shipyards and wharfs";
+        if (cls.starts_with("ship_") || cls == "radar") return nullptr;
+        // equipment: the size is a word of its component's own connection, tags="component weapon small standard"
+        const std::string ref = doc->select_node("/macros/macro/component").node().attribute("ref").value();
+        if (ref.empty()) return nullptr;
+        auto c = index_->components.resolve(ref);
+        if (!c || !c->exists) return nullptr;
+        auto comp = document(c->path);
+        auto size_word = [](const std::set<std::string>& tags) -> const char* {
+            if (tags.contains("extrasmall")) return "Very small (XS)";
+            if (tags.contains("small")) return "Small (S)";
+            if (tags.contains("medium")) return "Medium (M)";
+            if (tags.contains("large")) return "Large (L)";
+            if (tags.contains("extralarge")) return "Very large (XL)";
+            return nullptr;
+        };
+        // the component's own connection says it; a mod's may leave "component" out ("engine yv medium"), so after
+        // that any connection that is not one of its parts
+        const char* other = nullptr;
+        for (auto con : comp->select_nodes("/components/component/connections/connection")) {
+            std::istringstream words(con.node().attribute("tags").value());
+            std::set<std::string> tags{std::istream_iterator<std::string>(words), {}};
+            if (tags.contains("component")) return size_word(tags);
+            if (!other && !tags.contains("part")) other = size_word(tags);
+        }
+        return other;
+    } catch (const Error&) {  // (a macro that does not read leaves the ship under "Other")
+    }
+    return nullptr;
 }
 
 std::string EntityStore::macro_path(const EntityKind& kind, const pugi::xml_node& row, std::string* macro) const {
@@ -461,8 +739,12 @@ std::vector<EntitySummary> EntityStore::list(const EntityKind& kind, int lang) c
         s.id = id;
         s.name = name_of(kind, row, lang);
         if (!kind.group.empty()) s.group = get_path(row, kind.group).value_or("");
-        if (kind.group_of) s.group = s.group_name = kind.group_of(row);
-        else if (group_kind && !s.group.empty()) {
+        if (kind.group_of) {
+            s.group = s.group_name = kind.group_of(row);
+            // a mod's ids need not follow the game's "ship_arg_s_..." pattern: then its macro (ships) or component (equipment) says the size
+            if (std::string_view(s.group) == "Other" && !kind.macro_ref.empty())
+                if (auto group = group_of_macro(kind, row)) s.group = s.group_name = group;
+        } else if (group_kind && !s.group.empty()) {
             auto [it, fresh] = group_names.try_emplace(s.group);
             if (fresh) {
                 auto group_row = referenced(*group_field, *group_kind, s.group);
@@ -767,8 +1049,19 @@ static pugi::xml_document& editable(EditedFiles& files, const EntityStore& store
 }
 
 std::string EntityStore::set_name(EditedFiles& files, const std::string& current, const std::string& text, int lang) const {
-    return write_project_text(files, [this](const std::string& path, bool with_project) { return document(path, with_project); },
-                              project_, current, escape_text(text), lang);
+    const DocumentSource source = [this](const std::string& path, bool with_project) { return document(path, with_project); };
+    const auto ref = write_project_text(files, source, project_, current, escape_text(text), lang);
+    // A new text of the mod in place of the game's (or another mod's): it keeps that one's wording in every other
+    // language, so that changing the German name leaves the French one as it was. A text of the mod's own keeps its own.
+    if (ref != current && texts_)
+        if (auto key = parse_text_ref(current))
+            for (int other : TextDb::languages(*game_)) {
+                if (other == lang) continue;
+                auto db = texts_(other);
+                if (const std::string* raw = db ? db->raw(*key) : nullptr; raw && !raw->empty())
+                    write_project_text(files, source, project_, ref, *raw, other);
+            }
+    return ref;
 }
 
 // A ware's name and description stand in its macro as well (all 1181 wares of the game with a macro, 3 descriptions
@@ -1030,7 +1323,7 @@ EditedFiles EntityStore::duplicate(const EntityKind& kind, std::string_view from
     // at the original's place, below the project's own folder
     std::string folder = macro_file.substr(0, macro_file.rfind('/') + 1);
     if (folder.starts_with("extensions/")) folder = folder.substr(std::min(folder.size(), folder.find('/', 11) + 1));
-    const std::string path = "extensions/" + normalize_path(project_) + "/" + folder + lower_ascii(new_macro) + ".xml";
+    const std::string path = "extensions/" + normalize_path(project_dir()) + "/" + folder + lower_ascii(new_macro) + ".xml";
     files[path] = std::move(own);
     set_path(copy, kind.macro_ref, new_macro);
     rename_macro(files, *this, path, new_macro, before, copy);
@@ -1094,7 +1387,7 @@ EditedFiles EntityStore::unused_texts(const EditedFiles& files) const {
     for (auto& [path, vf] : game_->files()) {
         const bool mine = (vf.base && vf.base->owner == project_) ||
                           std::any_of(vf.patches.begin(), vf.patches.end(), [&](auto& p) { return p.owner == project_; });
-        if (mine && path.ends_with(".xml") && !files.contains(path)) texts_named(*document(path), lead, kept);
+        if (mine && vf.base && path.ends_with(".xml") && !files.contains(path)) texts_named(*document(path), lead, kept);
     }
     std::erase_if(gone, [&](auto& id) { return kept.contains(id); });
     if (gone.empty()) return out;
@@ -1336,6 +1629,13 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
         const bool mine = (vf.base && vf.base->owner == project_) ||
                           std::any_of(vf.patches.begin(), vf.patches.end(), [&](auto& p) { return p.owner == project_; });
         if (!mine) continue;
+        if (!vf.base) {  // a patch of a file the game does not have here (a DLC that is not installed): told, not read
+            ProjectChange c;
+            c.path = c.name = path;
+            c.action = "missing";
+            out.push_back(std::move(c));
+            continue;
+        }
         if (path.starts_with("t/")) continue;  // the texts of changed names: shown as the name's change
         bool known = false;
         bool names_only = false, only_companions = false;

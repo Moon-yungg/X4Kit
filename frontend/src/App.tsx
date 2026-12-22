@@ -16,9 +16,9 @@ import { CommandPalette, openPalette } from "./shell/CommandPalette";
 import { installKeys, registerCommands } from "./shell/commands";
 import { activeDocument, CloseDialog, documentComponents, fail, requestClose, saveDocument, saveDocuments, tabComponents } from "./shell/documents";
 import { ModDialogs, newMod, openMod } from "./shell/ModDialogs";
-import { ModNavigator, useChanges } from "./shell/ModView";
+import { ModNavigator } from "./shell/ModView";
 import { areas, openDocument, selectArea, setDock, setWorkbench, useWorkbench, workbench } from "./shell/workbench";
-import { Banner, cx, SidePane, Spinner, ToastHost } from "./ui";
+import { Banner, cx, SidePane, Spinner, toast, ToastHost } from "./ui";
 
 const saveAll = () => saveDocuments(dirtyDocs());
 registerCommands([
@@ -46,7 +46,9 @@ registerCommands([
 
 function ActivityBar() {
   const { area, navigator } = useWorkbench();
-  const changed = new Set(useChanges()?.map((c) => `${c.kind}:${c.id || c.path}`)).size;
+  // the badge: what is not saved yet. What the mod changes in all is in "My mod" itself; a large mod would always say 999+
+  useDraftVersion();
+  const unsaved = dirtyDocs().length;
   return (
     <nav className="activity" aria-label={t("Areas")}>
       {areas.map((a) => {
@@ -55,7 +57,7 @@ function ActivityBar() {
           <button key={a.id} type="button" data-area={a.id} className={cx("activity-item", on && "activity-active")} aria-pressed={on} onClick={() => selectArea(a.id)}>
             <span className="ui-glyph" aria-hidden="true">{glyph(a.glyph)}</span>
             <span>{t(a.label)}</span>
-            {a.id === "mod" && changed > 0 && <span className="activity-badge">{changed}</span>}
+            {a.id === "mod" && unsaved > 0 && <span className="activity-badge" title={t("Not saved: %1", unsaved)}>{unsaved > 99 ? "99+" : unsaved}</span>}
           </button>
         );
       })}
@@ -135,6 +137,11 @@ export function App() {
     void loadGame();
     return installKeys();
   }, []);
+  // the mod open last time could not be opened again: said once
+  const missing = game.notice?.missingProject;
+  useEffect(() => {
+    if (missing) toast(t("The mod you had open last time is not there any more: %1", missing), { severity: "warning", duration: 0 });
+  }, [missing]);
   useEffect(() => {
     if (game.state === "ready") void loadKinds().catch(fail);
   }, [game.state]);

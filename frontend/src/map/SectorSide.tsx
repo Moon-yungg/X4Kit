@@ -18,6 +18,9 @@ export interface Galaxy {
   clusters: Cluster[];
   links: { name: string; from: string; to: string; highway: boolean }[];
   factions: { id: string; name: string; color: [number, number, number] }[];
+  galaxy: string;  // the one shown: chosen, else the one most game starts use
+  galaxies: { macro: string; starts: number }[];
+  editable: boolean;  // adding clusters and gates goes into the game's own galaxy only
 }
 export interface Placed { sector: Sector; cluster: Cluster; at: Point; radius: number }
 

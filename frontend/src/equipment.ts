@@ -1,3 +1,4 @@
+import { plainText } from "./ui/GameText";
 // Equipment picked for the 3D view (host model.slots): which slots a ship has, what fits, what to show. View only: it
 // never reaches the mod. Slots are named by the ship component's connection ("con_turret_m_01").
 export interface Slot {
@@ -23,6 +24,9 @@ export interface Slots {
   fits: number[][];  // indexes into items
   items: Item[];
 }
+
+// as the host gives them, with the names plain: a mod's colour codes stay out of the lists (ui/GameText.tsx)
+export const plainSlots = (d: Slots): Slots => ({ ...d, items: d.items.map((i) => ({ ...i, name: plainText(i.name ?? "") })) });
 
 // slot -> macro, "" for an empty slot; a slot not named keeps the game's own
 export type Choices = Readonly<Record<string, string>>;

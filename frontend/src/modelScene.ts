@@ -12,6 +12,7 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { wheelZoomsAlways } from "./orbitWheel";
 import { bytes, GameMaterials, textureBytes, type MaterialData, type Paint, type UvMove, type Wanted } from "./gameMaterials";
 
 export interface Bounds {
@@ -249,6 +250,7 @@ export class ModelScene {
 
     host.appendChild(this.renderer.domElement);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    wheelZoomsAlways(this.controls);
     this.controls.addEventListener("change", this.draw);
     this.resize = new ResizeObserver(() => this.layout());
     this.resize.observe(host);

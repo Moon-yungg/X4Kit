@@ -1,5 +1,7 @@
 // Language texts and the reference resolver; the rules and their evidence are in docs/formats/text.md
 #include "x4/text.h"
+#include "x4/xml_patch.h"
+#include <set>
 
 #include <charconv>
 #include <format>
@@ -228,6 +230,36 @@ TextDb TextDb::load(const GameFs& fs, int lang) {
     TextDb db;
     db.add(*m.doc);
     db.merge_errors_ = m.errors();
+    // An extension without a file for this language has its t/0001.xml read instead: the mods' default language
+    // (fs_exp, the Star Wars mod ship English only so). Its texts fill what the language's files leave out.
+    {
+        // (the game has no t/0001.xml, so each extension's stands at extensions/<dir>/t/0001.xml in its own files)
+        std::set<std::string> has;
+        if (auto* own = fs.find(path)) {
+            if (own->base) has.insert(own->base->owner);
+            for (auto& p : own->patches) has.insert(p.owner);
+        }
+        for (auto& e : fs.load_order()) {
+            if (has.contains(e.id)) continue;
+            auto* neutral = fs.find("extensions/" + normalize_path(e.dir) + "/t/0001.xml");
+            if (!neutral || !neutral->base) continue;
+            try {
+                auto bytes = fs.read(*neutral->base);
+                auto doc = parse_xml(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), "t/0001.xml");
+                if (is_diff_document(*doc)) {
+                    // a patch of the language file (the Star Wars mod's is <add sel="/language">): on top of it
+                    auto lang_doc = clone(*m.doc);
+                    apply_diff(*lang_doc, doc->document_element());
+                    db.add(*lang_doc);
+                    continue;
+                }
+                TextDb extra;
+                extra.add(*doc);
+                for (auto& [k, v] : extra.texts_) db.texts_.try_emplace(k, v);
+            } catch (const Error&) {  // (an unreadable default file only leaves its texts out, as it would in the game)
+            }
+        }
+    }
     if (!db.language_) db.language_ = lang;
     return db;
 }

@@ -50,6 +50,9 @@ struct GameMaterial {
     std::string diffuse, normal, smooth, metal, glow;
     float smoothness = 0.5f, metalness = 0;
     bool two_sided = false, alpha = false;
+    // the clear shell over an eye (shader p1_eye_cornea.fx): the game draws only its reflections; white and solid it
+    // would hide the eye
+    bool cornea = false;
 };
 
 // "collection.material" -> its data

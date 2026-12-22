@@ -457,7 +457,7 @@ x4::CharacterDocuments documents_of(const CommandLine& a, const x4::GameFs& base
 int do_remove(const CommandLine& a, const x4::GameFs& fs) {
     if (a.pos.size() != 3 || a.projects.size() != 1) throw x4::Error("usage: character remove <id> --project <mod>");
     if (!x4::project_character(a.projects[0], a.pos[2])) throw x4::Error("the project has no character " + a.pos[2]);
-    const auto mod = x4::parse_extension(a.projects[0]).id;
+    const auto mod = x4::parse_extension(a.projects[0]).dir;
     x4::delete_character(fs, a.projects[0], x4::remove_character(documents_of(a, fs), mod, a.pos[2], a.projects[0]), a.pos[2]);
     std::cout << a.pos[2] << " removed\n";
     return 0;
@@ -535,7 +535,7 @@ int do_import(const CommandLine& a, const x4::GameFs& fs) {
     c.lod_triangles = r.lod_triangles;
     c.game_head = io.drop_head;
     if (a.has("max-texture")) c.max_texture = static_cast<std::uint32_t>(std::clamp(std::atoi(option(a, "max-texture").c_str()), 4, 8192));
-    const auto mod = x4::parse_extension(a.projects[0]).id;
+    const auto mod = x4::parse_extension(a.projects[0]).dir;
     const auto documents = documents_of(a, fs);
     auto out = x4::place_character(documents, mod, c.place, x4::kEnglish, &r.actor);
     x4::add_character_files(out, documents, mod, r, model, c);
@@ -612,7 +612,7 @@ int do_look(const CommandLine& a, const x4::GameFs& fs) {  // set, reset, duplic
         c.place.random_name = !a.has("named");
         c.place.groups = values(a, "group");
         c.place.look = look;
-        const auto out = x4::place_character(documents, x4::parse_extension(a.projects[0]).id, c.place, x4::kEnglish);
+        const auto out = x4::place_character(documents, x4::parse_extension(a.projects[0]).dir, c.place, x4::kEnglish);
         for (auto& f : x4::write_character(fs, a.projects[0], out, c)) std::cout << "wrote " << f << "\n";
         std::cout << "new character " << x4::character_macro(c.place.id) << "\n";
         return 0;

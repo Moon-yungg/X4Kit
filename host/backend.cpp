@@ -1,4 +1,8 @@
 #include "backend.h"
+
+#include <set>
+
+#include "x4/gamelog.h"
 #include "entities.h"
 #include "gameicons.h"
 #include "map.h"
@@ -94,6 +98,22 @@ Backend::~Backend() {
 }
 
 void Backend::start() {
+    // the mod open when X4Kit was last closed opens again, unless the command line names one
+    if (options_.extension_folders.empty()) {
+        std::lock_guard lock(settings_mutex_);
+        auto s = read_settings();
+        if (auto last = s.find("openProject"); last != s.end() && last->is_string()) {
+            const auto folder = x4::utf8_path(last->get<std::string>());
+            std::error_code ec;
+            if (std::filesystem::exists(folder / "content.xml", ec)) {
+                options_.extension_folders = {folder};
+            } else {
+                start_note_ = utf8(folder);  // moved or gone: the page says so once
+                s.erase("openProject");
+                write_settings(s);
+            }
+        }
+    }
     // a project given on the command line opens with the game
     if (!options_.extension_folders.empty()) {
         try {
@@ -169,7 +189,22 @@ json Backend::game_state() {
     auto& fs = *views_.game;
     json ext = json::array();
     for (auto& e : fs.load_order()) ext.push_back({{"id", e.id}, {"name", e.name}, {"version", e.version}});
+    // every extension found, for the switches in the settings: whether the game loads it (the player's choice, else its
+    // content.xml) and whether X4Kit does
+    const auto player = x4::read_user_extension_state(options_.user_folder);
+    std::set<std::string> loaded;
+    for (auto& e : fs.load_order()) loaded.insert(e.id);
+    json installed = json::array();
+    for (auto& e : fs.extensions())
+        installed.push_back({{"id", e.id}, {"name", e.name}, {"description", e.description}, {"folder", utf8(e.folder)},
+                             {"game", player.contains(e.id) ? player.at(e.id) : e.enabled}, {"on", loaded.contains(e.id)},
+                             {"egosoft", e.id.starts_with("ego_dlc_")}, {"project", project_ && project_->id == e.id},
+                             {"workshop", e.workshop}});
+    json notice = nullptr;
+    if (!start_note_.empty()) notice = {{"missingProject", start_note_}};
     return {{"state", "ready"},
+            {"notice", notice},
+            {"installed", installed},
             {"folder", utf8(fs.game_folder())},
             {"version", fs.game_version()},
             {"extensions", ext},
@@ -189,7 +224,8 @@ json Backend::change_settings(const json& values) {
     bool other_game;
     {
         std::lock_guard lock(fs_mutex_);
-        other_game = next.game != options_.game || next.user_folder != options_.user_folder || next.workshop != options_.workshop;
+        other_game = next.game != options_.game || next.user_folder != options_.user_folder || next.workshop != options_.workshop ||
+                     next.overrides != options_.overrides;
         next.extension_folders = options_.extension_folders;  // the open project stays open
         options_ = next;
     }
@@ -210,7 +246,14 @@ void Backend::remember_project(const std::filesystem::path& folder) {
     for (auto& r : s.value("recentProjects", json::array()))
         if (r.is_string() && r != recent[0] && recent.size() < 10) recent.push_back(r);
     s["recentProjects"] = recent;
+    s["openProject"] = utf8(folder);  // opened again at the next start
     write_settings(s);
+}
+
+void Backend::forget_open_project() {
+    std::lock_guard lock(settings_mutex_);
+    auto s = read_settings();
+    if (s.erase("openProject")) write_settings(s);
 }
 
 std::shared_ptr<const Backend::Texts> Backend::texts(const std::shared_ptr<const x4::GameFs>& fs, int lang) {
@@ -265,6 +308,12 @@ std::shared_ptr<const x4::MissionStore> Backend::missions(const Views& v, const 
 }
 
 json Backend::write_files(const Views& v, const x4::Extension& project, const x4::EditedFiles& files) {
+    // A packed mod keeps its patches in catalogs: a loose patch beside them would hold all of the mod's changes a
+    // second time. Until X4Kit edits packed mods (as an add-on or unpacked), it writes nothing into one.
+    std::error_code ec;
+    for (auto& e : std::filesystem::directory_iterator(project.folder, ec))
+        if (auto n = e.path().filename().string(); n.ends_with(".cat") && (n.starts_with("ext_") || n.starts_with("subst_")))
+            throw x4::Error("This mod is packed (" + n + "): unpack it in \"My mod\" to change it.");
     json out = json::array();
     const auto left_over = entities(v, project.id)->unused_texts(files);  // (asked before the files change)
     for (auto* set : {&files, &left_over})
@@ -282,7 +331,7 @@ json Backend::open_project(const std::filesystem::path& folder) {
         options_.extension_folders = {folder};
     }
     reload(true);
-    return {{"id", ext.id}, {"name", ext.name}, {"folder", utf8(folder)}};
+    return {{"id", ext.id}, {"name", ext.name}, {"folder", utf8(folder)}, {"packed", x4::is_packed_extension(folder)}};
 }
 
 void Backend::submit(const json& msg) {
@@ -329,12 +378,25 @@ json Backend::handle(const std::string& method, const json& params) {
     }
     if (method == "settings.set") return change_settings(params.value("values", json::object()));
     if (method == "settings.systemAccent") return system_accent();
+    if (method == "project.unpack") {
+        // the source form of a packed mod, then opened in its place; progress as "unpack" events
+        const auto from = x4::utf8_path(params.value("from", std::string())), to = x4::utf8_path(params.value("to", std::string()));
+        int shown = -1;
+        x4::unpack_extension(from, to, [&](std::uint64_t done, std::uint64_t total) {
+            const int percent = total ? static_cast<int>(done * 100 / total) : 100;
+            if (percent == shown) return;
+            shown = percent;
+            send_(json{{"type", "event"}, {"name", "unpack"}, {"data", {{"percent", percent}}}}.dump());
+        });
+        return open_project(to);
+    }
     if (method == "project.close") {
         {
             std::lock_guard lock(fs_mutex_);
             project_.reset();
             options_.extension_folders.clear();
         }
+        forget_open_project();  // closed by the user: the next start begins without a mod
         reload(true);
         return true;
     }
@@ -360,7 +422,7 @@ json Backend::handle(const std::string& method, const json& params) {
         }, method, params);
     if (method == "project.changes") {
         if (!project) return json::array();
-        return changes_json(x4::with_voice_changes(project->folder, x4::with_animation_changes(*entities(v, project->id), project->folder, project->id, x4::project_summary(*entities(v, project->id), *missions(v, project->id), project->folder, project->id,
+        return changes_json(x4::with_voice_changes(project->folder, x4::with_animation_changes(*entities(v, project->id), project->folder, project->dir, x4::project_summary(*entities(v, project->id), *missions(v, project->id), project->folder, project->dir,
                                                 params.value("lang", x4::kEnglish))), [&](const x4::VoiceLine& l) { return Voices::words(spoken, l); }));
     }
     // an imported ship taken out of the mod goes with its meshes, textures and component (host/ships.cpp)
@@ -407,14 +469,9 @@ json Backend::handle(const std::string& method, const json& params) {
     if (method.starts_with("model.")) {
         // the 3D view's requests live in host/models.cpp
         const int lang = params.value("lang", x4::kEnglish);
-        ModelContext ctx{v.game, asset_index(v.game), [this, game = v.game, lang](const std::string& s) -> std::string {
-                             auto key = x4::parse_text_ref(s);
-                             if (!key) return s;
-                             auto t = texts(game, lang);
-                             auto it = std::lower_bound(t->resolved.begin(), t->resolved.end(), *key,
-                                                        [](auto& e, const x4::TextKey& k) { return e.first < k; });
-                             return it != t->resolved.end() && it->first == *key ? it->second : x4::missing_text(*key);
-                         }};
+        // names as the forms read them: any number of references in one text ("{999840,204810} {999840,101}"), the mods' texts too
+        auto store = entities(v, project ? project->id : std::string());
+        ModelContext ctx{v.game, asset_index(v.game), [store, lang](const std::string& s) -> std::string { return store->readable(s, lang); }};
         return handle_model(ctx, method, params);
     }
     if (method == "files.list") {
@@ -601,10 +658,10 @@ json Backend::handle(const std::string& method, const json& params) {
             if (!mine) continue;
             if (!vf.base) {
                 problems.push_back({{"path", path}, {"problem", "missingBase"}});
-                ++errors;
                 continue;
             }
             if (!path.ends_with(".xml")) {
+                if (vf.base->owner == project->id) continue;  // (its subst catalog replaces it as well)
                 problems.push_back({{"path", path}, {"problem", "notXml"}});
                 continue;
             }
@@ -638,7 +695,7 @@ json Backend::handle(const std::string& method, const json& params) {
         if (!project) throw x4::Error("no project is open");
         auto built = x4::pack_project(project->folder, data_folder() / "builds");
         auto written = x4::install_extension(built.folder, x4::utf8_path(params.value("to", "")));
-        return {{"folder", utf8(x4::utf8_path(params.value("to", "")) / x4::utf8_path(project->id))},
+        return {{"folder", utf8(x4::utf8_path(params.value("to", "")) / x4::utf8_path(project->dir))},
                 {"files", written.size()}};
     }
     if (method == "project.pack") {

@@ -238,6 +238,7 @@ private:
     void restructure(EditedFiles& files, const std::string& path, const MissionOp& op, int lang) const;
     void check(const pugi::xml_document& before, const pugi::xml_document& after) const;  // throws for new problems
     bool touched(const std::string& path) const;  // the project has a file at this path
+    std::string project_dir() const;  // Extension::dir of the project: its own files are extensions/<dir>/
     const std::set<TextKey>& changed_texts() const;  // game texts the project words differently, in any language
 
     std::shared_ptr<const GameFs> game_, base_;

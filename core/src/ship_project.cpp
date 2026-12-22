@@ -616,7 +616,7 @@ void remove_ship(const EntityStore& store, const GameFs& base, const std::filesy
     std::filesystem::remove(project / utf8_path("assets/textures/ui/shipicon/" + ware + ".gz"), ec);
     for (auto p : {"assets/textures/ui/shipicon", "assets/textures/ui"}) std::filesystem::remove(project / p, ec);
     const std::string size = size_of_ware(ware);
-    files["extensions/" + store.project() + "/assets/units/size_" + size + "/" + ware + ".xml"] = nullptr;
+    files["extensions/" + store.project_dir() + "/assets/units/size_" + size + "/" + ware + ".xml"] = nullptr;
     for (auto& [path, doc] : store.unused_texts(files)) files[path] = std::move(doc);
     write_project_files(base, project, files);
     for (auto& folder : {data_folder(size, ware), texture_folder(ware)}) std::filesystem::remove_all(project / utf8_path(folder), ec);

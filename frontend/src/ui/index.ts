@@ -16,6 +16,8 @@ export { Tree, flattenTree, type TreeNode } from './Tree';
 export { EmptyState, ErrorState } from './EmptyState';
 export { Skeleton } from './Skeleton';
 export { Spinner } from './Spinner';
+export { GameText, plainText, hasGameMarkup } from './GameText';
+export { Boundary } from './Boundary';
 export { Banner, type Severity } from './Banner';
 export { ToastHost, toast, dismissToast, toastState, kToastDuration, kMaxToasts, type ToastOptions, type ToastItem } from './Toast';
 export { Popover } from './Popover';

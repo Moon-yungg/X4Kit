@@ -1,8 +1,10 @@
 #include <fstream>
+#include <set>
 
 #include "check.h"
 #include "x4/catalog.h"
 #include "x4/gamefs.h"
+#include "x4/text.h"
 
 namespace {
 
@@ -191,4 +193,55 @@ TEST(gamefs_steam_workshop_items) {
     }
     CHECK_EQ(seen111, 1);
     CHECK_EQ(seen444, 1);
+}
+
+TEST(gamefs_a_mods_default_texts_fill_other_languages) {
+    // a mod without a file for a language has its t/0001.xml read there: a whole file, or (the Star Wars mod) a patch
+    // of the language file; a mod with the language's own file keeps that
+    FakeGame g;
+    g.base("01.cat", {{"t/0001-l044.xml", "<language id='44'><page id='1'><t id='1'>game</t></page></language>"},
+                      {"t/0001-l049.xml", "<language id='49'><page id='1'><t id='1'>Spiel</t></page></language>"}});
+    g.ext("whole", "", {{"t/0001.xml", "<language id='44'><page id='7'><t id='1'>whole</t><t id='2'>w2</t></page></language>"}});
+    g.ext("patch", "", {{"t/0001.xml", "<diff><add sel='/language'><page id='8'><t id='1'>patched</t></page></add></diff>"},
+                        {"t/0001-l049.xml", "<diff><add sel='/language'><page id='8'><t id='1'>gepatcht</t></page></add></diff>"}});
+    x4::GameFsOptions o;
+    o.game = g.root;
+    auto fs = x4::GameFs::open(o);
+    auto en = x4::TextDb::load(*fs, 44), de = x4::TextDb::load(*fs, 49);
+    CHECK(en.raw({7, 1}) && *en.raw({7, 1}) == "whole");
+    CHECK(en.raw({8, 1}) && *en.raw({8, 1}) == "patched");
+    CHECK(en.raw({1, 1}) && *en.raw({1, 1}) == "game");
+    CHECK(de.raw({8, 1}) && *de.raw({8, 1}) == "gepatcht");  // its own German file, not the default
+    CHECK(de.raw({7, 2}) && *de.raw({7, 2}) == "w2");  // no German file: the default
+}
+
+TEST(gamefs_an_extension_is_known_by_its_folder) {
+    // id="SW Interworlds" in the folder starwarsmod_m1: its own files are extensions/starwarsmod_m1/...
+    FakeGame g;
+    g.base("01.cat", {{"libraries/wares.xml", kWares}});
+    FakeGame::put(g.root / "extensions" / "starwarsmod_m1" / "content.xml", "<content id='SW Interworlds' version='100'/>");
+    FakeGame::put(g.root / "extensions" / "starwarsmod_m1" / "assets" / "ship_macro.xml", "<macros/>");
+    x4::GameFsOptions o;
+    o.game = g.root;
+    auto fs = x4::GameFs::open(o);
+    CHECK(fs->find("extensions/starwarsmod_m1/assets/ship_macro.xml") != nullptr);
+    CHECK(fs->find("extensions/sw interworlds/assets/ship_macro.xml") == nullptr);
+}
+
+TEST(gamefs_x4kits_own_switch_goes_over_the_game) {
+    // the editor's setting "extensions": off for X4Kit although the game loads it, and on although it is off there
+    FakeGame g;
+    g.base("01.cat", {{"libraries/wares.xml", kWares}});
+    g.ext("on_in_game", "", {});
+    FakeGame::put(g.root / "extensions" / "off_in_game" / "content.xml", "<content id='off_in_game' version='100' enabled='0'/>");
+    x4::GameFsOptions o;
+    o.game = g.root;
+    auto ids = [](const x4::GameFs& fs) {
+        std::set<std::string> out;
+        for (auto& e : fs.load_order()) out.insert(e.id);
+        return out;
+    };
+    CHECK(ids(*x4::GameFs::open(o)) == std::set<std::string>{"on_in_game"});
+    o.overrides = {{"on_in_game", false}, {"off_in_game", true}};
+    CHECK(ids(*x4::GameFs::open(o)) == std::set<std::string>{"off_in_game"});
 }

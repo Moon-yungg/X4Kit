@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { Boundary } from "./ui/Boundary";
 import { loadLanguage, pickLanguage } from "./i18n";
 import { applyDensity } from "./density";
 import { applyTheme, loadSystemAccent } from "./theme";
@@ -15,4 +16,4 @@ loadSystemAccent();
 applyDensity();
 loadLanguage(pickLanguage())
   .catch(() => {})
-  .finally(() => createRoot(document.getElementById("root")!).render(<App />));
+  .finally(() => createRoot(document.getElementById("root")!).render(<Boundary><App /></Boundary>));

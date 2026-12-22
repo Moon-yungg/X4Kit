@@ -132,3 +132,47 @@ TEST(install_and_uninstall_touch_only_their_own) {
     CHECK(!std::filesystem::exists(t.path / "ext" / "inst_mod"));
     CHECK_THROWS(x4::uninstall_extension(t.path / "ext", "inst_mod"));
 }
+
+TEST(unpack_gives_the_project_pack_made) {
+    auto root = std::filesystem::temp_directory_path() / "x4kit-unpack";
+    std::filesystem::remove_all(root);
+    auto put = [&](const std::filesystem::path& rel, std::string_view text) {
+        std::filesystem::create_directories((root / rel).parent_path());
+        std::ofstream(root / rel, std::ios::binary) << text;
+    };
+    put("src/content.xml", "<content id='sw' name='SW'/>");
+    put("src/libraries/wares.xml", "<diff>\n  <!-- the author's note -->\n  <remove sel=\"/wares/ware[@id='a']\"/>\n</diff>\n");
+    put("src/assets/ship.xmf", std::string("\0\1\2xmf", 6));
+    put("src/subst/assets/fx/x.gz", "gz");
+    put("src/ui.xml", "<addon/>");
+    x4::pack_project(root / "src", root / "out");
+    auto r = x4::unpack_extension(root / "out/sw", root / "back");
+    CHECK_EQ(r.ext, std::size_t(2));
+    CHECK_EQ(r.subst, std::size_t(1));
+    CHECK_EQ(r.loose, std::size_t(1));
+    for (auto rel : {"libraries/wares.xml", "assets/ship.xmf", "subst/assets/fx/x.gz", "ui.xml", "content.xml"}) {
+        std::ifstream a(root / "src" / rel, std::ios::binary), b(root / "back" / rel, std::ios::binary);
+        CHECK(std::string(std::istreambuf_iterator<char>(a), {}) == std::string(std::istreambuf_iterator<char>(b), {}));
+    }
+    CHECK(x4::is_packed_extension(root / "out/sw"));
+    CHECK(!x4::is_packed_extension(root / "back"));
+    CHECK_THROWS(x4::unpack_extension(root / "out/sw", root / "back"));  // not into a folder that holds something
+    std::filesystem::remove_all(root);
+}
+
+TEST(an_extension_is_known_by_its_published_folder) {
+    // a published mod says id="SW Interworlds" in the folder starwarsmod_m1; its own paths say extensions/starwarsmod_m1/
+    auto root = std::filesystem::temp_directory_path() / "x4kit-folder-name";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root / "src");
+    std::ofstream(root / "src/content.xml") << "<content id='SW Interworlds' name='SW'/>";
+    std::ofstream(root / "src/index.xml") << "<index/>";
+    CHECK(x4::parse_extension(root / "src").dir == "SW Interworlds");  // a source project: its id
+    std::filesystem::create_directories(root / "starwarsmod_m1");
+    std::filesystem::copy_file(root / "src/content.xml", root / "starwarsmod_m1/content.xml");
+    x4::write_catalog(root / "starwarsmod_m1/ext_01.cat", {{"index.xml", root / "src/index.xml"}});
+    CHECK(x4::parse_extension(root / "starwarsmod_m1").dir == "starwarsmod_m1");  // packed: as it lies
+    x4::unpack_extension(root / "starwarsmod_m1", root / "work");
+    CHECK(x4::parse_extension(root / "work").dir == "starwarsmod_m1");  // unpacked: it remembers
+    std::filesystem::remove_all(root);
+}

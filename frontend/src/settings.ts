@@ -14,10 +14,11 @@ export interface Settings {
   gameFolder?: string;
   userFolder?: string;
   workshop: boolean;
+  extensions?: Record<string, boolean>;  // X4Kit's own on/off by id; an id left out follows the game
   game: Place;  // the folders in use, and why
   user: Place;
 }
-export type SettingValues = Partial<Record<"author" | "modFolder" | "gameFolder" | "userFolder", string | null>> & { workshop?: boolean; recentProjects?: null };
+export type SettingValues = Partial<Record<"author" | "modFolder" | "gameFolder" | "userFolder", string | null>> & { workshop?: boolean; recentProjects?: null; extensions?: Record<string, boolean> | null };
 export type Refused = "game" | "user" | "folder";
 
 let settings: Settings | null = null;

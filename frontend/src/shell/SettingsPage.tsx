@@ -49,6 +49,35 @@ function Folder({ label, hint, place, option, setting, title, busy, onSet }: {
   );
 }
 
+// the extensions X4Kit reads: on or off for X4Kit alone; the game keeps the choice in its own menu
+function Extensions({ own, busy, onSet }: { own: Record<string, boolean>; busy: boolean; onSet: (values: SettingValues) => Promise<Refused | null> }) {
+  const game = useGame();
+  const list = [...(game.installed ?? [])].sort((a, b) => Number(b.egosoft) - Number(a.egosoft) || (a.name || a.id).localeCompare(b.name || b.id));
+  if (!list.length) return null;
+  const set = (id: string, on: boolean, inGame: boolean) => {
+    const next = { ...own };
+    if (on === inGame) delete next[id];  // as the game again: nothing of X4Kit's own to keep
+    else next[id] = on;
+    void onSet({ extensions: Object.keys(next).length ? next : null }).catch(fail);
+  };
+  return (
+    <Section title={t("Extensions")} hint={t("Only for X4Kit: what you switch here changes nothing in the game. An extension you leave as it is follows your choice in the game.")}>
+      {list.map((e) => {
+        const mine = e.id in own;
+        const where = e.project ? t("Your open mod") : e.workshop ? t("Steam Workshop") : e.egosoft ? t("DLC") : t("Extensions folder");
+        return (
+          <div key={e.id} className="settings-extension" data-extension={e.id}>
+            <Switch label={e.name || e.id} checked={e.project || e.on} disabled={busy || e.project} onChange={(on) => set(e.id, on, e.game)} />
+            <span className="settings-extension-facts" title={e.description || e.folder}>
+              {where} · {e.game ? t("on in the game") : t("off in the game")}{mine && ` · ${t("switched here")}`}
+            </span>
+          </div>
+        );
+      })}
+    </Section>
+  );
+}
+
 const Row = ({ label, children }: { label: string; children: ReactNode }) => <Field label={label}>{children}</Field>;
 
 export function SettingsPage() {
@@ -99,6 +128,7 @@ export function SettingsPage() {
                 <Switch label={t("Include the mods you subscribed to")} checked={settings.workshop} disabled={busy} onChange={(on) => void set({ workshop: on }).catch(fail)} />
               </Row>
             </Section>
+            <Extensions own={settings.extensions ?? {}} busy={busy} onSet={set} />
             <Section title={t("New mods")} hint={t("Filled in when you make a new mod.")}>
               <Row label={t("Author")}>
                 <TextField ariaLabel={t("Author")} value={settings.author ?? ""} onCommit={(v) => void set({ author: v.trim() || null }).catch(fail)} />

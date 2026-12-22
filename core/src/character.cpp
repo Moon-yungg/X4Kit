@@ -77,6 +77,7 @@ std::map<std::string, GameMaterial> read_material_library(const pugi::xml_docume
             const std::string blend = lower(m.attribute("blendmode").value());
             g.two_sided = blend == "twosided";
             g.alpha = blend.starts_with("alpha");
+            g.cornea = lower(m.attribute("shader").value()).find("cornea") != std::string::npos;
             for (auto p : m.child("properties").children("property")) {
                 const std::string n = lower(p.attribute("name").value());
                 const auto v = p.attribute("value");
@@ -210,6 +211,13 @@ GltfFile export_character(const XacActor& actor, const std::map<std::string, Gam
             if (m.emissive_image >= 0) m.emissive = {1, 1, 1};
             m.double_sided = gm.two_sided;
             m.alpha = gm.alpha;
+            if (gm.cornea) {  // see-through, smooth: the eye under it shows, a highlight on it
+                m.blend = true;
+                m.base_color = {1, 1, 1, 0.04f};
+                m.roughness = 0.05f;
+                m.metallic = 0;
+                m.base_image = -1;
+            }
             m.roughness = 1 - std::clamp(gm.smoothness, 0.0f, 1.0f);
             m.metallic = std::clamp(gm.metalness, 0.0f, 1.0f);
             // smoothness and metalness, two pictures in the game, are one in glTF: green is 1 - smoothness, blue metalness

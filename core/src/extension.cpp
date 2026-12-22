@@ -1,5 +1,7 @@
 #include "x4/extension.h"
 
+#include <fstream>
+
 #include <algorithm>
 #include <map>
 #include <set>
@@ -27,6 +29,21 @@ Extension parse_extension(const std::filesystem::path& folder) {
     e.folder = folder;
     e.id = c.attribute("id").value();
     if (e.id.empty()) e.id = folder.filename().string();
+    {
+        // a packed mod is published as it lies: its folder name; a source project goes out under its id unless it
+        // remembers its published name (unpack writes that); scan_extensions names installed ones by their folder
+        if (!list_catalogs(folder, "ext_").empty() || !list_catalogs(folder, "subst_").empty()) {
+            auto u = folder.filename().u8string();
+            e.dir.assign(u.begin(), u.end());
+        }
+        std::ifstream named(folder / ".x4kit-folder");
+        if (std::string line; named && std::getline(named, line)) {
+            while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+            // (one plain folder name, nothing that leaves the extensions folder)
+            if (!line.empty() && line.size() <= 100 && line.find_first_of("/\\:") == std::string::npos && line != "." && line != "..") e.dir = line;
+        }
+        if (e.dir.empty()) e.dir = e.id;
+    }
     e.name = c.attribute("name").value();
     e.description = c.attribute("description").value();
     e.author = c.attribute("author").value();
@@ -56,6 +73,9 @@ std::vector<Extension> scan_extensions(const std::filesystem::path& dir, std::ve
         if (!de.is_directory() || !std::filesystem::exists(de.path() / "content.xml")) continue;
         try {
             out.push_back(parse_extension(de.path()));
+            // installed: the game knows it by this folder
+            auto u = de.path().filename().u8string();
+            out.back().dir.assign(u.begin(), u.end());
         } catch (const Error& e) {
             warnings.push_back(e.what());
         }
