@@ -4,7 +4,8 @@
 
 - content.xml parsing: **offline** (7 DLCs, the Star Wars mod, a local mod).
 - Load order from dependencies: **offline** (the DLCs come out as split, terran, pirate, boron, timelines, mini_01,
-  ventures, which is what their optional dependencies demand). Tie-break by id is a guess: **research**.
+  ventures, which is what their optional dependencies demand). Order of mods among each other: **game**, by a player's log
+  (below).
 - Virtual paths and layering: **research**.
 - Non-diff XML at base paths: **research**, strong evidence for "append" (below).
 - The player's enabled/disabled choice (`Documents\Egosoft\X4\<id>\content.xml`) and the user extensions folder are
@@ -27,6 +28,11 @@
   the Star Wars mod ships `enabled="0"`), `save` (savegames need it).
 - `dependency` with `id`: loaded before this one. `optional="true"`: no error when missing, "only used to define the
   loading order" (comment in Egosoft's own content.xml). A missing required dependency disables the extension.
+- **Load order**: Egosoft's DLCs, then round by round the mods whose dependencies are loaded, each round sorted by *folder
+  name*; the id plays no part. Source: a player with 232 extensions (Dec 2026, game 9.00) took the order in which the debug
+  log ("Failed to verify the file signature") shows 89 mods' `libraries/wares.xml` being read: of the 3916 pairs none was the
+  wrong way round, by id 1159 were. Not checked here with a log of our own. Open: whether `_` sorts before letters (X4Kit:
+  names in lower case, so it does) or after them, and what the game does with a ring of dependencies.
 - Language ids are telephone country codes (44 English, 49 German, 7 Russian, 33 French, 34 Spanish, 39 Italian, 42
   Czech, 48 Polish, 55 Portuguese, 81 Japanese, 82 Korean, 86 / 88 Chinese simplified / traditional).
 
@@ -46,8 +52,11 @@
    - a path the base has (e.g. `libraries/wares.xml`) is a **patch** of that file;
    - a path starting with `extensions/<other>/` patches another extension's own file (the Star Wars mod patches
      `extensions/ego_dlc_terran/md/*.xml`);
-   - any other path is a **new file of the extension**, addressed as `extensions/<id>/<path>` - the way the game's
+   - any other path is a **new file of the extension**, addressed as `extensions/<folder>/<path>` - the way the game's
      own index files refer to DLC assets (`extensions\ego_dlc_boron\assets\...`).
+4. An extension's index may name a file of its own that lies at one of the first two kinds of path by that long name, too:
+   XUP's new models are `extensions/xup_dlc_mini_01/extensions/ego_dlc_mini_01/assets/...`. `GameFs::find` finds models,
+   textures and other binary files that way (`second_`), `read_index_file` whole XML files.
 
 Open: whether a non-XML file in `ext_` at a base path replaces the base file (X4Kit: it is listed as a patch and has no
 effect on non-XML reads), and loose-vs-catalog precedence inside one extension.
@@ -119,10 +128,11 @@ reading.
 
 ### Still guesses
 
-- **Dependencies and load order** between workshop items go by the `ws_` id like any other. Taken from Egosoft's
-  page; neither item seen here has a dependency.
+- **Dependencies** between workshop items go by the `ws_` id like any other. Taken from Egosoft's page; neither item seen
+  here has a dependency.
 - **Two subscribed items with the same folder name.** The game "can handle" them (Egosoft's page) but reports errors.
   What it does on disk, and a local folder with an item's folder name, were not tried.
 - **What the game does with `lastupdate` and the per-item `sync`** (re-download when the item is newer, keep local
   changes when `sync` is off) is read from strings and the menu script, not observed.
-- **Tie-break:** items sort by id (`ws_...`) like the rest, which is the same open question as for any extension.
+- **Order:** items sort by their folder's name like the rest. One read from Steam's own download folder has only its number
+  there, so its place may differ from the game's.

@@ -32,8 +32,9 @@ Extension parse_extension(const std::filesystem::path& folder);  // throws Error
 // every folder with a content.xml directly under `dir`; folders that fail to parse are reported in `warnings`
 std::vector<Extension> scan_extensions(const std::filesystem::path& dir, std::vector<std::string>& warnings);
 
-// Orders `active` so dependencies load first; ties are broken by id (case-insensitive). An extension whose required
-// dependency is not active is dropped with a warning; a cycle is reported and its members load by id.
+// Orders `active` as the game does: Egosoft's DLCs first, then round by round the mods whose dependencies are loaded, each
+// round by folder name (case-insensitive). An extension whose required dependency is not active is dropped with a warning;
+// a cycle is reported and broken by folder name.
 std::vector<Extension> load_order(std::vector<Extension> active, std::vector<std::string>& warnings);
 
 }  // namespace x4

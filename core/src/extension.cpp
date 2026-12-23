@@ -100,31 +100,39 @@ std::vector<Extension> load_order(std::vector<Extension> active, std::vector<std
             if (changed) break;
         }
     }
-    std::map<std::string, std::size_t> by_key;  // sorted by id: the tie-break
-    for (std::size_t i = 0; i < active.size(); ++i) by_key[normalize_path(active[i].id)] = i;
-    std::map<std::string, std::set<std::string>> waits;  // key -> active dependencies not yet loaded
-    for (auto& [key, i] : by_key)
-        for (auto& d : active[i].dependencies) {
-            auto dk = normalize_path(d.id);
-            if (!d.id.empty() && by_key.contains(dk) && dk != key) waits[key].insert(dk);
-        }
+    // The game's order, from a player's debug log with 89 mods (docs/formats/extensions.md): Egosoft's DLCs, then round by
+    // round every mod whose dependencies are loaded, each round by the folder's name, not by the id
+    auto dlc = [](const Extension& e) { return normalize_path(e.id).starts_with("ego_dlc_"); };
+    std::set<std::string> there;
+    for (auto& e : active) there.insert(normalize_path(e.id));
+    std::vector<const Extension*> left;
+    for (auto& e : active) left.push_back(&e);
+    std::stable_sort(left.begin(), left.end(), [&](auto* a, auto* b) {
+        const auto x = normalize_path(a->dir.empty() ? a->id : a->dir), y = normalize_path(b->dir.empty() ? b->id : b->dir);
+        return x != y ? x < y : normalize_path(a->id) < normalize_path(b->id);
+    });
     std::vector<Extension> out;
     std::set<std::string> done;
-    while (done.size() < by_key.size()) {
-        std::string pick;
-        for (auto& [key, i] : by_key) {
-            if (done.contains(key)) continue;
-            bool ready = true;
-            for (auto& d : waits[key]) ready = ready && done.contains(d);
-            if (ready) { pick = key; break; }
+    for (const bool dlcs : {true, false}) {
+        auto open = left;
+        std::erase_if(open, [&](auto* e) { return dlc(*e) != dlcs; });
+        while (!open.empty()) {
+            std::vector<const Extension*> round, later;
+            for (auto* e : open) {
+                const bool waits = std::any_of(e->dependencies.begin(), e->dependencies.end(), [&](const Dependency& d) {
+                    const auto id = normalize_path(d.id);
+                    return !d.id.empty() && id != normalize_path(e->id) && there.contains(id) && !done.contains(id);
+                });
+                (waits ? later : round).push_back(e);
+            }
+            if (round.empty()) {
+                warnings.push_back("dependency cycle involving " + open.front()->id + "; loading by folder name");
+                round = {open.front()};
+                later.assign(open.begin() + 1, open.end());
+            }
+            for (auto* e : round) done.insert(normalize_path(e->id)), out.push_back(*e);
+            open = std::move(later);
         }
-        if (pick.empty()) {
-            for (auto& [key, i] : by_key)
-                if (!done.contains(key)) { pick = key; break; }
-            warnings.push_back("dependency cycle involving " + active[by_key[pick]].id + "; loading by id");
-        }
-        done.insert(pick);
-        out.push_back(active[by_key[pick]]);
     }
     return out;
 }

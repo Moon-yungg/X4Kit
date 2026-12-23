@@ -15,12 +15,12 @@ std::string ids(const std::vector<x4::Extension>& v) {
 }
 }  // namespace
 
-TEST(load_order_puts_dependencies_first_then_id) {
+TEST(load_order_puts_dependencies_first_then_the_folder) {
     std::vector<std::string> w;
     auto order = x4::load_order({ext("zmod", {{"ego_dlc_boron", false}}), ext("ego_dlc_boron", {{"ego_dlc_split", true}}),
                                  ext("ego_dlc_split"), ext("amod")},
                                 w);
-    CHECK_EQ(ids(order), std::string("amod ego_dlc_split ego_dlc_boron zmod "));
+    CHECK_EQ(ids(order), std::string("ego_dlc_split ego_dlc_boron amod zmod "));
     CHECK(w.empty());
 }
 

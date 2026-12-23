@@ -425,6 +425,7 @@ bool GameFs::lay_over(const GameFs& without) {
     layers_ = without.layers_;
     tombstones_ = without.tombstones_;
     files_ = without.files_;
+    second_ = without.second_;
     const std::string prefix = "extensions/" + normalize_path(l.dir) + "/";
     for (auto& [key, ref] : own_files(l)) {
         auto below = without.files_.find(key);
@@ -432,6 +433,7 @@ bool GameFs::lay_over(const GameFs& without) {
             auto& vf = files_.edit(key);
             vf.path = key;
             vf.patches.insert(std::find_if(vf.patches.begin(), vf.patches.end(), [&](auto& p) { return after.contains(p.owner); }), ref);
+            add_second(l, ref);
         } else {
             FileRef r = ref;
             r.path = prefix + key;
@@ -444,6 +446,15 @@ bool GameFs::lay_over(const GameFs& without) {
     l.loose.clear();
     layers_.push_back(std::move(l));
     return true;
+}
+
+void GameFs::add_second(const Layer& l, const FileRef& own) {
+    if (own.path.ends_with(".xml")) return;
+    FileRef r = own;
+    r.path = "extensions/" + normalize_path(l.dir) + "/" + own.path;
+    auto& vf = second_[r.path];
+    vf.path = r.path;
+    vf.base = std::move(r);
 }
 
 void GameFs::build_index() {
@@ -484,6 +495,7 @@ void GameFs::build_index() {
                 auto& vf = files[key];
                 vf.path = key;
                 vf.patches.push_back(ref);
+                add_second(l, ref);
             } else {
                 // a file the base does not have: it is the extension's own, addressed through its folder
                 FileRef r = ref;
@@ -514,8 +526,10 @@ std::size_t GameFs::catalog_count() const {
 }
 
 const VirtualFile* GameFs::find(std::string_view path) const {
-    auto it = files_.find(normalize_path(path));
-    return it == files_.end() ? nullptr : &it->second;
+    const auto key = normalize_path(path);
+    if (auto it = files_.find(key); it != files_.end()) return &it->second;
+    auto it = second_.find(key);
+    return it == second_.end() ? nullptr : &it->second;
 }
 
 std::vector<std::uint8_t> GameFs::read(const FileRef& f) const {

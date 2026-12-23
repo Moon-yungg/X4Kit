@@ -193,7 +193,7 @@ IndexReport IndexTable::report() const {
 
 namespace {
 
-// extension <id>'s own whole file for `extensions/<id>/<rest>` when the VFS has no file there: its file at the base
+// an extension's own whole file for `extensions/<its folder>/<rest>` when the VFS has no file there: its file at the base
 // path <rest> (the last one it has, as its later catalogs win); nullopt otherwise
 std::optional<FileRef> own_file(const GameFs& fs, std::string_view path) {
     std::string p = normalize_path(path);
@@ -203,6 +203,11 @@ std::optional<FileRef> own_file(const GameFs& fs, std::string_view path) {
     std::string id = p.substr(11, slash - 11);
     auto vf = fs.find(p.substr(slash + 1));
     if (!vf) return std::nullopt;
+    for (auto& e : fs.load_order())  // (files know their owner by its id, which need not be the folder's name: ws_<item>)
+        if (normalize_path(e.dir) == id) {
+            id = normalize_path(e.id);
+            break;
+        }
     std::optional<FileRef> out;
     if (vf->base && normalize_path(vf->base->owner) == id) out = *vf->base;
     for (auto& f : vf->patches)

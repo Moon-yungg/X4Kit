@@ -3,6 +3,14 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.9]
+
+- Fixed: ships and other models of some mods (XUP, for example) were drawn without their hull: parts a mod keeps below a DLC's path
+  were not found. The same goes for their textures and collision.
+- Fixed: mods load in the game's order now: after the DLCs, by folder name instead of by id. Where two mods change the same
+  value, X4Kit shows the one that wins in the game.
+- Thanks to the player who tested X4Kit with 232 extensions and found both.
+
 ## [0.9.8]
 
 - Fixed: with a mod that brings a galaxy of its own, the map and the reports could stay on the empty galaxy of the main game when

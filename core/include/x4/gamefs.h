@@ -173,7 +173,9 @@ public:
     std::size_t tombstones() const { return tombstones_; }  // base files deleted by a later 0-byte entry
 
     const FileTable& files() const { return files_; }
-    const VirtualFile* find(std::string_view path) const;  // any spelling; normalized here
+    // any spelling; normalized here. Also by the path an extension's index may give a file of its own that lies at
+    // another's or the base game's path (`second_`)
+    const VirtualFile* find(std::string_view path) const;
     std::vector<std::uint8_t> read(const FileRef& f) const;
 
     // the document the game sees at `path`: its base with every extension's patch applied in load order
@@ -198,6 +200,11 @@ private:
     std::vector<Layer> layers_;  // parallel to active_
     std::vector<std::string> warnings_;
     FileTable files_;
+    // extensions/<dir>/<path> -> that extension's own file at <path>, where <path> is the base's or below another
+    // extension (XUP: extensions/xup_dlc_mini_01/extensions/ego_dlc_mini_01/assets/...). Models, textures and other
+    // binary files only: whole XML files go by read_index_file. Not in files(): each is there once already
+    std::map<std::string, VirtualFile> second_;
+    void add_second(const Layer& l, const FileRef& own);
     std::size_t tombstones_ = 0;
     std::set<std::string> projects_;  // ids from extension_folders (normalized)
 };

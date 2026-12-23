@@ -327,3 +327,53 @@ TEST(gamefs_a_broken_extension_is_left_out) {
     }
     CHECK(threw);
 }
+
+TEST(extensions_load_in_rounds_by_folder_name) {
+    auto ext = [](std::string id, std::string dir, std::vector<std::string> needs = {}) {
+        x4::Extension e;
+        e.id = std::move(id), e.dir = std::move(dir);
+        for (auto& n : needs) e.dependencies.push_back({n, "", true, ""});
+        return e;
+    };
+    std::vector<std::string> warnings;
+    // a dependency that comes later in the alphabet: its mod waits for the next round, after everyone free in this one
+    const auto order = x4::load_order({ext("9999999", "gurenn_brynhildr"), ext("ws_1", "Zeta"), ext("ws_9", "alpha", {"ws_1"}), ext("ice", "ice_archangel"), ext("aaa", "foundation_shippack"),
+                                       ext("ego_dlc_terran", "ego_dlc_terran", {"ego_dlc_split"}), ext("ego_dlc_split", "ego_dlc_split"), ext("last", "aa", {"ws_9"})}, warnings);
+    std::string dirs;
+    for (auto& e : order) dirs += e.dir + " ";
+    CHECK_EQ(dirs, std::string("ego_dlc_split ego_dlc_terran foundation_shippack gurenn_brynhildr ice_archangel Zeta alpha aa "));
+    CHECK(warnings.empty());
+
+    const auto ring = x4::load_order({ext("a", "2", {"b"}), ext("b", "1", {"a"}), ext("c", "0", {"a"})}, warnings);
+    CHECK_EQ(ring.size(), std::size_t(3));
+    CHECK_EQ(ring[0].id + ring[1].id, std::string("cb"));  // a ring: broken by folder name
+    CHECK_EQ(warnings.size(), std::size_t(2));
+}
+
+// XUP's way: a mod's new models lie below a DLC's path inside the mod, and its index names that whole path
+TEST(a_mods_own_models_below_another_extensions_path) {
+    FakeGame g;
+    g.base("01.cat", {{"libraries/wares.xml", kWares}, {"assets/hull-lod0.xmf", "game"}});
+    g.ext("ego_dlc_mini_01", "", {{"assets/dlc.xmf", "dlc"}});
+    const std::string nested = "extensions/ego_dlc_mini_01/assets/new_data/part_main-lod0.xmf";
+    g.ext("xup", "", {{nested, "mod"}, {"assets/hull-lod0.xmf", "own"}, {"libraries/wares.xml", "<diff/>"}});
+    auto proj = g.root / "work" / "p";
+    FakeGame::put(proj / "content.xml", "<content id=\"p\"/>");
+    FakeGame::put(proj / "extensions" / "ego_dlc_mini_01" / "assets" / "mine.xmf", "mine");
+    x4::GameFsOptions o;
+    o.game = g.root;
+    o.extension_folders = {proj};
+    const auto views = x4::open_views(o);
+    auto text = [&](const x4::GameFs& fs, const std::string& path) {
+        auto* f = fs.find(path);
+        if (!f || !f->base) return std::string("-");
+        const auto bytes = fs.read(*f->base);
+        return std::string(bytes.begin(), bytes.end());
+    };
+    CHECK_EQ(text(*views.with, "extensions/xup/" + nested), std::string("mod"));
+    CHECK_EQ(text(*views.without, "Extensions\\XUP\\" + nested), std::string("mod"));
+    CHECK_EQ(text(*views.with, "extensions/xup/assets/hull-lod0.xmf"), std::string("own"));
+    CHECK_EQ(text(*views.with, "extensions/p/extensions/ego_dlc_mini_01/assets/mine.xmf"), std::string("mine"));
+    CHECK_EQ(text(*views.without, "extensions/p/extensions/ego_dlc_mini_01/assets/mine.xmf"), std::string("-"));
+    CHECK_EQ(text(*views.with, "extensions/xup/libraries/wares.xml"), std::string("-"));  // a patch is no file of its own
+}
