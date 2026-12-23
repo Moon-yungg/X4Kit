@@ -46,6 +46,13 @@
     'safe.1.title': 'Gegen das Spiel geprüft', 'safe.1.text': 'Die Patch-Engine folgt dem Spiel, nicht dem RFC – jeder DLC-Patch besteht ihre Prüfung, in etwa drei Sekunden.',
     'safe.2.title': 'Änderungen statt Kopien', 'safe.2.text': 'Deine Erweiterung enthält nur, was abweicht – so läuft sie neben anderen Mods und nach Spiel-Updates weiter.',
     'safe.3.title': 'Verträgt sich mit anderen', 'safe.3.text': 'X4Kit liest die Erweiterungen, die du im Spiel eingeschaltet hast, auch Workshop-Inhalte – und kann jede davon für sich weglassen.',
+    'nav.ai': 'KI', 'ai.copy': 'Kopieren', 'ai.code': '# Claude Code verbinden (dein eigener Pfad steht in den Einstellungen von X4Kit)',
+    'ai.chat.1': 'Mach Medikamente etwa 20 % teurer.', 'ai.chat.2': 'Durchschnittspreis von 66 auf 80 Cr gesetzt, Minimum 50, Maximum 110. Du siehst es im offenen Fenster; „Meine Mod“ nimmt es zurück.',
+    'ai.chat.3': 'Jetzt eine Mission: Energiezellen zu einer Hatikvah-Station bringen, dann den Frachter nach Hause begleiten.',
+    'ai.eyebrow': 'Bereit für KI', 'ai.title': 'Lass einen Assistenten <span class="grad-text">die Kleinarbeit machen</span>',
+    'ai.lead': 'X4Kit hat einen eingebauten MCP-Server. Assistenten wie Claude oder Cursor schlagen im Spiel nach, bearbeiten Waren, Schiffe, Missionen und Skripte und prüfen deine Mod – in deinem offenen Fenster, wo du jede Änderung siehst, oder für sich allein.',
+    'ai.1': 'Zeigt den Patch, bevor er geschrieben wird', 'ai.2': 'Läuft auf deinem PC, ohne einen Netzwerk-Port zu öffnen', 'ai.3': 'Ungespeichertes bleibt deins: Keine andere Mod wird darüber geöffnet', 'ai.4': 'In den Einstellungen mit einem Klick abgeschaltet',
+    'ai.how': 'Zum Verbinden: Einstellungen → KI-Programme → die Zeile für deinen Assistenten kopieren.',
     'faq.eyebrow': 'Fragen', 'faq.title': 'Gut zu <span class="grad-text">wissen</span>',
     'faq.1.q': 'Ist X4Kit kostenlos?', 'faq.1.a': 'Ja. Herunterladen, entpacken und X4Kit.exe starten – kein Konto, kein Installer.',
     'faq.2.q': 'Verändert es mein Spiel?', 'faq.2.a': 'Nein. X4Kit liest den Spielordner nur. Deine Arbeit landet im Ordner deiner Mod; erst wenn du auf Installieren drückst, kommt eine gebaute Erweiterung in den extensions-Ordner von X4, und genauso entfernst du sie wieder.',
@@ -93,8 +100,8 @@
     ],
   };
   const words = {
-    en: { latest: 'Latest build', newBuild: 'New build:', open: 'Open screenshot:', shot: 'Screenshot' },
-    de: { latest: 'Neueste Version', newBuild: 'Neue Version:', open: 'Screenshot öffnen:', shot: 'Screenshot' },
+    en: { latest: 'Latest build', newBuild: 'New build:', copied: 'Copied', copyFail: 'Select and copy', open: 'Open screenshot:', shot: 'Screenshot' },
+    de: { latest: 'Neueste Version', newBuild: 'Neue Version:', copied: 'Kopiert', copyFail: 'Markieren und kopieren', open: 'Screenshot öffnen:', shot: 'Screenshot' },
   };
   let lang = 'en';
 
@@ -300,6 +307,13 @@
   let saved = null;
   try { saved = localStorage.getItem('x4kit.site.language'); } catch { }
   setLang(saved ?? (/^de\b/i.test(navigator.languages?.[0] ?? navigator.language) ? 'de' : 'en'));  // English, unless the browser prefers German
+
+  /* ---------- copy ---------- */
+  document.querySelectorAll('.copy').forEach(b => b.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = words[lang].copied; }
+    catch { b.textContent = words[lang].copyFail; }
+    setTimeout(() => { b.textContent = lang === 'de' ? de['ai.copy'] : 'Copy'; }, 1600);
+  }));
 
   /* ---------- stars: flying through space ---------- */
   const cv = document.getElementById('stars');

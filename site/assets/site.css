@@ -1402,3 +1402,6 @@ summary.lang-select::marker { display: none; content: none; font-size: 0; }
 }
 @media (max-width: 1099px) { .hero-art { height: 620px; opacity: .3; } }
 .badge b { color: #060a10; }  /* on the blue label */
+.split-lead { color: var(--muted); font-size: 18px; }
+.ai-how { color: var(--faint); margin-top: 18px; }
+#ai .code .c { font-size: 13px; }
