@@ -4,8 +4,8 @@
 
 - Log format: **offline**, from one real log (game 8.00 build 590967, 2026-12-20, 28 828 lines, `-debug`-less default
   run as far as known).
-- What diff-patch errors look like in the log: **open**. The one log at hand has none; the X4Kit `log` command lists
-  every message mentioning diff / patch / xpath / sel so the first real one can be studied and matched to its op.
+- What diff-patch and script errors look like: **in game** (9.00, read from a real `uidata.xml`; "Errors about a mod" below).
+- Starting the game for a test (`-debug scripts -logfile`): **open**, X4Kit's button has not started the real game yet.
 - Player's enable state (user `content.xml`): **offline** (read; the game's use of it is the documented behaviour of
   the extension menu, not observed by X4Kit).
 
@@ -56,6 +56,29 @@ Loadout 'player_1742159819' requires extension 'SW Interworlds' version 85 or gr
   prefix (the stormtrooper mod's `ref="extensions/stormtrooper_npcs/assets/.../stormtrooper_body"` logs as
   `assets/characters/stormtrooper/bodies/stormtrooper_body`); DLC macros use the same prefixed form
   (`extensions/ego_dlc_terran/assets/characters/...`), so the form is right.
+
+## Errors about a mod
+
+Without a log file 9.00 still keeps its last errors in the user folder's `uidata.xml`, table `__CORE_DEBUGLOG_LOG`: entries with
+`["message"]="Error: ..."` and `["timestamp"]=<unix seconds>`. Seen there:
+
+```
+No matching node for path '<sel>' in patch file 'extensions\<folder>\libraries\wares'. Skipping node.
+Multiple matching nodes for path '<sel>' in patch file '...'
+Error in MD cue md.<Script>.<Cue><inst:5f>: <text>
+Error in AI script <script> on entity 0x...: <text>
+Could not get Ptr to model `<path>`!
+```
+
+Patch files are named with backslashes and without `.xml`. `x4::log_findings` (core/src/gametest.cpp) sorts these to a mod by its
+folder, its scripts' names and its files, and groups those that repeat; missing-signature errors are left out.
+
+## Testing a mod
+
+"Test in the game" (host `test.*`, docs/EDITOR.md) and `x4kit-cli start`: X4 is started with
+`-debug scripts -logfile x4kit_test.txt -skipintro`, Steam's copy through `steam.exe -applaunch 392160` (the exe alone would hand
+over to Steam and lose the arguments). The result is read from that file in the user folder when it is newer than the start,
+else from the list in `uidata.xml`.
 
 ## The stormtrooper case (2026-12-20)
 

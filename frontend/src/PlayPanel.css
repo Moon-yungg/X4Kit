@@ -1,0 +1,23 @@
+/* "Try out" in the 3D view: the button beside the large view's, what runs over the picture, the numbers below it */
+:root { --play-bar: 120px; --view-button: 32px; --play-numbers-height: 320px; }
+.view-play { position: absolute; top: var(--space-8); right: calc(var(--space-8) * 2 + var(--view-button)); z-index: 1; border-radius: var(--radius-field); background: var(--card); }
+.play-over { position: absolute; z-index: 1; left: var(--space-8); top: var(--space-8); padding: var(--space-8) var(--space-12); border-radius: var(--radius-field); background: color-mix(in srgb, var(--model-background) 80%, transparent); color: var(--model-text-dim); font-size: var(--font-11); pointer-events: none; }
+.play-speed { color: var(--model-text); font-size: var(--font-20); font-variant-numeric: tabular-nums; }
+.play-line { font-variant-numeric: tabular-nums; }
+.play-heat { display: grid; grid-template-columns: auto var(--play-bar) auto; align-items: center; gap: var(--space-2) var(--space-8); margin-top: var(--space-4); }
+.play-bar { height: 4px; border-radius: 2px; background: var(--model-grid-axis); overflow: hidden; }
+.play-bar i { display: block; height: 100%; background: var(--model-shot); }
+.play-bar-hot i { background: var(--model-range-blocked); }
+.play-bar-boost i { background: var(--model-range); }
+
+.play { flex: none; max-height: var(--play-numbers-height); overflow: auto; padding: var(--space-8) var(--space-12) var(--space-12); border-top: 1px solid var(--border); }
+.play-programmes { display: flex; flex-wrap: wrap; gap: var(--space-4); align-items: center; }
+.play-tables { display: flex; flex-wrap: wrap; gap: var(--space-12) var(--space-24); margin-top: var(--space-8); align-items: flex-start; }
+.play table { border-collapse: collapse; }
+.play th { font-weight: normal; color: var(--text-dim); text-align: left; font-size: var(--font-11); }
+.play td, .play th { padding: var(--space-2) var(--space-12) var(--space-2) 0; white-space: nowrap; }
+.play td:not(:first-child), .play th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+.play-changed { color: var(--info); }
+.play-choices { display: flex; flex-wrap: wrap; gap: var(--space-8); align-items: center; margin-top: var(--space-8); }
+.entity-model:has(.play) { height: calc(var(--entity-model-height) + var(--play-numbers-height)); }
+.entity-model:has(.play):has(.equipment), .entity-model-ship:has(.play) { height: calc(var(--entity-model-height-equipping) + var(--play-numbers-height) - 80px); }

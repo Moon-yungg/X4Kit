@@ -107,6 +107,82 @@ std::string menus_script(std::string_view mod, const std::vector<UiMenu>& menus)
 void save_ui_menu(const EntityStore& store, const GameFs& base, const std::filesystem::path& project, UiMenu menu, int lang);
 void remove_ui_menu(const EntityStore& store, const GameFs& base, const std::filesystem::path& project, std::string_view id);
 
+// --- panels of the mod's own, free on the screen (docs/formats/ui.md, "Free layout") ------------------------------------------
+
+struct UiPanelItem {
+    std::string id;
+    std::string type;     // "box", "text", "bar", "picture"
+    double x = 0, y = 0, w = 100, h = 20;  // pixels of a screen 1080 high, from the upper left corner; text: h is not used
+    double angle = 0;     // degrees, clockwise; not for texts
+    std::string colour = "#ffffff";
+    int opacity = 100;    // 0 .. 100
+    std::string text;     // text: plain or {page,id}; before the value, when there is one
+    int size = 18;        // text: the font size as the game counts it
+    std::string align = "left";  // text: "left", "centre", "right"
+    std::string value;    // text, bar: one of ui_panel_values; empty: none
+    std::string faction;  // value relation
+    std::string picture;  // an icon name
+    std::string back;     // bar: the colour behind it; empty: none
+};
+struct UiPanel {
+    std::string id, title;            // the title is for the editor alone
+    bool flight = true, foot = false, menus = false;  // shown while flying a ship, on foot, over open menus
+    std::string side = "left";        // which edge it keeps its distance to on screens of another shape: "left", "centre", "right"
+    std::vector<UiPanelItem> items;   // later ones lie over earlier ones
+};
+struct UiPanelValue {
+    const char* id;
+    const char* label;   // catalog key
+    bool percent;        // 0 .. 100: a bar can show it
+};
+const std::vector<UiPanelValue>& ui_panel_values();
+
+UiPanel read_ui_panel(std::string_view json);  // hostile input throws Error
+std::string write_ui_panel(const UiPanel& panel);
+std::vector<Message> check_ui_panel(const UiPanel& panel, const EntityStore& store);
+std::vector<UiPanel> project_panels(const std::filesystem::path& project);
+std::string panels_lua(std::string_view mod, const std::vector<UiPanel>& panels);
+// as save_ui_menu: texts in `lang`, the note .x4kit/panels/<id>.json, ui/x4kit_panels.lua and the line in ui.xml
+void save_ui_panel(const EntityStore& store, const GameFs& base, const std::filesystem::path& project, UiPanel panel, int lang);
+void remove_ui_panel(const EntityStore& store, const GameFs& base, const std::filesystem::path& project, std::string_view id);
+
+// --- the game's HUD: other places and sizes -----------------------------------------------------------------------------------
+
+struct UiHudPart {
+    std::string id;           // one of ui_hud_places
+    double x = 0, y = 0;      // moved by, in pixels of a screen 1080 high (right, down)
+    double scale = 1;
+};
+struct UiHudPlace {
+    const char* id;
+    const char* label;        // catalog key
+    const char* child;        // the element's name in the game's scene
+    double x, y, w, h;        // where it is on a 1920x1080 screen, measured in the cockpit of a small ship
+    double middle;            // the height it grows and shrinks around
+    double pixel;             // pixels per unit of the scene there
+};
+const std::vector<UiHudPlace>& ui_hud_places();
+struct UiHud {
+    std::vector<UiHudPart> parts;  // only those that differ from the game
+    std::string made_from;         // md5 of the game's script they were made with
+};
+struct UiHudState {
+    UiHud hud;
+    bool stale = false;       // the game's script is another now: save again
+    std::string rival;        // another active mod that replaces the same script; empty: none
+};
+UiHud read_ui_hud(std::string_view json);
+UiHud project_hud(const std::filesystem::path& project);
+UiHudState hud_state(const GameFs& base, const std::filesystem::path& project);
+std::string hud_lua(const std::vector<UiHudPart>& parts);  // what is appended to the game's script
+// The mod gets the installed game's ui/core/lua/monitors.lua with hud_lua behind it, under subst/: a copy of the game's
+// code, made from the player's own game. No parts: the files go
+void save_ui_hud(const GameFs& base, const std::filesystem::path& project, std::vector<UiHudPart> parts);
+
+inline constexpr const char* kPanelsFile = "ui/x4kit_panels.lua";
+inline constexpr const char* kHudFile = "ui/core/lua/monitors.xpl";     // what the game loads
+inline constexpr const char* kHudSource = "ui/core/lua/monitors.lua";   // the same as text, beside it as in the game
+
 // "My mod": a picture and a menu are one entry each instead of the files they are made of
 std::vector<ProjectChange> with_ui_changes(const EntityStore& store, const std::filesystem::path& project, std::vector<ProjectChange> changes, int lang);
 

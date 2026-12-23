@@ -24,6 +24,7 @@
 #include "x4/error.h"
 #include "x4/gamefs.h"
 #include "x4/gamelog.h"
+#include "x4/gametest.h"
 #include "x4/icons.h"
 #include "x4/index.h"
 #include "x4/map.h"
@@ -99,7 +100,7 @@ entities (wares, ships, factions ... as forms, docs/ENTITIES.md; --lang N names 
                                      a copy of its own (ships and modules with their own macro), or take it out
   entity --changes                   what the one --project changes, in plain words
 
-interface (colours, pictures and own menus; docs/formats/ui.md; the palette and its places: entity colour, uiplace)
+interface (colours, pictures, own menus and panels, the HUD; docs/formats/ui.md; the palette and its places: entity colour, uiplace)
   ui colour <place> #rrggbb[aa] [--glow G]
                                      a colour of its own for one place, e.g. crosshair_crosshair, in the one --project
   ui pictures [--find <text>]        the interface's pictures: name, size, file; * replaced, + added by the project
@@ -107,6 +108,11 @@ interface (colours, pictures and own menus; docs/formats/ui.md; the palette and 
   ui menus | menu <id> [--from <file.json> | --remove]
                                      the project's own menus; --from writes one from its JSON; ui pages: what a button
                                      can open
+  ui panels | panel <id> [--from <file.json> | --remove]
+                                     the project's own panels: texts, bars, areas and pictures placed freely on the
+                                     screen, in flight, on foot or over menus; ui values: what they can show
+  ui hud [--from <file.json>]        where the game's radar, messages and target information are in flight; --from
+                                     moves and scales them ({"parts": []}: back to the game's places)
 
 missions (Mission Director scripts md/*.xml as a course of steps, docs/MISSIONS.md; --lang N as for entities)
   mission [--find <text>]            every script that offers or starts a mission: path, name, group, its missions
@@ -230,6 +236,10 @@ game log
   log [file] [--all] [--top N]       read the game's debuglog.txt (default: the player's folder): error groups,
                                      missing models checked against the files, patch messages, and extensions
                                      changed after the log was written
+  log [file] --mod <mod folder> [--all]
+                                     what the game said about that mod; file: a log or the player's uidata.xml (default:
+                                     the log of `start`)
+  start                              starts X4 with a log, x4kit_test.txt in the player's folder
 
 projects (an extension in source form: content.xml + files at their game paths, docs/PROJECTS.md)
   new <dir> --id <id> [--name N] [--author A] [--description D]
@@ -694,6 +704,15 @@ int cmd_check(const Args& a) {
     return errors || contradictions ? 1 : 0;
 }
 
+// starts the user's game as "Test in the game" does; installing is `install`
+int cmd_start(const Args&) {
+    const auto s = x4::game_start(g_fs_options.game.empty() ? x4::find_game_folder() : g_fs_options.game, g_fs_options.steam);
+    if (x4::game_running()) throw x4::Error("X4 is running already");
+    x4::start_game(s);
+    std::cout << "started " << (s.steam ? "through Steam" : s.program.string()) << "; the log: " << (g_fs_options.user_folder / x4::kTestLog).string() << "\n";
+    return 0;
+}
+
 int cmd_unpack(const Args& a) {
     if (a.pos.size() < 3) throw x4::Error("usage: unpack <packed extension> <new project dir>");
     int shown = -1;
@@ -741,7 +760,23 @@ std::string local_time(std::filesystem::file_time_type t) {
     }
 }
 
+std::string printable_text(std::string_view s, bool newlines);
+
 int cmd_log(const Args& a) {
+    if (a.has("mod")) {  // what the game said about one mod; also from uidata.xml, the list it keeps without a log file
+        const auto folder = x4::utf8_path(a.get("mod"));
+        const auto ext = x4::parse_extension(folder);
+        const auto file = a.pos.size() > 1 ? x4::utf8_path(a.pos[1]) : g_fs_options.user_folder / x4::kTestLog;
+        const auto text = read_file(file);
+        const auto log = file.extension() == ".xml" ? x4::parse_ui_log(text) : x4::parse_game_log(text);
+        std::size_t others = 0;
+        for (auto& f : x4::log_findings(log, x4::mod_traces(folder, ext.dir))) {
+            if (!f.mine && !a.has("all")) { ++others; continue; }
+            std::cout << (f.mine ? "" : "(other) ") << x4::to_string(f.kind) << "\t" << f.count << "x\t" << f.path << f.script_path << "\t" << printable_text(f.text, false).substr(0, 300) << "\n";
+        }
+        if (others) std::cout << others << " errors that are not about it (--all)\n";
+        return 0;
+    }
     std::filesystem::path file = a.pos.size() > 1 ? x4::utf8_path(a.pos[1]) : g_fs_options.user_folder / "debuglog.txt";
     if (file.empty() || !std::filesystem::exists(file))
         throw x4::Error("no debug log found; pass its path (the game writes it with -debug all -logfile debuglog.txt)");
@@ -1853,8 +1888,8 @@ int cmd_entity(const Args& a) {
         const std::string only = a.pos.size() > 1 ? a.pos[1] : "";
         for (auto& k : x4::entity_kinds()) {
             if (!only.empty() && k.id != only) continue;
-            std::set<std::string> covered[2];
-            std::vector<std::string> repeated[2];  // Rows fields: everything below them counts as reached
+            std::set<std::string> covered[4];
+            std::vector<std::string> repeated[4];  // Rows fields: everything below them counts as reached
             auto mark = [&](int part, const std::string& path) { if (!path.empty()) covered[part].insert(plain(path)); };
             mark(0, "@" + k.id_attribute);
             if (k.name.starts_with("@")) mark(0, k.name);
@@ -2107,7 +2142,7 @@ int main(int argc, char** argv) {
                     if (c > p) g_fs_options.extension_ids.push_back(list.substr(p, c - p));
                     p = c + 1;
                 }
-            } else if (s == "--top" || s == "--lod" || s == "--loadout" || s == "--size" || s == "--mip" ||
+            } else if (s == "--mod" || s == "--top" || s == "--lod" || s == "--loadout" || s == "--size" || s == "--mip" ||
                        s == "--layer") a.opt[s.substr(2)] = value();
             else if (s == "--textures") a.opt["textures"] = value();
             else if (s == "--equip") a.opt["equip"] += value() + "\n";  // repeatable
@@ -2170,6 +2205,7 @@ int main(int argc, char** argv) {
         if (c == "unpack") return cmd_unpack(a);
         if (c == "install") return cmd_install(a);
         if (c == "log") return cmd_log(a);
+        if (c == "start") return cmd_start(a);
         if (c == "icon") return cmd_icon(a);
         if (c == "texture") return cmd_texture(a);
         if (c == "uninstall") return cmd_uninstall(a);

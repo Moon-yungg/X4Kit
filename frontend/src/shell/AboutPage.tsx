@@ -18,7 +18,7 @@ interface Component {
 }
 
 function remark(c: Component): string {
-  if (c.id === "cdkit-ui") return t("The buttons, fields, lists and dialogs of X4Kit's interface come from CDKit, its sister project for Crimson Desert.");
+  if (c.id === "x4kit") return t("X4Kit is free software: its source code is public. Mods made with it are yours. Parts of the interface come from CDKit, by Daebak and Dofo7777.");
   if (c.id === "monaco-editor") return t("The code editor. Its icons (Codicons) are by Microsoft, licensed under CC BY 4.0; that text is among the notices below.");
   return c.within ? t("Part of %1", c.within) : "";
 }
@@ -71,7 +71,7 @@ export function AboutPage() {
           {t("X4Kit is an unofficial tool. It is not made by Egosoft, nor supported by or affiliated with Egosoft. X4: Foundations and its content belong to Egosoft.")}
         </p>
         <Contact />
-        <Section title={t("Third-party software")} hint={t("X4Kit contains these components. Click one to read its licence.")}>
+        <Section title={t("Licences")} hint={t("X4Kit contains these components. Click one to read its licence.")}>
           {error ? <ErrorState title={t("The licences could not be read")} error={error} onRetry={load} />
             : !parts ? <Skeleton />
             : parts.map((c) => <ComponentRow key={c.id} component={c} />)}

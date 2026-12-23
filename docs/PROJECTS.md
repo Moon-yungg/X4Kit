@@ -19,6 +19,8 @@ my_mod/
   subst/assets/fx/x.dds       replaces the game file assets/fx/x.dds (subst_01.cat)
   ui.xml, ui/*.lua            UI add-on, stays loose
   .x4kit/menus/*.json         own menus as edited; X4Kit makes ui/x4kit_menus.lua and md/x4kit_menus.xml from them
+  .x4kit/panels/*.json        own panels as edited; X4Kit makes ui/x4kit_panels.lua from them
+  .x4kit/hud.json             the moved HUD; X4Kit makes subst/ui/core/lua/monitors.* from it and the game's own script
   .git/, .anything            ignored
 ```
 

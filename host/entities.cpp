@@ -42,6 +42,7 @@ json field_json(const x4::Field& f, int game) {
     if (f.if_there || (f.until && game > f.until)) j["ifThere"] = true;
     if (f.repeats) j["repeats"] = true;
     if (f.fixed_rows) j["fixedRows"] = true;
+    if (!f.own_rows.empty()) j["ownRows"] = f.own_rows;
     if (f.quoted) j["quoted"] = true;
     if (!f.fallback.empty()) j["fallback"] = f.fallback;
     if (f.bracketed) j["bracketed"] = true;
@@ -278,7 +279,9 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
         json values = json::object(), game = json::object();
         for (auto& [k, v] : d->values) values[k] = value_json(v);
         for (auto& [k, v] : d->game_values) game[k] = value_json(v);
-        return {{"summary", summary_json(d->summary)}, {"description", d->description}, {"macro", d->macro},
+        json same = json::array();
+        for (auto& s : store.same_shot(kind, id, lang)) same.push_back({{"id", s.id}, {"name", s.name}});
+        return {{"sameShot", same}, {"summary", summary_json(d->summary)}, {"description", d->description}, {"macro", d->macro},
                 {"macroPath", d->macro_path}, {"path", kind.file}, {"values", values}, {"game", game}};
     }
     if (method == "entity.save" || method == "entity.preview") {
@@ -302,7 +305,7 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
             out.push_back(f);
         }
         auto d = store.read(kind, id, lang);
-        for (const std::string& path : {kind.file, d ? d->macro_path : std::string(), d ? d->component_path : std::string()})
+        for (const std::string& path : {kind.file, d ? d->macro_path : std::string(), d ? d->component_path : std::string(), d ? d->shot_path : std::string()})
             if (!path.empty() && !seen.contains(path))
                 if (auto lines = store.patch_lines(kind, id, path); !lines.empty())
                     out.push_back({{"path", path}, {"mine", lines}, {"added", ""}, {"taken", json::array()}});

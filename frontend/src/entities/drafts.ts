@@ -215,7 +215,7 @@ const savers = new Map<string, (doc: string, changes: Changes) => Promise<unknow
 export const registerSaver = (kind: string, save: (doc: string, changes: Changes) => Promise<unknown>) => void savers.set(kind, save);
 
 async function send(doc: string, changes: Changes): Promise<unknown> {
-  const own = savers.get(doc.slice(0, doc.indexOf(":")));
+  const own = savers.get(doc.split(":")[0]);
   const at = parseEntityDoc(doc), mission = parseMissionDoc(doc), script = parseScriptDoc(doc);
   if (own) return own(doc, changes);
   else if (script !== null) await saveScript(doc, script, changes);

@@ -32,6 +32,8 @@ x4kit-cli [global options] <command> [arguments]
 | Command | |
 | --- | --- |
 | `log [file] [--all] [--top N]` | read debuglog.txt (default: the player's folder): error groups with counts and first line, missing models checked against the game and extension files, patch-related messages, extensions changed after the log (STALE) |
+| `log [file] --mod <mod folder> [--all]` | what the game reported about one mod: changes without a place, script and model errors, by file, script and line (default: the newer of the test log and the list in uidata.xml) |
+| `start` | start X4 as "Test in the game" does: script errors on, log into `x4kit_test.txt` |
 
 ## Texts
 
@@ -217,6 +219,9 @@ the entity kinds `colour` and `uiplace`.
 | `ui pictures [--find <text>]` | the interface's pictures: name, size, file; `*` replaced, `+` added by the project |
 | `ui picture <name> <file>` / `--reset` | an own picture there (a new name adds one), or the game's again |
 | `ui menus`, `ui menu <id> [--from <file.json> \| --remove]` | the project's own menus; one as JSON, written from JSON, or removed |
+| `ui panels`, `ui panel <id> [--from <file.json> \| --remove]` | the project's own panels on the screen; one as JSON, written from JSON, or removed |
+| `ui values` | what a panel's texts and bars can show |
+| `ui hud [--from <file.json>]` | the HUD's displays with their places, and how far the project moved them; `--from`: `{"parts": [{"id": "radar", "x": 100, "y": 0, "scale": 1}]}`, an empty list puts them back |
 | `ui pages` | the pages of the game a button can open |
 
 ## Pictures

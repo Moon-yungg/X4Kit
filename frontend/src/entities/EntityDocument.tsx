@@ -21,6 +21,7 @@ import { startWidgets } from "./starts";
 import { PlainFields, RowsWidget, widgets } from "./widgets";
 import { ShipView } from "./Mounts";
 import { rangeOf } from "./RangeWidget";
+import { shotFieldShown } from "./ShotWidget";
 import { Cards } from "./Cards";
 import { UsedInScripts } from "../scripts/UsedInScripts";
 
@@ -149,6 +150,18 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
   const [dialog, setDialog] = useState<"" | "duplicate" | "patch" | "remove">("");
   const place = useMemo(() => ({ kind: kindId, id }), [kindId, id]);
 
+  // the numbers "Try out" in the 3D view works with: as typed, and as the game has them
+  const play = useMemo(() => {
+    if (!loaded || (kindId !== "ship" && kindId !== "weapon")) return null;
+    const saved = { ...loaded, values: { ...loaded.values, ...justSaved(doc) } };
+    const numbers = (of: (key: string) => Value | undefined) =>
+      Object.fromEntries(Object.keys(loaded.values).flatMap((k) => {
+        const text = of(k)?.text, n = Number(text);
+        return text && Number.isFinite(n) ? [[k, n]] : [];
+      }));
+    return { now: numbers((k) => currentValue(saved, draft, k)), game: loaded.summary.added ? null : numbers((k) => loaded.game[k]) };
+  }, [loaded, draft, kindId, doc]);
+
   const gone = useRemoved(missing ? kindId : undefined).find((r) => r.id === id);
   if (gone)
     return (
@@ -241,8 +254,8 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
           {entity.macro && entity.macroPath && (
             <Section title={t("3D model")} className="entity-section entity-section-wide">
               {entity.values.mounts?.rows?.length
-                ? <ShipView macro={entity.macro} value={value("mounts")} game={game("mounts")} onChange={(v) => change("mounts", v)} />
-                : <div className="entity-model"><Suspense fallback={<Skeleton />}><ModelView name={entity.macro} panel={false} range={range} /></Suspense></div>}
+                ? <ShipView macro={entity.macro} there={loaded.values.mounts} value={value("mounts")} game={game("mounts")} onChange={(v) => change("mounts", v)} play={play} />
+                : <div className="entity-model"><Suspense fallback={<Skeleton />}><ModelView name={entity.macro} panel={false} range={range} play={play} /></Suspense></div>}
             </Section>
           )}
           {kind.sections.map((s) => {
@@ -250,12 +263,12 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
             const own = startWidgets[s.widget];
             if (own?.hidden?.(value, game)) return null;
             if (s.widget === "mounts") return null;  // below the 3D model
-            const fields = s.fields.filter((f) => (!f.ifThere || value(f.key).text !== "") && (own || f.type === "rows" || !s.widget || ["price", "place", "colour", "factionlook"].includes(s.widget) || value(f.key).text !== "" || (entity.game[f.key]?.text ?? "") !== ""));
+            const fields = s.fields.filter((f) => s.widget === "shot" ? shotFieldShown(f.key, value, (k) => entity.game[k]) || f.key in draft.changes : (!f.ifThere || value(f.key).text !== "") && (own || f.type === "rows" || !s.widget || ["price", "place", "colour", "factionlook"].includes(s.widget) || value(f.key).text !== "" || (entity.game[f.key]?.text ?? "") !== ""));
             if (!fields.length) return null;
             const Widget = own?.widget ?? (s.widget ? (widgets[s.widget] ?? RowsWidget) : PlainFields);
             return (
               <Section key={s.id} title={t(s.label)} className={cx("entity-section", !own?.narrow && s.widget !== "owners" && s.fields.some((f) => f.type === "rows") && "entity-section-wide")}>
-                <Widget section={{ ...s, fields }} value={value} game={game} dirty={(k) => k in draft.changes} onChange={change} onChanges={changeAll} saved={(k) => entity.values[k] ?? { text: "" }} labelOf={labelOf} />
+                <Widget section={{ ...s, fields }} value={value} game={game} dirty={(k) => k in draft.changes} onChange={change} onChanges={changeAll} sameShot={entity.sameShot} saved={(k) => entity.values[k] ?? { text: "" }} labelOf={labelOf} />
               </Section>
             );
           })}

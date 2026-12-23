@@ -55,6 +55,12 @@ export function gunOf(data: Slots, slot: string, choices: Choices): Item | null 
   return (macro ? data.items.find((i) => same(i.macro, macro)) : fit.find((i) => i.sold && i.range) ?? fit.find((i) => i.range)) ?? null;
 }
 
+// the choices whose slot is as it was: the game's model refuses one for a slot that is gone or takes other things now
+export function stillFitting(choices: Choices, before: Readonly<Record<string, string>>, now: Readonly<Record<string, string>>): Choices {
+  const kept = Object.entries(choices).filter(([slot]) => before[slot] === now[slot]);
+  return kept.length === Object.keys(choices).length ? choices : Object.fromEntries(kept);
+}
+
 // slots whose equipment differs between two sets of choices
 export function changedSlots(a: Choices, b: Choices): string[] {
   return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((s) => a[s] !== b[s]);
@@ -73,7 +79,8 @@ const kindWord = (kind: string, rest: string) => (kind === "turret" ? t("Turret 
 // else the left side; what is not known stays as it is.
 function slotLabel({ name, kind, size }: Pick<Slot, "name" | "size"> & { kind: string }): string {
   const short = sizeShort(size);
-  const parts = name.toLowerCase().replace(/^con(nection)?_/, "").split("_").flatMap((p) => p.match(/[a-z]+|\d+/g) ?? []);
+  const own = name.toLowerCase().startsWith("con_x4kit_");  // a place added to the ship (entities/mountRows.ts)
+  const parts = name.toLowerCase().replace(/^con(nection)?_(x4kit_)?/, "").split("_").flatMap((p) => p.match(/[a-z]+|\d+/g) ?? []);
   const where: string[] = [], numbers: string[] = [], other: string[] = [];
   let what = kind;
   for (const p of parts) {
@@ -83,7 +90,7 @@ function slotLabel({ name, kind, size }: Pick<Slot, "name" | "size"> & { kind: s
     else if (sides[p] || words.includes(p)) where.push(...(sides[p] ?? [p]).map(said));
     else other.push(p);
   }
-  return kindWord(what, [short, ...where, ...other, ...numbers].filter(Boolean).join(" "));
+  return kindWord(what, [short, ...where, ...other, own && t("new"), ...numbers].filter(Boolean).join(" "));
 }
 
 // a label for each slot, by name; two that would read the same keep their own names beside it

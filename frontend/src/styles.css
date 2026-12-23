@@ -91,6 +91,8 @@ h2 { font-size: var(--size); color: var(--text-dim); margin: 12px 0 6px; }
   --model-side-width: 280px;
   --model-range: #4dc3ff;
   --model-range-blocked: #ff3b3b;
+  --model-dust: #9aa3b5;
+  --model-shot: #ffb057;
   --fire-map-size: 148px;
   --model-hits-height: 220px;
 }
@@ -127,6 +129,7 @@ h2 { font-size: var(--size); color: var(--text-dim); margin: 12px 0 6px; }
 /* the canvas is laid over its box, so it never holds the box at an old size when the window shrinks */
 .model-canvas { flex: 1; min-height: 0; position: relative; overflow: hidden; }
 .model-canvas canvas { position: absolute; inset: 0; outline: none; }
+.model-canvas canvas.model-spot { cursor: crosshair !important; }  /* over three's own */
 .model-side { width: var(--model-side-width); flex: none; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--border); background: var(--bg-panel); padding: 8px 0; }
 .model-side .virtual-list { max-height: none; }
 .model-search .virtual-list { flex: none; height: var(--model-hits-height); }

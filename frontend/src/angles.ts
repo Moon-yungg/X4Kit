@@ -29,7 +29,10 @@ export function anglesOf(q: Quat): Angles {
   const n = Math.hypot(...q);
   if (!n) return [0, 0, 0];
   const u = q.map((v) => v / n) as Quat;
-  const front = rotate(u, [0, 0, 1]), up = rotate(u, [0, 1, 0]), right = rotate(u, [1, 0, 0]);
+  return anglesOfAxes(rotate(u, [0, 0, 1]), rotate(u, [0, 1, 0]), rotate(u, [1, 0, 0]));
+}
+type Axis = readonly [number, number, number];
+function anglesOfAxes(front: Axis, up: Axis, right: Axis): Angles {
   const pitch = Math.asin(Math.max(-1, Math.min(1, front[1]))) / rad;
   // straight up or down, turn and roll are the same movement: all of it is the turn
   if (Math.abs(front[1]) > 0.999999) return [tidy(Math.atan2(-right[2], right[0]) / rad), tidy(pitch), 0];
@@ -43,3 +46,11 @@ export function readAngles(text: string | undefined): Angles {
 }
 // the same on the ship's other side
 export const mirrored = ([turn, pitch, roll]: Angles): Angles => [tidy(-turn), pitch, tidy(-roll)];
+
+// standing on a surface with this normal, and looking as far to the ship's front as that allows; on its nose or stern: up
+export function standingOn(normal: readonly [number, number, number]): Angles {
+  const n = Math.hypot(...normal) || 1, up = normal.map((v) => v / n) as unknown as Axis;
+  const along: Axis = Math.abs(up[2]) > 0.99 ? [0, 1, 0] : [0, 0, 1], d = along[0] * up[0] + along[1] * up[1] + along[2] * up[2];
+  const f = along.map((v, i) => v - d * up[i]), l = Math.hypot(...f), front = f.map((v) => v / l) as unknown as Axis;
+  return anglesOfAxes(front, up, [up[1] * front[2] - up[2] * front[1], up[2] * front[0] - up[0] * front[2], up[0] * front[1] - up[1] * front[0]]);
+}

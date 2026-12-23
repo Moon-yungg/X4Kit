@@ -73,6 +73,20 @@ often name a zone, which shows as the sector it lies in.
 
 Not covered: What each field does in the running game is read from its name and use in the data, not tested.
 
+## Projectiles: what a gun fires
+
+Damage, rate, range and heat per shot stand in a third file, the macro that the gun's `properties/bullet/@class` names: a
+field with `part = 3` (weapons, section `shot`). For a launcher that is a missile: `<missile>` and `<explosiondamage>` in
+place of `<bullet>` and `<damage>`. The section holds both sorts; the page shows what the file has, and for a bullet always
+the extra damage to shields and hull. Writing a value of the other sort is refused.
+
+- In 9.00, 38 of the 161 projectiles belong to more than one gun (up to 8). `EntityStore::same_shot` names the others, the page
+  lists them, and "My mod" lists such a change for each of them.
+- A copy (Duplicate) gets a bullet of its own with the first such change, `bullet_<its macro>.xml`, with an entry in
+  `index/macros.xml`. Removing the copy takes it out. A missile stays shared: it is a ware that the launcher is loaded with.
+
+Not covered: impact and muzzle effects, ricochet, disruption, self-destruction, damage multipliers.
+
 ## Angles: which way equipment faces, how far a gun turns
 
 Both stand in the **component** file, not in the macro: a field with `part = 2`. Every macro with that component shares
@@ -96,6 +110,24 @@ where that is nearer (`frontend/src/firingRange.ts`: distances to the ship, look
 (`FireMap.tsx`) has the same directions flat: straight up in the middle, the lowest tilt at the rim, the way the place faces at
 the top; the percentage is the free share of the solid angle. Not covered: that the pivot itself moves a little as the gun
 turns.
+
+**New places.** `Field::own_rows` ("con_x4kit_") names the rows of `mounts` that are X4Kit's own: they are added at the end of
+`<connections>`, every column of them can be changed, and one that a change leaves out goes. The game's own places neither
+come, go nor get other tags. The page (`frontend/src/entities/mountRows.ts`) takes a click on the hull, stands the place on
+the surface, and decides what the file needs:
+
+- `tags` say what fits. They come from the nearest place of the same kind and size, without what is about that place alone
+  (`symmetry...`, `platformcollision`, `mandatory`); without one, the words most ships write (`advanced` weapons and medium
+  turrets on S and M, `standard` ones on L and XL).
+- `group`: all turrets, engines and medium shields of the game's L and XL ships are in one (1,100 turrets, no exception), S and M
+  ships' nearly never (9 of 121), weapons and main shields hardly ever. A group's places of one kind always have the same tags. A new place joins the nearest group it
+  matches, else it gets `group_x4kit_NN`.
+- The position stands off the clicked surface by as much as such equipment reaches below its own fixing point (`liftOf`,
+  medians over the game's models): 2.7 m for the folding medium turrets of S and M ships, which the game puts into hollows,
+  1.3 and 0.3 m for medium and small weapons, 0.4 m for large turrets, nothing for shields and the medium turrets of L and XL.
+
+Not covered: whether the game's ship menu takes such a place everywhere, what happens to ships in a saved game, and
+whether NPC ships fill it (loadouts name groups and counts). That needs a run in the game.
 
 **What the game does with it.** No turret of the game or its DLCs is limited sideways, so the ship in the way is not in the
 data. For fights the player does not see, `libraries/parameters.xml` lets only a share of turrets fire:

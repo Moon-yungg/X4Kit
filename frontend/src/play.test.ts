@@ -1,0 +1,108 @@
+import { describe, expect, it } from "vitest";
+import { atRest, band, braking, Firing, fireOf, flightOf, fly, halfTurn, onCurve, runUp, withShot, type Numbers, type PlayItem, type Shot } from "./play";
+
+const gun = (values: Numbers, shot: Partial<Shot>): PlayItem => ({ macro: "g", class: "weapon", values, shot: { macro: "b", missile: false, attached: false, ...shot } });
+const heat = (coolrate: number, cooldelay = 1, reenable = 8000): Numbers => ({ overheat: 10000, cooldelay, overheat_cooldelay: 2, coolrate, reenable });
+
+// values of X4 9.00 (S guns), and what players' tables list for them: damage a second in a burst and sustained
+const guns: [string, PlayItem, number, number][] = [
+  ["Pulse Laser Mk1", gun(heat(2500), { clip: 3, clip_reload: 0.7, speed: 5000, lifetime: 0.7, heat: 165, rate: 6, damage_value: 36 }), 105, 79],
+  ["Pulse Laser Mk2", gun(heat(2500), { clip: 4, clip_reload: 0.7, speed: 5000, lifetime: 0.7, heat: 180, rate: 6, damage_value: 46 }), 153, 112],
+  ["Bolt Repeater Mk1", gun(heat(1100), { clip: 66, clip_reload: 3.4, speed: 2100, lifetime: 1.3, heat: 69, rate: 14, damage_value: 18 }), 148, 115],
+  ["Bolt Repeater Mk2", gun(heat(1100), { clip: 72, clip_reload: 3.4, speed: 2100, lifetime: 1.3, heat: 69, rate: 14, damage_value: 26 }), 221, 167],
+  ["Beam Emitter Mk1", gun(heat(1700), { attached: true, range: 4600, lifetime: 1, heat: 1200, heat_initial: 1000, time: 1, damage_value: 82, damage_shield: 28 }), 110, 50],
+  ["Beam Emitter Mk2", gun(heat(1700), { attached: true, range: 5000, lifetime: 1, heat: 1200, heat_initial: 1000, time: 1, damage_value: 120, damage_shield: 40 }), 160, 73],
+  ["Plasma Cannon Mk1", gun(heat(1000, 1.8), { speed: 1200, lifetime: 3.8, heat: 2600, time: 2.6, damage_value: 720 }), 277, 161],
+  ["Plasma Cannon Mk2", gun(heat(1000, 1.8), { speed: 1200, lifetime: 4.2, heat: 2500, time: 2.4, damage_value: 1000 }), 417, 214],
+  ["Shard Battery Mk1", gun(heat(2400, 2), { clip: 8, clip_reload: 5, speed: 1800, lifetime: 1.28, amount: 6, rate: 0.9, damage_value: 48 }), 180, 180],
+  ["Burst Ray Mk1", gun(heat(1300), { attached: true, range: 2000, heat: 800, heat_initial: 1800, rate: 1, damage_value: 24, damage_hull: 76 }), 100, 49],
+  ["Blast Mortar Mk1", gun(heat(580, 4), { clip: 8, clip_reload: 12, speed: 3000, lifetime: 1.25, heat: 490, time: 0.9, damage_value: 376 }), 164, 164],
+  ["Blast Mortar Mk2", gun(heat(580, 4), { clip: 10, clip_reload: 12, speed: 3000, lifetime: 1.25, heat: 490, time: 0.9, damage_value: 434 }), 216, 210],
+];
+
+describe("damage a second", () => {
+  it.each(guns)("%s", (_, g, burst, sustained) => {
+    const f = fireOf(g)!;
+    expect(Math.abs(f.burst - burst)).toBeLessThan(1);
+    expect(Math.abs(f.sustained - sustained)).toBeLessThan(1.5);
+  });
+  it("takes over what the form says about the projectile", () => {
+    const [, g] = guns[0], form: Numbers = { ...g.values, shot_damage: 72, shot_rate: 6, shot_clip: 3, shot_clip_reload: 0.7, shot_speed: 5000, shot_lifetime: 1.4, shot_heat: 165 };
+    const now = fireOf(withShot(g, form))!, was = fireOf(g)!;
+    expect(now.burst).toBeCloseTo(was.burst * 2);
+    expect(now.range).toBe(7000);
+    expect(fireOf(withShot(g, { ...form, shot_damage: 36, area_damage: 36 }))!.burst).toBeCloseTo(now.burst);
+    expect(withShot(g, g.values)).toBe(g);  // a form without them: as the file has it
+  });
+  it("fires as it is reckoned", () => {
+    for (const [name, g] of guns) {
+      const f = fireOf(g)!, run = new Firing(g, f);
+      let t = 0;
+      for (; t < 60 && !run.overheated; t += 1 / 60) run.step(1 / 60, true);
+      if (f.hot && f.hot < 55) expect(Math.abs(t - f.hot), name).toBeLessThan(0.3);
+      if (!f.hot || f.hot > 60) expect(Math.abs(run.shots - f.perSecond * 60), name).toBeLessThan(10);
+    }
+  });
+  it("is silent once hot, until it may fire again", () => {
+    const run = new Firing(guns[0][1], fireOf(guns[0][1])!);
+    while (!run.overheated) run.step(1 / 60, true);
+    const n = run.shots;
+    for (let i = 0; i < 100; ++i) run.step(1 / 60, true);
+    expect(run.shots).toBe(n);
+    for (let i = 0; i < 300; ++i) run.step(1 / 60, true);
+    expect(run.shots).toBeGreaterThan(n);
+  });
+  it("takes a gun without a projectile or without numbers", () => {
+    expect(fireOf({ macro: "g", class: "weapon", values: {}, shot: null })).toBeNull();
+    const f = fireOf(gun({}, {}))!;
+    expect([f.burst, f.sustained, f.range, f.hot]).toEqual([0, 0, 0, 0]);
+    expect(new Firing(gun({}, {}), f).step(1, true)).toEqual([]);
+  });
+});
+
+const nova: Numbers = { mass: 6, drag_forward: 3.58, drag_reverse: 11.829, drag_yaw: 2.96, drag_pitch: 2.42, inertia_yaw: 1.229, inertia_pitch: 1.229 };
+const engine: PlayItem = { macro: "e", class: "engine", braking: [[1.01, 1], [1.2, 3], [2.5, 10]], values: { thrust_forward: 433.92, thrust_reverse: 433.92, boost_thrust: 8.78, boost_acceleration: 8.65, boost_duration: 12, boost_recharge: 82.8, travel_thrust: 10.87, travel_charge: 6, travel_attack: 40.28 } };
+const thruster: PlayItem = { macro: "t", class: "engine", values: { thrust_yaw: 152, thrust_pitch: 152 } };
+
+describe("flight", () => {
+  const f = flightOf(nova, [engine], thruster)!;
+  it("has the top speeds and turn rates of the values", () => {
+    expect(f.speed).toBeCloseTo(121.2, 1);
+    expect(f.acceleration).toBeCloseTo(72.3, 1);
+    expect(f.travel).toBeCloseTo(1317.5, 0);
+    expect(f.pitch).toBeCloseTo(62.8, 1);
+    expect(flightOf(nova, [engine, engine], thruster)!.speed).toBeCloseTo(2 * f.speed, 3);
+    expect(flightOf(nova, [], thruster)).toBeNull();
+  });
+  it("gets there and stops again", () => {
+    let m = atRest(f), t = 0, way = 0;
+    for (; m.speed < f.speed * 0.999; t += 0.01) (m = fly(f, m, { throttle: 1, yaw: 0, pitch: 0, roll: 0 }, 0.01)), (way += m.speed * 0.01);
+    expect(t).toBeCloseTo(runUp(f).time, 1);
+    expect(Math.abs(way - runUp(f).distance)).toBeLessThan(2);
+    const stop = braking(f, f.speed);
+    expect(stop.time).toBeCloseTo(f.speed / f.braking, 1);
+    expect(braking(f, f.travel).distance).toBeGreaterThan(stop.distance);
+  });
+  it("boosts until the store is empty, and travels after charging", () => {
+    let m = atRest(f);
+    const on = { throttle: 1, yaw: 0, pitch: 0, roll: 0 };
+    for (let i = 0; i < 500; ++i) m = fly(f, m, { ...on, boost: true }, 0.01);
+    expect(m.speed).toBeCloseTo(f.boost, 0);
+    for (let i = 0; i < 800; ++i) m = fly(f, m, { ...on, boost: true }, 0.01);
+    expect(m.boosting).toBe(false);
+    m = atRest(f);
+    for (let i = 0; i < 590; ++i) m = fly(f, m, { ...on, travel: true }, 0.01);
+    expect(m.travelling).toBe(false);
+    for (let i = 0; i < 4200; ++i) m = fly(f, m, { ...on, travel: true }, 0.01);
+    expect(m.speed).toBeCloseTo(f.travel, 0);
+  });
+  it("turns", () => {
+    expect(halfTurn(60, 1e9)).toBeCloseTo(3, 2);
+    expect(halfTurn(0, 10)).toBe(0);
+    expect(halfTurn(1000, 45)).toBeCloseTo(4, 5);  // never reaches its rate
+    const swift = band(f, f.speed / 2), fast = band(f, f.travel), boost = band(f, f.boost);
+    expect([swift, boost, fast]).toEqual([0.5, 2, 3]);
+    expect(onCurve([[1, 1], [2, 3]], 1.5)).toBe(2);
+    expect(onCurve([], 5)).toBe(1);
+  });
+});

@@ -5,6 +5,7 @@
 #include "x4/gamelog.h"
 #include "entities.h"
 #include "gameicons.h"
+#include "gametest.h"
 #include "interface.h"
 #include "json_text.h"
 #include "map.h"
@@ -99,7 +100,7 @@ bool takes_turns(const std::string& method) {
 }
 
 bool changes_mod(const std::string& method) {
-    return takes_turns(method) && !method.starts_with("settings.") && (!method.starts_with("project.") || method == "project.author");
+    return takes_turns(method) && !method.starts_with("settings.") && !method.starts_with("test.") && (!method.starts_with("project.") || method == "project.author");
 }
 
 // where a file new to the game goes in the project: a path below its folder that every Windows takes and that is no part of
@@ -599,6 +600,10 @@ json Backend::handle(const std::string& method, const json& params) {
         if (!project) return json::array();
         return changes_json(x4::with_voice_changes(project->folder, x4::with_animation_changes(*entities(v, project->id), project->folder, project->dir, x4::project_summary(*entities(v, project->id), *missions(v, project->id), project->folder, project->dir,
                                                 params.value("lang", x4::kEnglish))), [&](const x4::VoiceLine& l) { return Voices::words(spoken, l); }));
+    }
+    if (method.starts_with("test.")) {
+        auto o = [&] { std::lock_guard lock(fs_mutex_); return options_; }();
+        return handle_game_test({v.game, project, o.user_folder, o.steam, [&](int lang) { return handle("project.changes", {{"lang", lang}}); }}, method, params);
     }
     // an imported ship, module or weapon taken out of the mod goes with its meshes, textures and component (host/ships.cpp)
     if ((method == "entity.remove" || method == "entity.revert") && project && params.value("field", std::string()).empty())

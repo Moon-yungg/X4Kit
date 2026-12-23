@@ -5,6 +5,7 @@
 //                          and a second editor leave the user's alone
 //   --automation <port>    WebView2's DevTools protocol on 127.0.0.1:<port> for scripts/ui/drive.mjs (tests and agents
 //                          drive and capture the page without mouse, keyboard or focus); off unless given
+//   --test-bench <folder>  "Test in the game" installs into <folder>/extensions, reads <folder>/user and starts nothing
 //   --fake-camera <file>   only with --automation: this clip (.y4m, .mjpeg) stands in for the camera. Without it an automated
 //                          run gets no camera at all, so no test ever switches the user's on
 //   --wait-for <pid>       first wait until that X4Kit is gone: it has just installed an update (updater.h)
@@ -22,6 +23,7 @@
 #include <vector>
 
 #include "host_window.h"
+#include "gametest.h"
 #include "settings.h"
 #include "updater.h"
 
@@ -56,10 +58,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         else if (a == L"--game") options.game = argv[++i];
         else if (a == L"--project") options.extension_folders.emplace_back(argv[++i]);
         else if (a == L"--data") x4host::set_data_folder(argv[++i]);
+        else if (a == L"--test-bench") x4host::set_test_bench(argv[++i]);
         else if (a == L"--fake-camera") fake_camera = argv[++i];
         else if (a == L"--automation") automation_port = _wtoi(argv[++i]);
     }
     LocalFree(argv);
+    if (automation_port > 0) x4host::keep_game_off();
     if (automation_port > 0 && automation_port < 65536) {
         // read by the WebView2 runtime when the environment is created; the port listens on loopback only
         // (and no throttling of a window nobody looks at: an offscreen or covered editor keeps painting for screenshots)

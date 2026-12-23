@@ -27,7 +27,10 @@ import { gameState, useGame, useGeneration } from "../game";
 import { t, useLanguage } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { ColoursPage } from "../interface/ColoursPage";
+import { HudPage } from "../interface/HudPage";
 import { MenuPage } from "../interface/MenuPage";
+import { PanelPage } from "../interface/PanelPage";
+import { kHud, panelTitle, usePanels } from "../interface/panels";
 import { menuTitle } from "../interface/menuState";
 import { useMenus } from "../interface/model";
 import { PicturesPage } from "../interface/PicturesPage";
@@ -42,6 +45,7 @@ import { TextView } from "../TextView";
 import { Button, cx, Dialog, IconButton, toast, Boundary } from "../ui";
 import { AboutPage } from "./AboutPage";
 import { CheckPage } from "./CheckPage";
+import { GameTestPage } from "./GameTestPage";
 import { SettingsPage } from "./SettingsPage";
 import { StartPage } from "./StartPage";
 import { commitTyping } from "./commands";
@@ -198,6 +202,7 @@ const pages: Record<string, { glyph: number; label: string }> = {
   about: { glyph: Glyph.Info, label: "About X4Kit" },
   settings: { glyph: Glyph.Settings, label: "Settings" },
   check: { glyph: Glyph.CheckMark, label: "Check" },
+  gametest: { glyph: Glyph.Play, label: "Test in the game" },
   facerecorder: { glyph: Glyph.Camera, label: "Face recorder" },
   uipictures: { glyph: Glyph.Image, label: "Pictures" },
   newship: { glyph: Glyph.Ship, label: "Import a ship" },
@@ -217,7 +222,7 @@ export function DocumentTab(props: IDockviewPanelHeaderProps) {
       onAuxClick={(e) => e.button === 1 && void requestClose(id)}>
       {kind === "table" ? <TableTitle doc={id} /> : kind === "map" ? <MapTitle /> : kind === "entity" ? <EntityTitle doc={id} />
         : kind === "mission" ? <MissionTitle doc={id} />
-        : kind === "uicolours" ? <ColoursTab /> : kind === kResearchTree ? <ResearchTab /> : kind === "uimenu" ? <MenuTab doc={id} />
+        : kind === "uicolours" ? <ColoursTab /> : kind === kResearchTree ? <ResearchTab /> : kind === "uimenu" ? <MenuTab doc={id} /> : kind === "uipanel" ? <PanelTab doc={id} /> : kind === kHud ? <HudTab />
         : kind === "script" ? <ScriptTitle doc={id} />
         : kind.endsWith("character") ? <CharacterTitle doc={id} />
         : kind.endsWith("animation") ? <AnimationTitle doc={id} />
@@ -255,6 +260,14 @@ function MenuTab({ doc }: { doc: string }) {
   useDraftVersion();
   return <><span className="ui-glyph">{glyph(Glyph.Window)}</span><span className="tab-name">{menuTitle(doc.slice(7), useMenus().data?.menus)}{isDirty(doc) && " *"}</span></>;
 }
+function PanelTab({ doc }: { doc: string }) {
+  useDraftVersion();
+  return <><span className="ui-glyph">{glyph(Glyph.Desktop)}</span><span className="tab-name">{panelTitle(doc.slice(8), usePanels().data?.panels)}{isDirty(doc) && " *"}</span></>;
+}
+function HudTab() {
+  useDraftVersion();
+  return <><span className="ui-glyph">{glyph(Glyph.Gauge)}</span><span className="tab-name">{t("HUD in flight")}{isDirty(kHud) && " *"}</span></>;
+}
 function ColoursTab() {
   useDraftVersion();
   return <><span className="ui-glyph">{glyph(Glyph.Color)}</span><span className="tab-name">{t("Colours")}{isDirty("uicolours") && " *"}</span></>;
@@ -270,6 +283,7 @@ const panels: Record<string, FunctionComponent<IDockviewPanelProps<any>>> = {
   about: () => <AboutPage />,
   settings: () => <SettingsPage />,
   check: () => <CheckPage />,
+  gametest: () => <GameTestPage />,
   entity: EntityPanel,
   table: ({ params }) => <CompareView kind={parseTableDoc(params.id) ?? ""} />,
   mission: ({ params }) => <MissionDocument id={parseMissionDoc(params.id) ?? ""} />,
@@ -290,6 +304,8 @@ const panels: Record<string, FunctionComponent<IDockviewPanelProps<any>>> = {
   researchtree: () => <ResearchTree />,
   uipictures: () => <PicturesPage />,
   uimenu: ({ params }) => <MenuPage key={params.id} id={params.id.slice(7)} />,
+  uipanel: ({ params }) => <PanelPage key={params.id} id={params.id.slice(8)} />,
+  uihud: () => <HudPage />,
   file: FilePanel,
   texts: TextsPanel,
   map: () => <MapView onSave={() => void saveDocument("map")} />,

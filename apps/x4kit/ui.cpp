@@ -84,10 +84,49 @@ int cmd_ui(const CommandLine& a, const x4::EntityStore& store, const x4::GameFs&
             }
         throw x4::Error("the mod has no menu " + a.pos[2]);
     }
+    if (what == "panels") {
+        for (auto& p : x4::project_panels(project())) std::cout << p.id << "\t" << p.title << "\t" << p.items.size() << " parts\n";
+        return 0;
+    }
+    if (what == "panel" && a.pos.size() == 3 && a.has("from")) {
+        auto p = x4::read_ui_panel(read_all(a.get("from")));
+        p.id = a.pos[2];
+        x4::save_ui_panel(store, base, project(), p, lang);
+        std::cout << "saved " << p.id << "\n";
+        return 0;
+    }
+    if (what == "panel" && a.pos.size() == 3 && a.has("remove")) {
+        x4::remove_ui_panel(store, base, project(), a.pos[2]);
+        return 0;
+    }
+    if (what == "panel" && a.pos.size() == 3) {
+        for (auto& p : x4::project_panels(project()))
+            if (p.id == a.pos[2]) {
+                std::cout << x4::write_ui_panel(p);
+                return 0;
+            }
+        throw x4::Error("the mod has no panel " + a.pos[2]);
+    }
+    if (what == "values") {
+        for (auto& v : x4::ui_panel_values()) std::cout << v.id << "\t" << v.label << (v.percent ? "\t(bar)" : "") << "\n";
+        return 0;
+    }
+    if (what == "hud") {
+        if (a.has("from")) x4::save_ui_hud(base, project(), x4::read_ui_hud(read_all(a.get("from"))).parts);
+        const auto s = x4::hud_state(base, project());
+        for (auto& p : x4::ui_hud_places()) {
+            const auto it = std::find_if(s.hud.parts.begin(), s.hud.parts.end(), [&](auto& q) { return q.id == p.id; });
+            const auto q = it != s.hud.parts.end() ? *it : x4::UiHudPart{p.id};
+            std::cout << p.id << "\tx " << q.x << "\ty " << q.y << "\tscale " << q.scale << "\n";
+        }
+        if (s.stale) std::cout << "the game's script is another now: write the HUD again (--from)\n";
+        if (!s.rival.empty()) std::cout << s.rival << " replaces the same script: only one of the two takes effect\n";
+        return 0;
+    }
     if (what == "pages") {
         for (auto& p : x4::ui_game_pages()) std::cout << p.id << "\t" << p.label << "\n";
         return 0;
     }
     throw x4::Error("usage: ui colour <place> #rrggbb[aa] [--glow G] | pictures [--find T] | picture <name> <file.png> | picture <name> --reset | "
-                    "menus | menu <id> [--from file.json | --remove] | pages");
+                    "menus | menu <id> [--from file.json | --remove] | pages | panels | panel <id> [--from file.json | --remove] | values | hud [--from file.json]");
 }

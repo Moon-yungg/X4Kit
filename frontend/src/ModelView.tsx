@@ -3,16 +3,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { request } from "./bridge";
 import { requestBuffers } from "./buffers";
-import { changedSlots, gunOf, plainSlots, type Choices, type Slots } from "./equipment";
+import { changedSlots, chosen, fillEmpty, groupSlots, gunOf, plainSlots, stillFitting, type Choices, type Slots } from "./equipment";
 import { EquipmentPanel } from "./EquipmentPanel";
 import type { Quat } from "./angles";
 import { FireMap } from "./FireMap";
 import type { Aim, FiringRange, Sight } from "./firingRange";
 import { t } from "./i18n";
 import { useLargeView } from "./LargeView";
+import { PlayPanel, type PlayValues } from "./PlayPanel";
 import { loadTextures, type Paint } from "./gameMaterials";
 import { boundsOf, hasLight, ModelScene, readParts, startsHidden, type LightSetting, type MeshData, type ShownPart, type Stand, type Turns } from "./modelScene";
-import { Spinner } from "./ui";
+import { Glyph } from "./icons";
+import { IconButton, Spinner } from "./ui";
 import { VirtualList } from "./VirtualList";
 import "./ModelView.css";
 
@@ -89,11 +91,14 @@ export interface ModelViewProps {
   range?: FiringRange | null;  // a gun's own page: how far it turns, with the unsaved changes; `at` comes from the host
   mount?: Mount | null;  // the place of a ship to show: which way it faces, how far its gun turns
   turns?: Turns;  // places turned by unsaved changes (memoized)
+  onSpot?: ((at: [number, number, number], normal: [number, number, number]) => void) | null;  // asks for a spot on the hull (memoized)
+  places?: Readonly<Record<string, string>>;  // the ship's saved places and what fits each: a choice for one that went or changed is dropped (memoized)
+  play?: PlayValues | null;  // a ship's or gun's own page: its numbers with the unsaved changes, and those of the game (memoized)
   equip?: Choices;  // the page around it decides what hangs in the slots (memoized); then nothing is chosen here
 }
 
 // Stands alone: it asks the host itself, and fills the box it is put in, which has to have a height
-export default function ModelView({ name, path, plan, generation = 0, panel = true, equip: given, range, mount, turns = kNoTurns }: ModelViewProps) {
+export default function ModelView({ name, path, plan, generation = 0, panel = true, equip: given, range, mount, places, play, onSpot = null, turns = kNoTurns }: ModelViewProps) {
   // an XML file may define several macros or components: the first unless another is picked
   const [picked, setPicked] = useState("");
   const [info, setInfo] = useState<Info | null>(null);
@@ -111,6 +116,8 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
   const [owners, setOwners] = useState<Owner[]>([]);
   const [owner, setOwner] = useState({ id: "", paint: 0 });  // "": the maker; the paint: one of the owner's
   const [large, sizeButton] = useLargeView();
+  const [playing, setPlaying] = useState(false);
+  const panelRoot = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
   const scene = useRef<ModelScene | null>(null);
   // Only a view that is seen reads its model and holds a WebGL context, of which the browser keeps few. A tab behind
@@ -143,6 +150,12 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
   // choices belong to the model they were made for
   const [choices, setChoices] = useState<{ target: object; equip: Choices }>({ target, equip: kNoChoices });
   const equip = given ?? (choices.target === target ? choices.equip : kNoChoices);
+  const placed = useRef(places);
+  useEffect(() => {
+    const before = placed.current;
+    placed.current = places;
+    if (before && places) setChoices((c) => ({ ...c, equip: stillFitting(c.equip, before, places) }));
+  }, [places]);
 
   const seen = useRef(false);
   if (awake) seen.current = true;
@@ -250,6 +263,7 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
     if (scene.current && laid.current.view) stood.current = { view: laid.current.view, stand: scene.current.stand() };
     scene.current?.dispose();
     scene.current = null;
+    setPlaying(false);
     laid.current = { view: "", key: "" };
     materials.current = undefined;
   });
@@ -278,7 +292,7 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
     }
     s.sync(data?.parts ?? []);
     s.setTurns(turns);
-    s.setAim(data ? aim : null);
+    s.setAim(data && !playing ? aim : null);
     if (data && laid.current.key !== data.key) s.floor(data.parts);
     s.setLight(light);
     s.setOwner(paint, worn?.logo ?? "");
@@ -289,7 +303,8 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
       stood.current = null;
     }
     if (data) laid.current = { view: data.view, key: data.key };
-  }, [awake, data, triangles, hidden, effects, wireframe, grid, textured, light, worn, paint, turns, aim]);
+    s.setSpot(playing ? null : onSpot);
+  }, [awake, data, triangles, hidden, effects, wireframe, grid, textured, light, worn, paint, turns, aim, playing, onSpot]);
   const [painted, setPainted] = useState(1);  // how much of the model has its pictures
   // the shapes are there; their pictures follow, and finer ones when the view is large
   useEffect(() => {
@@ -315,6 +330,18 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
     };
   }, [awake, data, textured, large, worn, paint]);
   useEffect(() => drop.current, []);
+
+  // "Try out": a ship flies and fires, a gun fires. Places the game leaves empty are filled for it, or nothing would move
+  const isGun = !!info && /^(weapon|turret|missilelauncher|missileturret|bomblauncher)$/.test(info.class);
+  const playable = !!data && info?.kind === "macro" && (isGun || (info.class.startsWith("ship") && !!equipment?.slots.some((s) => s.kind === "engine")));
+  const startPlaying = () => {
+    if (!playing && equipment && !given && !equipment.slots.some((s) => s.kind === "engine" && chosen(s, equip))) {
+      setChoices({ target, equip: fillEmpty(groupSlots(equipment), equipment.macro, equip) });
+      setConnected(true);
+    }
+    setPlaying(!playing);
+  };
+  useEffect(() => setPlaying(false), [view]);
 
   const toggle = (i: number) => {
     const next = new Set(hidden);
@@ -429,12 +456,22 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
         )}
         <div className="model-canvas" ref={canvas}>
           {!nothing && sizeButton}
+          {playable && (
+            <span className="view-play">
+              <IconButton icon={playing ? Glyph.Stop : Glyph.Play} label={playing ? t("Stop trying out") : isGun ? t("Try out how it fires") : t("Try out how it flies and fires")} aria-pressed={playing} onClick={startPlaying} />
+            </span>
+          )}
+          <div ref={panelRoot} />
           {!error && !data && <div className="model-wait"><Spinner />{slow ? t("Large ships and stations take a few seconds\u2026") : t("model.loading")}</div>}
           {data && painted < 1 && <div className="model-wait model-wait-corner"><Spinner />{t("Textures: %1 %", Math.round(painted * 100))}</div>}
-          {data && aim?.range && sight && sight.aim.slot === aim.slot && (
+          {data && !playing && aim?.range && sight && sight.aim.slot === aim.slot && (
             <FireMap sight={sight} name={gun?.name || gun?.macro || ""} onPoint={(way) => scene.current?.pointAt(way)} />
           )}
         </div>
+        {playing && playable && scene.current && (
+          <PlayPanel key={data.view} scene={scene.current} name={info.name} title={info.display || info.name} equipment={equipment} equip={equip} values={play ?? null} range={range ?? infoRange ?? null}
+            over={panelRoot.current} root={root.current} />
+        )}
       </div>
       {/* the equipment column, always beside a model that has slots, unless the page around it chooses */}
       {equipment && !given && (

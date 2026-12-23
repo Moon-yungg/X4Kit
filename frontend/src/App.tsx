@@ -28,7 +28,7 @@ import { UpdateNotice, useUpdateLook } from "./shell/updates";
 import { useSettings } from "./settings";
 import { areas, openDocument, selectArea, setDock, setWorkbench, useWorkbench, workbench } from "./shell/workbench";
 import { useViewState } from "./services/viewState";
-import { Banner, cx, SidePane, Spinner, Tabs, toast, ToastHost } from "./ui";
+import { Banner, Button, cx, SidePane, Spinner, Tabs, toast, ToastHost } from "./ui";
 
 registerCommands([
   { id: "save", label: "Save", glyph: Glyph.Save, shortcut: "Ctrl+S", run: () => void saveDocument(activeDocument()) },
@@ -51,6 +51,7 @@ registerCommands([
   { id: "newMod", label: "New mod", glyph: Glyph.Add, run: () => void newMod() },
   { id: "openMod", label: "Open mod", glyph: Glyph.Folder, run: () => void openMod().catch(fail) },
   { id: "settings", label: "Settings", glyph: Glyph.Settings, shortcut: "Ctrl+,", run: () => openDocument("settings") },
+  { id: "gametest", label: "Test in the game", glyph: Glyph.Play, enabled: () => !!gameState().project, run: () => openDocument("gametest") },
   { id: "check", label: "Check the mod", glyph: Glyph.CheckMark, enabled: () => !!gameState().project, run: () => openDocument("check") },
   { id: "about", label: "About X4Kit", glyph: Glyph.Info, run: () => openDocument("about") },
   { id: "contact", label: "Bugs and wishes", glyph: Glyph.Chat, run: () => showContact() },
@@ -191,6 +192,7 @@ export function App() {
           {t("Search wares, ships, factions \u2026")}
           <kbd>{t("Ctrl+P")}</kbd>
         </button>
+        {game.project && <Button className="shell-test" icon={Glyph.Play} data-test-mod title={t("Start X4 with your mod and see what the game says about it")} onClick={() => openDocument("gametest")}>{t("Test in the game")}</Button>}
       </header>
       {!inHost && <Banner severity="warning">{t("Open this page in X4Kit.exe: it has no game data here.")}</Banner>}
       {game.state === "error" && <Banner severity="danger" action={game.noGame ? { label: t("Start"), onClick: () => openDocument("start") } : { label: t("Settings"), onClick: () => openDocument("settings") }}>{game.noGame ? t("X4 was not found. The start page asks for its folder.") : game.error}</Banner>}

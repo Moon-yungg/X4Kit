@@ -66,6 +66,8 @@
 - Jobs: task settings with the game's own names, civilian traffic, changing a faction everywhere at once.
 - `x4kit-cli entity`; icons and textures decoded (formats/texture.md).
 - The game's interface: colours with samples, pictures, own menus without code (formats/ui.md); not tried in the game yet.
+- Own panels on the screen and a moved HUD, placed with the mouse (formats/ui.md, "Free layout"). In the game so far: only
+  the hand-made test mods. Open: a panel and a HUD made by the editor, pictures, speed, target, Protected UI Mode on.
 - MCP server (MCP.md): `x4kit-cli mcp`, in the open window or alone; the editor's requests are the library `x4_backend`.
 - X4Kit updates itself from its releases (RELEASING.md); no release published yet. The game is also found in GOG and on
   other drives, else the start page asks for it. `scripts/re/game_update/` compares two versions of the game.
@@ -84,7 +86,8 @@
    finds while the game runs ("any Argon ship") can be linked no further than what it names.
 2. **Models**: follow connected macros (engines, weapons, turrets); a vetted inflate (zlib/miniz) instead of the own
    decoder.
-2. **Diff errors in the log**: match them to patch ops once a real one is seen (formats/gamelog.md).
+2. **Test in the game**: the button and its result page are built and tried against a stand-in folder; a first run with the
+   real game is open (formats/gamelog.md, "Testing a mod").
 3. Resolve the open questions in KNOWLEDGE.md with targeted in-game tests (when the user asks for them): non-diff merge
    depth, `add type=@x` on an existing attribute, multi-match `sel`.
 

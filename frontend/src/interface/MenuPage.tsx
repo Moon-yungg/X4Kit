@@ -47,7 +47,7 @@ const effectTypes = [
 const options = (list: { id: string; label: string }[], empty?: string) => [...(empty ? [{ value: "", label: empty }] : []), ...list.map((x) => ({ value: x.id, label: t(x.label) }))];
 
 // something of the game, by its name and picture
-function Choice({ kind, id, onPick, onClear, empty }: { kind: "item" | "faction" | "uiplace" | "picture"; id: string; onPick: (id: string) => void; onClear?: () => void; empty?: string }) {
+export function Choice({ kind, id, onPick, onClear, empty }: { kind: "item" | "faction" | "uiplace" | "picture"; id: string; onPick: (id: string) => void; onClear?: () => void; empty?: string }) {
   const [open, setOpen] = useState(false);
   const { rows } = useEntities(kind === "picture" ? "faction" : kind);
   const name = kind === "picture" ? id : rows?.find((r) => r.id === id)?.name ?? id;

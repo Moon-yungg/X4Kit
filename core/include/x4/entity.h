@@ -56,7 +56,7 @@ struct Field {
     // from the row element: "price/@min", "@group"; Rows: the repeated elements "production"; "@ref#2": the third part of
     // a resource area's id, "<size>_<ware>_<yield>_<speed>" (get_path)
     std::string path;
-    int part = 0;       // 0: the kind's own row; 1: the linked macro (EntityKind::macro_ref); 2: that macro's component
+    int part = 0;       // 0: the kind's own row; 1: the linked macro (EntityKind::macro_ref); 2: that macro's component; 3: its projectile's macro
     std::string unit;   // catalog key shown after the value ("m³", "Cr", "s")
     std::string ref;    // Ref: the kind it points to
     std::string ref_by;  // Ref: what of that kind's row the value names, when not its id ("component/@ref": the macro)
@@ -83,6 +83,9 @@ struct Field {
     // Rows: only these elements are rows, none comes or goes and the others are left alone (a ship's equipment places
     // among all its connections); a form changes the columns that are not `readonly`
     bool (*fixed_rows)(const pugi::xml_node& element) = nullptr;
+    // with fixed_rows: rows whose key starts with this are X4Kit's own (a new place for a turret). They come and go, and all
+    // their columns can be changed
+    std::string own_rows;
     bool if_there = false;       // the page leaves it out for an entity whose file has no such place (a small ship's bridge)
     // before a new value is written: puts right what goes with it in `element`, or throws Error when it cannot be there
     void (*with_value)(pugi::xml_node element, const std::string& value, const GameFs& game, const AssetIndex& index) = nullptr;
@@ -183,6 +186,7 @@ struct EntityData {
     std::string description;
     std::string macro, macro_path;     // part 1, when linked
     std::string component_path;        // part 2, when the kind has fields there
+    std::string shot, shot_path;       // part 3: the projectile's macro, likewise
     std::map<std::string, EntityValue> values;       // by field key, with the project
     std::map<std::string, EntityValue> game_values;  // without it (empty for an entity the project adds)
 };
@@ -264,6 +268,9 @@ public:
     std::vector<EntitySummary> list(const EntityKind& kind, int lang) const;
     std::vector<EntitySummary> removed(const EntityKind& kind, int lang) const;  // the game's that the project took out (put_back)
     std::optional<EntityData> read(const EntityKind& kind, std::string_view id, int lang) const;
+    // the other entities of the kind that fire the same projectile: a change of it (part 3) is theirs, too. Empty for a
+    // copy that gets its own with the first change
+    std::vector<EntitySummary> same_shot(const EntityKind& kind, std::string_view id, int lang) const;
     // `fields`: keys, empty for EntityKind::compare. Throws Error for an unknown one and for lists of rows
     EntityTable table(const EntityKind& kind, const std::vector<std::string>& fields, int lang) const;
 
@@ -335,6 +342,8 @@ private:
     pugi::xml_node referenced(const Field& f, const EntityKind& kind, const std::string& value) const;
     std::string macro_path(const EntityKind& kind, const pugi::xml_node& row, std::string* macro) const;
     std::string component_path(const pugi::xml_node& macro) const;
+    std::string shot_path(const pugi::xml_node& macro, std::string* shot) const;
+    pugi::xml_node shot_to_edit(EditedFiles& files, const std::string& macro_file, const std::string& macro) const;
     pugi::xml_node component_to_edit(EditedFiles& files, const std::string& macro_file, const std::string& macro) const;
     const char* group_of_macro(const EntityKind& kind, const pugi::xml_node& row) const;  // size group by macro class or component tags
     std::string icon_of(const EntityKind& kind, const pugi::xml_node& row) const;

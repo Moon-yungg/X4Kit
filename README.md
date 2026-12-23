@@ -1,8 +1,10 @@
 # X4Kit
 
+**[Website](https://moon-yungg.github.io/X4Kit-Releases/)** - **[Download](https://github.com/Moon-yungg/X4Kit-Releases/releases/latest)**
+
 Standalone modkit for **X4: Foundations**: browse the game's files, see every XML file as the game sees it (base game
 plus all DLCs and mods merged in load order), edit it, and get the minimal `<diff>` patch for your extension written
-for you. Sister project of [CDKit](../CDKit) (the Crimson Desert modkit): same stack and working rules, new code.
+for you. Sister project of [CDKit](https://github.com/Moon-yungg/CDKit-Releases) (the Crimson Desert modkit): same stack and working rules, new code.
 
 The hard part of X4 modding is its XML patching: an extension never ships whole game files, it ships `<diff>`
 documents that add, replace or remove single attributes, elements, text or comment markers by XPath, guarded by
@@ -59,5 +61,13 @@ Full synopsis: [docs/CLI.md](docs/CLI.md). Nothing here writes into the game fol
 
 ## Licence
 
-Not decided yet. Third-party code keeps its own licence (pugixml, nlohmann/json: MIT; zlib: zlib licence; WebView2 SDK: its
-licence, copied beside the UI).
+X4Kit is free software under the [GNU General Public License, version 3](LICENSE) (GPL-3.0-only).
+Copyright (c) 2026 Daebak; parts of the interface (`frontend/src/ui/` and a few files beside it) come from CDKit,
+copyright (c) 2026 Daebak and Dofo7777, and are under the same licence here.
+
+What you make with X4Kit is yours: [LICENSE-MODS.md](LICENSE-MODS.md).
+
+Third-party code keeps its own licence; the editor lists every component with its full text under "About X4Kit".
+
+X4Kit is an unofficial tool, not made, supported or endorsed by Egosoft. X4: Foundations and its content belong to
+Egosoft; this repository holds none of the game's files.

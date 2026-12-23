@@ -10,7 +10,9 @@ add_library(x4_core STATIC
     src/entities/start_scripts.cpp
     src/entities/interface.cpp
     src/ui_look.cpp
+    src/ui_files.cpp
     src/ui_menu.cpp
+    src/ui_panel.cpp
     src/orders.cpp
     src/entities/universe.cpp
     src/map.cpp
@@ -19,6 +21,7 @@ add_library(x4_core STATIC
     src/files.cpp
     src/gamefs.cpp
     src/gamelog.cpp
+    src/gametest.cpp
     src/icons.cpp
     src/index.cpp
     src/inflate.cpp

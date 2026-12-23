@@ -32,6 +32,7 @@ struct Game {
         add("libraries/icons.xml",
             "<icons><icon name='menu_info' texture='assets\\ui\\info.tga' height='32' width='32'/>"
             "<icon name='ship_*' texture='assets\\ui\\ships\\*.tga' height='256' width='256'/></icons>");
+        add("ui/core/lua/monitors.lua", "\xEF\xBB\xBFlocal C\nlocal private = { monitorExtents = {} }\nlocal initScale\nfunction initScale(a)\nend\n");
         const auto picture = x4::write_dds({8, 8, std::vector<std::uint8_t>(256, 200)}, x4::TextureKind::ColorAlpha);
         const std::string dds(picture.begin(), picture.end());
         add("assets/ui/info.dds", dds);
@@ -245,4 +246,95 @@ TEST(ui_a_menu_that_cannot_work_is_refused) {
     // text cannot leave its string
     x4::UiMenu m{.id = "a", .title = "x\" .. os.exit() .. \"\n\\"};
     CHECK(holds(x4::menus_lua("m", {m}), "title = \"x\\034 .. os.exit() .. \\034\\010\\092\""));
+}
+
+TEST(ui_a_panel_becomes_lua_and_goes_again) {
+    Game g;
+    x4::UiPanel p;
+    p.id = "status", p.title = "Status", p.side = "right", p.menus = true;
+    p.items = {{.id = "i1", .type = "box", .x = 10, .y = 20, .w = 300, .h = 100, .angle = 30, .colour = "#0818ff", .opacity = 80},
+               {.id = "i2", .type = "text", .x = 20, .y = 30, .w = 200, .text = "Hull (all)", .value = "hull"},
+               {.id = "i3", .type = "bar", .x = 20, .y = 60, .w = 200, .h = 12, .value = "shield", .back = "#000000"}};
+    auto save = [&](const x4::UiPanel& panel, int lang = 44) {
+        x4::save_ui_panel(g.store(), *g.base, g.mod(), panel, lang);
+        g.reload();
+    };
+    save(p);
+    const auto lua = g.file("ui/x4kit_panels.lua");
+    CHECK(holds(lua, "angle = -30, colour = { 8, 24, 255 }, opacity = 80"));
+    CHECK(holds(lua, "side = \"right\"") && holds(lua, "needs = \"shield\"") && holds(lua, "value = \"hull\""));
+    CHECK(holds(g.file("ui.xml"), "ui/x4kit_panels.lua"));
+    CHECK(holds(g.file("t/0001-l044.xml"), "Hull \\(all\\)"));
+    // saved again without a change, nothing moves; the text keeps its place in another language
+    p = x4::project_panels(g.mod()).at(0);
+    const auto ref = p.items[1].text;
+    p.items[1].text = "Rumpf";
+    save(p, 49);
+    CHECK_EQ(x4::project_panels(g.mod()).at(0).items[1].text, ref);
+    CHECK_EQ(g.file("ui/x4kit_panels.lua"), lua);
+    // beside a menu: both are in ui.xml, and one leaves the other alone
+    g.save(shop());
+    CHECK(holds(g.file("ui.xml"), "x4kit_panels") && holds(g.file("ui.xml"), "x4kit_menus"));
+    auto told = x4::with_ui_changes(g.store(), g.mod(), g.store().project_changes(44), 44);
+    CHECK_EQ(told.size(), std::size_t(2));
+    g.put("mod/ui/x4kit_panels.lua", lua + "-- more\n");
+    CHECK_THROWS(x4::save_ui_panel(g.store(), *g.base, g.mod(), p, 44));
+    g.put("mod/ui/x4kit_panels.lua", lua);
+    x4::remove_ui_panel(g.store(), *g.base, g.mod(), "status");
+    g.reload();
+    CHECK(!g.has("ui/x4kit_panels.lua") && holds(g.file("ui.xml"), "x4kit_menus") && !holds(g.file("ui.xml"), "x4kit_panels"));
+    CHECK(!holds(g.file("t/0001-l044.xml"), "Hull"));
+    x4::remove_ui_menu(g.store(), *g.base, g.mod(), "shop");
+    CHECK(!g.has("ui.xml") && !g.has("ui") && !g.has(".x4kit"));
+}
+
+TEST(ui_a_panel_that_cannot_work_is_refused) {
+    Game g;
+    x4::UiPanel p;
+    p.id = "p", p.title = "P";
+    auto refused = [&](auto change) {
+        auto q = p;
+        q.items = {{.id = "i1", .type = "text", .text = "x"}};
+        change(q);
+        CHECK_THROWS(x4::save_ui_panel(g.store(), *g.base, g.mod(), q, 44));
+    };
+    refused([](auto& q) { q.items.clear(); });
+    refused([](auto& q) { q.flight = false; });
+    refused([](auto& q) { q.items[0].text = ""; });
+    refused([](auto& q) { q.items[0].colour = "red"; });
+    refused([](auto& q) { q.items[0].w = 0; });
+    refused([](auto& q) { q.items[0].type = "bar"; });
+    refused([](auto& q) { q.items[0].type = "bar", q.items[0].value = "money"; });
+    refused([](auto& q) { q.items[0].type = "picture", q.items[0].picture = "nowhere"; });
+    refused([](auto& q) { q.items[0].value = "relation", q.items[0].faction = "nobody"; });
+    CHECK(!g.has("ui.xml"));
+}
+
+TEST(ui_the_hud_moves_by_the_games_own_script_and_comes_back) {
+    Game g;
+    x4::save_ui_hud(*g.base, g.mod(), {{"radar", 97.2, -48.6, 0.5}, {"ticker", 0, 0, 1}});
+    const auto made = g.file("subst/ui/core/lua/monitors.xpl");
+    CHECK(holds(made, "local C\nlocal private") && holds(made, "[\"radar\"] = { x = 200, y = 100, scale = 0.5 }") && !holds(made, "\"ticker\""));
+    CHECK_EQ(made, g.file("subst/ui/core/lua/monitors.lua"));
+    CHECK_EQ(x4::project_hud(g.mod()).parts.size(), std::size_t(1));
+    CHECK(!x4::hud_state(*g.base, g.mod()).stale);
+    g.reload();
+    const auto told = x4::with_ui_changes(g.store(), g.mod(), g.store().project_changes(44), 44);
+    CHECK_EQ(told.size(), std::size_t(1));
+    // the game's script is another after an update; another mod's copy is not taken for the game's
+    auto note = g.file(".x4kit/hud.json");
+    g.put("mod/.x4kit/hud.json", note.replace(note.find("made_from") + 13, 4, "0000"));
+    CHECK(x4::hud_state(*g.base, g.mod()).stale);
+    g.put("extensions/other/content.xml", "<content id='other' name='o' version='100'/>");
+    g.put("src/o", "local private = 1 -- other");
+    x4::write_catalog(g.root / "extensions/other/subst_01.cat", {{"ui/core/lua/monitors.lua", g.root / "src/o"}, {"ui/core/lua/monitors.xpl", g.root / "src/o"}});
+    g.reload();
+    CHECK_EQ(x4::hud_state(*g.base, g.mod()).rival, std::string("other"));
+    x4::save_ui_hud(*g.base, g.mod(), {{"radar", 97.2, -48.6, 0.5}});
+    CHECK_EQ(g.file("subst/ui/core/lua/monitors.xpl"), made);
+    g.put("mod/subst/ui/core/lua/monitors.lua", made + "-- mine\n");
+    CHECK_THROWS(x4::save_ui_hud(*g.base, g.mod(), {}));
+    g.put("mod/subst/ui/core/lua/monitors.lua", made);
+    x4::save_ui_hud(*g.base, g.mod(), {});
+    CHECK(!g.has("subst") && !g.has(".x4kit"));
 }

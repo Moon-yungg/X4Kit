@@ -76,6 +76,7 @@ export interface Entity {
   description: string;
   macro: string;
   macroPath: string;
+  sameShot?: { id: string; name: string }[];  // other guns with the same projectile
   path: string;
   values: Record<string, Value>;
   game: Record<string, Value>;

@@ -17,6 +17,9 @@ const std::vector<McpMethod>& mcp_methods() {
         {"project.check", "", "the mod's patches applied to the game: errors, overlaps with other mods, problems"},
         {"project.pack", "{out}", "builds the mod as the game loads it into the folder out", true},
         {"project.install", "{to}", "packs the mod and puts it into an extensions folder of the game; only when the user asked for it", true},
+        {"test.start", "", "puts the mod into the game's extensions folder and starts X4 with a log; only when the user asked for it", true},
+        {"test.status", "", "whether X4 runs, where the mod goes, when it was last started for a test"},
+        {"test.result", "{lang}", "what the game said about the mod in that run (kinds, files, scripts, entities), and its other errors"},
         {"project.author", "{path, text, was?}", "the whole edited file at a game path; X4Kit adds the difference to the mod's patch. was: the text of files.merged it was made from, needed when it takes out operations of a patch somebody wrote", true},
         {"patch.preview", "{path, text}", "the same patch, not written; taken: operations of the mod's patch that it takes out or rewrites"},
 
@@ -124,6 +127,7 @@ const std::vector<McpMethod>& mcp_methods() {
         {"model.search", "{query}", "macros and components by name"},
         {"model.info", "{name | path, lang}", "what a macro or component is and which files belong to it"},
         {"model.slots", "{name}", "a ship's equipment slots"},
+        {"model.play", "{name, macros?[], lang}", "the numbers a ship flies by and its guns fire by: physics, engines, thrusters, projectiles, heat"},
         {"model.owners", "", "which mod a model belongs to"},
         {"model.mesh", "{name | path, lod?}", "a mesh as base64 arrays (large)"},
         {"model.textures", "{files[], size}", "textures as pictures (large)"},
@@ -137,6 +141,10 @@ const std::vector<McpMethod>& mcp_methods() {
         {"ui.resetPicture", "{name}", "the game's picture again", true},
         {"ui.saveMenu", "{menu: {id, title, picture, width, bar, rows[]}, lang}", "an own menu (docs/formats/ui.md)", true},
         {"ui.removeMenu", "{id}", "takes an own menu out", true},
+        {"ui.panels", "{lang}", "the mod's own panels on the screen, the values they can show, and the HUD's places"},
+        {"ui.savePanel", "{panel: {id, title, flight, foot, menus, side, items[]}, lang}", "a panel placed freely on the screen (docs/formats/ui.md)", true},
+        {"ui.removePanel", "{id}", "takes an own panel out", true},
+        {"ui.saveHud", "{parts: [{id, x, y, scale}]}", "moves and resizes the game's radar, messages and target information; [] puts them back", true},
 
         {"sound.tracks", "{id, kind?, lang?}", "the recordings of a sound"},
         {"sound.file", "{path}", "a sound file of the game as base64"},

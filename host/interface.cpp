@@ -63,6 +63,24 @@ static json handle(const InterfaceContext& ctx, const std::string& method, const
         for (auto& p : x4::ui_game_pages()) pages.push_back({{"id", p.id}, {"label", p.label}});
         return {{"menus", menus}, {"pages", pages}};
     }
+    if (method == "ui.panels") {
+        json panels = json::array(), values = json::array(), places = json::array(), parts = json::array();
+        x4::UiHudState hud;
+        if (ctx.project) {
+            for (auto& p : x4::project_panels(ctx.project->folder)) {
+                auto j = json::parse(x4::write_ui_panel(p));
+                for (auto& i : j["items"])
+                    if (i.contains("text")) i["text"] = store.readable(i["text"].get<std::string>(), lang, true);
+                panels.push_back(std::move(j));
+            }
+            hud = x4::hud_state(*ctx.base, ctx.project->folder);
+        }
+        for (auto& v : x4::ui_panel_values()) values.push_back({{"id", v.id}, {"label", v.label}, {"percent", v.percent}});
+        for (auto& p : x4::ui_hud_places())
+            places.push_back({{"id", p.id}, {"label", p.label}, {"x", p.x}, {"y", p.y}, {"w", p.w}, {"h", p.h}, {"middle", p.middle}});
+        for (auto& p : hud.hud.parts) parts.push_back({{"id", p.id}, {"x", p.x}, {"y", p.y}, {"scale", p.scale}});
+        return {{"panels", panels}, {"values", values}, {"hud", {{"places", places}, {"parts", parts}, {"stale", hud.stale}, {"rival", hud.rival}}}};
+    }
 
     if (!ctx.project) throw x4::Error("no project is open");
     const auto& folder = ctx.project->folder;
@@ -81,6 +99,12 @@ static json handle(const InterfaceContext& ctx, const std::string& method, const
         x4::save_ui_menu(store, *ctx.base, folder, x4::read_ui_menu(params.at("menu").dump()), lang);
     } else if (method == "ui.removeMenu") {
         x4::remove_ui_menu(store, *ctx.base, folder, params.value("id", std::string()));
+    } else if (method == "ui.savePanel") {
+        x4::save_ui_panel(store, *ctx.base, folder, x4::read_ui_panel(params.at("panel").dump()), lang);
+    } else if (method == "ui.removePanel") {
+        x4::remove_ui_panel(store, *ctx.base, folder, params.value("id", std::string()));
+    } else if (method == "ui.saveHud") {
+        x4::save_ui_hud(*ctx.base, folder, x4::read_ui_hud(json{{"parts", params.at("parts")}}.dump()).parts);
     } else {
         throw x4::Error("unknown request " + method);
     }

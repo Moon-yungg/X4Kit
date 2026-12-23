@@ -1,6 +1,7 @@
-import { expect, test } from "vitest";
+import { describe, expect, it, test } from "vitest";
 import { byLabel, gunOf, slotLabels, type Slots } from "../equipment";
-import { mountKind, partnerOf } from "./mountRows";
+import { groupsFor, mountKind, partnerOf, placesAt, sizesFor, tagsFor } from "./mountRows";
+import { readAngles, rotate, rotationOf, standingOn } from "../angles";
 import type { Row } from "./model";
 
 const row = (name: string, tags: string, x: string, y = "2", z = "30"): Row => ({ name: { text: name }, tags: { text: tags }, x: { text: x }, y: { text: y }, z: { text: z } });
@@ -36,4 +37,44 @@ test("slots are named as a person says them", () => {
   const labels = slotLabels(slots);
   expect([...labels.values()]).toEqual(["Turret L 10", "Turret L 2", "Turret M left 2", "Turret M top front", "Shield L 1", "Shield S", "Missile launcher M 1", "Turret L 1", "Engine S 1 (con_engine_01)", "Engine S 1 (con_engine_1)"]);
   expect(byLabel(slots.slice(0, 2), labels).map((s) => s.name)).toEqual(["con_turret_laser_l_02", "con_turret_laser_l_10"]);
+});
+
+describe("a new place", () => {
+  const cell = (text: string) => ({ text });
+  const row = (name: string, tags: string, group: string, x: number, y: number, z: number) => ({ name: cell(name), tags: cell(tags), group: cell(group), x: cell(String(x)), y: cell(String(y)), z: cell(String(z)), turn: cell("0 0 0") });
+  const medium = "turret medium standard missile hittable  combat ";
+  const large = [row("con_turret_01", medium, "group_l ", -50, 10, 0), row("con_turret_02", medium, "group_r ", 50, 10, 0), row("con_weapon_01", "weapon large arg_destroyer_01", "", 0, 0, 90), row("con_engine_01", "engine large standard", "group_engines", 0, 0, -90)];
+  it("stands on the hull and looks ahead", () => {
+    for (const n of [[0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, -1, 0], [0.6, 0.64, 0.48], [0, 0, 1], [0, 0, -1]] as const) {
+      const q = rotationOf(standingOn(n)), up = rotate(q, [0, 1, 0]), front = rotate(q, [0, 0, 1]);
+      up.forEach((v, i) => expect(v).toBeCloseTo(n[i], 3));
+      if (Math.abs(n[2]) < 0.9) expect(front[2]).toBeGreaterThan(0.5);
+    }
+  });
+  it("takes what fits from its neighbours, and joins the nearest group on each side", () => {
+    const made = placesAt("turret", "medium", large, { at: [-40, 12, 30], normal: [-0.6, 0.8, 0] }, true);
+    expect(made.map((r) => r.name.text)).toEqual(["con_x4kit_turret_01", "con_x4kit_turret_02"]);
+    expect(made.map((r) => r.group.text)).toEqual(["group_l", "group_r"]);
+    expect(made.map((r) => r.x.text)).toEqual(["-40", "40"]);
+    expect(made[0].tags.text).toBe("turret medium standard missile hittable combat");
+    expect(rotate(rotationOf(readAngles(made[1].turn.text)), [0, 1, 0])[0]).toBeCloseTo(0.6, 2);
+    expect(partnerOf(made[0], made)).toBe(made[1]);
+  });
+  it("is one in the middle, and gets a group of its own where none is like it", () => {
+    const made = placesAt("turret", "large", large, { at: [0.1, 20, 40], normal: [0, 1, 0] }, true);
+    expect(made).toHaveLength(1);
+    expect([made[0].x.text, made[0].group.text]).toEqual(["0", "group_x4kit_01"]);
+    expect(groupsFor(made[0], [...large, made[0]])).toEqual([]);
+    expect(tagsFor("weapon", "large", large, [0, 0, 0])).toBe("weapon large arg_destroyer_01");
+  });
+  it("has no group on a small ship", () => {
+    const small = [row("con_weapon_01", "weapon small combat advanced symmetry symmetry_1 symmetry_left platformcollision", "", -2, 0, 1), row("con_shield_01", "shield small advanced", "", 0, 1, 0)];
+    const [r] = placesAt("weapon", "small", small, { at: [-1, 0, 2], normal: [0, 1, 0] }, true);
+    expect([r.tags.text, r.group.text]).toEqual(["weapon small combat advanced", ""]);
+    // its gun reaches below the point it is fixed at, so that stands off the hull
+    expect(r.y.text).toBe("0.3");
+    expect(placesAt("turret", "medium", small, { at: [2, 1, 0], normal: [1, 0, 0] }, false)[0].x.text).toBe("4.7");
+    expect(tagsFor("turret", "medium", small, [0, 0, 0]).split(" ").sort()).toEqual(["advanced", "combat", "medium", "turret", "unhittable"]);
+    expect(sizesFor("engine", small)).toEqual([]);
+  });
 });

@@ -73,10 +73,11 @@ written by the UI build (`frontend/licenses.ts`, a Vite plugin) from what it rea
   carries copies of `dompurify` and `marked` in its own files), with the licence and notice files of the installed package.
 - native: the sources `scripts/setup_deps.py` pins, the WebView2 SDK (its folder comes from CMake as `X4KIT_WEBVIEW2`; a
   bare `npm run build` therefore stops with that message), the Fluent icon font.
-- `frontend/src/ui/`: taken over from CDKit (CC BY-NC-ND 4.0), `frontend/src/ui/LICENSE.txt` is CDKit's own file.
+- X4Kit itself: GPL-3.0-only (`LICENSE`), with a permission for mods made with it (`LICENSE-MODS.md`). `frontend/src/ui/` was
+  taken over from CDKit, whose authors put it under the same licence here.
 
 The build fails when a licence file is missing or empty, or when `setup_deps.py` names a source `licenses.ts` does not
-know. X4Kit itself has no licence yet, so the page names none.
+know.
 
 ## Settings
 
@@ -316,6 +317,12 @@ slot, `loadout` where that comes from (empty: nowhere). The first call per game 
 `kind` is `solid`, `cutout`, `decal`, `glass`, `multimat`, `unlit`, `light`, `distortion`, `cornea`, `logo` or `code` (the last two
 are filled in by the game). A part's `moves` are its loop's `[{set, start, end, u, v, turn, tileU, tileV}]` with keys `[frame,
 value]`. `maker` is the race that makes it, `patternScale` how much larger a paint's pattern is on its class.
+`model.play {name, macros, lang}` gives what flight and fire are worked out from: `{macro, class, ship, steering, engines, items,
+thrusters}`. `ship` and each item's `values` are numbers under the keys of the entity form, so that the page lays unsaved
+changes over them; `items` holds the asked macros (`{macro, class, values, braking?, shot?}`, at most 200), `engines` the ship's
+places for one, `thrusters` those of its size. The play button beside the large view's runs it (`PlayPanel.tsx`): the ship
+stays where it is and dust and shots pass it (`playStage.ts`); the sums are in `play.ts` (docs/formats/flight.md). A ship whose
+places the game leaves empty is filled for it, in the view only.
 `model.owners {lang}` gives `{owners: [{id, name, race, logo, paints: [{id, hue, brightness, saturation, metal, smooth, dirt,
 extradirt, pattern, scale, strength, sharpness, invert, color}]}]}`, the default paint first; `logo` and `pattern` are textures.
 `model.textures {files, size}` gives `{textures: [{format, levels: [[width, height, bytes]], data} | null]}` in the order
@@ -383,8 +390,14 @@ Bridge. `Field::with_value` sets what belongs to a value beside it, here the bri
   game's. Saved at once, taken back here or in "My mod".
 - **Own menus** (`uimenu:<id>`): rows added, moved and edited beside a preview in the game's colours. The whole menu is
   one draft value; `registerSaver` in `drafts.ts` is how such a document brings its own way to save.
+- **Own panels** (`uipanel:<id>`): parts placed on a whole game screen (`ScreenStage.tsx`) with the mouse (snapping to the
+  others; Alt: without), handles, arrow keys and Delete, beside the form of the chosen part; the screen's shape can be
+  switched. One draft value like a menu (`noteState.ts`).
+- **HUD in flight** (`uihud`): the game's radar, messages and target information on the same screen. Warns when the game was
+  updated since, or another mod replaces the same script.
 
-Requests: `ui.pictures`, `ui.menus` `{lang}`; with an open project `ui.placeColour` `{place, r, g, b, a, glow}`,
+Requests: `ui.panels` `{lang}` (panels, what they can show, the HUD), `ui.savePanel` `{panel, lang}`, `ui.removePanel`
+`{id}`, `ui.saveHud` `{parts}`; `ui.pictures`, `ui.menus` `{lang}`; with an open project `ui.placeColour` `{place, r, g, b, a, glow}`,
 `ui.setPicture` `{name, path}`, `ui.resetPicture` `{name}`, `ui.saveMenu` `{menu, lang}`, `ui.removeMenu` `{id}`. A refusal
 the user can act on comes as `{error: {text, args}}` and is translated by the page (`uiRequest`).
 
@@ -457,6 +470,20 @@ Moving the mouse over `{page,id}` in any code tab shows the text as the player r
 fallback); over a macro or component name it shows the readable name, class, file and the extension the index entry
 comes from (`frontend/src/CodeEditor.tsx`, `wordAt` + host `hover.info`). Checked 2026-12-21 in the background:
 `{20201,701}` -> "Energiezellen", `ship_arg_s_fighter_01_a_macro` -> "Nova Angreifer", class ship_s.
+
+## Test in the game
+
+The button beside the search, "Test in the game" (`frontend/src/shell/GameTestPage.tsx`, `host/gametest.cpp`):
+
+| Request | Params | Answer |
+| --- | --- | --- |
+| `test.status` | | `{running, to, inPlace, installed, off, started}` |
+| `test.start` | | packs the project, installs it into the game's `extensions`, notes the time in `<data>/gametest.json`, starts X4; refused while X4 runs |
+| `test.result` | `{lang}` | `{since, running, source: "" | "log" | "list", file, written, cut, findings[]}` |
+
+A finding is `{kind, mine, owner, text, count, line, path, selector, script, cue, ...}` with `about` `[{kind, id, name}]`, the entities
+its text names (docs/formats/gamelog.md). An automated run never starts the game: without `--test-bench <folder>` the start is
+refused, with it `extensions/` and `user/` of that folder stand in and nothing is started.
 
 ## Automation
 

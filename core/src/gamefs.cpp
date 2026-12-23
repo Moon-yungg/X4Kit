@@ -103,6 +103,8 @@ bool is_game_folder(const std::filesystem::path& p) {
     return std::filesystem::exists(p / "01.cat", ec) && std::filesystem::exists(p / "version.dat", ec);
 }
 
+std::filesystem::path find_steam_folder() { return steam_path(); }
+
 std::filesystem::path find_game_folder() {
     if (const char* env = std::getenv("X4KIT_GAME"); env && *env) return std::filesystem::path(env);
     for (auto& lib : steam_libraries(steam_path())) {

@@ -894,6 +894,51 @@ TEST(entity_ship_turns_its_mounts) {
     CHECK_THROWS(w.store().edit(kind("ship"), "ship_a", {{"mounts", turned(w.store(), "ship_a", "con_turret_02", "10 0")}}, 44));
 }
 
+TEST(entity_ship_gets_new_places) {
+    World w;
+    add_turrets(w);
+    auto rows = [&](const char* ship) { return w.store().read(kind("ship"), ship, 44)->values.at("mounts"); };
+    auto with = [&](const char* ship, const char* name, const char* tags, const char* group) {
+        auto v = rows(ship);
+        v.rows.push_back({{"name", val(name)}, {"tags", val(tags)}, {"group", val(group)}, {"x", val("4")}, {"y", val("5.5")}, {"z", val("-6")}, {"turn", val("0 90 0")}});
+        return v;
+    };
+    auto save = [&](const char* ship, const x4::EntityValue& v) { return w.save(w.store().edit(kind("ship"), ship, {{"mounts", v}}, 44)); };
+    CHECK_EQ(save("ship_a", with("ship_a", "con_x4kit_turret_01", "turret medium combat", "group_a")), std::size_t(1));
+    auto v = rows("ship_a");
+    CHECK_EQ(v.rows.size(), std::size_t(3));
+    CHECK_EQ(v.rows[2].at("tags").text + "/" + v.rows[2].at("group").text + "/" + v.rows[2].at("y").text + "/" + v.rows[2].at("turn").text, std::string("turret medium combat/group_a/5.5/0 90 0"));
+    CHECK_EQ(v.rows[1].at("turn").text, std::string("0 0 180"));  // the game's stay as they are
+    auto c = w.store().project_changes(44);
+    CHECK_EQ(c.size(), std::size_t(1));
+    CHECK_EQ(c[0].after, std::string("+ con_x4kit_turret_01"));
+    // moved, and then gone: nothing is left
+    v.rows[2]["x"] = val("7");
+    v.rows[2]["turn"] = val("0 0 0");
+    save("ship_a", v);
+    CHECK_EQ(rows("ship_a").rows[2].at("x").text + " " + rows("ship_a").rows[2].at("turn").text, std::string("7 0 0 0"));
+    v.rows.pop_back();
+    CHECK_EQ(save("ship_a", v), std::size_t(0));
+    CHECK_EQ(rows("ship_a").rows.size(), std::size_t(2));
+    // the game's own neither go nor get other words; nor does anything else pass for a place
+    v.rows.pop_back();
+    save("ship_a", v);
+    CHECK_EQ(rows("ship_a").rows.size(), std::size_t(2));
+    v = rows("ship_a");
+    v.rows[0]["tags"] = val("weapon large");
+    save("ship_a", v);
+    CHECK_EQ(rows("ship_a").rows[0].at("tags").text, std::string("turret medium "));
+    CHECK_THROWS(save("ship_a", with("ship_a", "con_other", "turret medium", "")));
+    CHECK_THROWS(save("ship_a", with("ship_a", "con_x4kit_a", "medium", "")));
+    CHECK_THROWS(save("ship_a", with("ship_a", "con_x4kit_a'", "turret", "")));
+    CHECK_THROWS(save("ship_a", with("ship_a", "con_x4kit_a", "turret <", "")));
+    // a copy gets it alone
+    w.save(w.store().duplicate(kind("ship"), "ship_a", "ship_b", "Nova II", 44));
+    save("ship_b", with("ship_b", "con_x4kit_weapon_01", "weapon small", ""));
+    CHECK_EQ(rows("ship_b").rows.size(), std::size_t(3));
+    CHECK_EQ(rows("ship_a").rows.size(), std::size_t(2));
+}
+
 TEST(entity_duplicated_ship_turns_its_own_mounts) {
     World w;
     add_turrets(w);
@@ -934,6 +979,79 @@ TEST(entity_weapon_firing_angle) {
     // all around again, and the game's own: nothing is left
     save({{"yaw_min", val("")}, {"yaw_max", val("")}});
     CHECK_EQ(save({{"tilt_max", val("90")}}), std::size_t(0));
+}
+
+// two guns with one bullet, and a launcher
+static void add_guns(World& w) {
+    std::vector<x4::CatalogInput> in;
+    auto add = [&](const std::string& path, const std::string& text) {
+        const auto src = "src/g" + std::to_string(in.size());
+        w.put(src, text);
+        in.push_back({path, w.root / src});
+    };
+    std::string wares, index;
+    auto macro = [&](const std::string& name, const std::string& text) {
+        index += "<entry name='" + name + "' value='assets\\macros\\" + name + "'/>";
+        add("assets/macros/" + name + ".xml", "<macros><macro name='" + name + "' " + text + "</macro></macros>");
+    };
+    for (auto [id, shot] : {std::pair("weapon_a", "bullet_a_macro"), std::pair("weapon_b", "bullet_a_macro"), std::pair("weapon_m", "missile_a_macro")}) {
+        wares += std::string("<ware id='") + id + "' name='{20101,1}' transport='equipment'><component ref='" + id + "_macro'/></ware>";
+        macro(std::string(id) + "_macro", std::string("class='weapon'><properties><bullet class='") + shot + "'/></properties>");
+    }
+    macro("bullet_a_macro", "class='bullet'><properties><bullet speed='100' lifetime='2'/><reload rate='4'/><damage value='10'/></properties>");
+    macro("missile_a_macro", "class='missile'><properties><missile range='5000'/><explosiondamage value='300'/><reload time='2'/></properties>");
+    add("libraries/wares.xml", "<wares>" + wares + "</wares>");
+    add("index/macros.xml", "<index>" + index + "</index>");
+    add("index/components.xml", "<index/>");
+    x4::write_catalog(w.root / "02.cat", in);
+    w.reload();
+}
+
+TEST(entity_weapon_projectile) {
+    World w;
+    add_guns(w);
+    auto of = [&](const char* id, const char* key) { return w.store().read(kind("weapon"), id, 44)->values.at(key).text; };
+    auto save = [&](const char* id, std::vector<x4::EntityChange> c) { return w.save(w.store().edit(kind("weapon"), id, c, 44)); };
+    CHECK_EQ(of("weapon_a", "shot_damage") + " " + of("weapon_a", "shot_rate") + " " + of("weapon_m", "missile_damage"), std::string("10 4 300"));
+    auto same = w.store().same_shot(kind("weapon"), "weapon_a", 44);
+    CHECK(same.size() == 1 && same[0].id == "weapon_b");
+    CHECK(w.store().same_shot(kind("weapon"), "weapon_m", 44).empty());
+    CHECK_EQ(save("weapon_a", {{"shot_damage", val("25")}, {"shot_shield", val("5")}}), std::size_t(2));
+    CHECK_EQ(of("weapon_b", "shot_damage"), std::string("25"));  // the same file
+    CHECK(w.store().read(kind("weapon"), "weapon_a", 44)->summary.modified);
+    auto changes = w.store().project_changes(44);
+    CHECK_EQ(changes.size(), std::size_t(4));  // two values, each of both guns
+    CHECK_EQ(changes[0].field + " " + changes[0].before + " " + changes[0].after, std::string("shot_damage 10 25"));
+    const auto table = w.store().table(kind("weapon"), {"shot_damage"}, 44);
+    CHECK(table.rows[0].values[0].text == "25" && table.rows[0].game[0].text == "10" && table.rows[0].summary.modified);
+    // what the other sort of projectile has
+    CHECK_THROWS(save("weapon_m", {{"shot_speed", val("5")}}));
+    CHECK_THROWS(save("weapon_a", {{"missile_range", val("5")}}));
+    CHECK_THROWS(save("weapon_a", {{"shot_damage", val("-5")}}));
+    // the game's own again: nothing is left
+    CHECK_EQ(save("weapon_a", {{"shot_damage", val("10")}, {"shot_shield", val("")}}), std::size_t(0));
+    CHECK(w.store().project_changes(44).empty());
+}
+
+TEST(entity_duplicated_weapon_gets_its_own_projectile) {
+    World w;
+    add_guns(w);
+    auto of = [&](const char* id, const char* key) { return w.store().read(kind("weapon"), id, 44)->values.at(key).text; };
+    w.save(w.store().duplicate(kind("weapon"), "weapon_a", "weapon_own", "Mine", 44));
+    CHECK(w.store().same_shot(kind("weapon"), "weapon_own", 44).empty());
+    w.save(w.store().edit(kind("weapon"), "weapon_own", {{"shot_damage", val("99")}, {"shot_rate", val("8")}}, 44));
+    w.save(w.store().edit(kind("weapon"), "weapon_own", {{"shot_damage", val("98")}}, 44));  // (stays in that file)
+    CHECK_EQ(of("weapon_own", "shot_damage") + " " + of("weapon_own", "shot_rate") + " " + of("weapon_a", "shot_damage"), std::string("98 8 10"));
+    CHECK_EQ(w.store().project_changes(44).size(), std::size_t(1));  // it is new, that says it all
+    CHECK(std::filesystem::exists(w.root / "mod/assets/macros/bullet_weapon_own_macro.xml"));
+    w.save(w.store().remove(kind("weapon"), "weapon_own"));
+    CHECK(!std::filesystem::exists(w.root / "mod/assets/macros/bullet_weapon_own_macro.xml"));
+    CHECK(!std::filesystem::exists(w.root / "mod/index/macros.xml"));
+    // a missile is a ware of its own: it stays the game's
+    w.save(w.store().duplicate(kind("weapon"), "weapon_m", "weapon_n", "Mine", 44));
+    CHECK_EQ(w.store().same_shot(kind("weapon"), "weapon_n", 44).size(), std::size_t(1));
+    w.save(w.store().edit(kind("weapon"), "weapon_n", {{"missile_damage", val("400")}}, 44));
+    CHECK_EQ(of("weapon_m", "missile_damage"), std::string("400"));
 }
 
 TEST(entity_a_store_takes_over_what_a_save_did_not_touch) {

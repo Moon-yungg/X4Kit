@@ -3,6 +3,23 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [Unreleased]
+
+- Interface: panels of your own on the screen, placed with the mouse. Texts, bars, areas and pictures, bound to values such
+  as hull, shield, money, sector or target; shown while flying, on foot or over menus.
+- Interface: move and scale the game's radar, messages and target information.
+- X4Kit is open source now, under the GPL 3. Mods made with it stay yours.
+- Ships: add places for turrets, weapons, shields and engines to the game's own ships. Click the spot on the hull; both sides
+  get one if you like. The place can be moved, turned and removed again, and the 3D view shows its field of fire.
+- Weapons: damage, rate of fire, range, speed, spread and heat of the shots can be changed on the weapon's page, for missiles
+  as well. The play button shows the effect before you save. If other weapons fire the same projectile, the page names them;
+  a duplicated weapon gets a projectile of its own.
+- "Test in the game", beside the search: one button installs your mod and starts X4. Afterwards X4Kit reads what the game reported about it, says
+  in plain words what went wrong and takes you to the place.
+- The 3D view has a play button: see a ship speed up, brake, boost, travel, turn and fire, or fly it yourself with the
+  keyboard. Below are its numbers: top speed, braking distance, turn rate, damage per second, overheating; with your unsaved
+  changes, beside the game's own values and another ship. A preview worked out from the game's values.
+
 ## [0.9.1]
 
 - Ships: turn the places of turrets, weapons, engines and shields in degrees, one by one or both sides together.

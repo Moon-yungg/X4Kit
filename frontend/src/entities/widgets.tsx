@@ -12,8 +12,9 @@ import { FieldControl, FieldRow, numberText, showNumber } from "./fields";
 import { shareText } from "../ui/numbers";
 import { fromPoints, toPoints } from "./loadout";
 import { channels, freeColour, namedColour, ownColour } from "./colour";
-import { sameValue, textValue, twinsLeft, useSummary, type Field, type Row, type Section, type Value } from "./model";
+import { sameValue, textValue, twinsLeft, useSummary, type Entity, type Field, type Row, type Section, type Value } from "./model";
 import { RangeWidget } from "./RangeWidget";
+import { ShotWidget } from "./ShotWidget";
 import { TaskSettings } from "./tasks";
 
 export interface WidgetProps {
@@ -25,6 +26,7 @@ export interface WidgetProps {
   onChanges: (fields: Record<string, Value>, join?: boolean) => void;  // several fields, one undo step; join: the last one
   saved?: (key: string) => Value;  // as the mod has it, without the unsaved edits
   labelOf?: (key: string) => string;  // of any field of the entity
+  sameShot?: Entity["sameShot"];
 }
 
 const num = (v: Value | undefined) => Number(v?.text) || 0;
@@ -460,6 +462,7 @@ export const widgets: Record<string, ComponentType<WidgetProps>> = {
   taskparams: TaskSettings,
   stats: PlainFields,
   range: RangeWidget,
+  shot: ShotWidget,
   factionlook: FactionLook,
   colour: ColourFields,
 };

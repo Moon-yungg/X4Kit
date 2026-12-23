@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -10,12 +11,14 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "x4/catalog.h"
 #include "x4/character.h"
+#include "x4/entity.h"
 #include "x4/error.h"
 #include "x4/icons.h"
 #include "x4/material.h"
@@ -737,6 +740,139 @@ json slots_request(const ModelContext& ctx, const json& params) {
     return r;
 }
 
+// --- what flight and fire are worked out from (frontend/src/play.ts)
+
+// a macro's own element and class; null when there is none
+pugi::xml_node macro_node(const ModelContext& ctx, const std::string& name, std::shared_ptr<const pugi::xml_document>& keep, x4::MacroInfo* info = nullptr) {
+    auto m = x4::find_macro(*ctx.game, *ctx.index, name);
+    if (!m) return {};
+    keep = x4::read_index_file(*ctx.game, m->match.path);
+    if (info) *info = m->info;
+    auto root = keep->document_element();
+    if (std::string_view(root.name()) == "macro") return root;
+    const auto key = x4::normalize_path(m->info.name);
+    for (auto n : root.children("macro"))
+        if (x4::normalize_path(n.attribute("name").as_string()) == key) return n;
+    return {};
+}
+
+void take_number(json& to, const std::string& key, const pugi::xml_attribute& a) {
+    double v = 0;
+    const std::string_view s = a.value();
+    if (a && std::from_chars(s.data(), s.data() + s.size(), v).ec == std::errc() && std::isfinite(v)) to[key] = v;
+}
+
+// the numbers of a macro under the names its entity form gives them, so that the page can lay unsaved changes over them
+json form_numbers(const char* kind, const pugi::xml_node& macro) {
+    json r = json::object();
+    for (auto& k : x4::entity_kinds()) {
+        if (k.id != kind) continue;
+        for (auto& s : k.sections)
+            for (auto& f : s.fields)
+                if (f.part == 1 && f.path.starts_with("properties/") && f.columns.empty()) take_number(r, f.key, macro.select_node(f.path.c_str()).attribute());
+    }
+    return r;
+}
+
+json curve_json(const pugi::xml_node& curve) {
+    json r = json::array();
+    for (auto p : curve.children("point"))
+        if (r.size() < 64) r.push_back({p.attribute("position").as_double(), p.attribute("value").as_double(1)});
+    return r;
+}
+
+json projectile_json(const ModelContext& ctx, const std::string& name) {
+    std::shared_ptr<const pugi::xml_document> doc;
+    x4::MacroInfo info;
+    auto p = macro_node(ctx, name, doc, &info).child("properties");
+    if (!p) return nullptr;
+    const bool missile = info.cls == "missile";
+    json r = {{"macro", info.name}, {"missile", missile}};
+    auto shot = p.child(missile ? "missile" : "bullet");
+    for (auto k : {"speed", "lifetime", "range", "amount", "barrelamount", "angle", "chargetime"}) take_number(r, k, shot.attribute(k));
+    r["attached"] = shot.attribute("attach").as_bool();  // a beam: it stays on its gun
+    take_number(r, "clip", p.child("ammunition").attribute("value"));
+    take_number(r, "clip_reload", p.child("ammunition").attribute("reload"));
+    take_number(r, "rate", p.child("reload").attribute("rate"));
+    take_number(r, "time", p.child("reload").attribute("time"));
+    take_number(r, "heat", p.child("heat").attribute("value"));
+    take_number(r, "heat_initial", p.child("heat").attribute("initial"));
+    for (auto k : {"value", "shield", "hull"}) {
+        double sum = 0;
+        for (auto from : {"damage", "areadamage", "explosiondamage"}) sum += p.child(from).attribute(k).as_double();
+        if (std::isfinite(sum)) r[std::string("damage_") + k] = sum;
+    }
+    return r;
+}
+
+// {name, macros[]}: the ship's or gun's own numbers, those of the equipment named, and the thrusters that fit
+json play_request(const ModelContext& ctx, const json& params) {
+    const auto name = params.value("name", "");
+    std::shared_ptr<const pugi::xml_document> doc;
+    x4::MacroInfo info;
+    auto own = macro_node(ctx, name, doc, &info);
+    if (!own) throw x4::Error("no macro named " + name);
+    json r = {{"macro", info.name}, {"class", info.cls}, {"items", json::object()}, {"thrusters", json::array()}};
+    auto item = [&](const std::string& macro) {
+        std::shared_ptr<const pugi::xml_document> file;
+        x4::MacroInfo about;
+        auto n = macro_node(ctx, macro, file, &about);
+        if (!n) return json(nullptr);
+        const bool engine = about.cls == "engine";
+        json j = {{"macro", about.name}, {"class", about.cls}, {"values", form_numbers(engine ? "engine" : about.cls == "shieldgenerator" ? "shield" : "weapon", n)}};
+        if (engine) {
+            j["braking"] = curve_json(n.child("properties").child("decelerationcurve"));
+        } else if (std::string shot = n.child("properties").child("bullet").attribute("class").as_string(); !shot.empty()) {
+            j["shot"] = projectile_json(ctx, shot);
+        }
+        return j;
+    };
+    if (!info.cls.starts_with("ship")) {
+        r["items"][info.name] = item(info.name);
+        return r;
+    }
+    auto ship = own.child("properties");
+    r["ship"] = form_numbers("ship", own);
+    auto steering = ship.child("steeringcurve");
+    x4::MergeResult defaults;
+    if (!steering) {  // the class's, else that of all ships
+        defaults = ctx.game->merge_xml("libraries/defaults.xml");
+        if (defaults.doc)
+            for (const std::string& cls : {info.cls, std::string("ship")}) {
+                for (auto d : defaults.doc->document_element().children("dataset"))
+                    if (!steering && cls == d.attribute("class").as_string()) steering = d.child("properties").child("steeringcurve");
+            }
+    }
+    r["steering"] = curve_json(steering);
+    if (auto it = params.find("macros"); it != params.end() && it->is_array())
+        for (auto& m : *it)
+            if (m.is_string() && r["items"].size() < 200) r["items"][m.get<std::string>()] = item(m.get<std::string>());
+    std::size_t engines = 0;
+    for (auto& s : x4::equipment_slots(*ctx.game, *ctx.index, info.name).slots) engines += s.kind == "engine";
+    r["engines"] = engines;
+    // thrusters hang in no slot: the ship names their size, the macros' names tell theirs
+    const std::string size = ship.child("thruster").attribute("tags").as_string();
+    static const std::map<std::string, std::string> sizes = {{"extrasmall", "xs"}, {"small", "s"}, {"medium", "m"}, {"large", "l"}, {"extralarge", "xl"}};
+    std::istringstream asked(size);
+    for (std::string tag; asked >> tag;) {
+        auto known = sizes.find(tag);
+        if (known == sizes.end()) continue;
+        const auto& letter = known->second;
+        std::set<std::string> seen;
+        for (auto& e : ctx.index->macros.entries()) {
+            const auto key = x4::normalize_path(e.name);
+            if (e.wildcard || !key.starts_with("thruster_") || key.find("_" + letter + "_") == std::string::npos || !seen.insert(key).second || seen.size() > 60) continue;
+            auto j = item(e.name);
+            if (j.is_null()) continue;
+            auto m = x4::find_macro(*ctx.game, *ctx.index, e.name);
+            const auto& text = m->info.ident_name.empty() ? m->info.ident_basename : m->info.ident_name;
+            j["name"] = text.empty() ? e.name : ctx.resolve_text(text);
+            r["thrusters"].push_back(std::move(j));
+        }
+    }
+    return r;
+}
+
 json info_request(const ModelContext& ctx, const json& params) {
     auto t = read_target(ctx, params);
     json files = json::array();
@@ -818,6 +954,7 @@ json handle_model(const ModelContext& ctx, const std::string& method, const json
     if (method == "model.owners") return owners_request(ctx);
     if (method == "model.textures") return textures_request(ctx, params);
     if (method == "model.slots") return slots_request(ctx, params);
+    if (method == "model.play") return play_request(ctx, params);
     if (method == "model.search") return search_request(ctx, params);
     throw x4::Error("unknown method " + method);
 }

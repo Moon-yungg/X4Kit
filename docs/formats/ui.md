@@ -2,19 +2,21 @@
 
 ## Status
 
-Game 8.00 (version.dat 800), Windows, 2026-12-22. Nothing here was tried in the running game yet.
+Game 8.00 (version.dat 800), Windows, 2026-12-22. Tried in the running game: only what says so.
 
 | Part | Can a mod change it | How sure |
 | --- | --- | --- |
 | Colours of menus, HUD and map | yes, by a patch | **offline**: read from X4.exe (the loader) and from every shipped script that uses a colour |
 | Pictures and symbols | yes, by a patch and an own file | **offline**: the DLCs add theirs the same way |
 | Own menus (Lua) and what their buttons do (MD) | yes | loader **offline** (X4.exe); X4Kit's menus run against the game's `helper.lua` outside the game; **research** for how they look and feel in the game |
-| Layout, sizes, order of the game's own menus | no (it is Lua code) | **offline**; see "What does not work" |
+| Own panels, free in place, size, turn | yes, by an addon | texts, areas, bars, hull, money, sector: **in game** (9.00, Protected UI Mode off) with a hand-made test mod. What X4Kit writes: **offline** (8.00 and 9.00, `run_panels.py`); pictures, speed, target, on foot and over menus: not tried in game. See "Free layout" |
+| Place and size of the radar | yes, by replacing one script | **in game** (9.00, cockpit, Protected UI Mode off); see "Free layout". The other HUD monitors go through the same function: expected |
+| Layout, sizes, order of the game's own menus | not as data (it is Lua code) | **offline**; see "What does not work" |
 | HUD meshes, mouse cursors | no | **offline** |
 
 Code: `core/src/entities/interface.cpp` (the palette and the places as entities), `core/src/ui_look.cpp` (an own colour
-for one place, pictures), `core/src/ui_menu.cpp` and `ui_menu_lua.h` (own menus); tests `tests/test_ui.cpp`, fuzz target
-`menu`; research `scripts/re/ui/`.
+for one place, pictures), `core/src/ui_menu.cpp` and `ui_menu_lua.h` (own menus), `core/src/ui_panel.cpp` and `ui_panel_lua.h`
+(own panels, the HUD), `core/src/ui_files.cpp` (what they share); tests `tests/test_ui.cpp`, fuzz targets `menu`, `panel`, `hud`; research `scripts/re/ui/`.
 
 ## Colours: libraries/colors.xml
 
@@ -95,9 +97,44 @@ and with two; it cannot show how the game draws them.
 
 Left out: switches and sliders. They would store a value that nothing reads, unless one writes scripts.
 
+## Free layout
+
+Two test mods (`scripts/re/ui/free_layout/`), checked outside the game with 8.00 and 9.00. In the running game (9.00, 2026-12-23,
+Protected UI Mode off) the radar moved as computed; the panel stands where the design says, turned the right way, with live values
+(sector, money, hull, shield), in flight and over menus. Open: Protected UI Mode on, external view, other screen shapes.
+
+- **A panel of its own** (`panel.lua`): an addon reaches the widget script's functions with `getfenv(GetWidgetSystemSize)`
+  and clones `table_cell`, which holds a text and a coloured box. No game file is replaced. In flight the game shows only
+  its small scene (`miniwidgetsystem`, the arrow at the top), with a menu open the full one (`widgetsystem`), so the panel
+  needs clones in both; with no window at all the scene is switched off and the panel switches it on. A smaller
+  `position.z` is nearer. The clones outlive a reload of the interface and are found again.
+  **In game**: `goToSlide` is dropped for an element whose scene is off, or that was cloned in the same frame ("A slidechange
+  command was queued ... for the inactive element ... will be skipped"), so the elements are shown a moment after their
+  scene came on. The game keeps such errors in the player's `uidata.xml`, also without `-logfile`.
+  With clones in the full scene the panel also lies over the map and other menus, so version 3 shows it only while the
+  player flies and no menu is open.
+- **The radar moved** (`radar.lua`): the installed game's `ui/core/lua/monitors.lua` with a block appended that wraps
+  `initScale`, shipped as `monitors.xpl` in a `subst_` catalog. The file holds Egosoft's code (whether it may be passed on
+  is not settled) and has to be made anew after a game update; two mods that replace it exclude each other.
+
+### In X4Kit
+
+- A panel is a note, `.x4kit/panels/<id>.json`: parts (`box`, `text`, `bar`, `picture`) in pixels of a screen 1920 x 1080,
+  back to front, `flight` / `foot` / `menus` for when it shows, `side` for the edge it keeps its distance to on other
+  screen shapes. All panels go into one addon script, `ui/x4kit_panels.lua`; its texts into the mod's own page of `t/`.
+- What a part can show (`ui values`): hull and shield of the ship or the target, speed, names, money, sector, relation to a
+  faction, time played. A value the game does not give hides its part. `GetPlayerSpeed` may be missing in an addon's
+  environment: open.
+- The HUD is `.x4kit/hud.json` (radar, messages, target information: moved by x, y pixels, scaled around its middle). It
+  becomes `subst/ui/core/lua/monitors.xpl` and `.lua`: the game's own script plus a block. The note keeps the md5 of the
+  script it was made from; another one in the game means "make it again". Two mods that replace this script exclude each
+  other, and X4Kit names the other one.
+- The copy holds Egosoft's code. Whether a mod with it may be published is not settled; the editor says so.
+- Check after a game update and after a change to `ui_panel_lua.h`: `scripts/re/ui/run_panels.py` must end with "all good".
+
 ## What does not work
 
-- **Moving or resizing the game's menus and HUD**: positions, widths and order are numbers inside the game's Lua files
+- **Moving or resizing the game's menus as data** (for the HUD see "Free layout"): positions, widths and order are numbers inside the game's Lua files
   (`helper.lua`, `menu_*.lua`, `widget_fullscreen.lua`). There is no data for it. Replacing those files is possible for a
   mod, but copies the game's code, breaks with every update and with every other mod that does it, and triggers the
   warning above. The size of the whole interface is the player's option (`GetUIScale`).
@@ -107,6 +144,7 @@ Left out: switches and sliders. They would store a value that nothing reads, unl
 
 ## Open
 
+- Try the two mods of "Free layout" in the game, with Protected UI Mode off and on.
 - Try it in the game: a changed colour in a menu, on the HUD and on the map; an own picture; an own menu from the bar
   with each kind of button, before and after loading a savegame.
 - Whether a changed colour needs a restart of the game.

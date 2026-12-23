@@ -3,7 +3,7 @@
 import {
   BackSide, Box3, BufferAttribute, BufferGeometry, Color, DirectionalLight, DoubleSide, Float16BufferAttribute, GridHelper, HalfFloatType,
   HemisphereLight, Mesh, MeshBasicMaterial,
-  MeshStandardMaterial, NeutralToneMapping, NoToneMapping, PerspectiveCamera, PMREMGenerator, Quaternion, Scene, Sphere, SphereGeometry,
+  MeshStandardMaterial, NeutralToneMapping, NoToneMapping, PerspectiveCamera, PMREMGenerator, Quaternion, Raycaster, Scene, Sphere, SphereGeometry,
   Vector2, Vector3, WebGLRenderer, WebGLRenderTarget, type Material,
 } from "three";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
@@ -15,6 +15,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { wheelZoomsAlways } from "./orbitWheel";
 import { inverse, rotate, times, type Quat } from "./angles";
 import { cellsOf, RangeView, type Aim, type Sight } from "./firingRange";
+import { PlayStage, type Muzzle, type PlayGun, type PlaySetup } from "./playStage";
 import { bytes, GameMaterials, textureBytes, type MaterialData, type Paint, type UvMove, type Wanted } from "./gameMaterials";
 
 export interface Bounds {
@@ -227,6 +228,8 @@ export class ModelScene {
   private stale = false;  // what the range is drawn from has changed
   private looks = 0;      // how often it was drawn anew
   private turns: Turns = new Map();
+  private playing: PlayStage | null = null;
+  private gridOn = true;
   private spread = 0;  // the half angle the last frame had, see layout
   private hook = {
     stats: () => this.stats(),
@@ -283,6 +286,7 @@ export class ModelScene {
 
     host.appendChild(this.renderer.domElement);
     this.renderer.domElement.addEventListener("webglcontextlost", () => !this.gone && this.onLost?.());
+    for (const e of ["pointerdown", "pointerup"] as const) this.renderer.domElement.addEventListener(e, this.spot);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     wheelZoomsAlways(this.controls);
     this.controls.addEventListener("change", this.draw);
@@ -333,6 +337,33 @@ export class ModelScene {
     this.draw();
   }
 
+  // the next clicks on the hull say where (game space: x to the right, z ahead) and which way the surface faces there
+  setSpot(on: ((at: [number, number, number], normal: [number, number, number]) => void) | null) {
+    this.onSpot = on;
+    this.renderer.domElement.classList.toggle("model-spot", !!on);
+  }
+  private onSpot: ((at: [number, number, number], normal: [number, number, number]) => void) | null = null;
+  private down: [number, number] | null = null;
+  private spot = (e: PointerEvent) => {
+    if (e.type === "pointerdown") return void (this.down = e.button === 0 && this.onSpot ? [e.clientX, e.clientY] : null);
+    const from = this.down;
+    this.down = null;
+    if (!from || !this.onSpot || Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 4) return;  // (a drag turns the view)
+    const r = this.renderer.domElement.getBoundingClientRect(), ray = new Raycaster();
+    this.camera.updateMatrixWorld();
+    ray.setFromCamera(new Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), this.camera);
+    const hull = [...this.meshes.values()].filter(({ part, mesh }) => mesh.visible && !startsHidden(part) && !part.slot);
+    const parts = new Map(hull.map(({ part, mesh }) => [mesh as unknown, part]));
+    for (const hit of ray.intersectObjects(hull.map((h) => h.mesh), false)) {
+      const first = (hit.faceIndex ?? 0) * 3, part = parts.get(hit.object);
+      if (!hit.face || part?.groups.some((g) => g.effect && first >= g.first && first < g.first + g.count)) continue;  // (light)
+      const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+      if (n.dot(ray.ray.direction) > 0) n.negate();
+      this.onSpot([hit.point.x, hit.point.y, -hit.point.z], [n.x, n.y, -n.z]);
+      return;
+    }
+  };
+
   private turnPart(p: ShownPart, mesh: Mesh) {
     const to = p.slot && p.turn ? this.turns.get(p.slot.split("/")[0].toLowerCase()) : undefined;
     if (to) {
@@ -354,6 +385,62 @@ export class ModelScene {
     this.aim = aim;
     this.stale = true;
     this.draw();
+  }
+
+  // "Try out" (PlayPanel.tsx): dust and shots around the ship until the next run or null
+  play(setup: Omit<PlaySetup, "radius"> | null): PlayStage | null {
+    this.playing?.dispose();
+    this.playing = null;
+    if (setup) {
+      cancelAnimationFrame(this.turning);
+      const { camera, controls } = this;
+      this.playing = new PlayStage(
+        { camera, target: controls.target, muzzle: (g) => this.muzzleOf(g), redraw: () => (controls.update(), this.render()) },
+        { ...setup, radius: this.radius }, { dust: cssColor("--model-dust"), shot: cssColor("--model-shot") });
+      this.scene.add(this.playing.group);
+      if (setup.view) {  // from behind and above, where the shots go
+        const far = camera.position.distanceTo(controls.target);
+        camera.position.copy(controls.target).addScaledVector(new Vector3(setup.view === "side" ? 0.6 : 0, 0.32, -this.front).normalize(), far);
+      }
+    }
+    if (this.grid) this.grid.visible = this.gridOn && !this.playing;
+    this.draw();
+    return this.playing;
+  }
+
+  // where a gun's shots leave it and which way: ahead when it can point there and nothing of its ship is in between
+  private muzzleOf({ slot, item, range }: PlayGun): Muzzle | null {
+    const key = slot.toLowerCase(), b = new Box3();
+    let turn: Quat | undefined;
+    const others: Mesh[] = [];
+    for (const { part, mesh } of this.meshes.values()) {
+      if (startsHidden(part) || !mesh.visible || !part.bounds) continue;
+      if (!slot || (part.slot ?? "").split("/")[0].toLowerCase() === key) {
+        b.union(box(part.bounds).applyMatrix4(mesh.matrixWorld));
+        turn ??= this.turns.get(key)?.turn ?? part.turn;
+      } else others.push(mesh);
+    }
+    if (b.isEmpty()) return null;
+    // (a gun by itself is read as its ship would hold it: its barrels ahead, along -z too)
+    const own = turn ? rotate(turn, [0, 0, 1]) : [0, 0, 1];
+    const way = new Vector3(own[0], own[1], -own[2]);
+    const at = b.getCenter(new Vector3());
+    if (slot) {
+      const [x, y, z] = turn ? rotate(inverse(turn), [0, 0, 1]) : [0, 0, 1];
+      const sideways = (Math.atan2(x, z) * 180) / Math.PI, up = (Math.asin(Math.max(-1, Math.min(1, y))) * 180) / Math.PI;
+      // (no limits: all around, for what turns at all)
+      const within = (deg: number, turns: boolean | undefined, limit?: readonly [number, number]) => (turns ? !limit || (deg >= limit[0] - 0.5 && deg <= limit[1] + 0.5) : Math.abs(deg) < 1);
+      if (item.class.includes("turret")) {
+        if (!within(sideways, range?.turns, range?.yaw) || !within(up, range?.tilts, range?.tilt)) return { at, way, ahead: false };
+        way.set(0, 0, -1);
+      }
+      const size = b.getSize(new Vector3()), from = at.clone().addScaledVector(way, Math.max(size.x, size.y, size.z) / 2);
+      const ray = new Raycaster(from, way, 0, this.radius * 4);
+      if (item.class.includes("turret") && ray.intersectObjects(others, false).length) return { at, way, ahead: false };
+      return { at: from, way, ahead: true };
+    }
+    at.z = b.min.z;
+    return { at, way, ahead: true };
   }
 
   // round the model to the side a place is on, from in front and a little beside, with the model kept whole in view
@@ -565,7 +652,8 @@ export class ModelScene {
       this.lighting();
       this.dressAll();
     }
-    if (this.grid) this.grid.visible = grid;
+    this.gridOn = grid;
+    if (this.grid) this.grid.visible = grid && !this.playing;
     this.draw();
     this.move();
   }
@@ -674,6 +762,7 @@ export class ModelScene {
 
   dispose() {
     this.gone = true;
+    this.playing?.dispose();
     cancelAnimationFrame(this.frame);
     cancelAnimationFrame(this.turning);
     cancelAnimationFrame(this.ticking);
@@ -735,7 +824,7 @@ export class ModelScene {
     // near and far follow the zoom: a cockpit and a kilometre-long station in the same 24-bit depth buffer
     const d = this.camera.position.distanceTo(this.controls.target);
     this.camera.near = Math.max(d / 500, this.radius / 5000);
-    this.camera.far = d + this.radius * 6;
+    this.camera.far = Math.max(d + this.radius * 6, this.playing ? d + this.playing.reach : 0);
     this.camera.updateProjectionMatrix();
     ++this.frames;
     if (this.stale) this.drawRange();

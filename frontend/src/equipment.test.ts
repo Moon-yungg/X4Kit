@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changedSlots, chosen, fillEmpty, groupSlots, setSlots, type Slots } from "./equipment";
+import { changedSlots, chosen, fillEmpty, groupSlots, setSlots, type Slots, stillFitting } from "./equipment";
 
 const data: Slots = {
   macro: "ship_arg_l_x_macro", loadout: "",
@@ -45,4 +45,10 @@ describe("equipment for the 3D view", () => {
     expect(chosen(slots[1], { t2: "" })).toBe("");
     expect(changedSlots(all, { t1: "turret_arg_beam", e1: "" }).sort()).toEqual(["e1", "t2"]);
   });
+});
+
+it("a choice for a slot that went or takes other things is dropped", () => {
+  const c = { a: "gun", b: "gun", d: "" };
+  expect(stillFitting(c, { a: "m", b: "m", d: "m" }, { a: "m", b: "l" })).toEqual({ a: "gun" });
+  expect(stillFitting(c, { a: "m", b: "m", d: "m" }, { a: "m", b: "m", d: "m" })).toBe(c);
 });

@@ -33,6 +33,7 @@ add_library(x4_backend STATIC
     icons.cpp
     entities.cpp
     interface.cpp
+    gametest.cpp
     models.cpp
     missions.cpp
     scripts.cpp

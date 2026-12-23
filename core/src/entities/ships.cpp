@@ -66,6 +66,13 @@ const char* size_group(const pugi::xml_node& w) {
     return L("Other");
 }
 
+// a number of the projectile a gun fires: a file of its own, which several guns may share
+Field shot(const char* key, const char* label, const char* path, const char* unit = "", const char* help = "") {
+    auto f = stat(key, label, path, unit, help);
+    f.part = 3;
+    return f;
+}
+
 // how far a gun goes to each side of straight ahead, and up and down: in the component, so for every weapon with that model
 Field limit(const char* key, const char* label, const char* type, const char* end) {
     return {.key = key, .label = label, .type = FieldType::Number, .path = std::string("//restriction[@type='") + type + "']/limits/" + end + "/@value", .part = 2,
@@ -221,10 +228,10 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
             stat("jerk_strafe", L("Jerk: strafing"), "jerk/strafe/@value"),
             stat("jerk_angular", L("Jerk: turning"), "jerk/angular/@value"),
         }},
-        {"mounts", L("Which way equipment faces"), "mounts", {
-            {.key = "mounts", .label = L("Which way equipment faces"), .type = FieldType::Rows, .path = "connections/connection", .part = 2,
-             .help = L("Each place's turn, pitch and roll in degrees. All variants of the ship with the same hull share them."),
-             .fixed_rows = is_mount,
+        {"mounts", L("Places for equipment"), "mounts", {
+            {.key = "mounts", .label = L("Places for equipment"), .type = FieldType::Rows, .path = "connections/connection", .part = 2,
+             .help = L("Each place's turn, pitch and roll in degrees, and new places. All variants of the ship with the same hull share them."),
+             .fixed_rows = is_mount, .own_rows = "con_x4kit_",
              .columns = {{.key = "name", .label = L("Place"), .path = "@name", .readonly = true},
                          {.key = "tags", .label = L("Tags"), .path = "@tags", .readonly = true},
                          {.key = "group", .label = L("Group"), .path = "@group", .readonly = true},
@@ -257,6 +264,40 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
             stat("zoom_factor", L("Zoom"), "zoom/@factor"),
             {.key = "bullet", .label = L("Projectile"), .path = "properties/bullet/@class", .part = 1, .readonly = true},
         }},
+        // a bullet's or beam's values and a missile's in one form: the page shows those that are there. "-1" is the game's
+        // "without end"
+        {"shot", L("Projectile"), "shot", {
+            shot("shot_damage", L("Damage"), "damage/@value", L("MJ"), L("Of one shot, to shields and hull alike. With several projectiles per shot: of each.")),
+            shot("shot_shield", L("More damage to shields"), "damage/@shield", L("MJ"), L("On top of the damage, only while there is a shield.")),
+            shot("shot_hull", L("More damage to the hull"), "damage/@hull", L("MJ"), L("On top of the damage, only to the hull.")),
+            shot("shot_noshield", L("More damage without a shield"), "damage/@noshield", L("MJ")),
+            shot("area_damage", L("Area damage"), "areadamage/@value", L("MJ"), L("To everything near the burst.")),
+            shot("area_shield", L("Area damage to shields"), "areadamage/@shield", L("MJ")),
+            shot("area_hull", L("Area damage to the hull"), "areadamage/@hull", L("MJ")),
+            shot("missile_damage", L("Damage"), "explosiondamage/@value", L("MJ"), L("Of the explosion.")),
+            shot("missile_shield", L("More damage to shields"), "explosiondamage/@shield", L("MJ")),
+            shot("missile_hull", L("More damage to the hull"), "explosiondamage/@hull", L("MJ")),
+            shot("shot_rate", L("Rate of fire"), "reload/@rate", L("per second")),
+            shot("shot_time", L("Time between shots"), "reload/@time", L("s")),
+            shot("shot_clip", L("Shots until it reloads"), "ammunition/@value"),
+            shot("shot_clip_reload", L("Reloads for"), "ammunition/@reload", L("s")),
+            shot("shot_range", L("Range"), "bullet/@range", L("m")),
+            shot("shot_speed", L("Speed"), "bullet/@speed", L("m/s"), L("Speed times lifetime is the range.")),
+            shot("shot_lifetime", L("Lifetime"), "bullet/@lifetime", L("s"), L("Speed times lifetime is the range.")),
+            shot("missile_range", L("Range"), "missile/@range", L("m")),
+            shot("missile_lifetime", L("Lifetime"), "missile/@lifetime", L("s")),
+            shot("shot_amount", L("Projectiles per shot"), "bullet/@amount"),
+            shot("shot_barrels", L("Barrels that fire at once"), "bullet/@barrelamount"),
+            shot("missile_amount", L("Projectiles per shot"), "missile/@amount"),
+            shot("missile_barrels", L("Barrels that fire at once"), "missile/@barrelamount"),
+            shot("shot_angle", L("Spread"), "bullet/@angle", L("°")),
+            shot("shot_charge", L("Charging time"), "bullet/@chargetime", L("s")),
+            shot("shot_heat", L("Heat per shot"), "heat/@value"),
+            shot("shot_heat_initial", L("Heat of the first shot"), "heat/@initial"),
+            shot("missile_hp", L("Hull"), "hull/@max", L("MJ")),
+            shot("lock_time", L("Locks on in"), "lock/@time", L("s")),
+            shot("lock_range", L("Locks on up to"), "lock/@range", L("m")),
+        }},
         {"range", L("Firing angle"), "range", {
             turning("turns", L("Turns sideways"), "rotation_y"), turning("tilts", L("Tilts up and down"), "rotation_x"),
             limit("yaw_min", L("Sideways, from"), "rotation_y", "min"), limit("yaw_max", L("Sideways, to"), "rotation_y", "max"),
@@ -265,8 +306,10 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
         ware_price_section(), ware_recipes_section(), ware_owners_section(),
     };
     weapon.order["limits"] = {"min", "max"};
+    for (auto& f : weapon.sections[2].fields)
+        if (f.key == "shot_speed" || f.key == "shot_lifetime" || f.key == "missile_lifetime") f.min = -1;
     add_hull(weapon.sections[1], false);
-    weapon.compare = {"rotation", "hull", "overheat", "coolrate", "price_average"};
+    weapon.compare = {"shot_damage", "missile_damage", "shot_speed", "rotation", "hull", "overheat", "coolrate", "price_average"};
     kinds.push_back(weapon);
 
     auto shield = ware_with_macro("shield", L("Shield generator"), L("Shield generators"), "Shield");

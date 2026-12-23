@@ -79,8 +79,8 @@ function characterWords(people: Characters | null, field: string, ids: string): 
     return c ? `${characterName(c)} (${characterHint(c)})` : id;
   }).join("; ");
 }
-const documentOf = (c: Change) =>
-  c.kind === "animation" ? myAnimationDoc(c.id) : c.kind === "gate" || c.kind === "regionplace" ? "map" : c.kind === "mission" ? missionDoc(c.id) : c.kind === "script" ? scriptDoc(c.id) : c.kind === "character" ? characterDoc(c.id) : c.kind === "mycharacter" ? myCharacterDoc(c.id) : c.kind === "uimenu" ? "uimenu:" + c.id : c.kind === "uipicture" ? "uipictures" : c.kind === "voiceline" ? "facerecorder:" + c.id : c.kind === "cockpit" ? "newcockpit:" + c.id.replace(/^(bridge|cockpit|room)_own_[a-z]+_/, "") : c.kind ? entityDoc(c.kind, c.id) : "file:" + c.path;
+export const documentOf = (c: Change) =>
+  c.kind === "animation" ? myAnimationDoc(c.id) : c.kind === "gate" || c.kind === "regionplace" ? "map" : c.kind === "mission" ? missionDoc(c.id) : c.kind === "script" ? scriptDoc(c.id) : c.kind === "character" ? characterDoc(c.id) : c.kind === "mycharacter" ? myCharacterDoc(c.id) : c.kind === "uimenu" ? "uimenu:" + c.id : c.kind === "uipanel" ? "uipanel:" + c.id : c.kind === "uihud" ? "uihud" : c.kind === "uipicture" ? "uipictures" : c.kind === "voiceline" ? "facerecorder:" + c.id : c.kind === "cockpit" ? "newcockpit:" + c.id.replace(/^(bridge|cockpit|room)_own_[a-z]+_/, "") : c.kind ? entityDoc(c.kind, c.id) : "file:" + c.path;
 function revertCharacter(c: Change, field?: string): Promise<unknown> {
   if (c.kind === "character" && c.field === "look") return request("character.setLook", { id: c.id });
   if (c.kind === "character") return request("character.setGroups", { id: c.id, groups: c.before.split(",").filter((g) => g.includes(".")), lang: gameLanguage() });
@@ -110,7 +110,7 @@ function ChangeList({ changes }: { changes: Change[] }) {
   const working = useWorking(kChanges);
   const send = (c: Change, field?: string): Promise<unknown> =>
     c.kind === "animation" ? request("animation.remove", { id: c.id }) : c.kind === "character" && !field ? (groups.find((g) => g[0] === c) ?? []).reduce<Promise<unknown>>((p, x) => p.then(() => revertCharacter(x)), Promise.resolve())
-      : isCharacter(c) ? revertCharacter(c, field) : c.kind === "uimenu" ? request("ui.removeMenu", { id: c.id }) : c.kind === "uipicture" ? request("ui.resetPicture", { name: c.id }) : c.kind === "voiceline" ? request("voice.remove", { key: c.id }) : c.kind === "regionplace" ? request("map.removeRegion", { cluster: c.id.split("/")[0], connection: c.id.split("/")[1] }) : request(c.kind === "script" ? (c.action === "added" ? "script.remove" : "script.revert") : c.kind === "mission" ? (c.action === "added" ? "mission.remove" : "mission.revert") : "entity.revert", { kind: c.kind, id: c.id, ...(field ? { field, key: field } : {}), lang: gameLanguage() });
+      : isCharacter(c) ? revertCharacter(c, field) : c.kind === "uimenu" ? request("ui.removeMenu", { id: c.id }) : c.kind === "uipanel" ? request("ui.removePanel", { id: c.id }) : c.kind === "uihud" ? request("ui.saveHud", { parts: [] }) : c.kind === "uipicture" ? request("ui.resetPicture", { name: c.id }) : c.kind === "voiceline" ? request("voice.remove", { key: c.id }) : c.kind === "regionplace" ? request("map.removeRegion", { cluster: c.id.split("/")[0], connection: c.id.split("/")[1] }) : request(c.kind === "script" ? (c.action === "added" ? "script.remove" : "script.revert") : c.kind === "mission" ? (c.action === "added" ? "mission.remove" : "mission.revert") : "entity.revert", { kind: c.kind, id: c.id, ...(field ? { field, key: field } : {}), lang: gameLanguage() });
   const nameOf = (c: Change) => (c.kind === "character" ? characterWords(people, "replace", c.id) : c.kind === "mission" ? t(c.name) : c.name);
   // what is new in the mod is deleted, not taken back: asked first, and its page goes with it
   const revert = async (c: Change, field?: string) => {
@@ -160,7 +160,7 @@ function ChangeList({ changes }: { changes: Change[] }) {
           <div key={item.key} {...place}>
           <div className="change-group">
             <div className="change-head">
-              {c.kind === "mission" || c.kind === "script" || isCharacter(c) || c.kind === "voiceline" || c.kind === "animation" || c.kind === "uimenu" || c.kind === "uipicture" ? <span className="ui-glyph" aria-hidden="true">{glyph(c.kind === "script" ? Glyph.Code : isCharacter(c) ? Glyph.People : c.kind === "uimenu" ? Glyph.Window : c.kind === "uipicture" ? Glyph.Image : c.kind === "voiceline" ? Glyph.Chat : c.kind === "animation" ? Glyph.PersonWalking : Glyph.Quest)}</span> : c.kind && <EntityIcon kind={c.kind} id={c.id} />}
+              {c.kind === "mission" || c.kind === "script" || isCharacter(c) || c.kind === "voiceline" || c.kind === "animation" || c.kind.startsWith("ui") && c.kind !== "uiplace" ? <span className="ui-glyph" aria-hidden="true">{glyph(c.kind === "script" ? Glyph.Code : isCharacter(c) ? Glyph.People : c.kind === "uimenu" ? Glyph.Window : c.kind === "uipanel" ? Glyph.Desktop : c.kind === "uihud" ? Glyph.Gauge : c.kind === "uipicture" ? Glyph.Image : c.kind === "voiceline" ? Glyph.Chat : c.kind === "animation" ? Glyph.PersonWalking : Glyph.Quest)}</span> : c.kind && <EntityIcon kind={c.kind} id={c.id} />}
               <span className="change-name" title={c.kind ? undefined : c.name}>
               <EntityLink disabled={c.action === "removed"} onClick={() => openDocument(documentOf(c))}>{c.kind === "character" || c.kind === "mission" ? nameOf(c) : c.marked ? <GameText text={c.marked} /> : c.name.slice(slash + 1)}</EntityLink>
               {slash > 0 && <span className="change-folder">{c.name.slice(0, slash)}</span>}
@@ -263,7 +263,7 @@ export function ModNavigator() {
       <div className="mod-head">
         <div className="mod-name">{project.name || project.id}</div>
         <div className="mod-actions">
-          <Button icon={Glyph.Install} variant="primary" onClick={() => void install().catch(fail)}>{t("Install")}</Button>
+          <Button icon={Glyph.Install} onClick={() => void install().catch(fail)}>{t("Install")}</Button>
           <Button icon={Glyph.Archive} onClick={() => void pack().catch(fail)}>{t("Build")}</Button>
           <Button icon={Glyph.CheckMark} onClick={() => openDocument("check")}>{t("Check")}</Button>
           <IconButton icon={Glyph.Power} label={t("Close mod")} onClick={() => void guardDrafts().then((on) => on && closeProject()).catch(fail)} />

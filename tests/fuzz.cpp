@@ -22,6 +22,7 @@
 #include "x4/error.h"
 #include "x4/gamefs.h"
 #include "x4/gamelog.h"
+#include "x4/gametest.h"
 #include "x4/gltf.h"
 #include "x4/image.h"
 #include "x4/inflate.h"
@@ -405,6 +406,10 @@ int main(int argc, char** argv) {
     targets.push_back({"log", {}, [](const Bytes& b) {
                            auto l = x4::parse_game_log(as_text(b));
                            for (auto& e : l.entries) x4::missing_model(e);
+                           x4::ModTraces mod;
+                           mod.dir = "a";
+                           x4::log_findings(l, mod);
+                           x4::log_findings(x4::parse_ui_log(as_text(b)), mod);
                        }});
     // (19: the synthetic seed's size, so mutated streams reach the decoder; real streams run inside the xmf target)
     targets.push_back({"inflate", {}, [](const Bytes& b) { x4::zlib_inflate(b, 19); }});
@@ -485,6 +490,16 @@ int main(int argc, char** argv) {
                            x4::menus_lua("fuzz", {m});
                            if (const auto s = x4::menus_script("fuzz", {m}); !s.empty()) x4::parse_xml(std::string_view(s), "menu");
                        }});
+
+    const std::string panel_seed = R"({"id":"p","title":"T","flight":true,"menus":true,"side":"right","items":[{"id":"i1","type":"box","x":1,"y":2.5,"w":30,"h":4,"colour":"#102030","opacity":80,"angle":30},)"
+        R"({"id":"i2","type":"text","text":"\u0007Hull {1,2}","value":"hull","size":18,"align":"centre"},{"id":"i3","type":"bar","value":"shield","back":"#000000"},{"id":"i4","type":"picture","picture":"p"}]})";
+    targets.push_back({"panel", {Bytes(panel_seed.begin(), panel_seed.end())}, [](const Bytes& b) {
+                           const auto p = x4::read_ui_panel({reinterpret_cast<const char*>(b.data()), b.size()});
+                           if (x4::write_ui_panel(x4::read_ui_panel(x4::write_ui_panel(p))) != x4::write_ui_panel(p)) throw std::runtime_error("the written panel differs");
+                           x4::panels_lua("fuzz", {p});
+                       }});
+    const std::string hud_seed = R"({"parts":[{"id":"radar","x":10,"y":-20,"scale":0.7},{"id":"ticker","x":5}],"made_from":"a"})";
+    targets.push_back({"hud", {Bytes(hud_seed.begin(), hud_seed.end())}, [](const Bytes& b) { x4::hud_lua(x4::read_ui_hud({reinterpret_cast<const char*>(b.data()), b.size()}).parts); }});
 
     synthetic_seeds(targets);
     if (!synthetic) {

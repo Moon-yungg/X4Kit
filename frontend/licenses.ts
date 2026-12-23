@@ -1,4 +1,4 @@
-// Writes bin/web/licenses.json for the About page: every third-party component X4Kit.exe ships, with the full licence
+// Writes bin/web/licenses.json for the About page: X4Kit itself and every third-party component X4Kit.exe ships, with the full licence
 // texts of the installed packages and sources. What is listed comes from the build itself: the npm packages whose
 // modules Vite put into the bundle, and the native sources scripts/setup_deps.py pins. A component without a licence
 // file, or a new one nobody described here, fails the build.
@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import type { Plugin } from "vite";
 
 export interface Component {
-  id: string;       // the page adds a translated remark to some ("cdkit-ui")
+  id: string;       // the page adds a translated remark to some ("x4kit")
   name: string;
   version?: string;
   license: string;  // SPDX
@@ -82,7 +82,8 @@ export function nativeComponents(webview2: string | undefined): Component[] {
     version: read(join(mediapipe, "VERSION")).split("\n")[0],
     text: read(join(mediapipe, "LICENSE")) + "\n\n" + "-".repeat(80) + "\n\n" + notice.slice(Math.max(0, notice.search(/^Abseil$/m))),
   });
-  out.push({ id: "cdkit-ui", name: "CDKit UI", license: "CC-BY-NC-ND-4.0", url: "https://github.com/Moon-yungg/CDKit-Releases", text: read(join(frontend, "src", "ui", "LICENSE.txt")) });
+  // X4Kit itself first, with what its licence adds for mods
+  out.unshift({ id: "x4kit", name: "X4Kit", license: "GPL-3.0-only", url: "https://github.com/Moon-yungg/X4Kit", text: joined([join(root, "LICENSE-MODS.md"), join(root, "LICENSE")]) });
   return out;
 }
 
