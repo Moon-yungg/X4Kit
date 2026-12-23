@@ -35,6 +35,8 @@
 | 49 | German | 380 | Ukrainian (mostly English text) |
 
 (language names from the telephone country codes the ids follow; the files themselves carry only `<language id>`.)
+The game offers 13 of them: `libraries/languages.xml` has Turkish (90) and Ukrainian (380) commented out and no Bulgarian (359);
+these three are unfinished, parts of them still English.
 No `t/0001.xml` without a language suffix exists in the base game, the DLCs or the installed mods; X4Kit does not
 read one.
 

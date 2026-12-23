@@ -15,6 +15,7 @@ import { saveDocument } from "../shell/documents";
 import { openDocument } from "../shell/workbench";
 import { Button, cx, EmptyState, EntityLink, ErrorState, GameText, IconButton, SearchField, Skeleton, Switch, toast, Toolbar, ToolbarSpacer } from "../ui";
 import { CARD_H, CARD_W, layOut, reach } from "./tree";
+import { folded } from "../folded";
 import "../map/map.css";
 import "./research.css";
 
@@ -130,8 +131,8 @@ export function ResearchTree() {
 
   if (error && !rows) return <ErrorState title={t("The research could not be read")} error={error} />;
   if (!rows) return <Skeleton />;
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const hit = (r: Research) => words.every((w) => `${r.name} ${r.id}`.toLowerCase().includes(w));
+  const words = folded(query).split(/\s+/).filter(Boolean);
+  const hit = (r: Research) => words.every((w) => folded(`${r.name} ${r.id}`).includes(w));
   const dim = (r: Research) => (words.length ? !hit(r) : !!current && r.id !== current.id && !before.has(r.id) && !after.has(r.id));
   const dirty = isDirty(kResearchTree), steps = tableSteps(kResearchTree);
   const near = (from: string, to: string) => !!current && ((to === current.id || before.has(to)) && before.has(from) || (from === current.id || after.has(from)) && after.has(to));

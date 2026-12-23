@@ -10,6 +10,7 @@ import { Button, cx, EmptyState, ErrorState, SearchField, Skeleton, Tabs, useRow
 import { groupHeading } from "../ui/groupHeading";
 import { startAnimation } from "./importState";
 import { animationDoc, fileStem, gameAnimationName, groupLabel, groupOrder, myAnimationDoc, useAnimations, whoHasIt } from "./model";
+import { folded } from "../folded";
 import "./animation.css";
 
 interface Row { doc: string; name: string; hint: string; group: string; mine?: boolean; attention?: boolean }
@@ -29,8 +30,8 @@ export function AnimationNavigator() {
       ...data.mine.map((m): Row => ({ doc: myAnimationDoc(m.id), name: m.title || m.id, hint: "", group: own, mine: true, attention: m.state === "changed" || m.state === "missing" })),
       ...data.animations.map((a): Row => ({ doc: animationDoc(a.path), name: gameAnimationName(a), hint: whoHasIt(a), group: a.group })),
     ];
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    const hits = rows.filter((r) => words.every((w) => `${r.name} ${r.hint} ${groupLabel(r.group)} ${fileStem(r.doc)}`.toLowerCase().includes(w)));
+    const words = folded(query).split(/\s+/).filter(Boolean);
+    const hits = rows.filter((r) => words.every((w) => folded(`${r.name} ${r.hint} ${groupLabel(r.group)} ${fileStem(r.doc)}`).includes(w)));
     const order = [own, ...groupOrder];
     const by = new Map<string, Row[]>();
     for (const r of hits) by.set(r.group, [...(by.get(r.group) ?? []), r]);

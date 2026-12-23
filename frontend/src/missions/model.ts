@@ -8,6 +8,7 @@ import { gameLanguage, useGame, useGeneration } from "../game";
 import { t } from "../i18n";
 import { reading } from "../shell/reload";
 import { Glyph } from "../icons";
+import { folded } from "../folded";
 
 export interface MissionSummary {
   id: string;  // the script's path
@@ -220,7 +221,7 @@ export function shownCues(m: Mission, options: { technical: boolean; words: stri
     const conditionChanged = !!options.changed && cue.conditions.some((k) => k.values.some(options.changed!));
     if (options.changed) steps = steps.filter((s) => s.values.some(options.changed!));
     if (options.words.length) {
-      const has = (text: string) => options.words.every((w) => text.toLowerCase().includes(w));
+      const has = (text: string) => options.words.every((w) => folded(text).includes(w));
       if (!has(`${cue.title} ${cue.name}`)) steps = steps.filter((s) => has([s.caption ?? "", ...s.values.flatMap((v) => [v.display ?? v.text, v.label])].join(" ")));
     }
     // (a step that only waits for something worth changing shows, too)

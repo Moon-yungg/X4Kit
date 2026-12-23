@@ -11,6 +11,7 @@
 #include "x4/catalog.h"
 #include "x4/character.h"
 #include "x4/mesh.h"
+#include "x4/text.h"
 #include "x4/xac.h"
 #include "x4/xml.h"
 #include "x4/error.h"
@@ -50,11 +51,6 @@ std::vector<std::uint8_t> from_base64(const std::string& s) {
 }
 
 // ASCII only, as the text search: the rest of UTF-8 is compared as it is
-std::string lower(std::string s) {
-    for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return s;
-}
-
 json curves_json(const x4::GameFs& fs, const x4::VoiceLine& l) {
     auto f = fs.find(x4::lip_sync_path(l));
     if (!f || !f->base || !f->base->size) return nullptr;
@@ -243,7 +239,7 @@ json Voices::handle(const VoiceContext& ctx, const std::string& method, const js
         const auto page = params.value("page", 0u);
         const bool mine = params.value("mine", false);
         std::vector<std::string> need;
-        for (std::string q = lower(params.value("query", std::string())), w; !q.empty();) {
+        for (std::string q = x4::folded(params.value("query", std::string())), w; !q.empty();) {
             const auto space = q.find(' ');
             if (w = q.substr(0, space); !w.empty()) need.push_back(w);
             q = space == q.npos ? "" : q.substr(space + 1);
@@ -259,7 +255,7 @@ json Voices::handle(const VoiceContext& ctx, const std::string& method, const js
         for (auto& p : *all) {
             voices.push_back({{"page", p.page}, {"title", p.title}, {"lines", p.lines.size()}});
             if (page && p.page != page) continue;
-            const auto title = lower(p.title);
+            const auto title = x4::folded(p.title);
             for (auto id : p.lines) {
                 const x4::VoiceLine l{lang, p.page, id};
                 const bool ours = own.contains(l);
@@ -267,7 +263,7 @@ json Voices::handle(const VoiceContext& ctx, const std::string& method, const js
                 at = std::lower_bound(at, texts->end(), x4::TextKey{p.page, id}, [](auto& e, const x4::TextKey& k) { return e.first < k; });
                 const std::string text = at != texts->end() && at->first == x4::TextKey{p.page, id} ? at->second : std::string();
                 if (!need.empty()) {
-                    const auto t = lower(text), number = std::to_string(id);
+                    const auto t = x4::folded(text), number = std::to_string(id);
                     if (!std::all_of(need.begin(), need.end(), [&](auto& w) { return t.find(w) != t.npos || title.find(w) != title.npos || number == w; })) continue;
                 }
                 if (++total > kMostRows) continue;

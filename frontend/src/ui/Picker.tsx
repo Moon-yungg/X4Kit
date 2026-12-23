@@ -9,6 +9,7 @@ import { Button } from './Button';
 import { cx } from './cx';
 import { Dialog } from './Dialog';
 import { useRowHeight } from './rowHeight';
+import { folded } from '../folded';
 
 export interface PickerEntry {
   key: string;
@@ -44,7 +45,7 @@ export interface PickerProps<E extends PickerEntry = PickerEntry> {
 }
 
 const defaultMatch = (e: PickerEntry, words: string[]) => {
-  const text = `${e.label} ${e.key} ${e.hint ?? ''}`.toLowerCase();
+  const text = folded(`${e.label} ${e.key} ${e.hint ?? ''}`);
   return words.every((w) => text.includes(w));
 };
 
@@ -58,7 +59,7 @@ function startsWord(text: string, word: string): boolean {
 // then the key and the hint (pure, unit-tested; the Picker's usual `score`)
 export function pickerScore(e: PickerEntry, words: string[]): number {
   if (!words.length) return 0;
-  const label = e.label.toLowerCase(), key = e.key.toLowerCase(), hint = (e.hint ?? '').toLowerCase();
+  const label = folded(e.label), key = folded(e.key), hint = folded(e.hint ?? '');
   const whole = words.join(' ');
   let score = label === whole || key === whole ? 1000 : label.startsWith(whole) ? 500 : key.startsWith(whole) ? 300 : 0;
   for (const w of words) {
@@ -83,7 +84,7 @@ export function Picker<E extends PickerEntry>({ title, placeholder, entries, cur
     return next;
   });
   const shown = useMemo(() => {
-    const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
+    const words = folded(filter).split(/\s+/).filter(Boolean);
     const hits = onFilter ? (entries ?? []) : (entries ?? []).filter((e) => matches(e, words));
     if (!score || !words.length) return hits;
     return hits

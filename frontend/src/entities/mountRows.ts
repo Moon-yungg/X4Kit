@@ -1,5 +1,5 @@
 // The rows of a ship's "mounts" (core/src/entities/ships.cpp): what hangs at a place, and which is its twin.
-import { anglesText, mirrored, readAngles, standingOn, type Angles } from "../angles";
+import { anglesOf, anglesText, inverse, mirrored, readAngles, rotationOf, standingOn, times, type Angles, type Quat } from "../angles";
 import { textValue, type Row } from "./model";
 
 export type MountKind = "turret" | "weapon" | "engine" | "shield";
@@ -113,17 +113,49 @@ export function freshGroup(rows: Row[]): string {
   for (let i = 1; ; ++i) if (!used.has(`group_x4kit_${String(i).padStart(2, "0")}`)) return `group_x4kit_${String(i).padStart(2, "0")}`;
 }
 
-// a place moved or turned, and with `both` its twin on the other side alike. The game's own places only turn
+// a place moved or turned, and with `both` its twin on the other side alike
 export function placed(rows: Row[], row: Row, to: { at?: Point; turn?: Angles }, both: boolean): Row[] {
   const twin = both ? partnerOf(row, rows) : undefined;
   const put = (r: Row, side: 1 | -1): Row => ({
     ...r,
-    ...(to.at && isOwnPlace(r) ? { x: metres(side * to.at[0]), y: metres(to.at[1]), z: metres(to.at[2]) } : {}),
+    ...(to.at ? standing(r, [side * to.at[0], to.at[1], to.at[2]]) : {}),
     ...(to.turn ? { turn: textValue(anglesText(side === 1 ? to.turn : mirrored(to.turn))) } : {}),
   });
   return rows.map((r) => (r === row ? put(r, 1) : r === twin ? put(r, -1) : r));
 }
 
+// Several places moved or turned with the one in hand: each about its own middle, by the same angle. With `both` those on
+// the ship's other side do it mirrored and every twin goes along
+const side = (r: Row) => (Math.abs(at(r, "x")) <= Math.max(0.05, distance(r, [0, 0, 0]) * 0.01) ? 0 : Math.sign(at(r, "x")));
+const across = (a: Row, b: Row) => side(a) * side(b) < 0;
+function companions(rows: Row[], row: Row, also: ReadonlySet<string>, both: boolean): Set<Row> {
+  const found = new Set(rows.filter((r) => also.has(r.name?.text ?? "")));
+  if (both) for (const r of [...found]) for (const twin of [partnerOf(r, rows)]) if (twin) found.add(twin);
+  found.delete(row);
+  if (both) found.delete(partnerOf(row, rows)!);  // (`placed` takes it along)
+  return found;
+}
+export function placedTogether(rows: Row[], row: Row, also: ReadonlySet<string>, to: { at?: Point; turn?: Angles }, both: boolean): Row[] {
+  const others = companions(rows, row, also, both), by = to.turn && times(rotationOf(to.turn), inverse(rotationOf(readAngles(row.turn?.text))));
+  const step = to.at && (["x", "y", "z"] as const).map((k, i) => to.at![i] - at(row, k));
+  const with_ = (r: Row): Row => {
+    const other = both && across(r, row), next = { ...r };
+    if (step) Object.assign(next, standing(r, [at(r, "x") + (other ? -step[0] : step[0]), at(r, "y") + step[1], at(r, "z") + step[2]]));
+    if (by) next.turn = textValue(anglesText(anglesOf(times(other ? [by[0], -by[1], -by[2], by[3]] as Quat : by, rotationOf(readAngles(r.turn?.text))))));
+    return next;
+  };
+  const alone = placed(rows, row, to, both);
+  return rows.map((r, i) => (others.has(r) ? with_(r) : alone[i]));
+}
+// all of them facing as the one in hand does
+export function alignedWith(rows: Row[], row: Row, also: ReadonlySet<string>, both: boolean): Row[] {
+  const others = companions(rows, row, also, both), turn = readAngles(row.turn?.text), alone = placed(rows, row, { turn }, both);
+  return rows.map((r, i) => (others.has(r) ? { ...r, turn: textValue(anglesText(both && across(r, row) ? mirrored(turn) : turn)) } : alone[i]));
+}
+export const likePlaces = (rows: Row[], row: Row): Row[] => rows.filter((r) => mountKind(r) === mountKind(row) && mountSize(r) === mountSize(row));
+
+// (what did not move keeps the file's own spelling)
+const standing = (r: Row, p: Point): Row => Object.fromEntries((["x", "y", "z"] as const).map((k, i) => [k, r[k] && Math.abs(at(r, k) - p[i]) < 0.0005 ? r[k] : metres(p[i])]));
 const metres = (v: number) => textValue(String(Math.round(v * 1000) / 1000 || 0));
 function made(kind: MountKind, size: string, rows: Row[], p: Point, turn: string, gear: readonly Gear[]): Row {
   const names = new Set(rows.map((r) => r.name?.text.toLowerCase()));

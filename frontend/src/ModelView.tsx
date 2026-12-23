@@ -12,7 +12,7 @@ import { gameLanguage, t } from "./i18n";
 import { useLargeView } from "./LargeView";
 import { PlayPanel, type PlayValues } from "./PlayPanel";
 import { loadTextures, type Paint } from "./gameMaterials";
-import { boundsOf, hasLight, ModelScene, readParts, startsHidden, type HandleMode, type LightSetting, type MeshData, type ShownPart, type Stand, type Turns } from "./modelScene";
+import { boundsOf, hasLight, ModelScene, readParts, startsHidden, type LightSetting, type Mark, type MeshData, type ShownPart, type Stand, type Turns } from "./modelScene";
 import { Glyph } from "./icons";
 import { IconButton, Spinner } from "./ui";
 import { VirtualList } from "./VirtualList";
@@ -98,13 +98,15 @@ export interface ModelViewProps {
   onSpot?: ((at: [number, number, number], normal: [number, number, number]) => void) | null;  // asks for a spot on the hull (memoized)
   places?: readonly OwnPlace[];  // the ship's places of X4Kit's own, saved or not (memoized)
   onPlace?: (name: string, to: { at?: Mount["at"]; turn?: Quat }) => void;  // moved or turned with the grips; without it there are none
-  onChoose?: (name: string) => void;  // a marked place was clicked
+  onDragged?: (name: string, to: { at?: Mount["at"]; turn?: Quat }) => Turns;  // while a grip is dragged: how all places stand then
+  marks?: readonly Mark[];  // places shown with a ring (memoized)
+  onChoose?: (name: string, more: boolean) => void;  // one of them was clicked; more: with Ctrl
   play?: PlayValues | null;  // a ship's or gun's own page: its numbers with the unsaved changes, and those of the game (memoized)
   equip?: Choices;  // the page around it decides what hangs in the slots (memoized); then nothing is chosen here
 }
 
 // Stands alone: it asks the host itself, and fills the box it is put in, which has to have a height
-export default function ModelView({ name, path, plan, generation = 0, panel = true, equip: given, range, mount, places, onPlace, onChoose, play, onSpot = null, turns = kNoTurns }: ModelViewProps) {
+export default function ModelView({ name, path, plan, generation = 0, panel = true, equip: given, range, mount, places, onPlace, onDragged, marks = kNoMarks, onChoose, play, onSpot = null, turns = kNoTurns }: ModelViewProps) {
   // an XML file may define several macros or components: the first unless another is picked
   const [picked, setPicked] = useState("");
   const [info, setInfo] = useState<Info | null>(null);
@@ -257,12 +259,8 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
   }, [equipment, slots, placesKey, connected, equip, target, given]);
 
   // the grips of the chosen place: the game's own can be turned only
-  const [grips, setGrips] = useState<HandleMode>("translate");
-  const movable = !!mount && !!places?.some((p) => p.name === mount.name);
-  const mode: HandleMode = movable ? grips : "rotate";
-  const marks = useMemo(() => places?.filter((p) => p.name !== mount?.name) ?? kNoMarks, [places, mount]);
-  const placing = useRef({ onPlace, onChoose });
-  placing.current = { onPlace, onChoose };
+  const placing = useRef({ onPlace, onDragged, onChoose });
+  placing.current = { onPlace, onDragged, onChoose };
 
   const wears = !!data?.paintable && !!data.maker;
   useEffect(() => {
@@ -311,8 +309,9 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
       try {
         scene.current = new ModelScene(canvas.current);
         scene.current.onSight = setSight;
-        scene.current.onMark = (name) => placing.current.onChoose?.(name);
-        scene.current.onHandle = (name, at, turn, how) => placing.current.onPlace?.(name, how === "translate" ? { at } : { turn });
+        scene.current.onMark = (name, more) => placing.current.onChoose?.(name, more);
+        scene.current.onHandle = (name, to) => placing.current.onPlace?.(name, to);
+        scene.current.onDrag = (name, to) => placing.current.onDragged?.(name, to) ?? new Map();
         scene.current.onLost = () => {
           drop.current();
           setAwake(false);
@@ -344,8 +343,8 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
     if (data) laid.current = { view: data.view, key: data.key };
     s.setSpot(playing ? null : onSpot);
     s.setMarks(data && !playing ? marks : kNoMarks);
-    s.setHandle(data && !playing && !onSpot && onPlace && mount ? mount : null, mode);
-  }, [awake, data, triangles, hidden, effects, wireframe, grid, textured, light, worn, paint, turns, aim, playing, onSpot, marks, mount, mode, !onPlace]);
+    s.setHandle(data && !playing && !onSpot && onPlace && mount ? mount : null);
+  }, [awake, data, triangles, hidden, effects, wireframe, grid, textured, light, worn, paint, turns, aim, playing, onSpot, marks, mount, !onPlace]);
   const [painted, setPainted] = useState(1);  // how much of the model has its pictures
   // the shapes are there; their pictures follow, and finer ones when the view is large
   useEffect(() => {
@@ -497,12 +496,6 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
         )}
         <div className="model-canvas" ref={canvas}>
           {!nothing && sizeButton}
-          {data && !playing && !onSpot && onPlace && movable && (
-            <span className="view-handles">
-              <IconButton icon={Glyph.Move} label={t("Move the place")} aria-pressed={mode === "translate"} onClick={() => setGrips("translate")} />
-              <IconButton icon={Glyph.Rotate} label={t("Turn the place")} aria-pressed={mode === "rotate"} onClick={() => setGrips("rotate")} />
-            </span>
-          )}
           {playable && (
             <span className="view-play">
               <IconButton icon={playing ? Glyph.Stop : Glyph.Play} label={playing ? t("Stop trying out") : isGun ? t("Try out how it fires") : t("Try out how it flies and fires")} aria-pressed={playing} onClick={startPlaying} />

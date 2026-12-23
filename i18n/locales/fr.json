@@ -1866,6 +1866,7 @@
   "Chinese (traditional)": "Chinois (traditionnel)",
   "Czech": "Tchèque",
   "Turkish": "Turc",
+  "Bulgarian": "Bulgare",
   "Ukrainian": "Ukrainien",
   "Your animations": "Vos animations",
   "Import an animation": "Importer une animation",
@@ -3537,8 +3538,6 @@
   "new": "nouveau",
   "Each place's turn, pitch and roll in degrees, and new places. All variants of the ship with the same hull share them.": "La rotation, l’inclinaison et le roulis de chaque emplacement en degrés, et de nouveaux emplacements. Toutes les variantes du vaisseau ayant la même coque les partagent.",
   "X4Kit is free software: its source code is public. Mods made with it are yours. Parts of the interface come from CDKit, by Daebak and Dofo7777.": "X4Kit est un logiciel libre : son code source est public. Les mods que vous faites avec vous appartiennent. Des parties de l’interface viennent de CDKit, de Daebak et Dofo7777.",
-  "Move the place": "Déplacer l’emplacement",
-  "Turn the place": "Tourner l’emplacement",
   "What fits here": "Ce qui convient ici",
   "Which equipment the ship menu offers for this place.": "Quel équipement le menu du vaisseau propose pour cet emplacement.",
   "nothing on sale": "rien en vente",
@@ -3558,5 +3557,10 @@
   "For ships, wares, sectors and everything else from X4. Names and descriptions you write go into your mod in this language.": "Pour les vaisseaux, les marchandises, les secteurs et tout le reste de X4. Les noms et les descriptions que vous écrivez vont dans votre mod dans cette langue.",
   "Star system": "Système",
   "%1 % of the travel speed": "%1 % de la vitesse de voyage",
-  "“%1”": "« %1 »"
+  "“%1”": "« %1 »",
+  "Choose all of this kind (%1)": "Choisir tous ceux de ce type (%1)",
+  "Places chosen: %1": "Emplacements choisis : %1",
+  "Point all the same way": "Orienter tous de la même façon",
+  "Only this one": "Seulement celui-ci",
+  "Ctrl+click chooses more places, here or in the 3D view. They turn together, each about its own middle.": "Ctrl+clic choisit d’autres emplacements, ici ou dans la vue 3D. Ils tournent ensemble, chacun autour de son propre centre."
 }

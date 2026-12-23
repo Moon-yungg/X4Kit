@@ -1,6 +1,7 @@
 // The table of a kind ("Compare", CompareView.tsx) without its page: which fields can be columns and which begin,
 // sorting and filtering
 import type { Field, Kind, Section, Summary, Value } from "./model";
+import { folded } from "../folded";
 
 export interface Column {
   field: Field;
@@ -56,10 +57,10 @@ export function sortRows(rows: TableRow[], sort: Sort, columns: Column[], text: 
 
 // every word somewhere in the row
 export function filterRows(rows: TableRow[], query: string, keys: string[], text: (row: TableRow, key: string) => string): TableRow[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = folded(query).split(/\s+/).filter(Boolean);
   if (!words.length) return rows;
   return rows.filter((row) => {
-    const all = [row.summary.name, row.summary.id, ...keys.map((k) => text(row, k))].join("\n").toLowerCase();
+    const all = folded([row.summary.name, row.summary.id, ...keys.map((k) => text(row, k))].join("\n"));
     return words.every((w) => all.includes(w));
   });
 }

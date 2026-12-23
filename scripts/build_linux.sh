@@ -38,7 +38,7 @@ mkdir -p "$dir"
 cp -r linux/node_modules/electron/dist/. "$dir"/
 rm -rf "$dir"/resources/default_app.asar "$dir"/chrome-sandbox  # (an AppImage cannot hold the setuid helper; the kernel's own way is used)
 for pak in "$dir"/locales/*.pak; do  # (Chromium answers with the system's language only where it has the file)
-  case "$(basename "$pak" .pak)" in en-US|de|fr|it|es|es-419|pt-BR|pt-PT|pl|cs|ru|zh-CN|zh-TW|ja|ko) ;; *) rm "$pak" ;; esac
+  case "$(basename "$pak" .pak)" in en-US|de|fr|it|es|es-419|pt-BR|pt-PT|pl|cs|ru|uk|bg|tr|zh-CN|zh-TW|ja|ko) ;; *) rm "$pak" ;; esac
 done
 mv "$dir"/electron "$dir"/x4kit
 mkdir -p "$dir"/bin "$dir"/resources/app

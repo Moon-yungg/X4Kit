@@ -33,6 +33,7 @@ const nls: Record<string, () => Promise<unknown>> = {
   pl: () => import("monaco-editor/nls/lang/pl.js"),
   cs: () => import("monaco-editor/nls/lang/cs.js"),
   ru: () => import("monaco-editor/nls/lang/ru.js"),
+  tr: () => import("monaco-editor/nls/lang/tr.js"),
   "zh-CN": () => import("monaco-editor/nls/lang/zh-cn.js"),
   "zh-TW": () => import("monaco-editor/nls/lang/zh-tw.js"),
   ja: () => import("monaco-editor/nls/lang/ja.js"),

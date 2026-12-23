@@ -139,7 +139,7 @@
   "Boost and travel drive": "助推和巡航引擎",
   "Boost duration": "助推持续时间",
   "Boost thrust factor": "助推推力系数",
-  "Build": "建造",
+  "Build": "构建",
   "Built by": "建造者",
   "Built in %1": "建造地点：%1",
   "Cancel": "取消",
@@ -1866,6 +1866,7 @@
   "Chinese (traditional)": "中文（繁体）",
   "Czech": "捷克语",
   "Turkish": "土耳其语",
+  "Bulgarian": "保加利亚语",
   "Ukrainian": "乌克兰语",
   "Your animations": "你的动画",
   "Import an animation": "导入动画",
@@ -3537,8 +3538,6 @@
   "new": "新",
   "Each place's turn, pitch and roll in degrees, and new places. All variants of the ship with the same hull share them.": "每个装备位的转动、俯仰和滚转（单位为度），以及新的装备位。船体相同的所有飞船变体共用它们。",
   "X4Kit is free software: its source code is public. Mods made with it are yours. Parts of the interface come from CDKit, by Daebak and Dofo7777.": "X4Kit 是自由软件：源代码公开。用它制作的模组归你所有。部分界面来自 Daebak 和 Dofo7777 的 CDKit。",
-  "Move the place": "移动装备位",
-  "Turn the place": "旋转装备位",
   "What fits here": "适合此处的装备",
   "Which equipment the ship menu offers for this place.": "飞船菜单为此装备位提供哪些装备。",
   "nothing on sale": "没有在售的装备",
@@ -3558,5 +3557,10 @@
   "For ships, wares, sectors and everything else from X4. Names and descriptions you write go into your mod in this language.": "用于飞船、货物、星区以及 X4 中的其他一切。你编写的名称和描述会以此语言写入你的模组。",
   "Star system": "星系",
   "%1 % of the travel speed": "巡航速度的 %1 %",
-  "“%1”": "“%1”"
+  "“%1”": "“%1”",
+  "Choose all of this kind (%1)": "选择全部同类位置（%1）",
+  "Places chosen: %1": "已选位置：%1",
+  "Point all the same way": "全部朝同一方向",
+  "Only this one": "仅此一个",
+  "Ctrl+click chooses more places, here or in the 3D view. They turn together, each about its own middle.": "按住 Ctrl 单击可在此处或 3D 视图中选择更多位置。它们会一起转动，各自绕自己的中心。"
 }

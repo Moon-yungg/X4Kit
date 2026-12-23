@@ -7,6 +7,7 @@ import { fail } from "../shell/documents";
 import { Button, cx, Dialog, SearchField, Skeleton } from "../ui";
 import { AttributeForm } from "./Attributes";
 import { lacking, elementCounts, elementName, useDescribed } from "./model";
+import { folded } from "../folded";
 
 const rowHeight = 44;
 export function ElementChooser({ names, only, chosen, onChoose }: { names: string[]; only?: (name: string) => boolean; chosen: string; onChoose: (name: string) => void }) {
@@ -22,11 +23,11 @@ export function ElementChooser({ names, only, chosen, onChoose }: { names: strin
     };
   }, []);
   const rows = useMemo(() => {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const words = folded(query).split(/\s+/).filter(Boolean);
     // (words of the name before words of the explanation, then what the game uses most)
     const score = (c: { name: string; label: string; help: string }) => {
-      const title = `${elementName(c)} ${c.name}`.toLowerCase();
-      return words.every((w) => title.includes(w)) ? 2 : words.every((w) => `${title} ${c.help.toLowerCase()}`.includes(w)) ? 1 : 0;
+      const title = folded(`${elementName(c)} ${c.name}`);
+      return words.every((w) => title.includes(w)) ? 2 : words.every((w) => `${title} ${folded(c.help)}`.includes(w)) ? 1 : 0;
     };
     return (help?.children ?? []).filter((c) => !only || only(c.name)).map((c) => ({ c, s: score(c) })).filter((x) => x.s)
       .sort((a, b) => b.s - a.s || (counts[b.c.name] ?? 0) - (counts[a.c.name] ?? 0)).map((x) => x.c);

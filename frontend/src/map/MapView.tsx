@@ -22,6 +22,7 @@ import { limits, STEPS, stepColour, valueStep, yieldNames, yieldStep } from "./b
 import { showNumber } from "../entities/fields";
 import { hexagon, placeSectors, RADIUS, sameCell, snap, toGame, toMap, type Point } from "./hex";
 import { SectorSide, type Cluster, type Galaxy, type Placed, type Sector } from "./SectorSide";
+import { folded } from "../folded";
 import "./map.css";
 
 const positionDoc = (c: Cluster) => entityDoc("clusterposition", c.connection);
@@ -164,9 +165,9 @@ export function MapView({ onSave }: { onSave: () => void }) {
     })[0];
     return { id: c.macro, name: c.name };
   };
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = folded(query).split(/\s+/).filter(Boolean);
   const hit = (p: Placed) => {
-    const text = `${p.sector.name} ${p.cluster.name} ${p.sector.macro} ${factions.get(p.sector.owner)?.name ?? ""}`.toLowerCase();
+    const text = folded(`${p.sector.name} ${p.cluster.name} ${p.sector.macro} ${factions.get(p.sector.owner)?.name ?? ""}`);
     return words.every((w) => text.includes(w));
   };
   const hits = words.length ? [...placed.values()].filter(hit) : [];

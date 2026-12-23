@@ -11,6 +11,7 @@ import { groupHeading } from "../ui/groupHeading";
 import { NewMissionDialog } from "./blocks";
 import { useLevels } from "./parts";
 import { groupOrder, kRewards, useMissions, type MissionSummary } from "./model";
+import { folded } from "../folded";
 import "./missions.css";
 
 type Line = { pay: true } | { group: string; count: number; open: boolean } | { row: MissionSummary };
@@ -28,14 +29,14 @@ export function MissionNavigator() {
   const box = useRef<HTMLDivElement>(null);
 
   const lines = useMemo(() => {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const words = folded(query).split(/\s+/).filter(Boolean);
     const hits = (rows ?? []).filter((r) => {
-      const text = [r.name, r.id, r.script, ...r.missions].join(" ").toLowerCase();
+      const text = folded([r.name, r.id, r.script, ...r.missions].join(" "));
       return (!onlyMine || r.modified || r.own) && words.every((w) => text.includes(w));
     });
     hits.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
     // the page of what missions pay stands before them
-    const pay: Line[] = !onlyMine && words.every((w) => `${t("What missions pay")} ${t("Reward")}`.toLowerCase().includes(w)) ? [{ pay: true }] : [];
+    const pay: Line[] = !onlyMine && words.every((w) => folded(`${t("What missions pay")} ${t("Reward")}`).includes(w)) ? [{ pay: true }] : [];
     return [...pay, ...groupOrder.flatMap((g): Line[] => {
       const list = hits.filter((r) => r.group === g);
       if (!list.length) return [];

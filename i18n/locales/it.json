@@ -1866,6 +1866,7 @@
   "Chinese (traditional)": "Cinese (tradizionale)",
   "Czech": "Ceco",
   "Turkish": "Turco",
+  "Bulgarian": "Bulgaro",
   "Ukrainian": "Ucraino",
   "Your animations": "Le tue animazioni",
   "Import an animation": "Importa un'animazione",
@@ -3537,8 +3538,6 @@
   "new": "nuovo",
   "Each place's turn, pitch and roll in degrees, and new places. All variants of the ship with the same hull share them.": "Rotazione, beccheggio e rollio di ogni slot in gradi, e nuovi slot. Tutte le varianti della nave con lo stesso scafo li condividono.",
   "X4Kit is free software: its source code is public. Mods made with it are yours. Parts of the interface come from CDKit, by Daebak and Dofo7777.": "X4Kit è software libero: il suo codice sorgente è pubblico. Le mod che crei con esso sono tue. Parti dell'interfaccia vengono da CDKit, di Daebak e Dofo7777.",
-  "Move the place": "Sposta lo slot",
-  "Turn the place": "Ruota lo slot",
   "What fits here": "Che cosa entra qui",
   "Which equipment the ship menu offers for this place.": "Quale equipaggiamento offre il menu nave per questo slot.",
   "nothing on sale": "niente in vendita",
@@ -3558,5 +3557,10 @@
   "For ships, wares, sectors and everything else from X4. Names and descriptions you write go into your mod in this language.": "Per navi, merci, settori e tutto il resto di X4. I nomi e le descrizioni che scrivi finiscono nella tua mod in questa lingua.",
   "Star system": "Sistema",
   "%1 % of the travel speed": "%1% della velocità di viaggio",
-  "“%1”": "“%1”"
+  "“%1”": "“%1”",
+  "Choose all of this kind (%1)": "Scegli tutti quelli di questo tipo (%1)",
+  "Places chosen: %1": "Posti scelti: %1",
+  "Point all the same way": "Orienta tutti allo stesso modo",
+  "Only this one": "Solo questo",
+  "Ctrl+click chooses more places, here or in the 3D view. They turn together, each about its own middle.": "Ctrl+clic sceglie altri posti, qui o nella vista 3D. Ruotano insieme, ciascuno attorno al proprio centro."
 }

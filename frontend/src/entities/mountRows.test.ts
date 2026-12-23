@@ -1,6 +1,6 @@
 import { describe, expect, it, test } from "vitest";
 import { byLabel, gunOf, slotLabels, type Slots } from "../equipment";
-import { groupsFor, mountKind, offersFor, partnerOf, placed, placesAt, sizesFor, tagsFor, takes, taking } from "./mountRows";
+import { alignedWith, groupsFor, likePlaces, mountKind, offersFor, partnerOf, placed, placedTogether, placesAt, sizesFor, tagsFor, takes, taking } from "./mountRows";
 import { readAngles, rotate, rotationOf, standingOn } from "../angles";
 import type { Row } from "./model";
 
@@ -82,9 +82,9 @@ describe("a new place", () => {
     const next = placed(rows, a, { at: [-42, 13, 31], turn: [10, 0, 5] }, true);
     expect(["x", "y", "z", "turn"].map((k) => next.at(-1)![k].text)).toEqual(["42", "13", "31", "-10 0 -5"]);
     expect(placed(rows, a, { at: [-42, 13, 31] }, false).at(-1)).toBe(b);
-    // the game's own stay where they are
-    const game = placed(rows, large[0], { at: [0, 0, 0], turn: [90, 0, 0] }, true);
-    expect([game[0].x.text, game[0].turn.text, game[1].turn.text]).toEqual(["-50", "90 0 0", "-90 0 0"]);
+    // so do the game's own
+    const game = placed(rows, large[0], { at: [-51, 0, 0], turn: [90, 0, 0] }, true);
+    expect([game[0].x.text, game[1].x.text, game[0].turn.text, game[1].turn.text]).toEqual(["-51", "51", "90 0 0", "-90 0 0"]);
   });
 });
 
@@ -113,5 +113,26 @@ describe("what a new place takes", () => {
     expect(next.slice(3).map((r) => names(r.tags.text))).toEqual([["RG9", "HM-6", "Torpedo"], ["RG9", "HM-6", "Torpedo"]]);
     expect(taking(rows, rows[0], all!.tags, true)).toEqual(rows);  // the ship's own stay
     expect(names(taking(rows, rows[3], each[1].tags, false)[4].tags.text)).toEqual(["RG9"]);
+  });
+});
+
+describe("several places at once", () => {
+  const turret = (name: string, x: string, turn: string, z = "30"): Row => ({ ...row(name, "turret medium", x, "2", z), turn: { text: turn } });
+  const turned = (rows: Row[]) => rows.map((r) => r.turn?.text);
+  const ship = [turret("a", "10", "0 0 0"), turret("b", "-10", "0 0 0"), turret("c", "12", "90 0 0", "60"), turret("d", "-12", "-90 0 0", "60"), turret("e", "0", "0 0 180", "0")];
+  it("turn by the same angle, each from where it stood", () => {
+    expect(turned(placedTogether(ship, ship[0], new Set(["c", "e"]), { turn: [30, 0, 0] }, false))).toEqual(["30 0 0", "0 0 0", "120 0 0", "-90 0 0", "30 0 180"]);
+    expect(turned(placedTogether(ship, ship[0], new Set(["b"]), { turn: [30, 0, 0] }, false)).slice(0, 2)).toEqual(["30 0 0", "30 0 0"]);
+  });
+  it("turn mirrored on the other side, twins included", () => {
+    const want = ["30 0 0", "-30 0 0", "120 0 0", "-120 0 0", "0 0 180"];
+    for (const also of [["c"], ["d"], ["b", "c", "d"]]) expect(turned(placedTogether(ship, ship[0], new Set(also), { turn: [30, 0, 0] }, true)), also.join()).toEqual(want);
+  });
+  it("face alike, and move together", () => {
+    expect(turned(alignedWith(ship, ship[2], new Set(["a", "e"]), true))).toEqual(["90 0 0", "-90 0 0", "90 0 0", "-90 0 0", "90 0 0"]);
+    const own = [...ship, turret("con_x4kit_turret_01", "4", "0 0 0"), turret("con_x4kit_turret_02", "-7", "0 0 0", "9")];
+    const next = placedTogether(own, own[5], new Set(["a", "con_x4kit_turret_02"]), { at: [5, 3, 30] }, true);
+    expect(next.map((r) => r.x.text)).toEqual(["11", "-11", "12", "-12", "0", "5", "-8"]);
+    expect(likePlaces(own, own[0])).toHaveLength(7);
   });
 });

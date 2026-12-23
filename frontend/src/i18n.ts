@@ -2,7 +2,8 @@
 import { useSyncExternalStore } from "react";
 import { readView, writeView } from "./services/viewState";
 
-// every language X4 has (its libraries/languages.xml): the catalog's name, the language in itself, X4's own number for it
+// every language X4 has texts in (t/0001-lNNN.xml; its menu, libraries/languages.xml, leaves out tr, bg and uk, which are
+// unfinished there): the catalog's name, the language in itself, X4's own number for it
 export const languageList = [
   { id: "en", name: "English", game: 44 },
   { id: "de", name: "Deutsch", game: 49 },
@@ -13,6 +14,9 @@ export const languageList = [
   { id: "pl", name: "Polski", game: 48 },
   { id: "cs", name: "\u010Ce\u0161tina", game: 42 },
   { id: "ru", name: "\u0420\u0443\u0441\u0441\u043A\u0438\u0439", game: 7 },
+  { id: "uk", name: "\u0423\u043A\u0440\u0430\u0457\u043D\u0441\u044C\u043A\u0430", game: 380 },
+  { id: "bg", name: "\u0411\u044A\u043B\u0433\u0430\u0440\u0441\u043A\u0438", game: 359 },
+  { id: "tr", name: "T\u00FCrk\u00E7e", game: 90 },
   { id: "zh-CN", name: "\u7B80\u4F53\u4E2D\u6587", game: 86 },
   { id: "zh-TW", name: "\u7E41\u9AD4\u4E2D\u6587", game: 88 },
   { id: "ja", name: "\u65E5\u672C\u8A9E", game: 81 },

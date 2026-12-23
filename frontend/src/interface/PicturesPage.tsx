@@ -10,6 +10,7 @@ import { fail } from "../shell/documents";
 import { askForMod } from "../shell/ModDialogs";
 import { Banner, Button, Checkbox, cx, Dialog, EmptyState, ErrorState, Field, SearchField, Section, SidePane, Skeleton, TextField, toast } from "../ui";
 import { uiRequest, useAnswer, type Picture } from "./model";
+import { folded } from "../folded";
 import "./interface.css";
 
 const kTile = 104, kShown = 64;  // px: one cell of the grid, the picture in it
@@ -33,8 +34,8 @@ export function PicturesPage() {
     return () => watch.disconnect();
   }, [data === null]);
   const shown = useMemo(() => {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    return (data ?? []).filter((p) => (!mine || p.state) && words.every((w) => p.name.toLowerCase().includes(w)));
+    const words = folded(query).split(/\s+/).filter(Boolean);
+    return (data ?? []).filter((p) => (!mine || p.state) && words.every((w) => folded(p.name).includes(w)));
   }, [data, query, mine]);
   const across = Math.max(1, Math.floor(wide / kTile));
   const virtual = useVirtualizer({ count: Math.ceil(shown.length / across), getScrollElement: () => box.current, estimateSize: () => kTile, overscan: 4 });

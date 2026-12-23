@@ -328,4 +328,26 @@ std::string text(const TextDb& db, TextKey k, const ResolveOptions& opt) {
     return resolve_text(db, *t, k.page, opt);
 }
 
+std::string folded(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    auto put = [&](unsigned c) { out += static_cast<char>(0xC0 | c >> 6), out += static_cast<char>(0x80 | (c & 0x3F)); };
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        const auto b = static_cast<unsigned char>(s[i]);
+        if (b < 0x80) { out += b >= 'A' && b <= 'Z' ? static_cast<char>(b + 32) : s[i]; continue; }
+        if (b == 0xC2 && i + 1 < s.size() && s[i + 1] == '\xAD') { ++i; continue; }
+        // all these letters take two bytes; anything else, broken UTF-8 too, stays as it is
+        if (b < 0xC3 || b > 0xD3 || i + 1 == s.size() || (static_cast<unsigned char>(s[i + 1]) & 0xC0) != 0x80) { out += s[i]; continue; }
+        unsigned c = (b & 0x1Fu) << 6 | (static_cast<unsigned char>(s[++i]) & 0x3Fu);
+        if (c == 0x130 || c == 0x131) { out += 'i'; continue; }                                    // dotted capital, dotless small
+        if ((c >= 0xC0 && c <= 0xDE && c != 0xD7) || (c >= 0x410 && c <= 0x42F)) c += 32;
+        else if (c >= 0x400 && c <= 0x40F) c += 80;
+        else if (c == 0x178) c = 0xFF;
+        else if ((c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E)) c += c & 1;               // capitals are the odd ones
+        else if ((c >= 0x100 && c <= 0x177) || (c >= 0x48A && c <= 0x4BF)) c |= 1;                   // ... the even ones
+        put(c);
+    }
+    return out;
+}
+
 }  // namespace x4

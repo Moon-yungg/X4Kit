@@ -22,6 +22,7 @@ import { RewardsDocument } from "./RewardsDocument";
 import { blockGlyph, kOps, kRewards, missionEntries, sameText, sentence, shownCues, stepGlyph, useMission, valuesOf, withOperation, type MissionOp, type MissionValue, type ShownCue } from "./model";
 import { blockOf, CueBody, cueTitle, StepActions, summaryOf, useLevels, type Edit } from "./parts";
 import { Course, Overview } from "./views";
+import { folded } from "../folded";
 import "./missions.css";
 
 function CueCard({ shown, open, changed, onToggle, edit }: { shown: ShownCue; open: boolean; changed: boolean; onToggle: () => void; edit: Edit }) {
@@ -85,7 +86,7 @@ function ScriptDocument({ id }: { id: string }) {
   const saved = (v: MissionValue): Value => justSaved(doc)?.[v.key] ?? { text: v.text, display: v.display };
   const value = (v: MissionValue): Value => draft.changes[v.key] ?? saved(v);
   const differs = (v: MissionValue) => v.key in draft.changes || (v.game !== undefined && v.text !== v.game.text);
-  const words = useMemo(() => query.toLowerCase().split(/\s+/).filter(Boolean), [query]);
+  const words = useMemo(() => folded(query).split(/\s+/).filter(Boolean), [query]);
   const watched = onlyChanged ? draft.changes : null;  // the drafts matter to the list only while it shows what changed
   const cues = useMemo(
     () => (mission ? shownCues(mission, { technical, words, changed: watched ? (v) => v.key in watched || (v.game !== undefined && v.text !== v.game.text) : undefined }) : []),

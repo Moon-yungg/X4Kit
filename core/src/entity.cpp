@@ -1640,7 +1640,9 @@ void set_fixed_rows(pugi::xml_node element, const pugi::xml_node& base, const Fi
             if (now == text && !as_game) continue;
             check_value(c, to->second);
             if (!angles) {
-                if (now != text) set_path(target, c.path, text);
+                if (now == text) continue;
+                if (!text.empty()) make_way(target, c, kind);
+                set_path(target, c.path, text);
                 continue;
             }
             // (an angle may be written in another way: 190 is -170)

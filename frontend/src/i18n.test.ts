@@ -47,6 +47,16 @@ describe("translation catalogs", () => {
     expect(Object.keys(catalogs).sort()).toEqual(languageList.map((l) => l.id as string).sort());
     for (const [lang, c] of others) expect(Object.keys(c).sort(), lang).toEqual(Object.keys(catalogs.de).sort());
   });
+  it("are clean UTF-8", () => {
+    for (const lang of Object.keys(catalogs)) {
+      const bytes = readFileSync(join(dir, `${lang}.json`)), text = bytes.toString("utf8");
+      expect(Buffer.from(text, "utf8").equals(bytes), `${lang}: broken bytes`).toBe(true);
+      // a byte order mark, replacement and control characters (C1 is what UTF-8 read as Latin-1 leaves), letters in two pieces
+      const all = Object.values(catalogs[lang]).join("\n");
+      expect(/[\uFEFF\uFFFD]/.test(text) || /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/.test(all), lang).toBe(false);
+      expect(all.normalize("NFC") === all, `${lang}: not NFC`).toBe(true);
+    }
+  });
   it("are complete and keep placeholders", () => {
     for (const [lang, c] of others) {
       expect(Object.keys(c).filter(dotted).sort(), lang).toEqual(Object.keys(catalogs.en).filter(dotted).sort());

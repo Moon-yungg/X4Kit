@@ -13,6 +13,7 @@ import { cx } from "../ui";
 import { useEscape } from "../useEscape";
 import { allCommands, shortcutText, type Command } from "./commands";
 import { openDocument } from "./workbench";
+import { folded } from "../folded";
 
 let show: ((text: string | null) => void) | null = null;
 export const openPalette = (text = "") => show?.(text);
@@ -58,22 +59,22 @@ export function CommandPalette() {
 
   const hits = useMemo<Hit[]>(() => {
     if (text === null) return [];
-    const words = text.replace(/^>/, "").toLowerCase().split(/\s+/).filter(Boolean);
+    const words = folded(text.replace(/^>/, "")).split(/\s+/).filter(Boolean);
     // a whole name first, then a name's start, then anywhere in it, then the id and the kind
     const score = (label: string, extra: string) => {
-      const l = label.toLowerCase(), typed = words.join(" ");
+      const l = folded(label), typed = words.join(" ");
       if (!words.every((w) => l.includes(w) || extra.includes(w))) return 0;
       return l === typed ? 5 : l.startsWith(typed) ? 4 : words.every((w) => l.includes(w)) ? 3 : 1;
     };
     if (text.startsWith(">"))
       return allCommands()
         .filter((c) => c.enabled?.() ?? true)
-        .map((command): Hit => ({ key: command.id, command, score: words.length ? score(t(command.label), command.id.toLowerCase()) : 1 }))
+        .map((command): Hit => ({ key: command.id, command, score: words.length ? score(t(command.label), folded(command.id)) : 1 }))
         .filter((h) => h.score)
         .sort((a, b) => b.score - a.score);
     if (!words.length) return [];
     return all
-      .flatMap((k) => k.rows.map((row): Hit => ({ key: `${k.kind}:${row.id}:${row.name}`, kind: k.kind, label: k.label, row, score: score(row.name, `${row.id} ${t(k.label)}`.toLowerCase()) })))
+      .flatMap((k) => k.rows.map((row): Hit => ({ key: `${k.kind}:${row.id}:${row.name}`, kind: k.kind, label: k.label, row, score: score(row.name, folded(`${row.id} ${t(k.label)}`)) })))
       .filter((h) => h.score)
       .sort((a, b) => b.score - a.score || ("row" in a && "row" in b ? a.row.name.length - b.row.name.length : 0))
       .slice(0, 60);

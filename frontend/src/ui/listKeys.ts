@@ -3,6 +3,7 @@
 // (multi-select lists), a typed letter jumps to the next row whose label starts with what was typed. Index based, so
 // virtualised lists work as well as plain ones; the caller owns the rows and the selection.
 import { useRef } from 'react';
+import { folded } from '../folded';
 
 // the row a navigation key moves to from `at` (-1: none yet) in `count` rows, null for any other key (pure, tested)
 export function listKeyTarget(key: string, at: number, count: number, page: number): number | null {
@@ -25,14 +26,14 @@ export const kTypeAheadReset = 700;  // ms without a key that start a new type-a
 // letter ("ss") cycles through the rows starting with it; -1 for none (pure, tested)
 export function typeAheadMatch(count: number, labelOf: (i: number) => string, at: number, typed: string): number {
   if (!count || !typed) return -1;
-  const word = typed.toLowerCase();
+  const word = folded(typed);
   const cycle = word.length > 1 && [...word].every((c) => c === word[0]);
   const needle = cycle ? word[0] : word;
   // (a longer word may still fit the current row; a fresh letter or a cycle starts after it)
   const start = word.length > 1 && !cycle ? Math.max(0, at) : at + 1;
   for (let n = 0; n < count; n++) {
     const i = (start + n + count) % count;
-    if (labelOf(i).trim().toLowerCase().startsWith(needle)) return i;
+    if (folded(labelOf(i).trim()).startsWith(needle)) return i;
   }
   return -1;
 }

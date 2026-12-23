@@ -10,7 +10,7 @@ import { Button, Checkbox, cx, Dialog, SearchField, Select, Skeleton, useRowHeig
 interface Row { key: string; page: number; id: number; text: string; mine?: boolean }
 interface Found { total: number; rows: Row[]; voices: { page: number; title: string; lines: number }[] }
 
-const languageNames: Record<number, string> = { 44: "English", 49: "German", 33: "French", 39: "Italian", 7: "Russian", 34: "Spanish", 55: "Portuguese", 48: "Polish", 81: "Japanese", 82: "Korean", 86: "Chinese (simplified)", 88: "Chinese (traditional)", 42: "Czech", 90: "Turkish", 380: "Ukrainian" };
+const languageNames: Record<number, string> = { 44: "English", 49: "German", 33: "French", 39: "Italian", 7: "Russian", 34: "Spanish", 55: "Portuguese", 48: "Polish", 81: "Japanese", 82: "Korean", 86: "Chinese (simplified)", 88: "Chinese (traditional)", 42: "Czech", 90: "Turkish", 359: "Bulgarian", 380: "Ukrainian" };
 export const languageName = (lang: number) => (languageNames[lang] ? t(languageNames[lang]) : t("Language %1", lang));
 // "Argon NPC Male 6 / Dal Busta / Diplomatic Mentor": the game's own words for whose voice it is (English only)
 export const voiceName = (title: string) => title.replace(/\s*\/\s*/g, ", ");

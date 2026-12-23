@@ -1866,6 +1866,7 @@
   "Chinese (traditional)": "Китайский (традиционный)",
   "Czech": "Чешский",
   "Turkish": "Турецкий",
+  "Bulgarian": "Болгарский",
   "Ukrainian": "Украинский",
   "Your animations": "Ваши анимации",
   "Import an animation": "Импортировать анимацию",
@@ -3537,8 +3538,6 @@
   "new": "новое",
   "Each place's turn, pitch and roll in degrees, and new places. All variants of the ship with the same hull share them.": "Поворот, тангаж и крен каждого места в градусах, а также новые места. Они общие для всех вариантов корабля с тем же корпусом.",
   "X4Kit is free software: its source code is public. Mods made with it are yours. Parts of the interface come from CDKit, by Daebak and Dofo7777.": "X4Kit — свободное программное обеспечение: его исходный код открыт. Моды, созданные с ним, принадлежат вам. Часть интерфейса взята из CDKit, авторы Daebak и Dofo7777.",
-  "Move the place": "Переместить место",
-  "Turn the place": "Повернуть место",
   "What fits here": "Что сюда подходит",
   "Which equipment the ship menu offers for this place.": "Какое оборудование меню корабля предлагает для этого места.",
   "nothing on sale": "ничего из того, что продаётся",
@@ -3558,5 +3557,10 @@
   "For ships, wares, sectors and everything else from X4. Names and descriptions you write go into your mod in this language.": "Для кораблей, товаров, секторов и всего остального из X4. Названия и описания, которые вы пишете, попадают в ваш мод на этом языке.",
   "Star system": "Система",
   "%1 % of the travel speed": "%1 % от круизной скорости",
-  "“%1”": "«%1»"
+  "“%1”": "«%1»",
+  "Choose all of this kind (%1)": "Выбрать все этого вида (%1)",
+  "Places chosen: %1": "Выбрано мест: %1",
+  "Point all the same way": "Направить все одинаково",
+  "Only this one": "Только это",
+  "Ctrl+click chooses more places, here or in the 3D view. They turn together, each about its own middle.": "Ctrl+щелчок выбирает другие места, здесь или в 3D-виде. Они поворачиваются вместе, каждое вокруг своего центра."
 }

@@ -16,6 +16,7 @@ import { restore } from "./EntityDocument";
 import { EntityIcon } from "./EntityIcon";
 import { inSteps, kindGlyph, useEntities, useKinds, useRemoved, type Summary } from "./model";
 import { useGalaxyMembers } from "../map/galaxyChoice";
+import { folded } from "../folded";
 
 type Line = { group: string; count: number; open: boolean } | { row: Summary; gone?: boolean };
 const kGone = "\0removed";  // the group of what the mod took out, always the last
@@ -47,8 +48,8 @@ export function EntityNavigator({ area }: { area: string }) {
     return again;
   }, [rows]);
   const lines = useMemo(() => {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    const hits = (rows ?? []).filter((r) => (!onlyMine || r.modified || r.added) && words.every((w) => `${r.name} ${r.id}`.toLowerCase().includes(w)));
+    const words = folded(query).split(/\s+/).filter(Boolean);
+    const hits = (rows ?? []).filter((r) => (!onlyMine || r.modified || r.added) && words.every((w) => folded(`${r.name} ${r.id}`).includes(w)));
     if (!kind || !inSteps(kind.id)) hits.sort((a, b) => a.name.localeCompare(b.name));
     const groups = new Map<string, Summary[]>();
     for (const r of hits) {
@@ -56,7 +57,7 @@ export function EntityNavigator({ area }: { area: string }) {
       groups.set(g, [...(groups.get(g) ?? []), r]);
     }
     const there = new Set(rows?.map((r) => r.id));  // (the two lists come one after the other)
-    const lost = removed.filter((r) => !there.has(r.id) && words.every((w) => `${r.name} ${r.id}`.toLowerCase().includes(w))).sort((a, b) => a.name.localeCompare(b.name));
+    const lost = removed.filter((r) => !there.has(r.id) && words.every((w) => folded(`${r.name} ${r.id}`).includes(w))).sort((a, b) => a.name.localeCompare(b.name));
     const lostOpen = words.length > 0 || !closed.has(kGone);
     const last: Line[] = lost.length ? [{ group: kGone, count: lost.length, open: lostOpen }, ...(lostOpen ? lost.map((row): Line => ({ row, gone: true })) : [])] : [];
     if (groups.size <= 1) return [...hits.map((row): Line => ({ row })), ...last];

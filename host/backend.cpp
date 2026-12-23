@@ -28,6 +28,7 @@
 #include "x4/project.h"
 #include "x4/sound.h"
 #include "x4/summary.h"
+#include "x4/text.h"
 #include "x4/xml.h"
 #include "x4/xml_diff.h"
 
@@ -80,12 +81,6 @@ json report_messages(const x4::PatchReport& rep) {
             msgs.push_back({{"op", o.index}, {"kind", x4::to_string(o.kind)}, {"sel", o.sel},
                             {"status", x4::to_string(o.status)}, {"message", o.message}});
     return msgs;
-}
-
-std::string lower(std::string s) {
-    for (auto& c : s)
-        if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
-    return s;
 }
 
 json overlap_json(const x4::Overlap& o) {
@@ -806,13 +801,13 @@ json Backend::handle(const std::string& method, const json& params) {
         // resolved texts containing the query (case-insensitive), or the exact {page,id}; best `limit` and the total
         auto t = texts(v.game, params.value("lang", x4::kEnglish));
         std::string raw_q = params.value("query", "");
-        std::string q = lower(raw_q);
+        std::string q = x4::folded(raw_q);
         std::size_t limit = std::min<std::size_t>(params.value("limit", 10000), 10000);
         json results = json::array();
         std::size_t total = 0;
         auto key = x4::parse_text_ref(raw_q);
         for (auto& [k, text] : t->resolved) {
-            bool hit = key ? k == *key : (!q.empty() && lower(text).find(q) != std::string::npos);
+            bool hit = key ? k == *key : (!q.empty() && x4::folded(text).find(q) != std::string::npos);
             if (!hit) continue;
             if (results.size() < limit)
                 results.push_back({{"page", k.page}, {"id", k.id}, {"text", text.size() > 400 ? text.substr(0, 400) : text}});

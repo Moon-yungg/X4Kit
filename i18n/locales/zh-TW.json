@@ -1866,6 +1866,7 @@
   "Chinese (traditional)": "中文（繁體）",
   "Czech": "捷克文",
   "Turkish": "土耳其文",
+  "Bulgarian": "保加利亞文",
   "Ukrainian": "烏克蘭文",
   "Your animations": "你的動畫",
   "Import an animation": "匯入動畫",
@@ -3537,8 +3538,6 @@
   "new": "新增",
   "Each place's turn, pitch and roll in degrees, and new places. All variants of the ship with the same hull share them.": "每個位置的轉向、俯仰與滾轉（以度為單位），以及新的位置。船體相同的所有飛船變體共用這些設定。",
   "X4Kit is free software: its source code is public. Mods made with it are yours. Parts of the interface come from CDKit, by Daebak and Dofo7777.": "X4Kit 是自由軟體：原始碼完全公開。用它製作的模組屬於你。介面的部分內容來自 Daebak 與 Dofo7777 的 CDKit。",
-  "Move the place": "移動位置",
-  "Turn the place": "旋轉位置",
   "What fits here": "這裡適用的裝備",
   "Which equipment the ship menu offers for this place.": "飛船選單會為這個位置提供哪些裝備。",
   "nothing on sale": "沒有販售中的項目",
@@ -3558,5 +3557,10 @@
   "For ships, wares, sectors and everything else from X4. Names and descriptions you write go into your mod in this language.": "用於飛船、貨物、星區以及 X4 的其他所有內容。你撰寫的名稱與說明會以這個語言寫入你的模組。",
   "Star system": "星系",
   "%1 % of the travel speed": "巡航速度的 %1%",
-  "“%1”": "「%1」"
+  "“%1”": "「%1」",
+  "Choose all of this kind (%1)": "選擇全部同類位置（%1）",
+  "Places chosen: %1": "已選位置：%1",
+  "Point all the same way": "全部朝同一方向",
+  "Only this one": "僅此一個",
+  "Ctrl+click chooses more places, here or in the 3D view. They turn together, each about its own middle.": "按住 Ctrl 點擊可在此處或 3D 檢視中選擇更多位置。它們會一起轉動，各自繞自己的中心。"
 }

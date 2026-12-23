@@ -1866,6 +1866,7 @@
   "Chinese (traditional)": "Čínština (tradiční)",
   "Czech": "Čeština",
   "Turkish": "Turečtina",
+  "Bulgarian": "Bulharština",
   "Ukrainian": "Ukrajinština",
   "Your animations": "Vaše animace",
   "Import an animation": "Importovat animaci",
@@ -3537,8 +3538,6 @@
   "new": "nové",
   "Each place's turn, pitch and roll in degrees, and new places. All variants of the ship with the same hull share them.": "Otočení, sklon a náklon každé pozice ve stupních a nové pozice. Sdílejí je všechny varianty lodi se stejným trupem.",
   "X4Kit is free software: its source code is public. Mods made with it are yours. Parts of the interface come from CDKit, by Daebak and Dofo7777.": "X4Kit je svobodný software: jeho zdrojový kód je veřejný. Mody, které s ním vytvoříte, patří vám. Části rozhraní pocházejí z CDKit, jehož autory jsou Daebak a Dofo7777.",
-  "Move the place": "Přesunout pozici",
-  "Turn the place": "Otočit pozici",
   "What fits here": "Co se sem hodí",
   "Which equipment the ship menu offers for this place.": "Které vybavení nabízí nabídka lodi pro tuto pozici.",
   "nothing on sale": "nic, co by se prodávalo",
@@ -3558,5 +3557,10 @@
   "For ships, wares, sectors and everything else from X4. Names and descriptions you write go into your mod in this language.": "Pro lodě, zboží, sektory a všechno ostatní z X4. Názvy a popisy, které napíšete, se do vašeho modu uloží v tomto jazyce.",
   "Star system": "Soustava",
   "%1 % of the travel speed": "%1 % cestovní rychlosti",
-  "“%1”": "„%1“"
+  "“%1”": "„%1“",
+  "Choose all of this kind (%1)": "Vybrat všechna tohoto druhu (%1)",
+  "Places chosen: %1": "Vybraná místa: %1",
+  "Point all the same way": "Natočit všechna stejně",
+  "Only this one": "Jen toto",
+  "Ctrl+click chooses more places, here or in the 3D view. They turn together, each about its own middle.": "Ctrl+kliknutí vybere další místa, zde nebo ve 3D pohledu. Otáčejí se společně, každé kolem vlastního středu."
 }

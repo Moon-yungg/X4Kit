@@ -904,18 +904,11 @@ int cmd_text(const Args& a) {
     if (a.has("resolve")) {
         std::cout << printable_text(x4::resolve_text(db, a.get("resolve"), 0, opt), true) << "\n";
     } else if (a.has("find")) {
-        // ASCII case folded; soft hyphens (\- in the data) dropped so "Kameraansicht" finds "Kamera\-ansicht"
-        auto lower = [](std::string s) {
-            for (std::size_t p; (p = s.find("\xC2\xAD")) != std::string::npos;) s.erase(p, 2);
-            for (auto& c : s)
-                if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-            return s;
-        };
-        std::string needle = lower(a.get("find"));
+        std::string needle = x4::folded(a.get("find"));
         std::size_t n = 0;
         for (auto& [k, t] : db.texts()) {
             std::string shown = raw ? t : x4::resolve_text(db, t, k.page, opt);
-            if (lower(shown).find(needle) == std::string::npos) continue;
+            if (x4::folded(shown).find(needle) == std::string::npos) continue;
             std::cout << "{" << k.page << "," << k.id << "}: " << printable_text(shown, false) << "\n";
             ++n;
         }

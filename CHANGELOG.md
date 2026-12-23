@@ -3,6 +3,19 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.6]
+
+- Ships: a place for equipment is moved and turned with one gizmo, arrows inside and rings around them; no more switching.
+  The game's own places can be moved now, too, not only turned.
+- Ships: turn many turrets at once. Ctrl+click chooses more places, in the list or in the 3D view, one button takes all of a kind.
+  Each turns about its own middle; with "Both sides together" the other side of the ship does it mirrored. Another button points
+  them all the same way.
+- X4Kit speaks Turkish, Bulgarian and Ukrainian, too: all 16 languages X4 has texts in. The game does not offer these
+  three yet and has translated only a part of its texts (Turkish 44 %, Ukrainian 14 %, Bulgarian 2 %); the rest reads English.
+  No native speaker has read the new translations: tell me what sounds wrong.
+- Searching texts, voices and names no longer minds upper and lower case in any alphabet: "корабль" finds "Корабль", too.
+- Fixed: "Build" in "My mod" spoke of building stations in Japanese and Simplified Chinese.
+
 ## [0.9.5]
 
 - X4Kit speaks every language X4 has: English, German, French, Italian, Spanish, Portuguese (Brazil), Polish, Czech, Russian,

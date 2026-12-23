@@ -884,7 +884,14 @@ TEST(entity_ship_turns_its_mounts) {
     CHECK(d->summary.modified);
     auto c = w.store().project_changes(44);
     CHECK_EQ(c.size(), std::size_t(1));
-    CHECK_EQ(c[0].kind + " " + c[0].id + " " + c[0].field + ": " + c[0].after, std::string("ship ship_a mounts: con_turret_01 0 0 90"));
+    CHECK_EQ(c[0].kind + " " + c[0].id + " " + c[0].field + ": " + c[0].after, std::string("ship ship_a mounts: con_turret_01 1 2 3 0 0 90"));
+    // moved, too
+    auto moved = w.store().read(kind("ship"), "ship_a", 44)->values.at("mounts");
+    moved.rows[0]["x"] = val("1.5");
+    w.save(w.store().edit(kind("ship"), "ship_a", {{"mounts", moved}}, 44));
+    d = w.store().read(kind("ship"), "ship_a", 44);
+    CHECK_EQ(d->values.at("mounts").rows[0].at("x").text + " " + d->game_values.at("mounts").rows[0].at("x").text, std::string("1.5 1"));
+    CHECK_EQ(w.store().project_changes(44)[0].after, std::string("con_turret_01 1.5 2 3 0 0 90"));
     // only the one given is touched, and the game's own spelling comes back: nothing is left
     w.save(w.store().edit(kind("ship"), "ship_a", {{"mounts", turned(w.store(), "ship_a", "con_turret_02", "10 0 0")}}, 44));
     x4::EntityValue back = w.store().read(kind("ship"), "ship_a", 44)->game_values.at("mounts");

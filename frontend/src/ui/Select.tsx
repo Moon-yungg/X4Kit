@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { Glyph, glyph } from '../icons';
 import { useOverlay } from '../useOverlay';
 import { cx } from './cx';
+import { folded } from '../folded';
 
 type Choice = { kind: 'option'; value: string; label: string; disabled: boolean; title?: string } | { kind: 'group'; label: string };
 
@@ -155,10 +156,10 @@ export function Select({ value, defaultValue, children, onChange, onFocus, onBlu
       closeMenu();
     } else if (event.key === 'Tab' && open) closeMenu();
     else if (!event.ctrlKey && !event.altKey && !event.metaKey && event.key.length === 1) {
-      typeahead.current += event.key.toLocaleLowerCase();
+      typeahead.current += folded(event.key);
       window.clearTimeout(typeaheadTimer.current);
       typeaheadTimer.current = window.setTimeout(() => { typeahead.current = ''; }, 700);
-      const match = enabledIndexes.find((index) => (choices[index] as Extract<Choice, { kind: 'option' }>).label.toLocaleLowerCase().startsWith(typeahead.current));
+      const match = enabledIndexes.find((index) => folded((choices[index] as Extract<Choice, { kind: 'option' }>).label).startsWith(typeahead.current));
       if (match !== undefined) {
         event.preventDefault();
         if (open) setActiveIndex(match);

@@ -170,3 +170,13 @@ TEST(text_gender_forms) {
     }
     CHECK(x4::has_gender_forms("[x] [ms:a|fs:b]"));
 }
+
+TEST(text_folded) {
+    CHECK_EQ(x4::folded("Station ARG_07"), std::string("station arg_07"));
+    CHECK_EQ(x4::folded("\u00dcBER\u00c9 \u00d7 \u00df"), std::string("\u00fcber\u00e9 \u00d7 \u00df"));
+    CHECK_EQ(x4::folded("\u041a\u041e\u0420\u0410\u0411\u041b\u042c \u0401 \u0407 \u0490"), std::string("\u043a\u043e\u0440\u0430\u0431\u043b\u044c \u0451 \u0457 \u0491"));
+    CHECK_EQ(x4::folded("\u0130stasyon Y\u0131\u011e\u0131n"), x4::folded("istasyon yi\u011fin"));
+    CHECK_EQ(x4::folded("\u0141\u00d3D\u0179 \u017bUK \u010cE\u0160TINA"), std::string("\u0142\u00f3d\u017a \u017cuk \u010de\u0161tina"));
+    CHECK_EQ(x4::folded("Kamera\u00adansicht"), std::string("kameraansicht"));
+    for (std::string s : {"\u8239\u5929", "\xc3", "\xd0", "\xc3(", "\xff\xfe", "\xe2\x82"}) CHECK_EQ(x4::folded(s), s);  // others and broken bytes stay
+}

@@ -10,6 +10,7 @@ import { AddDialog } from "./AddElement";
 import { AttributeForm, Pieces } from "./Attributes";
 import { attributeWords } from "./words";
 import { attributeOf, cuesOf, elementName, linesOf, namesTo, useDescribed, type CueRow, type ScriptNode, type ScriptOp } from "./model";
+import { folded } from "../folded";
 
 const canHold = (n: ScriptNode) => /^(do_(if|elseif|else|all|any|while|for_each)|check_any|check_all|conditions|actions|params|run_actions|include_actions|signal_cue|signal_cue_instantly)$/.test(n.name ?? "");
 
@@ -102,7 +103,7 @@ export function ScriptSteps({ nodes, script, own, readonly, chosen, line, onChoo
   const names = (at: string) => namesTo(byPlace, at);
 
   const roots = useMemo(() => {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const words = folded(query).split(/\s+/).filter(Boolean);
     const made = new Map<string, TreeNode>();
     const top: TreeNode[] = [];
     for (const c of cues) {
@@ -112,7 +113,7 @@ export function ScriptSteps({ nodes, script, own, readonly, chosen, line, onChoo
       const node: TreeNode = { id: c.node.at!, label, hint: hint || undefined };
       made.set(node.id, node);
       if (words.length) {
-        if (words.every((w) => `${label} ${hint ?? ""}`.toLowerCase().includes(w))) top.push(node);
+        if (words.every((w) => folded(`${label} ${hint ?? ""}`).includes(w))) top.push(node);
         continue;
       }
       const parent = made.get(c.parent);

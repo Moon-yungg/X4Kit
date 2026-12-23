@@ -139,7 +139,7 @@
   "Boost and travel drive": "ブーストとトラベルドライブ",
   "Boost duration": "ブースト持続時間",
   "Boost thrust factor": "ブースト推進力係数",
-  "Build": "建造",
+  "Build": "ビルド",
   "Built by": "製造元",
   "Built in %1": "建造場所：%1",
   "Cancel": "キャンセル",
@@ -1866,6 +1866,7 @@
   "Chinese (traditional)": "中国語（繁体字）",
   "Czech": "チェコ語",
   "Turkish": "トルコ語",
+  "Bulgarian": "ブルガリア語",
   "Ukrainian": "ウクライナ語",
   "Your animations": "自作のアニメーション",
   "Import an animation": "アニメーションをインポート",
@@ -3537,8 +3538,6 @@
   "new": "新規",
   "Each place's turn, pitch and roll in degrees, and new places. All variants of the ship with the same hull share them.": "各場所のヨー、ピッチ、ロール（度）と、新しい場所です。同じ船体の派生型は、すべてこれらを共有します。",
   "X4Kit is free software: its source code is public. Mods made with it are yours. Parts of the interface come from CDKit, by Daebak and Dofo7777.": "X4Kitはフリーソフトウェアで、ソースコードは公開されています。X4Kitで作ったMODはあなたのものです。インターフェースの一部は、DaebakとDofo7777によるCDKitに由来します。",
-  "Move the place": "場所を移動",
-  "Turn the place": "場所を回転",
   "What fits here": "ここに取り付けられるもの",
   "Which equipment the ship menu offers for this place.": "艦船メニューで、この場所に選べる装備です。",
   "nothing on sale": "販売されているものなし",
@@ -3558,5 +3557,10 @@
   "For ships, wares, sectors and everything else from X4. Names and descriptions you write go into your mod in this language.": "艦船、ウェア、宙域など、X4のあらゆるものに使われます。あなたが書いた名前と説明は、この言語でMODに保存されます。",
   "Star system": "星系",
   "%1 % of the travel speed": "トラベル速度の%1%",
-  "“%1”": "「%1」"
+  "“%1”": "「%1」",
+  "Choose all of this kind (%1)": "この種類をすべて選択（%1）",
+  "Places chosen: %1": "選択中の場所：%1",
+  "Point all the same way": "すべて同じ向きにする",
+  "Only this one": "これだけ",
+  "Ctrl+click chooses more places, here or in the 3D view. They turn together, each about its own middle.": "Ctrl+クリックで、ここまたは3Dビューから場所を追加で選べます。それぞれ自分の中心を軸に、まとめて回転します。"
 }

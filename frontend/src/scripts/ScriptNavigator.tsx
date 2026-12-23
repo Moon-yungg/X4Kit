@@ -9,6 +9,7 @@ import { cx, EmptyState, ErrorState, SearchField, Skeleton, useRowHeight } from 
 import { groupHeading } from "../ui/groupHeading";
 import { kAiTopic, topicRank, useScripts, type ScriptSummary } from "./model";
 import { NewScriptDialog } from "./NewScript";
+import { folded } from "../folded";
 import "./scripts.css";
 
 type Line = { group: string; title: string; count: number; open: boolean } | { row: ScriptSummary };
@@ -25,10 +26,10 @@ export function ScriptNavigator() {
   const box = useRef<HTMLDivElement>(null);
 
   const lines = useMemo(() => {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const words = folded(query).split(/\s+/).filter(Boolean);
     const groups = new Map<string, ScriptSummary[]>();
     for (const r of rows ?? []) {
-      const text = [r.name, r.id, ...(r.missions ?? [])].join(" ").toLowerCase();
+      const text = folded([r.name, r.id, ...(r.missions ?? [])].join(" "));
       if ((onlyMine && !r.modified && !r.own) || !words.every((w) => text.includes(w))) continue;
       groups.set(r.group, [...(groups.get(r.group) ?? []), r]);
     }

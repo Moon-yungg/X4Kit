@@ -13,6 +13,7 @@ import { untilReloaded } from "../shell/reload";
 import { Button, cx, EmptyState, ErrorState, IconButton, SearchField, Skeleton, TextField, toast, Toolbar } from "../ui";
 import { addText, useModTexts, wordingOf } from "./Attributes";
 import { useAskedText } from "./model";
+import { folded } from "../folded";
 import "./scripts.css";
 
 export function ScriptTexts() {
@@ -29,8 +30,8 @@ export function ScriptTexts() {
     request<number[]>("text.languages").then(setLanguages, () => {});
   }, [generation]);
   const shown = useMemo(() => {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    return (rows ?? []).filter((r) => words.every((w) => `${r.key} ${Object.values(r.wording).join(" ")}`.toLowerCase().includes(w)));
+    const words = folded(query).split(/\s+/).filter(Boolean);
+    return (rows ?? []).filter((r) => words.every((w) => folded(`${r.key} ${Object.values(r.wording).join(" ")}`).includes(w)));
   }, [rows, query]);
   const virtual = useVirtualizer({ count: shown.length, getScrollElement: () => box.current, estimateSize: () => 44, overscan: 8 });
   const row = rows?.find((r) => r.key === chosen);

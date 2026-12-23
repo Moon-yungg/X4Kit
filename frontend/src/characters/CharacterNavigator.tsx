@@ -10,6 +10,7 @@ import { groupHeading } from "../ui/groupHeading";
 import { PersonGlyph } from "./CharacterPickers";
 import { characterName, genderName, raceName, useCharacters } from "./model";
 import { openRecorder } from "../capture/recorderState";
+import { folded } from "../folded";
 import "./characters.css";
 
 interface Row {
@@ -42,8 +43,8 @@ export function CharacterNavigator() {
       ...data.mine.map((c): Row => ({ doc: myCharacterDoc(c.id), id: c.id, name: c.title, hint: "", group: own, mine: true, attention: c.state === "changed" })),
       ...data.characters.map((c): Row => ({ doc: characterDoc(c.id), id: c.id, name: characterName(c), hint: genderName(c.female), group: raceName(c), person: !!c.name, changed: !!c.wears })),
     ];
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    const hits = rows.filter((r) => (!onlyMine || r.mine || r.changed) && words.every((w) => `${r.name} ${r.hint} ${r.group} ${r.id}`.toLowerCase().includes(w)));
+    const words = folded(query).split(/\s+/).filter(Boolean);
+    const hits = rows.filter((r) => (!onlyMine || r.mine || r.changed) && words.every((w) => folded(`${r.name} ${r.hint} ${r.group} ${r.id}`).includes(w)));
     const groups = new Map<string, Row[]>();
     for (const r of hits) groups.set(r.group, [...(groups.get(r.group) ?? []), r]);
     const order = [...groups.keys()].sort((a, b) => (a === own ? -1 : b === own ? 1 : a.localeCompare(b)));

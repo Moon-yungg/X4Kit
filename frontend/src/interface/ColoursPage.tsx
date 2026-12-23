@@ -14,6 +14,7 @@ import { Button, ColorField, cx, EmptyState, ErrorState, Field, IconButton, Numb
 import { CockpitPreview, MapPreview, MenuPreview } from "./ColourPreview";
 import { css, setColour, setPlace, useColours, type Colour, type Colours } from "./colours";
 import { fromHex, toHex, uiRequest } from "./model";
+import { folded } from "../folded";
 import "./interface.css";
 
 function PlaceList({ colours, chosen, onChoose }: { colours: Colours; chosen: string; onChoose: (id: string) => void }) {
@@ -21,9 +22,9 @@ function PlaceList({ colours, chosen, onChoose }: { colours: Colours; chosen: st
   const box = useRef<HTMLDivElement>(null);
   const height = useRowHeight();
   const rows = useMemo(() => {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const words = folded(query).split(/\s+/).filter(Boolean);
     return [...(colours.places?.values() ?? [])].map((r) => ({ id: r.id, group: t(r.groupName) }))
-      .filter((r) => words.every((w) => `${r.id} ${r.group}`.toLowerCase().includes(w)))
+      .filter((r) => words.every((w) => folded(`${r.id} ${r.group}`).includes(w)))
       .sort((a, b) => a.group.localeCompare(b.group) || a.id.localeCompare(b.id));
   }, [colours.places, query]);
   const virtual = useVirtualizer({ count: rows.length, getScrollElement: () => box.current, estimateSize: () => height, overscan: 12 });

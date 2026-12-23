@@ -1866,6 +1866,7 @@
   "Chinese (traditional)": "중국어(번체)",
   "Czech": "체코어",
   "Turkish": "튀르키예어",
+  "Bulgarian": "불가리아어",
   "Ukrainian": "우크라이나어",
   "Your animations": "내 애니메이션",
   "Import an animation": "애니메이션 가져오기",
@@ -3537,8 +3538,6 @@
   "new": "신규",
   "Each place's turn, pitch and roll in degrees, and new places. All variants of the ship with the same hull share them.": "각 위치의 회전, 피치, 롤(도 단위)과 새 위치입니다. 선체가 같은 함선 변형은 모두 이 값을 공유합니다.",
   "X4Kit is free software: its source code is public. Mods made with it are yours. Parts of the interface come from CDKit, by Daebak and Dofo7777.": "X4Kit은 자유 소프트웨어이며 소스 코드가 공개되어 있습니다. X4Kit으로 만든 모드는 만든 사람의 것입니다. 인터페이스의 일부는 Daebak과 Dofo7777의 CDKit에서 가져왔습니다.",
-  "Move the place": "위치 이동",
-  "Turn the place": "위치 회전",
   "What fits here": "여기에 맞는 장비",
   "Which equipment the ship menu offers for this place.": "함선 메뉴가 이 위치에 제공하는 장비입니다.",
   "nothing on sale": "판매되는 것 없음",
@@ -3558,5 +3557,10 @@
   "For ships, wares, sectors and everything else from X4. Names and descriptions you write go into your mod in this language.": "X4의 함선, 물품, 섹터 등 모든 항목에 적용됩니다. 작성한 이름과 설명은 이 언어로 모드에 저장됩니다.",
   "Star system": "성계",
   "%1 % of the travel speed": "순항 속도의 %1%",
-  "“%1”": "‘%1’"
+  "“%1”": "‘%1’",
+  "Choose all of this kind (%1)": "이 종류 모두 선택(%1)",
+  "Places chosen: %1": "선택한 자리: %1",
+  "Point all the same way": "모두 같은 방향으로",
+  "Only this one": "이것만",
+  "Ctrl+click chooses more places, here or in the 3D view. They turn together, each about its own middle.": "Ctrl+클릭으로 여기나 3D 보기에서 자리를 더 선택합니다. 각자 자기 중심을 축으로 함께 회전합니다."
 }

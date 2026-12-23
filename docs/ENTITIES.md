@@ -92,7 +92,7 @@ Not covered: impact and muzzle effects, ricochet, disruption, self-destruction, 
 Both stand in the **component** file, not in the macro: a field with `part = 2`. Every macro with that component shares
 them (a ship's variants `_a`, `_b`; weapons with the same model).
 
-- **Ships, section `mounts`**: the connections tagged turret, weapon, engine or shield, each with `turn` = "turn pitch
+- **Ships, section `mounts`**: the connections tagged turret, weapon, engine or shield, each with its position (`x`, `y`, `z` in metres) and `turn` = "turn pitch
   roll" in degrees (right, up positive; roll 180 hangs upside down). The path step `angles()` reads and writes the
   `<quaternion>` of the `<offset>`. `Field::fixed_rows` makes them a choice of a longer list: none comes or goes, and only
   columns that are not readonly are written. Back at the game's angles, the game's own spelling comes back, so no patch
@@ -132,9 +132,11 @@ the surface, and decides what the file needs:
 
 The 3D view shows them before they are saved: the page sends its own places along (`places` of `model.mesh` and
 `model.slots`, `ModelOptions::places`), which stand in for those of the file. A new one gets the equipment "Fill empty
-slots" would choose, a ring marks it through the hull, and grips (three's `TransformControls`) move and turn it. What hangs
-there follows at once; the form hears of it when the grip is let go, one undo step each. The game's places have the turning
-grips only.
+slots" would choose, a ring marks it through the hull, and grips (`grips.ts`, two of three's `TransformControls`: arrows inside, rings around) move and turn it. What hangs
+there follows at once; the form hears of it when the grip is let go, one undo step each. The game's places can be moved just the
+same; one's hollow in the hull stays where it is. More places can be chosen along with one (Ctrl, or all of its kind and size): `placedTogether` turns each by the
+same angle about its own middle, mirrored across the ship's middle with "Both sides together", as one undo step; while a grip is
+dragged the view shows all of them (`onDrag`).
 
 Not covered: whether the game's ship menu takes such a place everywhere, what happens to ships in a saved game, and
 whether NPC ships fill it (loadouts name groups and counts). That needs a run in the game.

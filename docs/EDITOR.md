@@ -35,7 +35,7 @@ As CDKit: `host/` is the native side, `frontend/` the page (React + TypeScript, 
 | `host/x4kit.rc`, `x4kit.ico` | the program's icon (id 1: window, taskbar, Explorer); `frontend/public/icon.png` and `splash.webp` are the page's |
 | `host/icons.cpp` | `files.icon`: the shell icon of a name's extension as RGBA |
 | `frontend/src/bridge.ts` | `request(method, params)` promises, `on(event)`, `command(name)` |
-| `frontend/src/i18n.ts` | UI text from `i18n/locales/<language>.json`, one for each language X4 has (`languageList`); which language the page and the game's names are in |
+| `frontend/src/i18n.ts` | UI text from `i18n/locales/<language>.json`, one for each language X4 has texts in (`languageList`; Turkish, Bulgarian and Ukrainian too, which its own menu leaves out); which language the page and the game's names are in |
 | `frontend/src/FileTree.tsx`, `FileView.tsx` | the tree (only the rows in sight exist: a folder of 4408 files opens in 0.1 s with 50 rows in the page; arrows move, Enter or a click shows) and the file view |
 | `frontend/src/CodeEditor.tsx` | Monaco: `CodeEditor` (XML, editable or read-only) and `DiffView`; the theme from `styles.css` tokens; `window.__x4kitEditor` for UI automation |
 | `frontend/src/project.ts`, `shell/ModDialogs.tsx`, `shell/CheckPage.tsx` | project requests, the new-mod dialog, the check of the open mod ("Check" in "My mod") |

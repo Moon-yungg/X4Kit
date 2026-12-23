@@ -11,6 +11,7 @@
 #include "x4/catalog.h"
 #include "x4/error.h"
 #include "x4/files.h"
+#include "x4/text.h"
 
 namespace x4host {
 
@@ -110,12 +111,6 @@ const std::vector<Tool>& tools() {
     return all;
 }
 
-std::string lower(std::string s) {
-    for (auto& c : s)
-        if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
-    return s;
-}
-
 std::string dump(const json& j) { return dump_json(j); }
 
 // base64 and the like, which nobody reads: left out, with its size
@@ -148,14 +143,14 @@ void fill_messages(json& j) {
 
 // rows holding `find`, then a part of them
 json part(const json& rows, const json& args, std::size_t usual = 100) {
-    const auto wanted = lower(args.value("find", std::string()));
+    const auto wanted = x4::folded(args.value("find", std::string()));
     const auto from = static_cast<std::size_t>(std::max(0, args.value("from", 0)));
     const auto limit = static_cast<std::size_t>(std::clamp(args.value("limit", static_cast<int>(usual)), 1, 2000));
     json out = json::array();
     std::size_t all = 0, size = 0;
     for (auto& r : rows) {
         const auto text = dump(r);
-        if (!wanted.empty() && lower(text).find(wanted) == std::string::npos) continue;
+        if (!wanted.empty() && x4::folded(text).find(wanted) == std::string::npos) continue;
         // as many as fit whole: `next` goes on with the first left out (one alone that is too long is cut as text)
         if (all++ < from || out.size() >= limit || (size += text.size() + 1) > kMaxAnswer - 1000 && !out.empty()) continue;
         out.push_back(r);
@@ -222,10 +217,10 @@ json numbered_lines(const std::string& whole, const json& args) {
         at = end + 1;
     }
     std::string out;
-    if (const auto wanted = lower(args.value("find", std::string())); !wanted.empty()) {
+    if (const auto wanted = x4::folded(args.value("find", std::string())); !wanted.empty()) {
         std::size_t hits = 0, shown = 0;
         for (std::size_t i = 0; i < lines.size(); ++i) {
-            if (lower(std::string(lines[i])).find(wanted) == std::string::npos || ++hits > 40) continue;
+            if (x4::folded(std::string(lines[i])).find(wanted) == std::string::npos || ++hits > 40) continue;
             const std::size_t a = std::max(shown, i >= 3 ? i - 3 : 0), b = std::min(lines.size(), i + 12);
             if (a > shown && !out.empty()) out += "...\n";
             for (std::size_t k = a; k < b; ++k) out += std::to_string(k + 1) + "\t" + std::string(lines[k]) + "\n";
@@ -376,12 +371,12 @@ json McpServer::call_tool(const std::string& name, const json& args) {
     if (name == "mod_pack") return say(ask("project.pack", {{"out", str("out")}}));
 
     if (name == "find") {
-        const auto wanted = lower(str("text"));
+        const auto wanted = x4::folded(str("text"));
         if (wanted.empty()) throw x4::Error("find needs a text");
         json out = json::array();
         std::size_t all = 0;
         auto take = [&](const std::string& kind, const json& row) {
-            if (lower(row.value("name", std::string())).find(wanted) == std::string::npos && lower(row.value("id", std::string())).find(wanted) == std::string::npos) return;
+            if (x4::folded(row.value("name", std::string())).find(wanted) == std::string::npos && x4::folded(row.value("id", std::string())).find(wanted) == std::string::npos) return;
             if (++all <= 100) out.push_back({{"kind", kind}, {"id", row.at("id")}, {"name", row.value("name", std::string())}});
         };
         for (auto& k : ask("entity.kinds"))
@@ -538,9 +533,9 @@ json McpServer::call_tool(const std::string& name, const json& args) {
         auto e = ask("script.describe", {{"path", args.at("path")}, {"ai", args.value("ai", false)}});
         if (e.is_null()) throw x4::Error("the schema has no such element there");
         json out = {{"element", e.at("name")}, {"help", e.at("help")}, {"attributes", e.at("attributes")}, {"children", json::array()}};
-        const auto wanted = lower(str("find"));
+        const auto wanted = x4::folded(str("find"));
         for (auto& c : e.at("children"))
-            if (wanted.empty() || lower(dump(c)).find(wanted) != std::string::npos) out["children"].push_back({{"name", c.at("name")}, {"help", c.at("help")}});
+            if (wanted.empty() || x4::folded(dump(c)).find(wanted) != std::string::npos) out["children"].push_back({{"name", c.at("name")}, {"help", c.at("help")}});
         return say(out);
     }
     if (name == "script_create") return say(ask("script.create", {{"file", str("file")}, {"start", str("start")}, {"event", str("event")}}));
@@ -562,9 +557,9 @@ json McpServer::call_tool(const std::string& name, const json& args) {
 
     if (name == "x4_methods") {
         json out = json::array();
-        const auto wanted = lower(str("find"));
+        const auto wanted = x4::folded(str("find"));
         for (auto& m : mcp_methods())
-            if (wanted.empty() || lower(std::string(m.name) + " " + m.what).find(wanted) != std::string::npos)
+            if (wanted.empty() || x4::folded(std::string(m.name) + " " + m.what).find(wanted) != std::string::npos)
                 out.push_back({{"method", m.name}, {"params", m.params}, {"what", m.what}, {"writes", m.writes}});
         return say(out);
     }

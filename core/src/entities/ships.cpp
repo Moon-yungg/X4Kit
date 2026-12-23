@@ -96,7 +96,7 @@ bool is_mount(const pugi::xml_node& c) {
 }
 
 Field mount_place(const char* axis, const char* label) {
-    return {.key = axis, .label = label, .type = FieldType::Number, .path = std::string("offset/position/@") + axis, .unit = L("m"), .readonly = true};
+    return {.key = axis, .label = label, .type = FieldType::Number, .path = std::string("offset/position/@") + axis, .unit = L("m")};
 }
 
 Field macro_name(const char* key, const char* label, const char* attribute, const char* help = "") {
