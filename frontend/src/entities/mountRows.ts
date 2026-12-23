@@ -41,22 +41,46 @@ const distance = (r: Row, p: Point) => Math.hypot(at(r, "x") - p[0], at(r, "y") 
 const nearest = (rows: Row[], p: Point) => rows.reduce<Row | undefined>((a, b) => (!a || distance(b, p) < distance(a, p) ? b : a), undefined);
 const alike = (rows: Row[], kind: MountKind, size: string) => rows.filter((r) => mountKind(r) === kind && mountSize(r) === size);
 
+// what is on sale (host model.equipment). A place takes what has all its tags among the place's (docs/formats/xmf.md)
+export interface Gear { macro: string; name: string; tags: string }
+const needs = (g: Gear) => g.tags.split(/\s+/).filter((w) => w && w !== "component");
+export const takes = (tags: string, gear: readonly Gear[]): Gear[] => {
+  const has = new Set(tags.split(/\s+/));
+  return gear.filter((g) => needs(g).length && needs(g).every((w) => has.has(w)));
+};
+const gearOf = (kind: MountKind, size: string, gear: readonly Gear[]) => gear.filter((g) => needs(g).includes(kind) && needs(g).includes(size) && !needs(g).includes("mandatory"));  // (one ship's own part, which it may not fly without)
+const joined = (kind: MountKind, size: string, gear: readonly Gear[]) => [...new Set([kind, size, ...gear.flatMap(needs)])].join(" ");
+
+// what a place can be made to take: each kind of equipment that asks for the same tags, and all of its size together
+export interface Offer { tags: string; gear: Gear[] }
+export function offersFor(kind: MountKind, size: string, gear: readonly Gear[]): { all: Offer | null; each: Offer[] } {
+  const of = gearOf(kind, size, gear), found = new Map<string, Offer>();
+  for (const g of of) {
+    const tags = joined(kind, size, [g]), fit = takes(tags, of);
+    found.set(fit.map((x) => x.macro).join(), { tags, gear: fit });
+  }
+  return { all: of.length ? { tags: joined(kind, size, of), gear: of } : null, each: [...found.values()] };
+}
+
 // the sizes to choose from: what the ship has already, and what is sold for many ships (a weapon of size L fits one
 // ship's own places only)
-export function sizesFor(kind: MountKind, rows: Row[]): string[] {
+export function sizesFor(kind: MountKind, rows: Row[], gear: readonly Gear[] = []): string[] {
   const usual = { turret: ["medium", "large"], weapon: ["small", "medium"], engine: [], shield: ["medium"] }[kind] as string[];
-  return ["small", "medium", "large", "extralarge"].filter((s) => usual.includes(s) || alike(rows, kind, s).length);
+  return ["small", "medium", "large", "extralarge"].filter((s) => (usual.includes(s) && (!gear.length || gearOf(kind, s, gear).length)) || alike(rows, kind, s).length);
 }
 
 // The words that say what fits: those of the nearest place of its kind and size, without what is about that place alone.
-// Without one, what most ships of the game write there
-export function tagsFor(kind: MountKind, size: string, rows: Row[], p: Point): string {
+// Without one, what most ships of the game write there; and where that takes nothing (a mod with equipment of its own),
+// whatever takes all that is sold
+export function tagsFor(kind: MountKind, size: string, rows: Row[], p: Point, gear: readonly Gear[] = []): string {
   const like = nearest(alike(rows, kind, size), p);
-  if (like) return wordsOf(like, "tags").filter((w) => !/^(symmetry|platformcollision$|mandatory$)/.test(w)).join(" ");
+  if (like && isOwnPlace(like)) return wordsOf(like, "tags").join(" ");
+  if (like) return wordsOf(like, "tags").filter((w) => !/^(symmetry|platformcollision$|mandatory$|component$)/.test(w)).join(" ");
   const has = (word: string) => rows.some((r) => wordsOf(r, "tags").includes(word));
   const grouped = rows.some((r) => wordsOf(r, "group").length), family = kind === "weapon" || (has("advanced") && !has("standard")) ? "advanced" : "standard";  // (most weapons on sale are "advanced")
   const hit = size === "medium" && kind !== "engine" ? (grouped ? "hittable" : "unhittable") : "";
-  return [kind, size, family, kind === "turret" || kind === "weapon" ? "combat" : "", kind === "turret" && grouped ? "missile" : "", kind === "weapon" ? "missile" : "", hit].filter(Boolean).join(" ");
+  const usual = [kind, size, family, kind === "turret" || kind === "weapon" ? "combat" : "", kind === "turret" && grouped ? "missile" : "", kind === "weapon" ? "missile" : "", hit].filter(Boolean).join(" ");
+  return takes(usual, gear).length ? usual : offersFor(kind, size, gear).all?.tags ?? usual;
 }
 
 // On large ships turrets, engines and the shields beside them come in groups that are fitted together; every one of the
@@ -64,12 +88,25 @@ export function tagsFor(kind: MountKind, size: string, rows: Row[], p: Point): s
 export const needsGroup = (r: Row, rows: Row[]) =>
   rows.some((o) => wordsOf(o, "group").length && !isOwnPlace(o)) && !(mountKind(r) === "weapon" || (mountKind(r) === "shield" && ["large", "extralarge"].includes(mountSize(r))));
 export function groupsFor(r: Row, rows: Row[]): string[] {
-  const p: Point = [at(r, "x"), at(r, "y"), at(r, "z")], key = (o: Row) => wordsOf(o, "tags").sort().join(" "), found = new Map<string, number>();
+  const p: Point = [at(r, "x"), at(r, "y"), at(r, "z")], key = (o: Row) => wordsOf(o, "tags").filter((w) => w !== "component").sort().join(" "), found = new Map<string, number>();
   for (const g of new Set(rows.filter((o) => o !== r).flatMap((o) => wordsOf(o, "group")))) {
     const same = rows.filter((o) => o !== r && wordsOf(o, "group").includes(g) && mountKind(o) === mountKind(r));
     if (same.length && same.every((o) => key(o) === key(r))) found.set(g, Math.min(...same.map((o) => distance(o, p))));
   }
   return [...found].sort((a, b) => a[1] - b[1]).map(([g]) => g);
+}
+// a place of one's own made to take other things, and with `both` its twin. A group holds only like places: it leaves its old one
+export function taking(rows: Row[], row: Row, tags: string, both: boolean): Row[] {
+  const twin = both ? partnerOf(row, rows) : undefined;
+  let next = rows;
+  for (const r of [row, twin]) {
+    if (!r || !isOwnPlace(r)) continue;
+    const to = { ...r, tags: textValue(tags) };
+    const rest = next.map((x) => (x === r ? to : x));
+    const fits = !needsGroup(to, rest) ? to : { ...to, group: textValue(groupsFor(to, rest)[0] ?? freshGroup(rest)) };
+    next = rest.map((x) => (x === to ? fits : x));
+  }
+  return next;
 }
 export function freshGroup(rows: Row[]): string {
   const used = new Set(rows.flatMap((r) => wordsOf(r, "group")));
@@ -88,11 +125,11 @@ export function placed(rows: Row[], row: Row, to: { at?: Point; turn?: Angles },
 }
 
 const metres = (v: number) => textValue(String(Math.round(v * 1000) / 1000 || 0));
-function made(kind: MountKind, size: string, rows: Row[], p: Point, turn: string): Row {
+function made(kind: MountKind, size: string, rows: Row[], p: Point, turn: string, gear: readonly Gear[]): Row {
   const names = new Set(rows.map((r) => r.name?.text.toLowerCase()));
   let i = 1;
   while (names.has(`${kOwnPlace}${kind}_${String(i).padStart(2, "0")}`)) ++i;
-  const r: Row = { name: textValue(`${kOwnPlace}${kind}_${String(i).padStart(2, "0")}`), tags: textValue(tagsFor(kind, size, rows, p)), group: textValue(""), x: metres(p[0]), y: metres(p[1]), z: metres(p[2]), turn: textValue(turn) };
+  const r: Row = { name: textValue(`${kOwnPlace}${kind}_${String(i).padStart(2, "0")}`), tags: textValue(tagsFor(kind, size, rows, p, gear)), group: textValue(""), x: metres(p[0]), y: metres(p[1]), z: metres(p[2]), turn: textValue(turn) };
   return needsGroup(r, rows) ? { ...r, group: textValue(groupsFor(r, rows)[0] ?? freshGroup(rows)) } : r;
 }
 
@@ -105,14 +142,16 @@ function liftOf(kind: MountKind, size: string, tags: string): number {
 }
 
 // a new place on the hull, and with `both` its twin on the other side, unless it is in the middle
-export function placesAt(kind: MountKind, size: string, rows: Row[], spot: { at: Point; normal: Point }, both: boolean): Row[] {
+export function placesAt(kind: MountKind, size: string, rows: Row[], spot: { at: Point; normal: Point }, both: boolean, gear: readonly Gear[] = []): Row[] {
   const middle = Math.abs(spot.at[0]) <= Math.max(0.05, Math.hypot(...spot.at) * 0.01);
   // (in the middle it stands straight, unless the surface there faces sideways)
   const normal: Point = middle && Math.abs(spot.normal[0]) < 0.5 ? [0, spot.normal[1], spot.normal[2]] : spot.normal;
-  const up = liftOf(kind, size, tagsFor(kind, size, rows, spot.at)) / (Math.hypot(...normal) || 1);
+  const tags = tagsFor(kind, size, rows, spot.at, gear);
+  // (a place for everything on sale holds a mod's guns: how deep those reach, nobody has measured)
+  const up = (tags === offersFor(kind, size, gear).all?.tags ? 0 : liftOf(kind, size, tags)) / (Math.hypot(...normal) || 1);
   const p: Point = [middle ? 0 : spot.at[0] + normal[0] * up, spot.at[1] + normal[1] * up, spot.at[2] + normal[2] * up];
   const turn = kind === "engine" ? [0, 0, 0] as const : standingOn(normal);  // (an engine pushes to the front, wherever it sits)
-  const first = made(kind, size, rows, p, anglesText([...turn]));
+  const first = made(kind, size, rows, p, anglesText([...turn]), gear);
   if (!both || middle) return [first];
-  return [first, made(kind, size, [...rows, first], [-p[0], p[1], p[2]], anglesText(mirrored(readAngles(first.turn.text))))];
+  return [first, made(kind, size, [...rows, first], [-p[0], p[1], p[2]], anglesText(mirrored(readAngles(first.turn.text))), gear)];
 }

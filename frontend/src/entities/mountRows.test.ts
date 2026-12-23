@@ -1,6 +1,6 @@
 import { describe, expect, it, test } from "vitest";
 import { byLabel, gunOf, slotLabels, type Slots } from "../equipment";
-import { groupsFor, mountKind, partnerOf, placed, placesAt, sizesFor, tagsFor } from "./mountRows";
+import { groupsFor, mountKind, offersFor, partnerOf, placed, placesAt, sizesFor, tagsFor, takes, taking } from "./mountRows";
 import { readAngles, rotate, rotationOf, standingOn } from "../angles";
 import type { Row } from "./model";
 
@@ -85,5 +85,33 @@ describe("a new place", () => {
     // the game's own stay where they are
     const game = placed(rows, large[0], { at: [0, 0, 0], turn: [90, 0, 0] }, true);
     expect([game[0].x.text, game[0].turn.text, game[1].turn.text]).toEqual(["-50", "90 0 0", "-90 0 0"]);
+  });
+});
+
+describe("what a new place takes", () => {
+  // as the Star Wars mod has it: every gun asks for a tag of its own, and the ship's places say "component"
+  const gear = [
+    { macro: "rg9", name: "RG9", tags: "component weapon small rg9" }, { macro: "hm6", name: "HM-6", tags: "component weapon small hm6" },
+    { macro: "odd", name: "Odd", tags: "component turret medium quad symmetry_1" },  // (one of the mod's asks for that, too)
+    { macro: "torpedo", name: "Torpedo", tags: "component weapon small missile" }, { macro: "quad", name: "Quad", tags: "component turret medium quad " }, { macro: "dual", name: "Dual", tags: "component turret medium dual" },
+  ];
+  const at = (name: string, tags: string, x: number): Row => ({ ...row(name, tags, String(x), "0", "2"), group: { text: "" } });
+  const ship = [at("con_weapon_01", "component weapon small rg9 symmetry_1 symmetry_right", 2), at("con_weapon_02", "component weapon small rg9 symmetry_1 symmetry_left", -2), at("con_weapon_03", "component weapon small hm6 symmetry_2", 1)];
+  const names = (tags: string) => takes(tags, gear).map((g) => g.name);
+  it("follows the nearest place, and takes all that is sold where no usual words fit", () => {
+    expect(names(tagsFor("weapon", "small", ship, [2.2, 0, 2], gear))).toEqual(["RG9"]);
+    expect(names(tagsFor("weapon", "small", ship, [0.9, 0, 2], gear))).toEqual(["HM-6"]);
+    expect(names(tagsFor("turret", "medium", ship, [0, 1, 0], gear))).toEqual(["Odd", "Quad", "Dual"]);
+    expect(placesAt("turret", "medium", ship, { at: [2, 1, 0], normal: [0, 1, 0] }, true, gear).map((r) => names(r.tags.text).length)).toEqual([3, 3]);
+    expect(sizesFor("turret", ship, gear)).toEqual(["medium"]);
+  });
+  it("can be made to take other things, with its twin", () => {
+    const rows = [...ship, ...placesAt("weapon", "small", ship, { at: [2.2, 0, 3], normal: [0, 1, 0] }, true, gear)];
+    const { all, each } = offersFor("weapon", "small", gear);
+    expect(each.map((o) => o.gear.map((g) => g.name))).toEqual([["RG9"], ["HM-6"], ["Torpedo"]]);
+    const next = taking(rows, rows[3], all!.tags, true);
+    expect(next.slice(3).map((r) => names(r.tags.text))).toEqual([["RG9", "HM-6", "Torpedo"], ["RG9", "HM-6", "Torpedo"]]);
+    expect(taking(rows, rows[0], all!.tags, true)).toEqual(rows);  // the ship's own stay
+    expect(names(taking(rows, rows[3], each[1].tags, false)[4].tags.text)).toEqual(["RG9"]);
   });
 });

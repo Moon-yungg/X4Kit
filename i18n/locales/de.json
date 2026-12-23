@@ -3539,5 +3539,12 @@
   "X4Kit is free software: its source code is public. Mods made with it are yours. Parts of the interface come from CDKit, by Daebak and Dofo7777.": "X4Kit ist freie Software: Der Quellcode ist öffentlich. Mods, die du damit machst, gehören dir. Teile der Oberfläche stammen aus CDKit, von Daebak und Dofo7777.",
   "Move the place": "Platz verschieben",
   "Turn the place": "Platz drehen",
-  "%1 % of its top speed": "%1 % des Reisetempos"
+  "%1 % of its top speed": "%1 % des Reisetempos",
+  "What fits here": "Was hier hineinpasst",
+  "Which equipment the ship menu offers for this place.": "Welche Ausrüstung das Schiffsmenü für diesen Platz anbietet.",
+  "nothing on sale": "nichts, was verkauft wird",
+  "everything of this size (%1)": "alles in dieser Größe (%1)",
+  "%1 and %2 more": "%1 und %2 weitere",
+  "reloading": "lädt nach",
+  "ready": "bereit"
 }

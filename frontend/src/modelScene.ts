@@ -498,7 +498,7 @@ export class ModelScene {
       cancelAnimationFrame(this.turning);
       const { camera, controls } = this;
       this.playing = new PlayStage(
-        { camera, target: controls.target, muzzle: (g) => this.muzzleOf(g), redraw: () => (controls.update(), this.render()) },
+        { camera, target: controls.target, muzzle: (g, unseen) => this.muzzleOf(g, unseen), redraw: () => (controls.update(), this.render()) },
         { ...setup, radius: this.radius }, { dust: cssColor("--model-dust"), shot: cssColor("--model-shot") });
       this.scene.add(this.playing.group);
       if (setup.view) {  // from behind and above, where the shots go
@@ -512,7 +512,7 @@ export class ModelScene {
   }
 
   // where a gun's shots leave it and which way: ahead when it can point there and nothing of its ship is in between
-  private muzzleOf({ slot, item, range }: PlayGun): Muzzle | null {
+  private muzzleOf({ slot, item, range }: PlayGun, unseen: boolean): Muzzle | null {
     const key = slot.toLowerCase(), b = new Box3();
     let turn: Quat | undefined;
     const others: Mesh[] = [];
@@ -523,7 +523,12 @@ export class ModelScene {
         turn ??= this.turns.get(key)?.turn ?? part.turn;
       } else others.push(mesh);
     }
-    if (b.isEmpty()) return null;
+    if (b.isEmpty()) {
+      // nothing to see of it: it fires from its place, or from the ship's middle
+      if (!unseen) return null;
+      const place = this.turns.get(key), [x, y, z] = place?.at ?? [0, 0, 0], own = place ? rotate(place.turn, [0, 0, 1]) : [0, 0, 1];
+      return { at: new Vector3(x, y, -z), way: item.class.includes("turret") ? new Vector3(0, 0, -1) : new Vector3(own[0], own[1], -own[2]), ahead: true };
+    }
     // (a gun by itself is read as its ship would hold it: its barrels ahead, along -z too)
     const own = turn ? rotate(turn, [0, 0, 1]) : [0, 0, 1];
     const way = new Vector3(own[0], own[1], -own[2]);

@@ -19,12 +19,14 @@ export interface Controls extends Steer {
   fire: boolean;
   done?: boolean;     // the programme is over
 }
+// loads: a launcher, which does not get hot; its share is how far the next missile is loaded
+export interface Heat { share: number; overheated: boolean; loads?: boolean }
 export interface PlayState {
   time: number;
   distance: number;
   turned: number;     // degrees, sideways
   motion: Motion | null;
-  heat: ReadonlyMap<string, { share: number; overheated: boolean }>;  // by macro: the hottest of its kind
+  heat: ReadonlyMap<string, Heat>;  // by macro: the hottest of its kind
   shots: number;
   silent: number;     // guns that cannot fire ahead
   damage: number;
@@ -42,13 +44,14 @@ export interface PlaySetup {
 export interface PlayHost {
   camera: { position: Vector3 };
   target: Vector3;
-  muzzle: (gun: PlayGun) => Muzzle | null;
+  muzzle: (gun: PlayGun, unseen: boolean) => Muzzle | null;  // unseen: it has no model of its own (launchers inside a hull)
   redraw: () => void;
 }
 
 const kDust = 420, kShots = 1500, kBeams = 200;
 const kFlash = 0.05;  // seconds a muzzle flashes
 const kStep = 1 / 60;
+const kPatience = 1;  // seconds a gun's model may take
 
 export class PlayStage {
   readonly group = new Group();
@@ -119,7 +122,7 @@ export class PlayStage {
     // whether a gun is free ahead costs a look through the whole hull: one gun a frame
     const unknown = this.guns.find((g) => g.muzzle === undefined);
     if (unknown) {
-      unknown.muzzle = this.host.muzzle(unknown.gun) ?? undefined;
+      unknown.muzzle = this.host.muzzle(unknown.gun, this.state.time > kPatience) ?? undefined;
       // (its model may still be on the way: the others first)
       if (!unknown.muzzle) this.guns.push(...this.guns.splice(this.guns.indexOf(unknown), 1));
       this.state.silent = this.guns.filter((g) => g.muzzle && !g.muzzle.ahead).length;
@@ -182,7 +185,7 @@ export class PlayStage {
     this.shots = this.shots.filter((b) => b.left > 0);
     for (const f of this.lit) f.left -= dt;
     this.lit = this.lit.filter((f) => f.left > 0);
-    const heat = new Map<string, { share: number; overheated: boolean }>();
+    const heat = new Map<string, Heat>();
     for (const { gun, firing, muzzle } of this.guns) {
       const { fire } = gun;
       const n = firing.shots;
@@ -193,6 +196,7 @@ export class PlayStage {
         const share = firing.heat / firing.limit, known = heat.get(gun.item.macro);
         if (!known || share > known.share || firing.overheated) heat.set(gun.item.macro, { share, overheated: firing.overheated || !!known?.overheated });
       }
+      if (fire.missile && !firing.limit && firing.ready < (heat.get(gun.item.macro)?.share ?? 2)) heat.set(gun.item.macro, { share: firing.ready, overheated: false, loads: true });
       if (!muzzle || !out.length) continue;
       if (this.lit.length < kBeams) this.lit.push({ at: muzzle.at, left: fire.beam ? dt / 2 : kFlash });
       if (fire.beam) this.beams.push({ from: muzzle.at, way: muzzle.way, range: fire.range });

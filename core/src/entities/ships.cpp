@@ -89,7 +89,7 @@ bool is_mount(const pugi::xml_node& c) {
     std::istringstream list(c.attribute("tags").value());
     bool found = false;
     for (std::string w; list >> w;) {
-        if (w == "component") return false;
+        if (w == "part") return false;  // geometry. ("component" marks an equipment's own side; the Star Wars mod writes it on its ships' places too)
         found |= w == "turret" || w == "weapon" || w == "engine" || w == "shield";
     }
     return found;

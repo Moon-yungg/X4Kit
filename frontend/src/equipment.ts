@@ -55,10 +55,14 @@ export function gunOf(data: Slots, slot: string, choices: Choices): Item | null 
   return (macro ? data.items.find((i) => same(i.macro, macro)) : fit.find((i) => i.sold && i.range) ?? fit.find((i) => i.range)) ?? null;
 }
 
-// what a view hangs at a place nobody has equipped: what the button "Fill empty slots" would
+// what a view hangs at a place nobody has equipped: what the button "Fill empty slots" would, and of several as good the
+// lowest one (a mod's "medium" turrets go up to the size of a fighter; how high it turns above its foot tells)
 export function starterFor(data: Slots, name: string): string {
   const slots = data.slots.filter((s) => s.name === name);
-  return slots[0]?.macro || (fillEmpty(groupSlots({ ...data, slots }), data.macro, {})[name] ?? "");
+  if (slots[0]?.macro) return slots[0].macro;
+  const high = (i: Item) => (i.range ? Math.abs(i.range.at?.[1] ?? 0) : Infinity);
+  const groups = groupSlots({ ...data, slots }).map((g) => ({ ...g, choices: [...g.choices].sort((a, b) => (high(a) === high(b) ? 0 : high(a) - high(b))) }));
+  return fillEmpty(groups, data.macro, {})[name] ?? "";
 }
 
 // the choices whose slot is as it was: the game's model refuses one for a slot that is gone or takes other things now

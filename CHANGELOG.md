@@ -3,6 +3,15 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.3]
+
+- Ships: "What fits here" says which weapons, turrets, shields or engines a new place takes: one kind, or everything of its
+  size.
+- Fixed: ships of mods that mark their weapon places in their own way (such as Star Wars Interworlds) did not list them, and
+  new places on them took hardly anything.
+- Fixed: missile launchers without a model of their own did not fire in the 3D view. Launchers now show how far the next
+  missile is loaded.
+
 ## [0.9.2]
 
 - Interface: panels of your own on the screen, placed with the mouse. Texts, bars, areas and pictures, bound to values such

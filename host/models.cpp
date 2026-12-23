@@ -751,6 +751,15 @@ json slots_request(const ModelContext& ctx, const json& params) {
     return r;
 }
 
+// what a ware sells, with the tags a place needs for it: what a new place is offered to take (frontend mountRows.ts)
+json equipment_request(const ModelContext& ctx) {
+    json r = json::array();
+    auto shared = shared_of(ctx.game);
+    for (auto& e : equipment_of(*shared, ctx))
+        if (!e.ware.empty()) r.push_back({{"macro", e.macro}, {"name", e.name.empty() ? "" : ctx.resolve_text(e.name)}, {"tags", e.tags}});
+    return r;
+}
+
 // --- what flight and fire are worked out from (frontend/src/play.ts)
 
 // a macro's own element and class; null when there is none
@@ -965,6 +974,7 @@ json handle_model(const ModelContext& ctx, const std::string& method, const json
     if (method == "model.owners") return owners_request(ctx);
     if (method == "model.textures") return textures_request(ctx, params);
     if (method == "model.slots") return slots_request(ctx, params);
+    if (method == "model.equipment") return equipment_request(ctx);
     if (method == "model.play") return play_request(ctx, params);
     if (method == "model.search") return search_request(ctx, params);
     throw x4::Error("unknown method " + method);

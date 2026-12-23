@@ -295,7 +295,7 @@ export function PlayPanel({ scene, name, title, equipment, equip, values, range,
           <div className="play-bars">
             {m && flight!.boost > 0 && (running === "boost" || running === "fly") && <Bar name={t("Boost")} share={m.boost / flight!.boostTime} look="play-bar-boost" />}
             {m?.travelling && <Bar name={t("Travel drive")} share={m.speed / flight!.travel} look="play-bar-boost" says={t("%1 % of its top speed", Math.floor(Math.min(1, m.speed / flight!.travel) * 100 + 1e-6))} />}
-            {(running === "fire" || running === "fly") && [...state.heat].map(([macro, h]) => <Bar key={macro} name={nameOf(macro)} share={h.share} look={h.overheated && "play-bar-hot"} says={h.overheated ? t("overheated") : ""} />)}
+            {(running === "fire" || running === "fly") && [...state.heat].map(([macro, h]) => <Bar key={macro} name={nameOf(macro)} share={h.share} look={h.loads ? "play-bar-boost" : h.overheated && "play-bar-hot"} says={h.loads ? (h.share < 1 ? t("reloading") : t("ready")) : h.overheated ? t("overheated") : ""} />)}
           </div>
           {running === "fire" && state.silent > 0 && <div className="play-line">{t("Cannot fire ahead: %1 of %2", state.silent, guns.length)}</div>}
           {running === "fly" && <div className="play-line">{t("W/S speed, arrows steer, A/D roll, Shift boost, T travel drive, Space fires")}</div>}

@@ -853,7 +853,7 @@ static void add_turrets(World& w) {
     add("assets/macros/turret_t_macro.xml", "<macros><macro name='turret_t_macro' class='turret'><component ref='turret_t'/><properties><rotationspeed max='5'/></properties></macro></macros>");
     add("assets/ship_hull.xml", "<components><component name='ship_hull' class='ship_s'><connections>"
                                 "<connection name='con_space' tags='part'/>"
-                                "<connection name='con_turret_01' tags='turret medium '><offset><position x='1' y='2' z='3'/></offset></connection>"
+                                "<connection name='con_turret_01' tags='component turret medium '><offset><position x='1' y='2' z='3'/></offset></connection>"
                                 "<connection name='con_turret_02' tags='turret medium '><offset><position x='-1' y='2' z='3'/><quaternion qx='-2.3e-09' qy='0' qz='0.9999999' qw='1.1e-08'/></offset></connection>"
                                 "</connections></component></components>");
     add("assets/turret_t.xml", "<components><component name='turret_t' class='turret'><connections>"
@@ -875,7 +875,7 @@ TEST(entity_ship_turns_its_mounts) {
     World w;
     add_turrets(w);
     auto d = w.store().read(kind("ship"), "ship_a", 44);
-    CHECK_EQ(d->values.at("mounts").rows.size(), std::size_t(2));  // not the hull's own connection
+    CHECK_EQ(d->values.at("mounts").rows.size(), std::size_t(2));  // not the hull's own connection; a mod's place that says "component", too
     CHECK_EQ(d->values.at("mounts").rows[1].at("turn").text, std::string("0 0 180"));
     CHECK_EQ(w.save(w.store().edit(kind("ship"), "ship_a", {{"mounts", turned(w.store(), "ship_a", "con_turret_01", "0 0 90")}}, 44)), std::size_t(1));
     d = w.store().read(kind("ship"), "ship_a", 44);

@@ -250,6 +250,8 @@ export class Firing {
   private inClip = 0;
   constructor(readonly gun: PlayItem, readonly fire: Fire) {}
 
+  // how far the next shot is loaded, 0 to 1
+  get ready() { return this.fire.interval > 0 ? 1 - Math.max(0, this.wait) / Math.max(this.fire.interval, this.fire.clipReload, this.wait) : 0; }
   get limit() { return this.gun.values.overheat ?? 0; }
 
   // the shots of the next dt seconds, as how long ago each left; a beam: one entry while it burns

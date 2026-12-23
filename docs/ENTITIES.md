@@ -118,7 +118,11 @@ the surface, and decides what the file needs:
 
 - `tags` say what fits. They come from the nearest place of the same kind and size, without what is about that place alone
   (`symmetry...`, `platformcollision`, `mandatory`); without one, the words most ships write (`advanced` weapons and medium
-  turrets on S and M, `standard` ones on L and XL).
+  turrets on S and M, `standard` ones on L and XL). Where nothing on sale takes those (a mod with equipment of its own), the
+  words of everything on sale in that size together. "What fits here" sets them by hand, told by the names of what fits
+  (`offersFor`, host `model.equipment`).
+- Places of the ship itself are all connections with one of the four kinds. `component` marks an equipment's own side; the Star
+  Wars mod writes it on its ships' places too, so it does not rule a place out. New places are made without it.
 - `group`: all turrets, engines and medium shields of the game's L and XL ships are in one (1,100 turrets, no exception), S and M
   ships' nearly never (9 of 121), weapons and main shields hardly ever. A group's places of one kind always have the same tags. A new place joins the nearest group it
   matches, else it gets `group_x4kit_NN`.
