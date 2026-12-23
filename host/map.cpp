@@ -34,7 +34,7 @@ json handle_map(const x4::EntityStore& store, const x4::AssetIndex& index, const
     };
     auto open = [&](const std::string& p) { return store.document(p); };
     const auto galaxies = x4::galaxies_of(index, open);
-    const auto galaxy = x4::chosen_galaxy(index, galaxies, text("galaxy"));
+    const auto galaxy = x4::chosen_galaxy(galaxies, text("galaxy"));
     json choices = json::array();
     for (auto& g : galaxies) choices.push_back({{"macro", g.macro}, {"starts", g.starts}});
     if (method == "map.members") {

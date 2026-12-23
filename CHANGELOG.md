@@ -3,6 +3,11 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.8]
+
+- Fixed: with a mod that brings a galaxy of its own, the map and the reports could stay on the empty galaxy of the main game when
+  that was the one chosen before: every faction with 0 sectors and 0 stations, and nothing to choose.
+
 ## [0.9.7]
 
 - New area "Reports": how your ships, weapons, shields and engines compare with others of their class, what wares cost and

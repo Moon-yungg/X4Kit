@@ -284,10 +284,12 @@ std::vector<GalaxyChoice> galaxies_of(const AssetIndex& index, const OpenXml& op
     return out;
 }
 
-std::string chosen_galaxy(const AssetIndex& index, const std::vector<GalaxyChoice>& all, std::string_view wanted) {
-    std::string galaxy(wanted);
-    if (galaxy.empty() && !all.empty()) galaxy = all.front().macro;
-    return galaxy.empty() || !index.macros.resolve(galaxy) ? std::string(kGalaxyMacro) : galaxy;
+std::string chosen_galaxy(const std::vector<GalaxyChoice>& all, std::string_view wanted) {
+    // only what is offered: a choice remembered from another mod may name a galaxy no start uses now, which would be shown
+    // all empty and, as the only one left to choose is another, without a way back
+    for (auto& g : all)
+        if (lower(g.macro) == lower(wanted)) return g.macro;
+    return all.empty() ? std::string(kGalaxyMacro) : all.front().macro;
 }
 
 }  // namespace x4

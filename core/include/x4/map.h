@@ -73,7 +73,7 @@ struct GalaxyChoice {
     int starts = 0;
 };
 std::vector<GalaxyChoice> galaxies_of(const AssetIndex& index, const OpenXml& open);
-// `wanted` if there is such a galaxy, else the one most game starts use
-std::string chosen_galaxy(const AssetIndex& index, const std::vector<GalaxyChoice>& all, std::string_view wanted);
+// `wanted` if it is one of `all`, else the one most game starts use
+std::string chosen_galaxy(const std::vector<GalaxyChoice>& all, std::string_view wanted);
 
 }  // namespace x4

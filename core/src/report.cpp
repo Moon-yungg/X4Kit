@@ -293,7 +293,7 @@ Report economy(const EntityStore& store, int lang) {
 GalaxyMap galaxy_of(const EntityStore& store, int lang, std::string_view wanted, Report& r) {
     auto open = [&](const std::string& p) { return store.document(p); };
     r.galaxies = galaxies_of(store.index(), open);
-    r.galaxy = chosen_galaxy(store.index(), r.galaxies, wanted);
+    r.galaxy = chosen_galaxy(r.galaxies, wanted);
     return load_map(store.index(), open, [&](std::string_view s) { return store.readable(s, lang); }, r.galaxy);
 }
 std::string joined(const std::vector<std::string>& v) {

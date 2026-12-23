@@ -1194,6 +1194,14 @@ TEST(report_tables) {
     CHECK(cell(x4::make_report(s, "balance:ship", 49), "ship_a", "hull").number == 3100);
 }
 
+TEST(galaxy_remembered_from_another_mod) {
+    const std::string main(x4::kGalaxyMacro);
+    CHECK_EQ(x4::chosen_galaxy({{"swi_galaxy_macro", 6}}, main), std::string("swi_galaxy_macro"));  // no start uses the game's own any more
+    CHECK_EQ(x4::chosen_galaxy({{"swi_galaxy_macro", 6}, {main, 1}}, "XU_EP2_Universe_Macro"), main);
+    CHECK_EQ(x4::chosen_galaxy({{"swi_galaxy_macro", 6}, {main, 1}}, ""), std::string("swi_galaxy_macro"));
+    CHECK_EQ(x4::chosen_galaxy({}, "gone_macro"), main);
+}
+
 TEST(report_modules_are_no_wares) {
     World w;
     w.put("mod/libraries/wares.xml", "<diff><add sel='/wares'><ware id='struct_own_01' transport='container' tags='module'><component ref='ship_a_macro'/></ware></add></diff>");
