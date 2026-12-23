@@ -2,12 +2,15 @@
 // A component's visible geometry: its <connection>s with <parts>, placed by their <offset>s and `parent` chains, each
 // part's LOD file (<source geometry>/<part>-lod<N>.xmf; <part ref="comp.part"> from that component's geometry) read
 // and gathered for export. docs/formats/xmf.md ("Models")
+#include <array>
 #include <map>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include <pugixml.hpp>
 
 #include "x4/mesh.h"
 
@@ -42,6 +45,7 @@ struct ModelPart {
     std::string error;       // why it is not in the export (missing file, parse error, unresolved parent)
     std::string slot;        // where its component is attached: "con_engine_01", nested "con_a/con_b"; empty for the
                              // model's own parts (ModelOptions::connected adds the others, after them)
+    std::array<float, 4> slot_turn{0, 0, 0, 1};  // the rotation of the root component's connection that slot begins at
 };
 
 struct ModelOptions {
@@ -112,12 +116,22 @@ struct EquipmentSlots {
 // the slots of a ship (any macro); throws Error for an unknown one
 EquipmentSlots equipment_slots(const GameFs& fs, const AssetIndex& index, std::string_view macro, const std::string& loadout = {});
 
+// How far a weapon's parts turn, by the <restrictions> of its component's connections: degrees from ahead, up and to the
+// right positive. A range that is not there is all around
+struct TurningRange {
+    bool turns = false, tilts = false;                 // has a part that goes sideways, up and down
+    std::optional<std::array<float, 2>> yaw, tilt;     // from, to
+    std::array<float, 3> at{0, 0, 0};                  // about where, in the component
+};
+TurningRange turning_range(const pugi::xml_node& component);
+
 struct Equipment {
     std::string macro;
     std::string cls;   // "engine", "turret", "missileturret", "shieldgenerator" ...
     std::string name;  // <identification name> as written: "{20107,1204}"
     std::string ware;  // the ware that sells it; empty for story variants, drone and missile engines
     std::string tags;  // of its connection tagged "component"
+    TurningRange range;
 };
 
 // every engine, weapon, turret and shield macro with a model: those under assets/props and those a ware sells. Reads

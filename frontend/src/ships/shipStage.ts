@@ -31,6 +31,8 @@ export interface ShipZone {
 }
 
 const token = (name: string, fallback = "gray") => new Color(getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback);
+// kinds of points that look somewhere
+const directed = new Set(["snap", "engine", "weapon", "turret", "shield", "dock"]);
 const kindColour = (kind: string) => token(`--ship-point-${kind}`, "#888");
 
 function free(root: Object3D) {
@@ -184,8 +186,18 @@ export class ShipStage {
     this.draw();
   }
 
+  // a picture that was asked for later may be read sooner: only the last one of each kind counts
+  private asked = { model: 0, template: 0, kept: 0 };
+  private async latest(kind: "model" | "template" | "kept", glb: string): Promise<Object3D | null> {
+    const mine = ++this.asked[kind], next = await load(glb);
+    if (mine === this.asked[kind]) return next;
+    free(next);
+    return null;
+  }
+
   async showModel(glb: string) {
-    const next = await load(glb);
+    const next = await this.latest("model", glb);
+    if (!next) return;
     if (this.model) {
       this.scene.remove(this.model);
       free(this.model);
@@ -195,6 +207,7 @@ export class ShipStage {
     this.place();
   }
   async showTemplate(glb: string | null) {
+    ++this.asked.template;
     this.dropKept();
     if (this.template) {
       this.scene.remove(this.template);
@@ -202,7 +215,9 @@ export class ShipStage {
       this.template = null;
     }
     if (glb) {
-      this.template = await load(glb);
+      const next = await this.latest("template", glb);
+      if (!next) return;
+      this.template = next;
       this.scene.add(this.template);
       this.framed = false;  // (a new template: both in sight again)
     }
@@ -223,6 +238,7 @@ export class ShipStage {
   }
   // what stays of the template, shown with the model: of the template's own scene, or a scene of its own
   async showKept(glb: string | null, ofTemplate = false) {
+    ++this.asked.kept;
     this.dropKept();
     if (ofTemplate && this.template) {
       this.kept = this.template.clone();
@@ -231,7 +247,12 @@ export class ShipStage {
         const mesh = o as Mesh;
         if (mesh.isMesh) mesh.material = Array.isArray(mesh.material) ? mesh.material.map((m) => m.clone()) : mesh.material.clone();
       });
-    } else if (glb) this.kept = await load(glb);
+    } else if (glb) {
+      const next = await this.latest("kept", glb);
+      if (!next) return;
+      this.dropKept();
+      this.kept = next;
+    }
     this.ownKept = !ofTemplate;
     if (this.kept) this.scene.add(this.kept);
     this.setKeeps(this.keeps);
@@ -291,13 +312,14 @@ export class ShipStage {
       m.renderOrder = 10;
       m.position.set(-p.position[0], p.position[1], p.position[2]);
       m.userData.kind = p.kind;
-      if (p.kind === "snap") {  // which way the next module joins: the point's own +z, mirrored like all else
+      if (directed.has(p.kind)) {  // which way it faces, or the next module joins: the point's own +z, mirrored like all else
         const size = Math.max(0.16, length * 0.024), way = new Vector3(0, 0, 1).applyQuaternion(new Quaternion(...p.rotation));
         way.x = -way.x;
         const arrow = new Mesh(new ConeGeometry(size * 0.45, size * 1.6, 12), m.material);
         arrow.renderOrder = 10;
         arrow.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), way);
         arrow.position.copy(way).multiplyScalar(size * 1.2);
+        arrow.visible = p.kind === "snap";  // (the others' when they are chosen: a carrier has dozens)
         m.add(arrow);
       }
       this.markers.add(m);
@@ -312,6 +334,7 @@ export class ShipStage {
       const mat = m.material as MeshBasicMaterial;
       mat.opacity = !name || n === name ? 1 : 0.45;
       m.scale.setScalar(n === name ? 1.6 : 1);
+      if (m.children[0] && m.userData.kind !== "snap") m.children[0].visible = n === name;
     }
     const m = this.byName.get(name);
     if (m && !this.stay) this.gizmo.attach(m);
@@ -352,6 +375,7 @@ export class ShipStage {
   }
 
   dispose() {
+    for (const kind of ["model", "template", "kept"] as const) ++this.asked[kind];  // (what still arrives is freed)
     this.gizmo.detach();
     this.gizmo.dispose();
     this.dropKept();

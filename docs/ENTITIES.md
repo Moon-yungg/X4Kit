@@ -42,8 +42,9 @@ X4Kit finds the files behind it and writes the patches.
 3. `write_project_files` runs `make_diff` against the game **without** the project, for all files before the first is
    written. A file that no longer differs from the game loses its patch.
 
-As with `project.author`, a file's patch is written anew as a whole: comments and `if` conditions written into it by
-hand are not kept.
+What the mod's author wrote into a patch by hand stays: operations that still fit, with their comments and `if`
+conditions; only what the change touches is written anew. All files of a save are written together (`x4/files.h`,
+`FileSet`): each beside its place first, then swapped in, and put back when one fails.
 
 A name is a `{page,id}` reference. Changing it leaves the game's text alone (other entities may use it) and writes a
 text on the project's own page, in the edited language and in English. The page number is 900000 plus a hash of the
@@ -71,6 +72,37 @@ A place (jobs, stations at the start) is picked by the sector's name and written
 often name a zone, which shows as the sector it lies in.
 
 Not covered: What each field does in the running game is read from its name and use in the data, not tested.
+
+## Angles: which way equipment faces, how far a gun turns
+
+Both stand in the **component** file, not in the macro: a field with `part = 2`. Every macro with that component shares
+them (a ship's variants `_a`, `_b`; weapons with the same model).
+
+- **Ships, section `mounts`**: the connections tagged turret, weapon, engine or shield, each with `turn` = "turn pitch
+  roll" in degrees (right, up positive; roll 180 hangs upside down). The path step `angles()` reads and writes the
+  `<quaternion>` of the `<offset>`. `Field::fixed_rows` makes them a choice of a longer list: none comes or goes, and only
+  columns that are not readonly are written. Back at the game's angles, the game's own spelling comes back, so no patch
+  is left.
+- **Weapons, section `range`**: `<limits>` of the `rotation_y` (sideways) and `rotation_x` (up and down) restrictions. No
+  limits: all around. One end alone is met by its mirror; `from` above `to` is refused.
+- A copy (Duplicate) gets a component of its own with the first such change, `<new id>.xml` beside its macros, with an
+  entry in `index/components.xml`; its meshes stay the original's. Removing the copy takes it out.
+- An imported ship's points belong to its import and are turned there; an imported weapon keeps its range when its model
+  is read again.
+
+The 3D view turns to the side the chosen place is on and shows the range of the gun that hangs there (empty: the first on
+sale that fits) as one shell: blue where a shot gets away, red where the ship is in the way further out, ending at the ship
+where that is nearer (`frontend/src/firingRange.ts`: distances to the ship, looked at from the pivot). The map beside it
+(`FireMap.tsx`) has the same directions flat: straight up in the middle, the lowest tilt at the rim, the way the place faces at
+the top; the percentage is the free share of the solid angle. Not covered: that the pivot itself moves a little as the gun
+turns.
+
+**What the game does with it.** No turret of the game or its DLCs is limited sideways, so the ship in the way is not in the
+data. For fights the player does not see, `libraries/parameters.xml` lets only a share of turrets fire:
+`moduleturretchance` 0.7, by `parameters.xsd` "simulating the complex geometry of stations blocking line of sight", and
+`turretfirechance` for the target's position. So what is in the way is meant to count in fights the player does see. **Not
+proven**: that a turret looks before it fires (no script or readable name in `X4.exe` says so), or what becomes of a shot
+into its own ship; and not tried, that the game takes changed angles and limits as they are written.
 
 ## Game starts
 

@@ -1,4 +1,5 @@
 // missions: a Mission Director script as a course of steps, edits back into it, the patch they make
+#include <algorithm>
 #include <fstream>
 
 #include "check.h"
@@ -519,4 +520,41 @@ TEST(mission_conditions_in_words_with_their_things) {
     w.save(id, {{c[1].values[0].key, "8", {}}, {c[1].values[1].key, "argon", {}}});
     CHECK(w.file("mod/md/mine.xml").find("$Ship.distanceto.{$Station} lt 8km and $Ship.owner == faction.argon") != std::string::npos);
     CHECK(throws([&] { w.save(id, {{c[1].values[1].key, "nobody", {}}}); }));
+}
+
+TEST(mission_is_changed_by_the_mods_texts_only_where_it_says_a_text_of_the_game_anew) {
+    World w;
+    auto changed = [&] { return w.store().list(44)[0].modified; };
+    w.put("mod/t/0001-l044.xml", "<diff><add sel=\"/language\"><page id='900001'><t id='1'>Mine</t></page></add></diff>");
+    w.reload();
+    CHECK(!changed());
+    // the same page of the game, added to: read and compared
+    w.put("mod/t/0001-l044.xml", "<diff><add sel=\"/language/page[@id='200']\"><t id='7777'>New</t></add></diff>");
+    w.reload();
+    CHECK(!changed());
+    for (auto patch : {"<diff><replace sel=\"/language/page[@id='200']/t[@id='1001']/text()\">Other</replace></diff>",
+                       "<diff><replace sel=\"//t[@id='1001']/text()\">Other</replace></diff>"}) {
+        w.put("mod/t/0001-l044.xml", patch);
+        w.reload();
+        CHECK(changed());
+    }
+}
+
+TEST(mission_several_numbers_of_one_condition_take_a_one) {
+    // 0 and 1 are the script's own logic and no value to edit: the first number turned into one must not hide the second
+    World w;
+    w.put("mod/md/two.xml", "<mdscript name='Two'><cues><cue name='A'><conditions><check_value value='$P == 30 or $P == 40 or $P == 50'/></conditions>"
+                            "<actions><create_mission cue='A' name=\"'x'\"/></actions></cue></cues></mdscript>");
+    w.reload();
+    std::vector<x4::MissionChange> changes;
+    const char* id = "extensions/my_mod/md/two.xml";
+    const auto d = w.store().read(id, 44);
+    for (auto& c : d->cues)
+        for (auto& k : c.conditions)
+            for (auto& v : k.values) changes.push_back({v.key, v.text == "50" ? "7" : "1", v.text});
+    CHECK_EQ(changes.size(), std::size_t(3));
+    for (int turn = 0; turn < 2; ++turn, std::reverse(changes.begin(), changes.end())) {
+        const auto files = w.store().edit(id, changes, 44);
+        CHECK_EQ(std::string(files.at(id)->select_node("//check_value/@value").attribute().value()), std::string("$P == 1 or $P == 1 or $P == 7"));
+    }
 }

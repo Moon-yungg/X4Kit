@@ -51,7 +51,7 @@ export function ElementChooser({ names, only, chosen, onChoose }: { names: strin
               return (
                 <div key={c.name} role="option" aria-selected={c.name === chosen} data-element={c.name} title={c.help} className={cx("script-choice", c.name === chosen && "script-choice-active")}
                   style={{ transform: `translateY(${v.start}px)`, height: v.size }} onClick={() => onChoose(c.name)}>
-                  <span>{elementName(c)}{c.label && <span className="nav-id">{c.name}</span>}</span>
+                  <span>{elementName(c)}{elementName(c) !== c.name.replace(/_/g, " ") && <span className="nav-id">{c.name}</span>}</span>
                   <span className="script-choice-help">{c.help}</span>
                 </div>
               );

@@ -9,6 +9,7 @@
 #include "project_text.h"
 #include "x4/error.h"
 #include "x4/map.h"
+#include "x4/message.h"
 
 namespace x4 {
 
@@ -316,7 +317,7 @@ public:
         auto before = store_.document(kGodFile, false)->document_element().child("stations");
         for (auto& id : ids)
             if (before.find_child_by_attribute("station", "id", id.c_str()))
-                throw Error("the game's station " + id + " was moved there: take that back first");
+                throw MessageError({L("The game's station %1 was moved there: take that back first."), {id}});
         auto list = root(kGodFile).child("stations");
         for (auto& id : ids) list.remove_child(list.find_child_by_attribute("station", "id", id.c_str()));
     }
@@ -336,11 +337,11 @@ private:
 };
 
 void check_name(const std::string& name) {
-    if (name.find_first_not_of(" \t\r\n") == std::string::npos) throw Error("a name is needed");
+    if (name.find_first_not_of(" \t\r\n") == std::string::npos) throw MessageError({L("A name is missing."), {}});
 }
 void check_area(double sunlight, double economy, double security) {
     for (double v : {sunlight, economy, security})
-        if (!std::isfinite(v) || v < 0 || v > 100) throw Error("sunlight, economy and security are numbers from 0");
+        if (!std::isfinite(v) || v < 0 || v > 100) throw MessageError({L("Sunlight, economy and security: numbers from 0 to 100."), {}});
 }
 
 std::string base_of(const std::string& macro) {
@@ -355,12 +356,12 @@ MapEdit add_cluster(const EntityStore& store, const NewCluster& what, int lang) 
     const double column = what.x / kClusterWidth, row = what.z / kClusterHeight;
     if (std::abs(column - std::round(column)) > 1e-6 || std::abs(row - std::round(row)) > 1e-6 ||
         (std::llround(column) + std::llround(row)) % 2 != 0)
-        throw Error("that is no place of the galaxy's grid");
+        throw MessageError({L("This is no place on the galaxy's grid."), {}});
     Editor e(store);
     for (auto c : e.galaxy().children("connection"))
         if (auto at = position_of(c); std::string_view(c.attribute("ref").value()) == "clusters" &&
                                       std::abs(at.x - what.x) < kClusterWidth / 2 && std::abs(at.z - what.z) < kClusterHeight / 2)
-            throw Error("there is a cluster already");
+            throw MessageError({L("There is a cluster already."), {}});
     auto like = e.look(what.like);
     if (!like || std::string_view(like.attribute("class").value()) != "cluster") throw Error("no cluster " + what.like + " to take the sky from");
 
@@ -404,7 +405,7 @@ MapEdit add_sector(const EntityStore& store, const NewSector& what, int lang) {
     const std::string base = base_of(cluster.attribute("name").value());
     for (auto c : cluster.child("connections").children("connection"))
         if (std::string_view(c.attribute("ref").value()) == "sectors") others.push_back(position_of(c));
-    if (others.size() >= 3) throw Error("a cluster holds three sectors at most, as in the game");
+    if (others.size() >= 3) throw MessageError({L("A cluster holds three sectors at most."), {}});
     auto exists = [&](int n) {
         std::array<char, 16> digits{};
         std::snprintf(digits.data(), digits.size(), "%03d", n);
@@ -429,14 +430,14 @@ MapEdit add_sector(const EntityStore& store, const NewSector& what, int lang) {
 MapEdit add_gate(const EntityStore& store, std::string_view from, std::string_view to) {
     Editor e(store);
     const auto a = e.find_sector(from), b = e.find_sector(to);
-    if (same(a.cluster_connection, b.cluster_connection)) throw Error("sectors of one cluster are joined by superhighways, not by gates");
+    if (same(a.cluster_connection, b.cluster_connection)) throw MessageError({L("Sectors of one cluster are joined by superhighways, not by gates."), {}});
     auto g = e.galaxy();
     for (auto c : g.children("connection")) {
         if (std::string_view(c.attribute("ref").value()) != "destination") continue;
         auto p = path_names(c.attribute("path").value()), q = path_names(c.child("macro").attribute("path").value());
         if (p.size() < 2 || q.size() < 2) continue;
         auto is = [](const std::vector<std::string>& n, const SectorPlace& s) { return same(n[0], s.cluster_connection) && same(n[1], s.sector_connection); };
-        if ((is(p, a) && is(q, b)) || (is(p, b) && is(q, a))) throw Error("a gate joins these two already");
+        if ((is(p, a) && is(q, b)) || (is(p, b) && is(q, a))) throw MessageError({L("A gate joins these two already."), {}});
     }
     int k = 1;
     while (named(g, "connection", "name", e.mark() + "_gate" + std::to_string(k))) ++k;

@@ -1,5 +1,6 @@
 #pragma once
 // commands that live outside main.cpp; main parses the command line and hands them what it parsed
+#include <charconv>
 #include <functional>
 #include <map>
 #include <memory>
@@ -7,6 +8,8 @@
 #include <vector>
 
 #include "x4/entity.h"
+#include "x4/error.h"
+#include "x4/files.h"
 #include "x4/gamefs.h"
 
 struct CommandLine {
@@ -20,6 +23,14 @@ struct CommandLine {
         return it == opt.end() ? def : it->second;
     }
 };
+
+// a number of the command line; anything else is a sentence, not std::invalid_argument
+inline double number_of(const std::string& s, const char* option, double min, double max) {
+    double v = 0;
+    const auto r = std::from_chars(s.data(), s.data() + s.size(), v);
+    if (r.ec != std::errc() || r.ptr != s.data() + s.size() || !(v >= min && v <= max)) throw x4::Error(std::string(option) + " takes a number: " + s);
+    return v;
+}
 
 int cmd_character(const CommandLine& a, x4::GameFs& fs);  // character.cpp
 int cmd_motion(const CommandLine& a, x4::GameFs& fs);     // motion.cpp

@@ -3,7 +3,7 @@
 import { DockviewReact, themeAbyss, type DockviewReadyEvent } from "dockview-react";
 import { useEffect } from "react";
 import { command, inHost } from "./bridge";
-import { dirtyDocs, redo, undo, useDraftVersion } from "./entities/drafts";
+import { dirtyDocs, redo, undo, useDraftVersion, useSaving } from "./entities/drafts";
 import { EntityNavigator } from "./entities/EntityNavigator";
 import { loadKinds } from "./entities/model";
 import { PeopleNavigator } from "./animation/AnimationNavigator";
@@ -16,9 +16,10 @@ import { ScriptNavigator } from "./scripts/ScriptNavigator";
 import { Glyph, glyph } from "./icons";
 import { CommandPalette, openPalette } from "./shell/CommandPalette";
 import { installKeys, registerCommands } from "./shell/commands";
-import { activeDocument, CloseDialog, documentComponents, fail, requestClose, saveDocument, saveDocuments, tabComponents } from "./shell/documents";
+import { activeDocument, CloseDialog, documentComponents, fail, requestClose, saveAll, saveDocument, tabComponents } from "./shell/documents";
 import { answerAi, useAiWorking } from "./shell/mcp";
 import { ModDialogs, newMod, openMod } from "./shell/ModDialogs";
+import { Questions } from "./shell/questions";
 import { QuitDialog } from "./shell/QuitDialog";
 import { ModNavigator } from "./shell/ModView";
 import { keepTabs } from "./shell/session";
@@ -28,13 +29,12 @@ import { areas, openDocument, selectArea, setDock, setWorkbench, useWorkbench, w
 import { useViewState } from "./services/viewState";
 import { Banner, cx, SidePane, Spinner, Tabs, toast, ToastHost } from "./ui";
 
-const saveAll = () => saveDocuments(dirtyDocs());
 registerCommands([
   { id: "save", label: "Save", glyph: Glyph.Save, shortcut: "Ctrl+S", run: () => void saveDocument(activeDocument()) },
   { id: "saveAll", label: "Save all", glyph: Glyph.SaveAll, shortcut: "Ctrl+Shift+S", run: () => void saveAll() },
   { id: "undo", label: "Undo", glyph: Glyph.Undo, shortcut: "Ctrl+Z", run: () => undo(activeDocument()) },
   { id: "redo", label: "Redo", glyph: Glyph.Redo, shortcut: "Ctrl+Y", run: () => redo(activeDocument()) },
-  { id: "close", label: "Close tab", glyph: Glyph.Cancel, shortcut: "Ctrl+W", enabled: () => !!activeDocument(), run: () => requestClose(activeDocument()) },
+  { id: "close", label: "Close tab", glyph: Glyph.Cancel, shortcut: "Ctrl+W", enabled: () => !!activeDocument(), run: () => void requestClose(activeDocument()) },
   { id: "find", label: "Search everything", glyph: Glyph.Search, shortcut: "Ctrl+P", run: () => openPalette() },
   { id: "palette", label: "All commands", glyph: Glyph.List, shortcut: "Ctrl+Shift+P", run: () => openPalette(">") },
   { id: "navigator", label: "Show or hide the side bar", glyph: Glyph.PanelLeft, shortcut: "Ctrl+B", run: () => setWorkbench({ navigator: !workbench().navigator }) },
@@ -108,6 +108,7 @@ function StatusBar() {
   const game = useGame();
   useDraftVersion();
   const unsaved = dirtyDocs().length;
+  const saving = useSaving();
   const state = game.state === "ready" ? t("X4 %1", (Number(game.version) / 100).toFixed(2)) : game.state === "error" ? t("Game not found") : t("Reading the game");
   return (
     <footer className="status-bar">
@@ -124,7 +125,7 @@ function StatusBar() {
       <span className="status-space" />
       <UpdateNotice />
       {unsaved > 0 && (
-        <button type="button" className="status-item status-unsaved" onClick={() => void saveAll()}>
+        <button type="button" className="status-item status-unsaved" disabled={saving} onClick={() => void saveAll()}>
           {unsaved === 1 ? t("1 thing not saved") : t("%1 things not saved", unsaved)}
         </button>
       )}
@@ -164,11 +165,14 @@ export function App() {
     return installKeys();
   }, []);
   // the mod open last time could not be opened again: said once
-  const missing = game.notice?.missingProject;
+  const missing = game.notice?.missingProject, failed = game.notice?.failedProject;
   useUpdateLook(useSettings());
   useEffect(() => {
     if (missing) toast(t("The mod you had open last time is not there any more: %1", missing), { severity: "warning", duration: 0 });
   }, [missing]);
+  useEffect(() => {
+    if (failed) toast(t("X4Kit ended unexpectedly twice with the mod %1 open, so it started without it.", failed), { severity: "warning", duration: 0 });
+  }, [failed]);
   useEffect(() => {
     if (game.state === "ready") void loadKinds().catch(fail);
   }, [game.state, game.version]);
@@ -200,6 +204,7 @@ export function App() {
       <ModDialogs />
       <CloseDialog />
       <QuitDialog />
+      <Questions />
       <ToastHost />
     </div>
   );

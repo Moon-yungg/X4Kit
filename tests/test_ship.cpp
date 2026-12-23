@@ -248,6 +248,12 @@ TEST(ship_fit_to_template) {
     o.points["con_cockpit"].pos = {1, 2, 3};
     fit = x4::fit_ship(box_scene(), like, o);
     CHECK(fit.points[1].place.pos == (std::array<float, 3>{1, 2, 3}));
+    // and keeps the way the template has it (a turret below the hull), unless it is turned by hand; 0 0 0 -1 means straight
+    auto below = like;
+    below.points[1].place.rot = {0, 0, 1, 0};
+    CHECK(x4::fit_ship(box_scene(), below, o).points[1].place.rot == (std::array<float, 4>{0, 0, 1, 0}));
+    o.points["con_cockpit"].rot = {0, 0, 0, -1};
+    CHECK(x4::fit_ship(box_scene(), below, o).points[1].place.rot == (std::array<float, 4>{0, 0, 0, -1}));
     // the file's front is -z: turned round, the same box
     o.forward = x4::Axis::MinusZ;
     fit = x4::fit_ship(box_scene(), like, o);

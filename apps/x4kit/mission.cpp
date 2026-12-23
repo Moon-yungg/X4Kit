@@ -78,7 +78,7 @@ int check_missions(const std::shared_ptr<const x4::GameFs>& fs) {
                 std::string next = v->text;
                 switch (v->type) {
                     case x4::MissionValueType::Expression: ++computed; continue;
-                    case x4::MissionValueType::Integer: next = std::to_string(std::stoll(v->text) + (v->unit == "%" && v->text == "100" ? -1 : 1)); break;
+                    case x4::MissionValueType::Integer: next = v->text == "100" ? "99" : v->text == "1" ? "2" : "1"; break;
                     case x4::MissionValueType::Number: next = "77.5"; break;
                     case x4::MissionValueType::Bool: next = v->text == "true" ? "false" : "true"; break;
                     case x4::MissionValueType::Ref:
@@ -190,16 +190,8 @@ int cmd_mission(const CommandLine& a, const x4::GameFsOptions& options) {
         return 0;
     }
     if ((changes || save || revert) && projects.size() != 1) throw x4::Error("this needs exactly one --project <dir>");
-    const int lang = std::stoi(a.get("lang", std::to_string(x4::kEnglish)));
-    std::shared_ptr<const x4::GameFs> with = x4::GameFs::open(options), without = with;
-    std::string project;
-    if (projects.size() == 1) {
-        project = x4::parse_extension(projects[0]).id;
-        auto o = options;
-        o.extension_folders.clear();
-        o.exclude_ids.push_back(project);
-        without = x4::GameFs::open(o);
-    }
+    const int lang = static_cast<int>(number_of(a.get("lang", std::to_string(x4::kEnglish)), "--lang", 0, 999));
+    const auto [with, without, project] = x4::open_views(options);
     if (a.has("check")) return check_missions(without);
     if (a.has("schema")) {  // the game's own scripts against its own schema: what the check calls a problem there is no news
         auto schema = x4::Schema::load(*with, "libraries/md.xsd");

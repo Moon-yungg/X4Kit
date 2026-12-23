@@ -14,13 +14,20 @@ namespace x4 {
 
 using XmlDoc = std::unique_ptr<pugi::xml_document>;
 
+// Elements deeper than this are refused: what walks a document calls itself per level, and a file made to be nested a
+// thousand times would end the program. The game's own files and the mods seen go to 40.
+constexpr std::size_t kMaxXmlDepth = 256;
+
 // parses X4 XML (BOM or none, comments kept); throws Error naming `name`, line and column on malformed input
 XmlDoc parse_xml(std::span<const std::uint8_t> bytes, std::string_view name);
 XmlDoc parse_xml(std::string_view text, std::string_view name);
 XmlDoc load_xml_file(const std::filesystem::path& path);
 XmlDoc clone(const pugi::xml_document& doc);
 
-// two-space indent, utf-8 declaration; the form X4 and its tools write
+// Text of nothing but spaces is dropped when XML is read again (a tag list emptied to " "): such text below `n` becomes
+// CDATA, which is kept. Text beside child elements stays, it says nothing
+void keep_spaces(pugi::xml_node n);
+// two-space indent, utf-8 declaration; the form X4 and its tools write. Text of spaces only as keep_spaces has it
 std::string to_string(const pugi::xml_document& doc);
 std::string to_string(const pugi::xml_node& node);
 void save_xml(const pugi::xml_document& doc, const std::filesystem::path& path);

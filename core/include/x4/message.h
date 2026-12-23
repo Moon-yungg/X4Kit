@@ -24,8 +24,12 @@ struct Message {
 
 // an error the user can do something about
 struct MessageError : Error {
-    explicit MessageError(Message m) : Error(m.str()), message(std::move(m)) {}
+    // `about`: what it is about, when several things were asked for at once: a field's key, an entity's name. Stands
+    // before the sentence in what(), and apart from it for a page that shows the sentence in another language
+    explicit MessageError(Message m, std::string about = {})
+        : Error((about.empty() ? "" : about + ": ") + m.str()), message(std::move(m)), about(std::move(about)) {}
     Message message;
+    std::string about;
 };
 
 }  // namespace x4

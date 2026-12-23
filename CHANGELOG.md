@@ -3,6 +3,28 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.1]
+
+- Ships: turn the places of turrets, weapons, engines and shields in degrees, one by one or both sides together.
+- Weapons and turrets: set how far they turn sideways and tilt up and down.
+- The 3D view shows where a gun can fire: a glass dome that ends at the ship, and a small map of all directions with the
+  share that is free. Red is where its own ship is in the way. Point at the map to see a single shot.
+- Importing ships, modules and weapons: points can be turned in degrees.
+- Fixed: a point of an imported ship that was moved, by hand or by an empty in the model, lost its direction. Read the model
+  again to put it right.
+- Large ships appear faster, and X4Kit needs far less memory: about 450 MB on the start page. Saving, removing and
+  duplicating take a fraction of the time.
+- What an author wrote into a patch by hand stays when a form or the file view saves: comments and conditions, too.
+- Files are written so that a full disk or a crash leaves the old ones whole. A mod that brings X4Kit down twice is not opened
+  again by itself.
+- Edits are no longer lost: when two things are saved at once, when the game is read again meanwhile, when Windows shuts
+  down.
+- "Check" also names values that contradict each other. Refusals say what is wrong in your language.
+- Another broken extension no longer keeps your mod from opening.
+- Fixed: setting one of several numbers in a condition of a mission could make it impossible to save.
+- Fixed: the steering jets of ships showed as white squares.
+- The window can be made smaller, and more of it can be used with the keyboard.
+
 ## [0.9.0]
 
 The first release.

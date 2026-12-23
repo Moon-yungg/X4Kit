@@ -5,6 +5,7 @@
 #include <fstream>
 #include <mutex>
 
+#include "json_text.h"
 #include "x4/catalog.h"
 #include "x4/project.h"
 #include "x4/ui.h"
@@ -64,7 +65,6 @@ static json handle(const InterfaceContext& ctx, const std::string& method, const
     }
 
     if (!ctx.project) throw x4::Error("no project is open");
-    if (x4::is_packed_extension(ctx.project->folder)) throw x4::Error("This mod is packed: unpack it in \"My mod\" to change it.");
     const auto& folder = ctx.project->folder;
     std::lock_guard lock(write_mutex);
     if (method == "ui.placeColour") {
@@ -92,7 +92,7 @@ json handle_interface(const InterfaceContext& ctx, const std::string& method, co
     try {
         return handle(ctx, method, params);
     } catch (const x4::MessageError& e) {  // (said in the page's language)
-        return {{"error", {{"text", e.message.text}, {"args", e.message.args}}}};
+        return {{"error", error_json(e)}};
     }
 }
 

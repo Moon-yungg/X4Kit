@@ -8,6 +8,7 @@
 
 #include "x4/error.h"
 #include "x4/xml_patch.h"
+#include "xml_steps.h"
 
 namespace x4 {
 
@@ -279,11 +280,15 @@ private:
             auto ba = b.attribute(name.c_str());
             if (!ba) {
                 emit("remove", sel(w) + "/@" + name);
+                counts_.out(w, name.c_str());
                 w.remove_attribute(wa);
+                counts_.in(w, name.c_str());  // (one written twice: the second counts now)
             } else if (std::string_view(wa.value()) != ba.value()) {
                 // the selector is taken before the change: a key attribute changing must still find its element
                 emit("replace", sel(w) + "/@" + name).append_child(pugi::node_pcdata).set_value(ba.value());
+                counts_.out(w, name.c_str());
                 wa.set_value(ba.value());
+                counts_.in(w, name.c_str());
             }
         }
         for (auto ba : b.attributes()) {
@@ -293,6 +298,7 @@ private:
             op.append_attribute("type").set_value((std::string("@") + ba.name()).c_str());
             op.append_child(pugi::node_pcdata).set_value(ba.value());
             w.append_attribute(ba.name()).set_value(ba.value());
+            counts_.in(w, ba.name());
         }
     }
 
@@ -398,6 +404,7 @@ private:
         for (std::size_t i = 0; i < wl.size(); ++i) {
             if (w_matched[i]) continue;
             emit("remove", sel(wl[i]));
+            counts_.out(wl[i]);
             w.remove_child(wl[i]);
         }
 
@@ -459,6 +466,7 @@ private:
                 else if (pos == "after") ins = w.insert_copy_after(bl[k], anchor);
                 else if (pos == "prepend") ins = w.prepend_copy(bl[k]);
                 else ins = w.append_copy(bl[k]);
+                counts_.in(ins);
                 b_to_w[k] = ins;
             }
             anchor = ins;
@@ -469,7 +477,7 @@ private:
             auto op = emit("add", sel(w));
             for (auto j : listed_new) {
                 op.append_copy(bl[j]);
-                w.append_copy(bl[j]);
+                counts_.in(w.append_copy(bl[j]));
             }
         }
     }
@@ -478,6 +486,8 @@ private:
         emit("replace", sel(w)).append_copy(b);
         auto parent = w.parent();
         auto n = parent.insert_copy_after(b, w);
+        counts_.in(n);
+        counts_.out(w);
         parent.remove_child(w);
         return n;
     }
@@ -515,11 +525,11 @@ private:
         return op;
     }
 
-    std::string sel(const pugi::xml_node& n) const {
+    std::string sel(const pugi::xml_node& n) {
         std::string path;
         for (auto c = n; c && c.type() == pugi::node_element; c = c.parent()) {
             if (c.parent().type() == pugi::node_document) return "/" + std::string(c.name()) + path;
-            std::string s = anchor_step(c, opt_.key_attributes);
+            std::string s = anchor_step(c, opt_.key_attributes, counts_);
             if (opt_.short_selectors && s.find("[@") != std::string::npos) {
                 try {
                     if (work_.select_nodes(("//" + s).c_str()).size() == 1) return "//" + s + path;
@@ -535,6 +545,7 @@ private:
     pugi::xml_document& work_;
     pugi::xml_node out_;
     std::size_t ops_ = 0;
+    SiblingCounts counts_;  // of work_
     std::unordered_map<std::string, std::string> unordered_;  // append_new: parent name path -> child name
 };
 
@@ -576,12 +587,17 @@ DiffResult make_diff(const pugi::xml_document& original, const pugi::xml_documen
     auto work = clone(original);
     Differ d(options, *work, root);
     d.diff_element(work->document_element(), b);
+    keep_spaces(root);
     res.ops = d.ops();
     for (auto op : root.children()) {
         auto n = count_positional_steps(op.attribute("sel").value(), &res.relative_steps);
         res.positional_steps += n;
         res.positional_ops += n != 0;
     }
+
+    // what is written must be what is read again
+    if (std::string at; !xml_equal(*parse_xml(to_string(*res.diff), "diff"), *res.diff, &at))
+        throw Error("a value cannot be written as XML text (" + at + ")");
 
     // self-check with the real patch engine on a fresh copy: a wrong selector or op order shows here, not in the game
     auto check = clone(original);

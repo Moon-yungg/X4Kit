@@ -3,7 +3,7 @@
 import {
   BackSide, Box3, BufferAttribute, BufferGeometry, Color, DirectionalLight, DoubleSide, Float16BufferAttribute, GridHelper, HalfFloatType,
   HemisphereLight, Mesh, MeshBasicMaterial,
-  MeshStandardMaterial, NeutralToneMapping, NoToneMapping, PerspectiveCamera, PMREMGenerator, Scene, Sphere, SphereGeometry,
+  MeshStandardMaterial, NeutralToneMapping, NoToneMapping, PerspectiveCamera, PMREMGenerator, Quaternion, Scene, Sphere, SphereGeometry,
   Vector2, Vector3, WebGLRenderer, WebGLRenderTarget, type Material,
 } from "three";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
@@ -13,6 +13,8 @@ import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js"
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { wheelZoomsAlways } from "./orbitWheel";
+import { inverse, rotate, times, type Quat } from "./angles";
+import { cellsOf, RangeView, type Aim, type Sight } from "./firingRange";
 import { bytes, GameMaterials, textureBytes, type MaterialData, type Paint, type UvMove, type Wanted } from "./gameMaterials";
 
 export interface Bounds {
@@ -36,18 +38,21 @@ export interface Part {
   file?: string;
   error?: string;
   slot?: string;     // where it is attached: "con_engine_01", nested "con_a/con_b"; empty for the model's own
+  turn?: Quat;       // the rotation of the ship's place it hangs at, as it was read; game space
   light?: boolean;   // every group is an effect
   hidden?: boolean;  // never drawn (collision, triggers)
 }
 
+type Packed = string | ArrayBuffer;  // base64, or as fetched (buffers.ts)
+
 export interface MeshData {
-  positions: string;
-  normals: string | null;
-  indices: string;
-  uvs: string;
-  uvs2: string | null;  // half floats: a second set, for light and for the dirt laid over a hull
-  colors: string | null;  // the tint, 4 bytes a vertex
-  masks: string | null;   // paint, -, dirt, -
+  positions: Packed;
+  normals: Packed | null;
+  indices: Packed;
+  uvs: Packed;
+  uvs2: Packed | null;  // half floats: a second set, for light and for the dirt laid over a hull
+  colors: Packed | null;  // the tint, 4 bytes a vertex
+  masks: Packed | null;   // paint, -, dirt, -
   materials?: Record<string, MaterialData>;
   maker?: string;  // the race that makes it
   patternScale?: number;  // how much larger a paint's pattern is on a ship of its class
@@ -81,6 +86,8 @@ declare global {
     __x4kitModel?: {
       // turns the camera: the direction it looks from (x right, y up, -z the ship's front)
       look(x: number, y: number, z: number): void;
+      // stands at the shown gun's pivot and looks along a direction: what is red then is what is in the way
+      sight(x: number, y: number, z: number): void;
       paint(p: Paint | null): void;
       sun(x: number, y: number, z: number): void;  // where it stands, for "space"
       // moves what moves to where it is after so many seconds, and keeps it there
@@ -89,7 +96,7 @@ declare global {
         meshes: number; visible: number; total: number; triangles: number; drawn: number; vertices: number;
         light: number; canvas: number[]; camera: number[]; size: number[] | null;
         materials: { ready: number; all: number }; textures: { used: number; spare: number; count: number };
-        geometry: number; calls: number; frames: number; moving: boolean;
+        geometry: number; calls: number; frames: number; moving: boolean; looks: number;
       };
     };
   }
@@ -99,7 +106,7 @@ const kTextureBudget = 200_000_000;  // bytes of textures of one view on the gra
 
 let nextPart = 1;
 
-// decodes an answer; its base64 text can go afterwards
+// takes an answer apart; what it came in can go afterwards
 export function readParts(data: MeshData): ShownPart[] {
   const position = new BufferAttribute(new Float32Array(bytes(data.positions)), 3);
   const index = new BufferAttribute(new Uint32Array(bytes(data.indices)), 1);
@@ -151,6 +158,9 @@ function niceStep(size: number): number {
   return size / p >= 5 ? 5 * p : size / p >= 2 ? 2 * p : p;
 }
 
+// a place of a ship turned otherwise than when its model was read; game space, by the lower-case name of the slot
+export type Turns = ReadonlyMap<string, { at: [number, number, number]; turn: Quat }>;
+
 export type LightSetting = "neutral" | "space";
 
 // what a hull reflects in space: near darkness, a wide dim glow above as of a nebula, and the sun
@@ -173,6 +183,8 @@ class DarkSky extends Scene {
   }
 }
 
+export interface Stand { position: Vector3; target: Vector3; radius: number; spread: number }
+
 // The scene of one mesh answer. Draws only when something changed; no animation loop.
 export class ModelScene {
   private renderer: WebGLRenderer;
@@ -180,6 +192,7 @@ export class ModelScene {
   private camera = new PerspectiveCamera(45, 1, 0.1, 1000);
   private controls: OrbitControls;
   private material: MeshStandardMaterial;
+  private waiting: MeshStandardMaterial;  // a part whose pictures are on their way
   private light: MeshStandardMaterial;  // the effect groups of mixed parts: invisible until switched on
   private none = new MeshStandardMaterial({ visible: false });
   private game: GameMaterials | null = null;
@@ -201,15 +214,34 @@ export class ModelScene {
   private meshes = new Map<number, { part: ShownPart; mesh: Mesh<BufferGeometry, Material | Material[]> }>();
   private resize: ResizeObserver;
   private frame = 0;
+  private turning = 0;  // the camera on its way to a chosen place
   private radius = 1;
   private front = -1;
   private owner: { paint: Paint | null; logo: string } = { paint: null, logo: "" };
+  private aim: Aim | null = null;
+  private ranges: RangeView | null = null;
+  private sight: Sight | null = null;
+  onSight: ((sight: Sight | null) => void) | null = null;  // what the gun at the chosen place sees, whenever it changes
+  onLost: (() => void) | null = null;  // the graphics card took the view away: a new scene is needed
+  private gone = false;
+  private stale = false;  // what the range is drawn from has changed
+  private looks = 0;      // how often it was drawn anew
+  private turns: Turns = new Map();
   private spread = 0;  // the half angle the last frame had, see layout
   private hook = {
     stats: () => this.stats(),
     look: (x: number, y: number, z: number) => {
       const d = this.camera.position.distanceTo(this.controls.target);
       this.camera.position.copy(this.controls.target).addScaledVector(new Vector3(x, y, z).normalize(), d);
+      this.controls.update();
+      this.draw();
+    },
+    sight: (x: number, y: number, z: number) => {
+      const from = this.ranges?.pivotPoint();
+      if (!from) return;
+      this.controls.minDistance = 0;
+      this.controls.target.copy(from).addScaledVector(new Vector3(x, y, z).normalize(), 0.01);
+      this.camera.position.copy(from);
       this.controls.update();
       this.draw();
     },
@@ -235,6 +267,7 @@ export class ModelScene {
     this.renderer.setPixelRatio(window.devicePixelRatio);
     this.scene.background = cssColor("--model-background");
     this.material = new MeshStandardMaterial({ color: cssColor("--model-surface"), roughness: 0.65, metalness: 0.15, side: DoubleSide });
+    this.waiting = new MeshStandardMaterial({ color: cssColor("--model-waiting"), roughness: 0.9, metalness: 0, side: DoubleSide });
     this.light = this.material.clone();
     this.light.visible = false;
     this.sky = new HemisphereLight(cssColor("--model-sky"), cssColor("--model-ground"), 0.9);
@@ -249,9 +282,11 @@ export class ModelScene {
     this.scene.add(this.sun, this.sun.target);
 
     host.appendChild(this.renderer.domElement);
+    this.renderer.domElement.addEventListener("webglcontextlost", () => !this.gone && this.onLost?.());
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     wheelZoomsAlways(this.controls);
     this.controls.addEventListener("change", this.draw);
+    this.controls.addEventListener("start", () => cancelAnimationFrame(this.turning));
     this.resize = new ResizeObserver(() => this.layout());
     this.resize.observe(host);
     this.watch = new IntersectionObserver((e) => {
@@ -267,7 +302,7 @@ export class ModelScene {
   // shows exactly these parts: new ones are added, missing ones leave
   sync(parts: ShownPart[]) {
     const keep = new Set(parts.map((p) => p.id));
-    for (const [id, m] of this.meshes) if (!keep.has(id)) this.remove(id, m);
+    for (const [id, m] of this.meshes) if (!keep.has(id)) (this.stale = true), this.remove(id, m);
     for (const p of parts) {
       if (this.meshes.has(p.id) || !p.count || !p.bounds) continue;
       const { attributes, index, geometries } = p.buffers;
@@ -283,8 +318,87 @@ export class ModelScene {
       ++p.buffers.users;
       this.meshes.set(p.id, { part: p, mesh });
       this.dress(p, mesh);
+      this.turnPart(p, mesh);
+      this.stale = true;
     }
     this.draw();
+  }
+
+  // places turned by an unsaved change: what hangs there turns about them at once
+  setTurns(turns: Turns) {
+    if (turns === this.turns) return;
+    this.turns = turns;
+    for (const { part, mesh } of this.meshes.values()) this.turnPart(part, mesh);
+    this.stale = true;
+    this.draw();
+  }
+
+  private turnPart(p: ShownPart, mesh: Mesh) {
+    const to = p.slot && p.turn ? this.turns.get(p.slot.split("/")[0].toLowerCase()) : undefined;
+    if (to) {
+      const [x, y, z, w] = times(to.turn, inverse(p.turn!));
+      mesh.quaternion.set(-x, -y, z, w).normalize();  // (z is mirrored here)
+      const at = new Vector3(to.at[0], to.at[1], -to.at[2]);
+      mesh.position.copy(at).sub(at.clone().applyQuaternion(mesh.quaternion));
+    } else {
+      mesh.quaternion.copy(new Quaternion());
+      mesh.position.set(0, 0, 0);
+    }
+    mesh.updateMatrixWorld();
+  }
+
+  // the place whose way and firing range are drawn; null: none
+  setAim(aim: Aim | null) {
+    if (aim === this.aim) return;
+    if (aim?.slot && aim.slot !== this.aim?.slot) this.lookOnto(aim);
+    this.aim = aim;
+    this.stale = true;
+    this.draw();
+  }
+
+  // round the model to the side a place is on, from in front and a little beside, with the model kept whole in view
+  private lookOnto({ turn, at }: Aim) {
+    const up = rotate(turn, [0, 1, 0]), beside = at[0] < 0 ? -1 : 1;
+    const to = new Vector3(up[0] + 0.45 * beside, up[1] + (Math.abs(up[1]) < 0.3 ? 0.4 : 0), -(up[2] + 0.55)).normalize();
+    const from = this.camera.position.clone().sub(this.controls.target), far = from.length(), start = performance.now();
+    from.normalize();
+    // (straight across from it there is no shortest way round: a little to the side there is)
+    if (from.dot(to) < -0.99) from.add(new Vector3(0.1 * beside, 0, 0.1)).normalize();
+    cancelAnimationFrame(this.turning);
+    const step = () => {
+      const s = Math.min(1, (performance.now() - start) / 450), eased = s * s * (3 - 2 * s);
+      this.camera.position.copy(from).lerp(to, eased).normalize().multiplyScalar(far).add(this.controls.target);
+      this.controls.update();
+      this.draw();
+      if (s < 1) this.turning = requestAnimationFrame(step);
+    };
+    step();
+  }
+
+  // one shot of that gun, in degrees sideways and up; null: none
+  pointAt(way: [number, number] | null) {
+    if (!this.sight || !this.ranges) return;
+    this.ranges.point(this.sight, way);
+    this.draw();
+  }
+
+  private drawRange() {
+    this.stale = false;
+    if (!this.aim && !this.ranges) return;
+    ++this.looks;
+    if (!this.ranges) {
+      this.ranges = new RangeView(cssColor("--model-range"), cssColor("--model-range-blocked"));
+      this.scene.add(this.ranges.group);
+    }
+    const own = this.aim?.slot.toLowerCase();
+    const hull = [...this.meshes.values()].filter(({ part, mesh }) => mesh.visible && !startsHidden(part) && (part.slot ?? "").split("/")[0].toLowerCase() !== own);
+    // a gun by itself fills its view; on a ship large enough to see and small enough to see the ship
+    // a narrow range reaches past the barrels, which would hide it
+    const span = this.aim?.range ? cellsOf(this.aim.range).yaw : [0, 0];
+    const reach = this.aim?.range && span[1] - span[0] < 90 ? (own ? 1.8 : 2.4) : 1;
+    const size = reach * (own ? Math.min(this.radius * 0.4, Math.max(this.radius * 0.25, 25)) : this.radius * 0.75);
+    this.sight = this.ranges.update(this.renderer, this.aim, own ? hull.map(({ part, mesh }) => ({ mesh, solid: part.groups.filter((g) => g.count && !g.effect) })) : [], size);
+    this.onSight?.(this.sight);
   }
 
   // a model's materials; null: it has none, everything stays plain. `more`: they join those of the model shown
@@ -371,7 +485,7 @@ export class ModelScene {
     for (const { material, first, count, effect } of p.groups) {
       if (!count) continue;
       const plain = split && effect ? this.light : this.material;
-      let m: Material = plain;
+      let m: Material = plain === this.material && this.textured && this.game ? this.waiting : plain;
       if (this.textured && this.game) {
         const own = this.game.get(material, p.moves);
         if (own) m = split && effect && !effects ? this.none : own;
@@ -409,18 +523,21 @@ export class ModelScene {
     const cells = 2 * Math.ceil((span * 0.75) / step);
     this.grid = new GridHelper(cells * step, cells, cssColor("--model-grid-axis"), cssColor("--model-grid"));
     this.grid.position.set(0, b.min.y, 0);
+    this.grid.material.transparent = true;
     this.scene.add(this.grid);
   }
 
   // the visible parts fill the view; `reset` also looks from the front right again
   fit(reset = false, front = this.front) {
+    cancelAnimationFrame(this.turning);
     this.front = front;
-    this.aim();
+    this.placeSun();
     const b = new Box3();
     for (const { part, mesh } of this.meshes.values()) if (mesh.visible) b.union(extent(part, this.light.visible));
     if (b.isEmpty()) return;
     const s = b.getBoundingSphere(new Sphere());
     this.radius = Math.max(s.radius, 1e-3);
+    this.stale = true;
     // the game's forward (+z) is -z here (docs/formats/xmf.md, "To OBJ")
     const dir = reset ? new Vector3(0.75, 0.5, front) : this.camera.position.clone().sub(this.controls.target);
     const tight = this.tight();
@@ -433,8 +550,14 @@ export class ModelScene {
   }
 
   show(hidden: ReadonlySet<number>, effects: boolean, wireframe: boolean, grid: boolean, textured: boolean) {
-    for (const [id, { mesh }] of this.meshes) mesh.visible = !hidden.has(id);
-    this.material.wireframe = this.light.wireframe = wireframe;
+    // (the range asks what is in the way, which costs a look around: only when that changed)
+    for (const [id, { part, mesh }] of this.meshes) {
+      const on = !hidden.has(id);
+      if (on === mesh.visible) continue;
+      mesh.visible = on;
+      this.stale ||= !startsHidden(part);  // (light and stand-ins are in nobody's way)
+    }
+    this.material.wireframe = this.waiting.wireframe = this.light.wireframe = wireframe;
     this.game?.show(wireframe);
     if (effects !== this.light.visible || textured !== this.textured) {
       this.light.visible = effects;
@@ -448,7 +571,7 @@ export class ModelScene {
   }
 
   // the sun stands ahead of the model, above and to one side, in the lamp as in the reflections
-  private aim() {
+  private placeSun() {
     this.sun.position.set(0.55 * this.front, 0.75, this.front);
     this.scene.environmentRotation.y = this.front > 0 ? Math.PI : 0;
   }
@@ -471,7 +594,7 @@ export class ModelScene {
     this.key.visible = !space;
     this.key.intensity = this.textured ? 2.4 : 2.2;
     this.sun.visible = space;
-    this.aim();
+    this.placeSun();
     this.renderer.toneMapping = this.textured ? NeutralToneMapping : NoToneMapping;
     this.game?.setLight(1, space);
     if (!space) this.dropComposer();
@@ -516,18 +639,43 @@ export class ModelScene {
       vertices: sum(all, (p) => p.vertices),
       camera: this.camera.position.toArray(),
       size: boundsOf(all.map((m) => m.part))?.getSize(new Vector3()).toArray() ?? null,
-      materials: this.game?.progress() ?? { ready: 0, all: 0 },
+      materials: this.progress(),
       textures: textureBytes(),
       geometry: [...new Set(all.map((m) => m.part.buffers))].reduce((n, b) =>
         n + b.index.array.byteLength + Object.values(b.attributes).reduce((k, a) => k + a.array.byteLength, 0), 0),
       calls: this.renderer.info.render.calls,
       frames: this.frames,
       moving: !!this.ticking,
+      looks: this.looks,
     };
   }
 
+  // where the camera stands, for a scene that takes this one's place
+  stand(): Stand {
+    return { position: this.camera.position.clone(), target: this.controls.target.clone(), radius: this.radius, spread: this.spread };
+  }
+  standAt(s: Stand) {
+    cancelAnimationFrame(this.turning);
+    this.radius = s.radius;
+    this.controls.minDistance = s.radius / 500;
+    this.controls.maxDistance = s.radius * 20;
+    this.controls.target.copy(s.target);
+    this.camera.position.copy(s.position);
+    this.spread = s.spread;
+    this.stale = true;
+    this.controls.update();
+    this.layout();
+  }
+
+  // materials whose pictures are there, of all
+  progress() {
+    return this.game?.progress() ?? { ready: 0, all: 0 };
+  }
+
   dispose() {
+    this.gone = true;
     cancelAnimationFrame(this.frame);
+    cancelAnimationFrame(this.turning);
     cancelAnimationFrame(this.ticking);
     this.watch.disconnect();
     document.removeEventListener("visibilitychange", this.move);
@@ -535,7 +683,9 @@ export class ModelScene {
     this.controls.dispose();
     for (const [id, m] of this.meshes) this.remove(id, m);
     this.grid?.dispose();
+    this.ranges?.dispose();
     this.material.dispose();
+    this.waiting.dispose();
     this.light.dispose();
     this.none.dispose();
     this.game?.dispose();
@@ -576,6 +726,10 @@ export class ModelScene {
   };
 
   private render() {
+    if (this.grid) {
+      // from below it would lie across the model
+      this.grid.material.opacity = this.camera.position.y < this.grid.position.y ? 0.12 : 1;
+    }
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     // near and far follow the zoom: a cockpit and a kilometre-long station in the same 24-bit depth buffer
@@ -584,6 +738,7 @@ export class ModelScene {
     this.camera.far = d + this.radius * 6;
     this.camera.updateProjectionMatrix();
     ++this.frames;
+    if (this.stale) this.drawRange();
     if (this.textured && this.setting === "space") this.compose().all.render();
     else this.renderer.render(this.scene, this.camera);
   }

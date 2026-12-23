@@ -575,7 +575,7 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
     out.macro = out.ware + "_macro";
     out.component = out.ware;
     const DocumentSource documents = [&](const std::string& path, bool with) { return store.document(path, with); };
-    const std::string own = "extensions/" + mod + "/";
+    const std::string own = "extensions/" + normalize_path(mod) + "/";  // (as the game view names its files, whatever the id's spelling)
 
     const ShipFit fit = fit_ship(model, like, o);
     out.notes = fit.notes;
@@ -870,6 +870,18 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
         std::map<std::string, bool> filled;
         for (auto& [part_name, w] : parts) filled[part_name] = true;
         const auto kept = build_weapon_connections(comp, like, fit, filled);
+        // how far it turns may have been changed since the last import (the weapon's page): that stays
+        if (const auto was = store.index().components.resolve(out.component); again && was && was->exists) {
+            const auto before = store.document(was->path);
+            const auto old = find_component(*before, out.component);
+            for (auto type : {"rotation_x", "rotation_y"}) {
+                auto of = [&](const pugi::xml_node& c) { return c.find_node([&](pugi::xml_node n) { return std::string_view(n.name()) == "restriction" && std::string_view(n.attribute("type").value()) == type; }); };
+                auto from = of(old), to = of(comp);
+                if (!from || !to) continue;
+                to.remove_child("limits");
+                if (auto limits = from.child("limits")) to.append_copy(limits);
+            }
+        }
         for (auto& p : kept) {
             auto it = parts.find(p.name);
             if (it == parts.end()) {  // a hidden stand-in, so that what hangs on it still turns
@@ -908,9 +920,20 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
 }
 
 std::vector<std::string> write_ship(const GameFs& base, const std::filesystem::path& project, const ShipFiles& files, const ProjectShip& notes) {
+    // the meshes and textures stand ready before the first patch names them, and all of it takes effect together
+    FileSet set;
     std::vector<std::string> written;
-    for (auto& w : write_project_files(base, project, files.documents))
-        if (w.ops) written.push_back(w.path);
+    for (auto& [path, bytes] : files.files) {
+        set.write(project / safe_relative(path), bytes);
+        written.push_back(path);
+    }
+    auto note = notes;
+    note.kind = files.kind, note.folder = files.folder, note.component = files.made_from;
+    set.write(notes_folder(project, files.kind) / utf8_path(notes.id + ".json"), to_json(note).dump(2) + "\n");
+    std::vector<std::string> patched;
+    for (auto& w : write_project_files(base, project, files.documents, &set))
+        if (w.ops) patched.push_back(w.path);
+    written.insert(written.begin(), patched.begin(), patched.end());
     std::error_code ec;
     // what an earlier import of this ship wrote, and this one does not
     std::set<std::string> now;
@@ -921,19 +944,6 @@ std::vector<std::string> write_ship(const GameFs& base, const std::filesystem::p
             const auto rel = e.path().lexically_relative(project).generic_u8string();
             if (!now.contains(std::string(rel.begin(), rel.end()))) std::filesystem::remove(e.path(), ec);
         }
-    for (auto& [path, bytes] : files.files) {
-        const auto disk = project / utf8_path(path);
-        std::filesystem::create_directories(disk.parent_path());
-        std::ofstream f(disk, std::ios::binary);
-        f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        f.close();
-        if (!f) throw Error("cannot write " + path);
-        written.push_back(path);
-    }
-    auto note = notes;
-    note.kind = files.kind, note.folder = files.folder, note.component = files.made_from;
-    std::filesystem::create_directories(notes_folder(project, files.kind));
-    std::ofstream(notes_folder(project, files.kind) / utf8_path(notes.id + ".json"), std::ios::binary) << to_json(note).dump(2) << "\n";
     return written;
 }
 
@@ -948,7 +958,7 @@ void remove_ship(const EntityStore& store, const GameFs& base, const std::filesy
     const DocumentSource documents = [&](const std::string& path, bool with) { return store.document(path, with); };
     EditedFiles files;
     if (kind && store.read(*kind, ware, 44)) files = store.remove(*kind, ware);
-    const std::string own = "extensions/" + store.project_dir() + "/";
+    const std::string own = "extensions/" + normalize_path(store.project_dir()) + "/";
     if (of == OwnKind::Cockpit && !component.empty()) {  // the ships that have it get the game's back
         each_ship(store, {"s", "m"}, [&](auto& ship, auto& path, auto macro) {
             if (ware == macro.child("component").attribute("ref").value())
@@ -1034,7 +1044,7 @@ std::vector<ProjectChange> with_ship_changes(const std::filesystem::path& projec
     // what an imported ship is made of is the ship: its files and its entries in the shared libraries go under its row
     std::vector<std::string> own;
     for (auto& s : mine) {
-        const std::string root = "extensions/" + mod + "/";
+        const std::string root = "extensions/" + normalize_path(mod) + "/";
         for (const auto& p : {data_folder(s.folder, s.ware) + "/", data_folder(s.folder, s.ware) + ".ani", texture_folder(s.ware) + "/",
                               picture_file(s.kind, s.ware) + ".", s.folder + "/" + s.ware + ".xml", hull_file(s.folder, s.ware),
                               s.kind == OwnKind::Cockpit ? macro_file(s.folder, s.ware) : s.folder + "/" + s.ware + ".xml"})
@@ -1068,7 +1078,7 @@ std::vector<ProjectChange> with_ship_changes(const std::filesystem::path& projec
         if (s.kind == OwnKind::Cockpit) {  // (no entity kind lists it)
             ProjectChange c;
             c.kind = "cockpit", c.id = s.ware, c.name = s.options.name.empty() ? s.id : s.options.name;
-            c.path = "extensions/" + mod + "/" + s.folder + "/" + s.ware + ".xml", c.action = "added", c.where = "imported";
+            c.path = "extensions/" + normalize_path(mod) + "/" + s.folder + "/" + s.ware + ".xml", c.action = "added", c.where = "imported";
             changes.push_back(std::move(c));
         }
     return changes;

@@ -1,7 +1,7 @@
 // Picks what hangs in a ship's slots in the 3D view, by group (every medium turret at once) or slot by slot. It only
 // changes the view, never the mod.
 import { useMemo, useState } from "react";
-import { chosen, fillEmpty, groupSlots, setSlots, sizeShort, type Choices, type Item, type Slot, type SlotGroup, type Slots } from "./equipment";
+import { byLabel, chosen, fillEmpty, groupSlots, setSlots, sizeShort, slotLabels, type Choices, type Item, type Slot, type SlotGroup, type Slots } from "./equipment";
 import { GameIcon } from "./GameIcon";
 import { t } from "./i18n";
 import { Glyph } from "./icons";
@@ -19,6 +19,7 @@ export function EquipmentPanel({ data, choices, onChange }: {
   onChange: (choices: Choices) => void;
 }) {
   const groups = useMemo(() => groupSlots(data), [data]);
+  const labels = slotLabels(data.slots);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [picking, setPicking] = useState<{ group: SlotGroup; slots: Slot[] } | null>(null);
   const items = useMemo(() => new Map(data.items.map((i) => [i.macro.toLowerCase(), i])), [data]);
@@ -68,9 +69,9 @@ export function EquipmentPanel({ data, choices, onChange }: {
               )}
             </div>
             {pick(g, g.slots)}
-            {open.has(g.key) && g.slots.map((s) => (
+            {open.has(g.key) && byLabel(g.slots, labels).map((s) => (
               <div key={s.name} className="equipment-slot" data-slot={s.name}>
-                <div className="equipment-slot-name">{s.name}</div>
+                <div className="equipment-slot-name" title={s.name}>{labels.get(s.name)}</div>
                 {pick(g, [s])}
               </div>
             ))}

@@ -13,6 +13,9 @@ namespace x4 {
 // the merged document of a path, with the project or without it
 using DocumentSource = std::function<std::shared_ptr<const pugi::xml_document>(const std::string& path, bool with_project)>;
 
+// the merged document of a path, an empty one where the view has no such file (texts in a language the game lacks)
+std::shared_ptr<const pugi::xml_document> document_or_empty(const DocumentSource& document, const std::string& path, bool with_project);
+
 // the document of a path to edit: a copy of the game view's, made once per edit
 pugi::xml_document& editable_document(EditedFiles& files, const DocumentSource& document, const std::string& path);
 

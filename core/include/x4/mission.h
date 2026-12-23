@@ -173,6 +173,7 @@ struct MissionScanCache {
     std::mutex mutex;
     std::shared_ptr<const GameFs> base;
     std::map<std::string, MissionScan> scans;
+    std::map<std::string, std::set<std::uint32_t>> pages;  // of each text file the project has a patch for
 };
 
 // Reads and edits the missions of one pair of game views, as EntityStore does for entities. Thread-safe.
@@ -242,6 +243,7 @@ private:
     void check(const pugi::xml_document& before, const pugi::xml_document& after) const;  // throws for new problems
     bool touched(const std::string& path) const;  // the project has a file at this path
     const std::set<TextKey>& changed_texts() const;  // game texts the project words differently, in any language
+    bool only_new_pages(const std::string& text_file) const;  // the project's patch of it changes no text the game has
 
     std::shared_ptr<const GameFs> game_, base_;
     std::string project_;

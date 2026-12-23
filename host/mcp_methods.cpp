@@ -17,8 +17,8 @@ const std::vector<McpMethod>& mcp_methods() {
         {"project.check", "", "the mod's patches applied to the game: errors, overlaps with other mods, problems"},
         {"project.pack", "{out}", "builds the mod as the game loads it into the folder out", true},
         {"project.install", "{to}", "packs the mod and puts it into an extensions folder of the game; only when the user asked for it", true},
-        {"project.author", "{path, text, short?}", "the whole edited file at a game path; X4Kit writes the difference as the mod's patch", true},
-        {"patch.preview", "{path, text, short?}", "the same patch, not written"},
+        {"project.author", "{path, text, was?}", "the whole edited file at a game path; X4Kit adds the difference to the mod's patch. was: the text of files.merged it was made from, needed when it takes out operations of a patch somebody wrote", true},
+        {"patch.preview", "{path, text}", "the same patch, not written; taken: operations of the mod's patch that it takes out or rewrites"},
 
         {"files.list", "{path, mine?}", "one folder of the game's virtual files; mine: only what the open mod adds or changes"},
         {"files.search", "{query, limit?}", "virtual paths containing the text"},

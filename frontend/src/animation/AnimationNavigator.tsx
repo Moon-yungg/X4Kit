@@ -7,6 +7,7 @@ import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { openDocument, pinDocument, useWorkbench } from "../shell/workbench";
 import { Button, cx, EmptyState, ErrorState, SearchField, Skeleton, Tabs, useRowHeight } from "../ui";
+import { groupHeading } from "../ui/groupHeading";
 import { startAnimation } from "./importState";
 import { animationDoc, fileStem, gameAnimationName, groupLabel, groupOrder, myAnimationDoc, useAnimations, whoHasIt } from "./model";
 import "./animation.css";
@@ -84,7 +85,7 @@ export function AnimationNavigator() {
                 const style = { transform: `translateY(${v.start}px)`, height: v.size };
                 if (!("row" in l))
                   return (
-                    <div key={"g:" + l.group} className="nav-group" style={style} onClick={() => show(v.index, true)}>
+                    <div key={"g:" + l.group} className="nav-group" style={style} {...groupHeading(l.open, () => show(v.index, true))}>
                       <span className="ui-glyph" aria-hidden="true">{glyph(l.open ? Glyph.ChevronDown : Glyph.ChevronRight)}</span>
                       {l.group === own ? own : groupLabel(l.group)}
                       <span className="nav-count">{l.count}</span>

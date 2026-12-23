@@ -17,6 +17,9 @@
 .script-split { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--script-side) minmax(0, 1fr); }
 .script-side { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); }
 .script-tree { flex: 1; min-height: 0; overflow: auto; }
+/* the step's name first: what sets it going takes what is left */
+.script-tree .ui-tree-label { flex: 0 0 auto; max-width: 100%; }
+.script-tree .ui-tree-hint { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-11); }
 .script-lines { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .script-wording { overflow: auto; padding: var(--space-8) var(--space-24); }
 .script-cue-head { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-8); padding: var(--space-8) var(--space-16); }

@@ -38,10 +38,39 @@ def step(text):
     print(f"\n== {text}", flush=True)
 
 
-def released(tag):
-    """name -> size of the files a release has; None: there is no such release"""
-    text = out_of("gh", "release", "view", tag, "-R", REPO, "--json", "assets", ok=(0, 1))
-    return {a["name"]: a["size"] for a in json.loads(text)["assets"]} if text else None
+def releases():
+    """every release, drafts too, newest first. No answer ends the script: it must not pass for 'none yet'"""
+    return [r for page in json.loads(out_of("gh", "api", "--paginate", "--slurp", f"repos/{REPO}/releases?per_page=100")) for r in page]
+
+
+def release_of(tag):
+    return next((r for r in releases() if r["tag_name"] == tag), None)
+
+
+def sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def is_up(release, path):
+    """whether GitHub has exactly this file (its own SHA-256 of it; without one the file goes up again)"""
+    return any(a["name"] == path.name and a["state"] == "uploaded" and a.get("digest") == f"sha256:{sha256(path)}" for a in release["assets"])
+
+
+def number_of_next(there):
+    """one more than the newest published release's: X4Kit compares its own with the feed's. A draft does not count, so a
+    broken upload keeps its number"""
+    feeds = [r["tag_name"] for r in there if not r["draft"] and any(a["name"] == "latest.json" for a in r["assets"])]
+    return json.loads(out_of("gh", "release", "download", feeds[0], "-R", REPO, "-p", "latest.json", "-O", "-"))["build"] + 1 if feeds else 1
+
+
+def kept(out, tag, number, commit):
+    """the package of an upload that broke off, if it is this very commit's: published as it is, not built again"""
+    archive, feed, notes, made = (out / n for n in ("X4Kit.zip", "latest.json", "notes.md", "made.json"))
+    if not all(p.exists() for p in (archive, feed, notes, made)):
+        return None
+    said = json.loads(feed.read_text(encoding="utf-8"))
+    same = json.loads(made.read_text(encoding="utf-8")) == {"tag": tag, "build": number, "commit": commit}
+    return (archive, feed, notes) if same and said["build"] == number and said["sha256"] == sha256(archive) else None
 
 
 def identity(dry):
@@ -58,11 +87,10 @@ def identity(dry):
         out_of("git", "fetch", "-q", "origin", "main")
         if out_of("git", "rev-parse", "HEAD") != out_of("git", "rev-parse", "origin/main"):
             sys.exit("HEAD is not origin/main: push first")
-        if "latest.json" in (released(tag) or {}):
-            sys.exit(f"{tag} is released already: raise the version in CMakeLists.txt")
-    # one number more than the newest release's: X4Kit compares its own with the feed's
-    before = out_of("gh", "release", "download", "-R", REPO, "-p", "latest.json", "-O", "-", ok=(0, 1))
-    return version, tag, (json.loads(before)["build"] if before else 0) + 1, notes[1].strip()
+    there = releases()
+    if not dry and any(r["tag_name"] == tag and not r["draft"] for r in there):
+        sys.exit(f"{tag} is released already: raise the version in CMakeLists.txt")
+    return version, tag, number_of_next(there), notes[1].strip()
 
 
 def build(number, out):
@@ -103,22 +131,28 @@ def pack(out):
 
 
 def publish(tag, version, files, notes):
-    if released(tag) is None:
-        out_of("gh", "release", "create", tag, "-R", REPO, "--title", f"X4Kit {version}", "--notes-file", str(notes), "--latest")
-    # the feed last: an X4Kit that looks in between must not be sent to a file that is not there. A broken upload is
-    # continued by running this again
+    # a draft until every file is up: nobody sees half a release, and no X4Kit is sent to a file that is not there. A broken
+    # upload is continued by running this again
+    if release_of(tag) is None:
+        out_of("gh", "release", "create", tag, "-R", REPO, "--draft", "--title", f"X4Kit {version}", "--notes-file", str(notes))
     for f in files:
-        if (released(tag) or {}).get(f.name) == f.stat().st_size:
-            continue
         for attempt in range(1, 7):
-            if subprocess.run(["gh", "release", "upload", tag, str(f), "-R", REPO, "--clobber"], cwd=ROOT).returncode == 0:
+            if is_up(release_of(tag), f):
                 break
-            if attempt == 6:
+            if attempt > 1:
+                time.sleep(10 * (attempt - 1))
+            subprocess.run(["gh", "release", "upload", tag, str(f), "-R", REPO, "--clobber"], cwd=ROOT)
+        else:
+            if not is_up(release_of(tag), f):
                 sys.exit(f"{f.name} did not go up: run this again, what is there stays")
-            time.sleep(10 * attempt)
-    feed = json.loads(out_of("gh", "release", "download", "-R", REPO, "-p", "latest.json", "-O", "-"))
-    if feed["version"] != version:
-        sys.exit(f"published, but the feed names {feed['version']}")
+    out_of("gh", "release", "edit", tag, "-R", REPO, "--draft=false", "--latest", "--title", f"X4Kit {version}", "--notes-file", str(notes))
+    for wait in (0, 5, 15, 30):  # (the address of the newest release follows a moment later)
+        time.sleep(wait)
+        text = out_of("gh", "release", "download", "-R", REPO, "-p", "latest.json", "-O", "-", ok=(0, 1))
+        if text and json.loads(text)["version"] == version:
+            break
+    else:
+        sys.exit("published, but the newest release's feed does not name it: look at " + PAGE)
     print(f"  {PAGE}/tag/{tag}")
 
 
@@ -131,6 +165,10 @@ def main():
     version, tag, number, notes = identity(args.dry_run)
     print(f"  {tag}, number {number}")
     out = ROOT / "build" / "deploy" / tag
+    commit = out_of("git", "rev-parse", "HEAD")
+    if not args.dry_run and (again := kept(out, tag, number, commit)):
+        step("publish (what this commit's last run has built)")
+        return publish(tag, version, list(again[:2]), again[2])
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     step("build and tests")
@@ -148,8 +186,10 @@ def main():
     feed = out / "latest.json"
     feed.write_text(json.dumps({
         "version": version, "build": number, "published": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "url": f"{PAGE}/download/{tag}/X4Kit.zip", "page": f"{PAGE}/tag/{tag}", "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+        "url": f"{PAGE}/download/{tag}/X4Kit.zip", "page": f"{PAGE}/tag/{tag}", "sha256": sha256(archive),
         "size": archive.stat().st_size, "notes": notes}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    if not args.dry_run and not args.no_verify:  # (only what went through every check is taken up again)
+        (out / "made.json").write_text(json.dumps({"tag": tag, "build": number, "commit": commit}), encoding="utf-8")
     if args.dry_run:
         step(f"not published (--dry-run): {out}")
     else:

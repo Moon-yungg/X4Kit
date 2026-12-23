@@ -16,6 +16,7 @@ add_library(x4_core STATIC
     src/map.cpp
     src/map_edit.cpp
     src/extension.cpp
+    src/files.cpp
     src/gamefs.cpp
     src/gamelog.cpp
     src/icons.cpp

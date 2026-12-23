@@ -18,7 +18,9 @@ void set_data_folder(std::filesystem::path folder);  // before the window opens;
 // callers serialise these two
 nlohmann::json read_settings();  // {} when missing or broken
 void keep_settings();            // from now on nothing is written: an MCP server beside the editor leaves its choices alone
-void write_settings(const nlohmann::json& settings);
+void write_settings(const nlohmann::json& settings);  // throws when it cannot
+// the same for what X4Kit notes by itself (recent mods, times): false when it cannot, which never stops the work at hand
+bool keep_if_possible(const nlohmann::json& settings) noexcept;
 
 // whether AI programs may work in the open editor (editor_pipe.h); yes unless switched off
 bool mcp_allowed(const nlohmann::json& settings);

@@ -51,9 +51,9 @@ animations, voices, interface ...); `x4_query` runs the reading ones, `x4_call` 
   array of `{column: value}` and replaces the whole list, `null` empties a field. A `{page,id}` name comes back with both the
   reference and its words.
 - **Lists come in parts**: `find`, `from`, `limit` (100); `next` says where to go on. An answer ends at 80 000 characters,
-  data such as base64 is left out; `x4_query` with `save_to` writes the whole into a new file.
+  data such as base64 is left out; `x4_call` with `save_to` writes the whole into a new `.json` file.
 - **`file_write` and `script_write` replace a passage** that must occur exactly once. X4Kit still writes the difference as a
-  patch. A script with new problems is refused with the list of them.
+  patch. `file_write` on a path nobody has makes a new file of the mod. A script with new problems is refused with the list of them.
 - **`preview`** on the saving tools shows the patch without writing it.
 
 ## Extending it

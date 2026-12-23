@@ -6,7 +6,7 @@ import {
   RGBA_S3TC_DXT1_Format, RGBA_S3TC_DXT3_Format, RGBA_S3TC_DXT5_Format, RGBAFormat, ShaderMaterial, SRGBColorSpace, Texture, UnsignedByteType,
   Vector3, Vector4, type CompressedPixelFormat, type IUniform,
 } from "three";
-import { request } from "./bridge";
+import { requestBuffers } from "./buffers";
 
 export interface MaterialData {
   // solid; cutout, decal: holes by alpha; glass: blended; multimat: finish by vertex; unlit: screens; light, distortion:
@@ -76,7 +76,11 @@ export function moveMatrix(m: UvMove, seconds: number, out: Matrix3): Matrix3 {
   );
 }
 
-export function bytes(base64: string): ArrayBuffer {
+// (WebView2 140 and later decode by themselves, many times faster; TypeScript's library does not know it yet)
+const decode = (Uint8Array as unknown as { fromBase64?: (s: string) => Uint8Array<ArrayBuffer> }).fromBase64;
+export function bytes(base64: string | ArrayBuffer): ArrayBuffer {
+  if (typeof base64 !== "string") return base64;
+  if (decode) return decode.call(Uint8Array, base64).buffer;
   const text = atob(base64);
   const out = new Uint8Array(text.length);
   for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i);
@@ -88,7 +92,7 @@ export function bytes(base64: string): ArrayBuffer {
 interface TextureData {
   format: string;
   levels: [number, number, number][];  // width, height, bytes
-  data: string;
+  data: string | ArrayBuffer;
 }
 
 interface Kept {
@@ -157,7 +161,7 @@ export async function loadTextures(wanted: Wanted[], size: number, live: () => b
     .filter(([key]) => (kept.get(key)?.size ?? 0) < size);
   for (let at = 0; at < missing.length && live(); at += kBatch) {
     const part = missing.slice(at, at + kBatch);
-    const { textures } = await request<{ textures: (TextureData | null)[] }>("model.textures", { files: part.map(([, w]) => w.file), size });
+    const { textures } = await requestBuffers<{ textures: (TextureData | null)[] }>("model.textures", { files: part.map(([, w]) => w.file), size });
     part.forEach(([key, w], i) => {
       const d = textures[i];
       const old = kept.get(key);
@@ -202,6 +206,8 @@ export function texturesOf(m: MaterialData): Record<string, Wanted> {
   for (const p of names) {
     if (m.maps[p]) out[p] = { file: m.maps[p], color: isColor(p) };
   }
+  // steering jets (p1_effect_unlit) have no picture but a glow; plain white without it
+  if (m.kind === "light" && !m.maps.diffuse_map && m.maps.color_glow_map) out.diffuse_map = { file: m.maps.color_glow_map, color: true };
   if (m.kind === "multimat" && m.maps.diffuse_detail3d_map) out.layers = { file: `layers:${m.maps.diffuse_detail3d_map}`, color: false };
   return out;
 }

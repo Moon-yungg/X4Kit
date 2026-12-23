@@ -3,6 +3,7 @@ import { hasGameMarkup, plainText } from "../ui/GameText";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { request } from "../bridge";
 import { gameLanguage, useGame, useGeneration } from "../game";
+import { t } from "../i18n";
 import { Glyph } from "../icons";
 
 export type FieldType = "text" | "name" | "number" | "integer" | "bool" | "choice" | "ref" | "tags" | "rows";
@@ -115,7 +116,16 @@ export const plainValue = (v: Value): Value => {
   return !named && !v.rows ? v : { ...v, ...(named ? { display: plainText(v.display!) } : {}), ...(v.rows ? { rows: v.rows.map((r) => plainValues(r)) } : {}) };
 };
 const plainValues = (all: Record<string, Value>): Record<string, Value> => Object.fromEntries(Object.entries(all).map(([k, v]) => [k, plainValue(v)]));
-export const plainEntity = (e: Entity | null): Entity | null => e && { ...e, summary: plainSummary(e.summary), values: plainValues(e.values), game: e.game && plainValues(e.game) };
+// steps the game only has an id for, in the words the sector's form uses for them
+const steps: Record<string, Record<string, string>> = {
+  resourceyield: { verylow: "Very low", low: "Low", medium: "Medium", high: "High", veryhigh: "Very high" },
+  gatherspeed: { veryslow: "Very slow", slow: "Slow", average: "Average", fast: "Fast", veryfast: "Very fast" },
+  resourcesize: { sphere_tiny: "Tiny", sphere_small: "Small", sphere_medium: "Medium", sphere_large: "Large", sphere_huge: "Huge" },
+};
+export const inSteps = (kind: string) => kind in steps;  // the game's own order says more than the alphabet
+const spoken = (kind: string, s: Summary): Summary => (s.name === s.id && steps[kind]?.[s.id] ? { ...s, name: t(steps[kind][s.id]) } : s);
+
+export const plainEntity = (e: Entity | null, kind = ""): Entity | null => e && { ...e, summary: spoken(kind, plainSummary(e.summary)), values: plainValues(e.values), game: e.game && plainValues(e.game) };
 // a name with the game's colour codes: plain for search, sort and tabs, the marked one kept for showing
 export const plainSummary = (s: Summary): Summary => (hasGameMarkup(s.name) ? { ...s, marked: s.name, name: plainText(s.name) } : s);
 
@@ -126,7 +136,7 @@ export function listEntities(kind: string, generation: number): Promise<Summary[
   if (known?.generation === generation) return known.promise;
   const entry = {
     generation,
-    promise: request<Summary[]>("entity.list", { kind, lang: gameLanguage() }).then((rows) => rows.map(plainSummary)),
+    promise: request<Summary[]>("entity.list", { kind, lang: gameLanguage() }).then((rows) => rows.map((s) => spoken(kind, plainSummary(s)))),
     rows: known?.rows,
   } as { generation: number; promise: Promise<Summary[]>; rows?: Summary[] };
   entry.promise.then((rows) => (entry.rows = rows), () => lists.delete(kind));

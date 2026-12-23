@@ -296,10 +296,7 @@ void write_out(const std::string& text, const std::string& out) {
         return;
     }
     std::filesystem::path p = x4::utf8_path(out);
-    if (p.has_parent_path()) std::filesystem::create_directories(p.parent_path());
-    std::ofstream f(p, std::ios::binary);
-    if (!f) throw x4::Error("cannot write " + out);
-    f << text;
+    x4::write_file(p, text);
 }
 
 // a file on disk, or game:<path> for the merged game file
@@ -396,9 +393,9 @@ int cmd_extract(const Args& a) {
     std::size_t n = 0, errors = 0;
     for (auto& [path, vf] : fs.files()) {
         if (!vf.base || path.find(text) == std::string::npos) continue;
-        auto dest = out / x4::utf8_path(path);
-        std::filesystem::create_directories(dest.parent_path());
         try {
+            const auto dest = out / x4::safe_relative(path);  // (a mod's catalog may say "../../x")
+            std::filesystem::create_directories(dest.parent_path());
             if (merged && path.ends_with(".xml") && !vf.patches.empty()) {
                 auto m = fs.merge_xml(path, g_nondiff);
                 errors += m.errors();
@@ -407,6 +404,8 @@ int cmd_extract(const Args& a) {
                 auto bytes = fs.read(*vf.base);
                 std::ofstream f(dest, std::ios::binary);
                 f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+                f.close();
+                if (!f) throw x4::Error("cannot write " + dest.string());
             }
             ++n;
         } catch (const x4::Error& e) {
@@ -472,7 +471,7 @@ int cmd_diff(const Args& a) {
     x4::DiffOptions o;
     o.short_selectors = a.has("short");
     o.append_new = a.has("append-new");
-    if (a.has("replace-threshold")) o.replace_threshold = std::stoul(a.get("replace-threshold"));
+    if (a.has("replace-threshold")) o.replace_threshold = static_cast<std::size_t>(number_of(a.get("replace-threshold"), "--replace-threshold", 0, 1e9));
     auto r = x4::make_diff(*orig, *mod, o);
     std::cerr << r.ops << " ops";
     if (r.positional_steps || r.relative_steps)
@@ -617,6 +616,8 @@ int cmd_author(const Args& a) {
     return 0;
 }
 
+std::vector<x4::EntityStore::Contradiction> project_contradictions();  // below ProjectStore
+
 int cmd_check(const Args& a) {
     auto dir = project_dir(a);
     auto ext = x4::parse_extension(dir);
@@ -624,7 +625,7 @@ int cmd_check(const Args& a) {
         g_fs_options.extension_folders.end())
         g_fs_options.extension_folders.push_back(dir);
     auto& fs = game();
-    std::size_t patches = 0, applied = 0, errors = 0, own = 0, subst = 0, other = 0, overlaps = 0;
+    std::size_t patches = 0, applied = 0, errors = 0, own = 0, subst = 0, other = 0, overlaps = 0, contradictions = 0;
     for (auto& [path, vf] : fs.files()) {
         if (vf.base && vf.base->owner == ext.id) {
             if (vf.base->source == x4::Source::SubstLoose) ++subst;
@@ -677,11 +678,20 @@ int cmd_check(const Args& a) {
         }
     }
     auto pos = std::find_if(fs.load_order().begin(), fs.load_order().end(), [&](auto& e) { return e.id == ext.id; });
+    if (errors == 0) try {
+        for (auto& c : project_contradictions()) {
+            std::cerr << c.kind << " " << c.id << (c.name == c.id ? "" : " (" + c.name + ")") << ": " << c.label << ": " << c.message.str() << "\n";
+            ++contradictions;
+        }
+    } catch (const x4::Error& e) {
+        std::cerr << "values not checked: " << e.what() << "\n";
+    }
     std::cout << ext.id << ": loads " << (pos - fs.load_order().begin() + 1) << " of " << fs.load_order().size() << ", "
               << patches << " patched files (" << applied << " ops applied, " << errors << " errors), " << own
-              << " own files, " << subst << " substitutes, " << overlaps << " overlaps" << (other ? ", " + std::to_string(other) + " misplaced" : "") << "\n";
+              << " own files, " << subst << " substitutes, " << overlaps << " overlaps" << (other ? ", " + std::to_string(other) + " misplaced" : "")
+              << (contradictions ? ", " + std::to_string(contradictions) + " values that contradict each other" : "") << "\n";
     print_warnings();
-    return errors ? 1 : 0;
+    return errors || contradictions ? 1 : 0;
 }
 
 int cmd_unpack(const Args& a) {
@@ -768,7 +778,7 @@ int cmd_log(const Args& a) {
     }
 
     const bool all = a.has("all");
-    std::size_t top = a.has("top") ? std::stoul(a.get("top")) : 25;
+    std::size_t top = a.has("top") ? static_cast<std::size_t>(number_of(a.get("top"), "--top", 0, 1e9)) : 25;
     std::map<std::string, std::pair<std::size_t, std::size_t>> groups;  // text -> count, first line
     std::map<std::string, std::size_t> models;
     std::vector<const x4::LogEntry*> patch_lines;
@@ -1752,14 +1762,10 @@ struct ProjectStore {
     std::string project;  // its id
     std::function<std::shared_ptr<const x4::TextDb>(int)> texts;
     ProjectStore() {
-        with = without = x4::GameFs::open(g_fs_options);
-        if (g_fs_options.extension_folders.size() == 1) {
-            project = x4::parse_extension(g_fs_options.extension_folders[0]).id;
-            auto o = g_fs_options;
-            o.extension_folders.clear();
-            o.exclude_ids.push_back(project);
-            without = x4::GameFs::open(o);
-        }
+        auto views = x4::open_views(g_fs_options);
+        with = views.with;
+        without = views.without;
+        project = views.project;
         texts = [known = std::make_shared<std::map<int, std::shared_ptr<const x4::TextDb>>>(), game = with](int l) {
             auto& t = (*known)[l];
             if (!t) t = std::make_shared<x4::TextDb>(x4::TextDb::load(*game, l));
@@ -1817,6 +1823,8 @@ int entity_table(const x4::EntityStore& store, const x4::EntityKind& kind, const
     }
     return 0;
 }
+
+std::vector<x4::EntityStore::Contradiction> project_contradictions() { return ProjectStore().store->contradictions(x4::kEnglish); }
 
 int cmd_entity(const Args& a) {
     if (a.has("kinds")) {

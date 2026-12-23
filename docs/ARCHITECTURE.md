@@ -18,7 +18,11 @@ apps/x4kit (CLI)            +------ x4_backend ----------+     host/: every requ
 
 - **Read path**: `GameFs::open` scans catalogs and extensions once and builds an index of virtual paths
   (`VirtualFile`: one base, a list of patches in load order). `merge_xml(path)` parses the base and applies each patch:
-  the document the game sees. Nothing is cached yet; a merge of the biggest library takes milliseconds.
+  the document the game sees. A merge of the biggest library takes
+  milliseconds. The view with the open mod is laid over the one without it (`FileTable`: one shared list of the game's
+  510 000 files, and the few that differ), so reading a mod again takes milliseconds and no second list in memory. An
+  extension that cannot be read is left out with a warning; only the open mod itself is an error. XML deeper than 256 levels is
+  refused.
 - **Write path** (authoring): the modder edits a merged document; `make_diff(merged_without_own_mod, edited)` gives the
   patch the project stores. Projects keep patches, never whole game files, so they survive game and DLC updates.
 - The patch engine follows the game where it differs from RFC 5261 (`docs/formats/xml_diff.md`), and `verify

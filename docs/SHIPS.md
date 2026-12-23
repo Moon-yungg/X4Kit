@@ -97,7 +97,8 @@ x4kit-cli --project my_mod ship remove kestrel
 4. **Points.** Every connection of the template with a place, and its trail emitters, keep their share of the hull's box;
    engines, weapons, turrets, docks and trails are then moved onto the nearest place of the new skin, keeping the distance
    they had from the template's (an exhaust behind, a docking point below). Moved by hand, or by an empty node named like
-   the connection in the model (as `ship export` writes them): exactly there. Pairs (the same kind mirrored in x within 1 % of the
+   the connection in the model (as `ship export` writes them): exactly there. A point keeps the way the template has it
+   (until 0.9.0 a moved one lost it), unless it is turned on the page in degrees. Pairs (the same kind mirrored in x within 1 % of the
    length) move together in the editor.
 5. **Checks in words**: no engine point; inside out (the hull's signed volume against the template's); more than four times
    the template's hull triangles; pictures without texture coordinates; a point far outside; a size far off.

@@ -72,9 +72,7 @@ Catalog Catalog::parse(std::string_view text, std::uint64_t dat_size, std::files
             throw Error(c.cat_.string() + ":" + std::to_string(line_no) + ": body past the end of the .dat");
         e.offset = offset;
         offset += e.size;
-        e.md5 = std::string(fields[2]);
         e.key = normalize_path(e.path);
-        c.index_[e.key] = c.entries_.size();
         c.entries_.push_back(std::move(e));
     }
     return c;
@@ -90,8 +88,9 @@ Catalog Catalog::open(const std::filesystem::path& cat) {
 }
 
 const CatalogEntry* Catalog::find(std::string_view key) const {
-    auto it = index_.find(std::string(key));
-    return it == index_.end() ? nullptr : &entries_[it->second];
+    for (auto e = entries_.rbegin(); e != entries_.rend(); ++e)
+        if (e->key == key) return &*e;
+    return nullptr;
 }
 
 std::vector<std::uint8_t> Catalog::read(const CatalogEntry& e) const {
@@ -144,7 +143,8 @@ std::vector<std::filesystem::path> list_catalogs(const std::filesystem::path& fo
         if (!de.is_regular_file()) continue;
         std::smatch m;
         std::string name = de.path().filename().string();
-        if (std::regex_match(name, m, re)) found.emplace_back(std::stoi(m[1].str()), de.path());
+        int number = 0;  // (one past an int is no catalog of the game)
+        if (std::regex_match(name, m, re) && parse_int(m[1].str(), number)) found.emplace_back(number, de.path());
     }
     std::sort(found.begin(), found.end());
     std::vector<std::filesystem::path> out;

@@ -1,3 +1,5 @@
+import type { FiringRange } from "./firingRange";
+import { t } from "./i18n";
 import { plainText } from "./ui/GameText";
 // Equipment picked for the 3D view (host model.slots): which slots a ship has, what fits, what to show. View only: it
 // never reaches the mod. Slots are named by the ship component's connection ("con_turret_m_01").
@@ -15,6 +17,7 @@ export interface Item {
   name: string;
   icon: string;
   sold: boolean;  // a ware sells it
+  range?: FiringRange | null;  // how far it turns; null: not at all
 }
 
 export interface Slots {
@@ -43,6 +46,15 @@ const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 export const chosen = (slot: Slot, choices: Choices): string => choices[slot.name] ?? slot.macro;
 
+// the gun whose firing range a slot shows: the one that hangs there, else the first on sale that fits
+export function gunOf(data: Slots, slot: string, choices: Choices): Item | null {
+  const s = data.slots.find((x) => same(x.name, slot));
+  if (!s) return null;
+  const macro = chosen(s, choices);
+  const fit = (data.fits[s.fits] ?? []).map((i) => data.items[i]);
+  return (macro ? data.items.find((i) => same(i.macro, macro)) : fit.find((i) => i.sold && i.range) ?? fit.find((i) => i.range)) ?? null;
+}
+
 // slots whose equipment differs between two sets of choices
 export function changedSlots(a: Choices, b: Choices): string[] {
   return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((s) => a[s] !== b[s]);
@@ -50,6 +62,41 @@ export function changedSlots(a: Choices, b: Choices): string[] {
 
 const sizes = ["extrasmall", "small", "medium", "large", "extralarge"];
 export const sizeShort = (size: string) => ["XS", "S", "M", "L", "XL"][sizes.indexOf(size)] ?? "";
+
+const sides: Record<string, string[]> = { l: ["left"], r: ["right"], f: ["front"], b: ["back"], t: ["top"], tf: ["top", "front"], tb: ["top", "back"], mid: ["middle"], external: ["outside"] };
+const words = ["left", "right", "front", "back", "top", "bottom", "middle", "outside"];
+const said = (word: string) => ({ left: t("left"), right: t("right"), front: t("front"), back: t("back"), top: t("top"), bottom: t("bottom"), middle: t("middle"), outside: t("outside") })[word] ?? word;
+const kindWord = (kind: string, rest: string) => (kind === "turret" ? t("Turret %1", rest) : kind === "engine" ? t("Engine %1", rest) : kind === "shield" ? t("Shield %1", rest)
+  : kind === "launcher" ? t("Missile launcher %1", rest) : t("Weapon %1", rest)).trim();
+
+// "con_turret_laser_l_02" as a person says it, "Turret L 2". In a name an "l" is the slot's size where that is large,
+// else the left side; what is not known stays as it is.
+function slotLabel({ name, kind, size }: Pick<Slot, "name" | "size"> & { kind: string }): string {
+  const short = sizeShort(size);
+  const parts = name.toLowerCase().replace(/^con(nection)?_/, "").split("_").flatMap((p) => p.match(/[a-z]+|\d+/g) ?? []);
+  const where: string[] = [], numbers: string[] = [], other: string[] = [];
+  let what = kind;
+  for (const p of parts) {
+    if (/^\d+$/.test(p)) numbers.push(String(Number(p)));
+    else if (p === "missilelauncher") what = "launcher";
+    else if (/^(turret|(primary)?weapon|engine|shield(gen(erator)?)?|laser|xe|small|medium|large|extralarge|xs|s|m|xl)$/.test(p) || p === short.toLowerCase()) continue;
+    else if (sides[p] || words.includes(p)) where.push(...(sides[p] ?? [p]).map(said));
+    else other.push(p);
+  }
+  return kindWord(what, [short, ...where, ...other, ...numbers].filter(Boolean).join(" "));
+}
+
+// a label for each slot, by name; two that would read the same keep their own names beside it
+export function slotLabels(slots: (Pick<Slot, "name" | "size"> & { kind: string })[]): Map<string, string> {
+  const out = new Map(slots.map((s) => [s.name, slotLabel(s)])), seen = new Map<string, number>();
+  for (const l of out.values()) seen.set(l, (seen.get(l) ?? 0) + 1);
+  for (const [name, l] of out) if (seen.get(l)! > 1) out.set(name, `${l} (${name})`);
+  return out;
+}
+
+const inOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+export const byLabel = <T extends { name: string }>(list: T[], labels: Map<string, string>): T[] =>
+  [...list].sort((a, b) => inOrder.compare(labels.get(a.name) ?? a.name, labels.get(b.name) ?? b.name));
 
 const kinds = ["engine", "weapon", "turret", "shield"];
 

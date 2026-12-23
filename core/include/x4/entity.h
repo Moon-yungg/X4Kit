@@ -3,6 +3,7 @@
 // is a declarative description (EntityKind): where its rows are, which fields a form shows, which of them live in a
 // second file (a ship's macro). The store reads an entity's values from the merged game and turns edited values back
 // into edited documents, from which make_diff writes the patches. docs/ENTITIES.md
+#include <array>
 #include <filesystem>
 #include <functional>
 #include <limits>
@@ -14,8 +15,10 @@
 #include <string_view>
 #include <vector>
 
+#include "x4/files.h"
 #include "x4/gamefs.h"
 #include "x4/index.h"
+#include "x4/message.h"
 #include "x4/orders.h"
 #include "x4/text.h"
 #include "x4/xml.h"
@@ -53,7 +56,7 @@ struct Field {
     // from the row element: "price/@min", "@group"; Rows: the repeated elements "production"; "@ref#2": the third part of
     // a resource area's id, "<size>_<ware>_<yield>_<speed>" (get_path)
     std::string path;
-    int part = 0;       // 0: the kind's own row; 1: the linked macro (EntityKind::macro_ref)
+    int part = 0;       // 0: the kind's own row; 1: the linked macro (EntityKind::macro_ref); 2: that macro's component
     std::string unit;   // catalog key shown after the value ("m³", "Cr", "s")
     std::string ref;    // Ref: the kind it points to
     std::string ref_by;  // Ref: what of that kind's row the value names, when not its id ("component/@ref": the macro)
@@ -77,6 +80,9 @@ struct Field {
     int since = 0;               // the game version that brought it (900): left out of the forms in an older game
     int until = 0;               // the last game version that uses it (899): in a newer one shown only where it is filled
     bool repeats = false;        // Rows: a key may be added again, new rows start with the columns' `fallback`
+    // Rows: only these elements are rows, none comes or goes and the others are left alone (a ship's equipment places
+    // among all its connections); a form changes the columns that are not `readonly`
+    bool (*fixed_rows)(const pugi::xml_node& element) = nullptr;
     bool if_there = false;       // the page leaves it out for an entity whose file has no such place (a small ship's bridge)
     // before a new value is written: puts right what goes with it in `element`, or throws Error when it cannot be there
     void (*with_value)(pugi::xml_node element, const std::string& value, const GameFs& game, const AssetIndex& index) = nullptr;
@@ -176,6 +182,7 @@ struct EntityData {
     EntitySummary summary;
     std::string description;
     std::string macro, macro_path;     // part 1, when linked
+    std::string component_path;        // part 2, when the kind has fields there
     std::map<std::string, EntityValue> values;       // by field key, with the project
     std::map<std::string, EntityValue> game_values;  // without it (empty for an entity the project adds)
 };
@@ -231,7 +238,9 @@ std::optional<std::pair<std::size_t, std::size_t>> patch_op_span(std::string_vie
 ProjectPatch project_patch(const GameFs& base, const std::filesystem::path& project, const std::string& path,
                            const pugi::xml_document& edited);
 
-std::vector<WrittenPatch> write_project_files(const GameFs& base, const std::filesystem::path& project, const EditedFiles& files);
+// `more`: other files of the same edit (a model, its note), already written beside their places: they take effect together
+std::vector<WrittenPatch> write_project_files(const GameFs& base, const std::filesystem::path& project, const EditedFiles& files,
+                                              FileSet* more = nullptr);
 
 // one change the project makes, in words the page can print
 struct ProjectChange {
@@ -270,8 +279,21 @@ public:
                           int lang, const std::vector<std::string>& without = {}) const;
     EditedFiles remove(const EntityKind& kind, std::string_view id) const;
 
+    // after a reload: the documents `before` has read that are still the same (the game's own, and those the project
+    // touches neither then nor now), so that a save does not read them all anew
+    void take_over(const EntityStore& before);
+
     // everything the project's patches change, in entity terms where a kind describes the file
     std::vector<ProjectChange> project_changes(int lang) const;
+
+    // values of what the project adds or changes that cannot be true together: a minimum above its maximum, an average
+    // price outside of the two. The game loads them without a word. What the game itself has that way is not told
+    struct Contradiction {
+        std::string kind, id, name;  // the entity
+        std::string field, label;    // the first of the fields it is about and its label (a catalog key)
+        Message message;
+    };
+    std::vector<Contradiction> contradictions(int lang) const;
 
     // a {page,id} value as the player reads it; any other text as it is
     std::string readable(std::string_view raw, int lang, bool forms = false) const;  // forms: keep those by gender
@@ -312,6 +334,8 @@ private:
     std::vector<std::string> scripts_naming(std::string_view id) const;
     pugi::xml_node referenced(const Field& f, const EntityKind& kind, const std::string& value) const;
     std::string macro_path(const EntityKind& kind, const pugi::xml_node& row, std::string* macro) const;
+    std::string component_path(const pugi::xml_node& macro) const;
+    pugi::xml_node component_to_edit(EditedFiles& files, const std::string& macro_file, const std::string& macro) const;
     const char* group_of_macro(const EntityKind& kind, const pugi::xml_node& row) const;  // size group by macro class or component tags
     std::string icon_of(const EntityKind& kind, const pugi::xml_node& row) const;
     EntityValue value_of(const Field& f, const pugi::xml_node& element, int lang) const;
@@ -336,7 +360,14 @@ private:
 // set creates missing elements and attributes, an empty value removes the attribute
 // "@ref#0" to "#3": one part of an id "<size>_<ware>_<yield>_<speed>", counted from its end as a size has a "_" itself;
 // setting one of an id not there yet fills up the others
+// a path that begins with "//" starts at the first such element anywhere below, which is never created
+// "angles()": the <quaternion> of an <offset> as "yaw pitch roll" in degrees (angles_text)
 std::optional<std::string> get_path(const pugi::xml_node& element, std::string_view path);
 void set_path(pugi::xml_node element, std::string_view path, std::string_view value);
+
+// A rotation as a form shows it, "yaw pitch roll" in degrees to two digits: first about the way it looks (+z), then
+// up (+) or down, then sideways (+: to the right, +x). frontend/src/angles.ts does the same for the page
+std::string angles_text(const std::array<float, 4>& q);
+std::array<float, 4> angles_rotation(std::string_view text);  // throws Error for anything but three numbers within a turn
 
 }  // namespace x4

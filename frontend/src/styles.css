@@ -82,12 +82,16 @@ h2 { font-size: var(--size); color: var(--text-dim); margin: 12px 0 6px; }
 :root {
   --model-background: #17181b;
   --model-surface: #b4bac4;
+  --model-waiting: #5d636d;
   --model-light: #ffffff;
   --model-sky: #dfe8f5;
   --model-ground: #3a3630;
   --model-grid: #2d2f35;
   --model-grid-axis: #4a4d56;
   --model-side-width: 280px;
+  --model-range: #4dc3ff;
+  --model-range-blocked: #ff3b3b;
+  --fire-map-size: 148px;
   --model-hits-height: 220px;
 }
 /* the ship import's points (ships/shipStage.ts reads them) and its stage */

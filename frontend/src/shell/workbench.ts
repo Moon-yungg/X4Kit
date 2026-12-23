@@ -58,13 +58,48 @@ export const useWorkbench = () =>
     };
   }, () => state);
 
+// the tab in front stays in sight in its row, also when names arrive later or the window gets narrower
+let looking = 0;
+function showActiveTab() {
+  cancelAnimationFrame(looking);
+  looking = requestAnimationFrame(() => {
+    for (const row of document.querySelectorAll(".shell-dock .dv-tabs-container")) {
+      const tab = row.querySelector(".dv-active-tab");
+      if (!tab) continue;
+      const r = row.getBoundingClientRect(), a = tab.getBoundingClientRect();
+      if (a.left < r.left || a.width > r.width) row.scrollLeft += a.left - r.left;
+      else if (a.right > r.right) row.scrollLeft += a.right - r.right;
+    }
+  });
+}
+
 let dock: DockviewApi | null = null;
 export function setDock(api: DockviewApi) {
   dock = api;
   const sync = () => setWorkbench({ active: api.activePanel?.id ?? "", open: api.panels.map((p) => p.id) });
-  api.onDidActivePanelChange(sync);
+  // (a name is read from the game after its tab is there)
+  const watch = new ResizeObserver(showActiveTab);
+  let watched: Element | null = null;
+  const follow = () => {
+    showActiveTab();
+    const tab = document.querySelector(".shell-dock .dv-active-group .dv-active-tab");
+    if (tab === watched) return;
+    watch.disconnect();
+    watched = tab;
+    if (!tab) return;
+    watch.observe(tab);
+    if (tab.parentElement) watch.observe(tab.parentElement);
+  };
+  api.onDidActivePanelChange(() => {
+    sync();
+    requestAnimationFrame(follow);
+  });
   api.onDidAddPanel(sync);
-  api.onDidRemovePanel(sync);
+  api.onDidRemovePanel(() => {
+    sync();
+    // the last tab closed: the start page instead of an empty window
+    setTimeout(() => !api.panels.length && openDocument("start"));
+  });
 }
 export const dockApi = () => dock;
 

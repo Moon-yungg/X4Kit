@@ -9,8 +9,10 @@
 #include <set>
 #include <span>
 
+#include "json_text.h"
 #include "x4/catalog.h"
 #include "x4/error.h"
+#include "x4/files.h"
 #include "x4/icons.h"
 
 namespace x4host {
@@ -231,10 +233,7 @@ json Animations::handle(const AnimationContext& ctx, const std::string& method, 
         x4::add_clip(g, whole);
         const auto bytes = x4::write_glb(g);
         const auto file = free_name(x4::utf8_path(params.value("folder", std::string())), stem.empty() ? character : stem, ".glb");
-        std::ofstream f(file, std::ios::binary);
-        f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        f.close();
-        if (!f) throw x4::Error("cannot write " + utf8(file));
+        x4::write_file(file, bytes);
         return {{"file", utf8(file)}};
     }
 
@@ -311,7 +310,7 @@ json Animations::handle(const AnimationContext& ctx, const std::string& method, 
             for (auto& n : m.who->skeleton.nodes) game_bones.push_back(n.name);
             out["gameBones"] = game_bones;
         } catch (const x4::MessageError& e) {
-            out["error"] = {{"text", e.message.text}, {"args", e.message.args}};
+            out["error"] = error_json(e);
         }
         return out;
     }

@@ -1,5 +1,6 @@
 // The command registry: menus, the palette and the keys all run the same commands
 import { t } from "../i18n";
+import { kBackdrops } from "../useEscape";
 
 export interface Command {
   id: string;
@@ -22,15 +23,31 @@ export function runCommand(id: string) {
 const combo = (e: KeyboardEvent) =>
   [e.ctrlKey && "Ctrl", e.shiftKey && "Shift", e.altKey && "Alt", e.key.length === 1 ? e.key.toUpperCase() : e.key].filter(Boolean).join("+");
 
-// AltGr (Ctrl+Alt) types characters on many layouts and never runs a command; undo inside the code editor is its own
+const typed = /^(text|search|number|email|url|tel|password|date|time|datetime-local|month|week)$/;
+const typesIn = (e: Element | null): e is HTMLElement =>
+  e instanceof HTMLInputElement ? typed.test(e.type) && !e.readOnly && !e.disabled : e instanceof HTMLTextAreaElement ? !e.readOnly && !e.disabled : e instanceof HTMLElement && e.isContentEditable;
+// A field keeps what is typed until it is left or Enter is pressed (ui/Field.tsx): what acts on the whole page takes it
+// first. (the code editor hands on every keystroke itself)
+export function commitTyping() {
+  const at = document.activeElement;
+  if (!typesIn(at) || at.closest(".monaco-editor")) return;
+  at.blur();
+  if (at.isConnected) at.focus({ preventScroll: true });
+}
+
+// AltGr (Ctrl+Alt) types characters on many layouts and never runs a command; undo belongs to the field one types in,
+// and what lies beneath a dialog rests
 export function installKeys(): () => void {
   const keys = (e: KeyboardEvent) => {
     if ((e.ctrlKey && e.altKey) || e.defaultPrevented) return;
     const key = combo(e);
     const c = allCommands().find((x) => x.shortcut === key);
     if (!c) return;
-    if ((key === "Ctrl+Z" || key === "Ctrl+Y") && (e.target as HTMLElement | null)?.closest?.(".monaco-editor")) return;
+    const at = e.target instanceof Element ? e.target : null;
+    if ((key === "Ctrl+Z" || key === "Ctrl+Y") && (typesIn(at) || at?.closest(".monaco-editor"))) return;
     e.preventDefault();
+    if (e.repeat || document.querySelector(kBackdrops)) return;
+    commitTyping();
     if (c.enabled?.() ?? true) c.run();
   };
   window.addEventListener("keydown", keys);

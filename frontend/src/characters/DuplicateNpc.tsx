@@ -36,6 +36,7 @@ export function DuplicateNpc({ like, name, look, onClose }: { like: string; name
     <Dialog title={t("Duplicate %1", name)} onClose={busy ? null : onClose} size="narrow"
       footer={<><Button onClick={onClose} disabled={busy}>{t("Cancel")}</Button><Button variant="primary" onClick={() => void create()} disabled={!id || busy}>{t("Create")}</Button></>}>
       <div className="form-row"><span className="form-label">{t("Name")}</span><div className="form-control"><TextField value={title} onChange={setTitle} autoFocus ariaLabel={t("Name")} /></div></div>
+      {!id && <p className="form-warning" role="alert">{t("The name needs at least one letter from a to z or a digit.")}</p>}
       <p className="form-note">{t("It moves like the original and wears what you see now. On its page you choose where it appears.")}</p>
     </Dialog>
   );

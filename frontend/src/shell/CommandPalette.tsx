@@ -79,6 +79,13 @@ export function CommandPalette() {
       .slice(0, 60);
   }, [text, all]);
 
+  // "Energy trader" stands there a dozen times: what tells them apart comes along, as in the side bar
+  const twice = useMemo(() => {
+    const seen = new Set<string>(), again = new Set<string>();
+    for (const h of hits) if ("row" in h) (seen.has(h.kind + h.row.name) ? again : seen).add(h.kind + h.row.name);
+    return again;
+  }, [hits]);
+
   if (!open) return null;
   const take = (h: Hit | undefined) => {
     if (!h) return;
@@ -121,7 +128,8 @@ export function CommandPalette() {
               ) : (
                 <>
                   {h.kind === "mission" || h.kind === "script" ? <span className="ui-glyph">{glyph(h.kind === "script" ? Glyph.Code : Glyph.Quest)}</span> : h.kind.endsWith("character") && h.kind !== "playercharacter" ? <span className="ui-glyph">{glyph(Glyph.People)}</span> : <EntityIcon kind={h.kind} icon={h.row.icon} />}
-                  <span>{h.row.name}</span>
+                  <span className="palette-name">{h.row.name}</span>
+                  {twice.has(h.kind + h.row.name) && h.row.id !== h.row.name && <span className="palette-id">{[h.row.groupName && t(h.row.groupName), h.row.id].filter(Boolean).join(" \u00B7 ")}</span>}
                   <span className="palette-hint">{t(h.label)}</span>
                 </>
               )}

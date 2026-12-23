@@ -21,6 +21,7 @@ export function FileTree({ selected, generation, mine, onSelect }: {
 }) {
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<{ total: number; results: FileEntry[] } | null>(null);
+  const [error, setError] = useState("");
   const [listings, setListings] = useState<ReadonlyMap<string, Listing | string>>(new Map());
   const [open, setOpen] = useState<ReadonlySet<string>>(kept.get(mine) ?? new Set());
   const [cursor, setCursor] = useState(selected);
@@ -48,9 +49,10 @@ export function FileTree({ selected, generation, mine, onSelect }: {
   const words = query.trim();
   useEffect(() => {
     setResult(null);
+    setError("");
     if (!words) return;
     let live = true;
-    request<{ total: number; results: FileEntry[] }>("files.search", { query: words, mine }).then((r) => live && setResult(r), () => {});
+    request<{ total: number; results: FileEntry[] }>("files.search", { query: words, mine }).then((r) => live && setResult(r), (e: Error) => live && setError(e.message));
     return () => {
       live = false;
     };
@@ -76,8 +78,8 @@ export function FileTree({ selected, generation, mine, onSelect }: {
     <nav className="tree" aria-label={t("tree.label")}>
       <div className="tree-search"><SearchField value={query} onChange={setQuery} placeholder={t("tree.searchPlaceholder")} ariaLabel={t("tree.search")} list={tree} /></div>
       {words && (
-        <div className="tree-note">
-          {!result ? t("tree.loading") : result.total > result.results.length
+        <div className="tree-note" role={error ? "alert" : undefined}>
+          {error ? t("The search failed: %1", error) : !result ? t("tree.loading") : result.total > result.results.length
             ? t("tree.resultsLimited", { shown: result.results.length, total: result.total })
             : t("tree.results", { total: result.total })}
         </div>

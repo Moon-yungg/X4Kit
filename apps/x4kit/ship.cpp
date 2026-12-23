@@ -237,14 +237,12 @@ struct Views {
 
 Views open_views(const x4::GameFsOptions& options, bool need_project) {
     Views v;
-    v.with = v.without = x4::GameFs::open(options);
+    const auto views = x4::open_views(options);
+    v.with = views.with;
+    v.without = views.without;
+    v.project = views.project;
     if (options.extension_folders.size() == 1) {
         v.folder = options.extension_folders[0];
-        v.project = x4::parse_extension(v.folder).id;
-        auto o = options;
-        o.extension_folders.clear();
-        o.exclude_ids.push_back(v.project);
-        v.without = x4::GameFs::open(o);
     } else if (need_project) {
         throw x4::Error("name the mod: --project <folder>");
     }
@@ -316,8 +314,8 @@ x4::ShipImportOptions import_options(const CommandLine& a, const std::string& id
     if (a.has("up")) o.up = x4::parse_axis(a.get("up"));
     o.fit = !a.has("no-fit");
     o.centre = !a.has("no-centre");
-    if (a.has("scale")) o.scale = std::stof(a.get("scale"));
-    if (a.has("max-texture")) o.max_texture = std::stof(a.get("max-texture"));
+    if (a.has("scale")) o.scale = static_cast<float>(number_of(a.get("scale"), "--scale", 0, 1e9));
+    if (a.has("max-texture")) o.max_texture = static_cast<float>(number_of(a.get("max-texture"), "--max-texture", 1, 65536));
     o.name = a.get("name");
     o.description = a.get("description");
     o.allow_outside = a.has("allow-outside");
@@ -382,7 +380,7 @@ int cmd_ship(const CommandLine& a, const x4::GameFsOptions& options) {
         auto v = open_views(options, false);
         const auto g = x4::export_ship(*v.with, *v.index, a.pos[2], kind_option(a, x4::own_kind_of(*v.with, *v.index, a.pos[2])), x4::own_cockpits(v.folder));
         const auto bytes = x4::write_glb(g);
-        std::ofstream(x4::utf8_path(a.get("o")), std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        x4::write_file(x4::utf8_path(a.get("o")), bytes);
         std::size_t points = 0;
         for (auto& n : g.nodes) points += n.mesh < 0;
         std::cout << a.get("o") << ": " << g.meshes.size() << " meshes, " << points << " points, " << g.images.size() << " pictures, " << bytes.size() << " bytes\n";

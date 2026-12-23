@@ -2,19 +2,22 @@
 // superhighways. A click shows a sector, "Move clusters" drags them to free cells; saving goes through the drafts.
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 import { request } from "../bridge";
-import { dirtyDocs, discard, draftOf, entityDoc, justSaved, setField, useDraftVersion } from "../entities/drafts";
+import { discard, draftOf, draftsOf, entityDoc, forgetSaved, justSaved, kMap, redo, setTableField, tableSteps, undo, useDraftVersion, useSaving } from "../entities/drafts";
 import { textValue, useEntities, useKinds } from "../entities/model";
 import { EntityIcon } from "../entities/EntityIcon";
 import { gameLanguage, gameState, useGame, useGeneration } from "../game";
 import { t } from "../i18n";
 import { Glyph } from "../icons";
+import { shortcutText } from "../shell/commands";
 import { fail } from "../shell/documents";
 import { openDocument } from "../shell/workbench";
 import { setGalaxyChoice, useGalaxyChoice } from "./galaxyChoice";
 import { askForMod } from "../shell/ModDialogs";
+import { askRemoval } from "../shell/questions";
+import { untilReloaded, useWorking } from "../shell/reload";
 import { EntityPicker } from "../entities/EntityPicker";
 import { NewPlaceDialog } from "./MapDialogs";
-import { Button, cx, ErrorState, SearchField, SelectField, Skeleton, Toolbar, ToolbarSpacer, toast } from "../ui";
+import { Button, cx, ErrorState, SearchField, SelectField, Skeleton, IconButton, Toolbar, ToolbarSpacer, toast } from "../ui";
 import { limits, STEPS, stepColour, valueStep, yieldNames, yieldStep } from "./bands";
 import { showNumber } from "../entities/fields";
 import { hexagon, placeSectors, RADIUS, sameCell, snap, toGame, toMap, type Point } from "./hex";
@@ -22,7 +25,7 @@ import { SectorSide, type Cluster, type Galaxy, type Placed, type Sector } from 
 import "./map.css";
 
 const positionDoc = (c: Cluster) => entityDoc("clusterposition", c.connection);
-export const movedClusters = () => dirtyDocs().filter((doc) => doc.startsWith("entity:clusterposition:"));
+export const movedClusters = () => draftsOf(kMap);
 
 function useGalaxy(wanted: string) {
   const generation = useGeneration();
@@ -32,7 +35,11 @@ function useGalaxy(wanted: string) {
     if (!ready) return;
     let live = true;
     request<Galaxy>("map.get", { lang: gameLanguage(), galaxy: wanted }).then(
-      (galaxy) => live && setState({ galaxy, error: "" }),
+      (galaxy) => {
+        if (!live) return;
+        for (const c of galaxy.clusters) forgetSaved(positionDoc(c));  // (it says itself now where they are)
+        setState({ galaxy, error: "" });
+      },
       (e: Error) => live && setState((s) => ({ ...s, error: e.message })),
     );
     return () => {
@@ -42,7 +49,7 @@ function useGalaxy(wanted: string) {
   return state;
 }
 // "swi_galaxy_macro" -> "swi galaxy"
-const galaxyLabel = (macro: string) => macro.replace(/_macro$/i, "").replace(/_/g, " ");
+const galaxyLabel = (macro: string) => /^xu_ep2_universe_macro$/i.test(macro) ? t("Main game") : macro.replace(/_macro$/i, "").replace(/_/g, " ");
 
 // a game colour can be nearly black (they are made to glow): keep the hue, lift it to a visible brightness
 function visible([r, g, b]: [number, number, number]): string {
@@ -54,7 +61,7 @@ function visible([r, g, b]: [number, number, number]): string {
 async function change<T>(method: string, params: Record<string, unknown>, done: string): Promise<T | undefined> {
   if (!gameState().project && !(await askForMod())) return undefined;
   try {
-    const result = await request<T>(method, { ...params, lang: gameLanguage() });
+    const result = await untilReloaded(kMap, () => request<T>(method, { ...params, lang: gameLanguage() }));
     toast(done, { severity: "success" });
     return result;
   } catch (e) {
@@ -72,7 +79,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
   const { galaxy, error } = useGalaxy(wanted);
   const kinds = useKinds();
   const wares = useEntities("ware").rows;
-  const drafts = useDraftVersion();
+  const drafts = useDraftVersion(), saving = useSaving(), working = useWorking(kMap);
   const [mode, setMode] = useState("owner");
   const [only, setOnly] = useState<number | null>(null);  // the step of the scale to pick out
   const [query, setQuery] = useState("");
@@ -218,8 +225,9 @@ export function MapView({ onSave }: { onSave: () => void }) {
     if (p?.cluster && drag) {
       if (drag.free) {
         const to = toGame(drag.at), doc = positionDoc(p.cluster);
-        setField(doc, "x", textValue(String(to.x)), textValue(String(p.cluster.x)));
-        setField(doc, "z", textValue(String(to.z)), textValue(String(p.cluster.z)));
+        // (one step for both: undo puts the cluster back)
+        const was = { x: textValue(String(p.cluster.x)), z: textValue(String(p.cluster.z)), ...justSaved(doc) };
+        setTableField(kMap, doc, [{ key: "x", value: textValue(String(to.x)), saved: was.x }, { key: "z", value: textValue(String(to.z)), saved: was.z }]);
       } else toast(t("There is a cluster already."), { severity: "warning" });
     }
     setDrag(null);
@@ -232,14 +240,16 @@ export function MapView({ onSave }: { onSave: () => void }) {
     setView({ x: v.x + dx / v.scale - dx / scale, y: v.y + dy / v.scale - dy / scale, scale });
   };
 
-  const moved = movedClusters();
+  const moved = movedClusters(), steps = tableSteps(kMap);
   const current = placed.get(selected);
   const names = v.scale >= 6.5;
   return (
     <div className="map-page">
       <Toolbar label={t("Galaxy map")} className="entity-toolbar">
-        <Button icon={Glyph.Save} variant={moved.length ? "primary" : "default"} disabled={!moved.length} title="Ctrl+S" onClick={onSave}>{t("Save")}</Button>
-        <Button icon={Glyph.Discard} variant="quiet" disabled={!moved.length} onClick={() => moved.forEach(discard)}>{t("Discard")}</Button>
+        <Button icon={Glyph.Save} variant={moved.length ? "primary" : "default"} disabled={!moved.length || saving} title={shortcutText("Ctrl+S")} onClick={onSave}>{t("Save")}</Button>
+        <Button icon={Glyph.Discard} variant="quiet" disabled={!moved.length || saving} onClick={() => discard(kMap)}>{t("Discard")}</Button>
+        <IconButton icon={Glyph.Undo} label={t("Undo")} disabled={!steps.undo} onClick={() => undo(kMap)} />
+        <IconButton icon={Glyph.Redo} label={t("Redo")} disabled={!steps.redo} onClick={() => redo(kMap)} />
         {galaxy?.editable !== false && <>
           <Button variant={moving ? "primary" : "quiet"} aria-pressed={moving} onClick={() => setTool(moving ? "" : "move")}>{t("Move clusters")}</Button>
           <Button variant={tool === "cluster" ? "primary" : "quiet"} icon={Glyph.Add} aria-pressed={tool === "cluster"} onClick={() => setTool(tool === "cluster" ? "" : "cluster")}>{t("New cluster")}</Button>
@@ -247,7 +257,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
         <ToolbarSpacer />
         {(galaxy?.galaxies.length ?? 0) > 0 && (
           <SelectField ariaLabel={t("Galaxy")} value={galaxy!.galaxy} onChange={setWanted} className="map-mode"
-            options={galaxy!.galaxies.map((g) => ({ value: g.macro, label: t("%1 (%2 game starts)", galaxyLabel(g.macro), g.starts) }))} />
+            options={galaxy!.galaxies.map((g) => ({ value: g.macro, label: g.starts === 1 ? t("%1 (1 game start)", galaxyLabel(g.macro)) : t("%1 (%2 game starts)", galaxyLabel(g.macro), g.starts) }))} />
         )}
         <SelectField ariaLabel={t("Colour by")} value={mode} onChange={(m) => (setMode(m), setOnly(null))} className="map-mode"
           options={[
@@ -298,7 +308,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
             </div>
           )}
         </div>
-        <aside className="map-side">
+        <aside className="map-side" inert={working}>
           {mode !== "owner" && (
             <div className="map-scale" role="group" aria-label={modeName(mode)}>
               <div className="section-title">{modeName(mode)}</div>
@@ -321,9 +331,12 @@ export function MapView({ onSave }: { onSave: () => void }) {
               onOwnRegion={(connection) => void change<{ id: string }>("map.ownRegion", { cluster: current.cluster.macro, connection }, t("These resources are this sector's own now")).then((r) => r && openDocument(entityDoc("region", r.id)))}
               onSector={() => setCreating({ cluster: current.cluster })}
               onRemove={(macro) => {
-                setSelected("");
-                const kind = macro === current.cluster.macro ? "cluster" : "sector";
-                void change("entity.remove", { kind, id: macro }, t("%1 was removed from your mod", kind === "cluster" ? current.cluster.name : current.sector.name));
+                const kind = macro === current.cluster.macro ? "cluster" : "sector", name = kind === "cluster" ? current.cluster.name : current.sector.name;
+                void askRemoval(name).then((yes) => {
+                  if (!yes) return;
+                  setSelected("");
+                  void change("entity.remove", { kind, id: macro }, t("%1 was removed from your mod", name));
+                });
               }} />
           ) : mode !== "owner" ? (
             <>

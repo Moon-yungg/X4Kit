@@ -3,6 +3,7 @@
 import { formatDecimal, parseDecimal } from './numbers';
 import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { t } from '../services/i18n';
+import './NumberField.css';
 import { cx } from './cx';
 import { Select } from './Select';
 import { kAccentPalette, useTheme } from '../theme';
@@ -82,7 +83,8 @@ export function TextField({ value, onChange, onCommit, multiline, readOnly, disa
   const shown = onChange ? value : draft;
   const commit = () => {
     if (onChange || !onCommit || draft === value) return;
-    if (onCommit(draft) === false) setDraft(value);
+    // (nothing left in it: most owners keep the old text then, and it shows again; one that takes it hands it in as `value`)
+    if (onCommit(draft) === false || !draft.trim()) setDraft(value);
   };
   const keys = (e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     onKeyDown?.(e);
@@ -124,12 +126,11 @@ export function TextField({ value, onChange, onCommit, multiline, readOnly, disa
 }
 
 export interface NumberFieldProps {
-  value: number;
+  value: number | null;  // null: none yet
   onCommit: (value: number) => void;
   min?: number;
   max?: number;
   digits?: number;  // shown with this many decimals; a change below their rounding is no change
-  outOfRange?: 'clamp' | 'reject';  // reject: a value outside min / max keeps the old one
   step?: number;  // ArrowUp / ArrowDown add or subtract it
   ungrouped?: boolean;  // no thousands separators: a year, an id
   live?: boolean;  // also commit every valid keystroke (a local preview value, not a host edit)
@@ -144,8 +145,9 @@ export interface NumberFieldProps {
 
 // A decimal typed as text: "0.5", "0,5" (a decimal comma, as German / French users type it) and "50 %" all read; the
 // value is taken on blur or Enter, never per keystroke (a controlled type="number" input with `Number(v) || 1` turned
-// "0." into 1 before the 5 could be typed), and input that is no finite number keeps the old value.
-export function NumberField({ value, onCommit, min, max, digits, outOfRange = 'clamp', step, ungrouped, live, disabled, placeholder, title, ariaLabel, id, className, style }: NumberFieldProps) {
+// "0." into 1 before the 5 could be typed). What cannot be taken - no number, too small, too large, a part of a whole - stays
+// as it was typed, marked, with the reason beneath it; Escape brings the old value back.
+export function NumberField({ value, onCommit, min, max, digits, step, ungrouped, live, disabled, placeholder, title, ariaLabel, id, className, style }: NumberFieldProps) {
   const [draft, setDraft] = useState<string | null>(null);  // (null: not being typed in, the value shown)
   const focused = useRef(false);
   const [editing, setEditing] = useState(false);  // plain digits while the caret is in it, separators otherwise
@@ -153,32 +155,38 @@ export function NumberField({ value, onCommit, min, max, digits, outOfRange = 'c
   useEffect(() => {
     if (!live || !focused.current) setDraft(null);
   }, [value, live]);
-  const format = (n: number) => formatDecimal(n, digits, undefined, !editing && !ungrouped);
-  const accept = (n: number): number | null => {
-    const low = min ?? -Infinity, high = max ?? Infinity;
-    if (n < low || n > high) return outOfRange === 'reject' ? null : Math.min(high, Math.max(low, n));
-    return n;
+  const format = (n: number | null) => n === null ? '' : formatDecimal(n, digits, undefined, !editing && !ungrouped);
+  const whyNot = (text: string): string => {
+    const n = parseDecimal(text);
+    if (n === null) return value === null && !text.trim() ? '' : t('This is not a number.');
+    if (min !== undefined && n < min) return t('At least %1.', formatDecimal(min));
+    if (max !== undefined && n > max) return t('At most %1.', formatDecimal(max));
+    return digits === 0 && !Number.isInteger(n) ? t('Only a whole number.') : '';
   };
-  const differs = (n: number) => Math.abs(n - value) > (digits === undefined ? 0 : Math.pow(10, -digits) / 2);
+  const [checked, setChecked] = useState(false);  // left or entered: from then on the reason shows
+  const why = checked && draft !== null ? whyNot(draft) : '';
+  const anchor = '--number' + useId().replace(/[^a-zA-Z0-9]/g, '_');
+  const differs = (n: number) => value === null || Math.abs(n - value) > (digits === undefined ? 0 : Math.pow(10, -digits) / 2);
   const commit = () => {
     if (draft === null) return;
+    if (whyNot(draft)) return setChecked(true);
     const n = parseDecimal(draft);
     setDraft(null);
-    const v = n === null ? null : accept(n);
-    if (v !== null && differs(v)) onCommit(v);
+    if (n !== null && differs(n)) onCommit(n);
   };
   const nudge = (sign: number) => {
-    const base = draft !== null ? (parseDecimal(draft) ?? value) : value;
-    const v = accept(base + sign * (step ?? 1));
+    const base = draft !== null ? (parseDecimal(draft) ?? value ?? 0) : value ?? 0;
+    const v = Math.min(max ?? Infinity, Math.max(min ?? -Infinity, base + sign * (step ?? 1)));
     setDraft(null);
-    if (v !== null && differs(v)) onCommit(v);
+    if (differs(v)) onCommit(v);
   };
-  return (
+  return (<>
     <input
       id={id}
-      className={className ?? 'ui-input ui-number'}
+      className={cx(className ?? 'ui-input ui-number', why && 'ui-invalid')}
       inputMode="decimal"
-      style={style}
+      aria-invalid={why ? true : undefined}
+      style={why ? { ...style, anchorName: anchor } as CSSProperties : style}
       title={title}
       placeholder={placeholder}
       aria-label={ariaLabel}
@@ -191,10 +199,10 @@ export function NumberField({ value, onCommit, min, max, digits, outOfRange = 'c
       }}
       onChange={(e) => {
         setDraft(e.target.value);
-        if (!live) return;
+        setChecked(false);
+        if (!live || whyNot(e.target.value)) return;
         const n = parseDecimal(e.target.value);
-        const v = n === null ? null : accept(n);
-        if (v !== null && differs(v)) onCommit(v);
+        if (n !== null && differs(n)) onCommit(n);
       }}
       onBlur={() => {
         focused.current = false;
@@ -212,6 +220,8 @@ export function NumberField({ value, onCommit, min, max, digits, outOfRange = 'c
         }
       }}
     />
+    {why && <span className="ui-number-why" role="alert" style={{ positionAnchor: anchor } as CSSProperties}>{why}</span>}
+  </>
   );
 }
 

@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <wrl.h>
 
+#include <deque>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -25,6 +26,7 @@ public:
     ~HostWindow();
     bool create(int show, bool offscreen = false);  // offscreen: automated runs, see main.cpp
     void keep_camera_off() { no_camera_ = true; }   // before create()
+    void keep_dialogs_off() { no_dialogs_ = true; }  // before create(); automated runs: nothing of Windows' own on the user's screen
     int run();  // the message loop
 
 private:
@@ -36,6 +38,10 @@ private:
     void resize();
     // a request of an AI program (editor_pipe.h); called from the pipe's threads
     void ask(const std::string& method, const nlohmann::json& params, std::function<void(nlohmann::json)> reply);
+    void ask_page(const std::string& method, const nlohmann::json& params, std::function<void(nlohmann::json)> reply);  // window thread; "editor.*"
+    void pick(const nlohmann::json& request);  // dialog.pickFolder, dialog.pickFile
+    bool unsaved();  // window thread: whether the page has unsaved changes; false when it does not answer within two seconds
+    void give_up(std::string sentence, HRESULT why);  // no page can be shown: says so and closes
     void on_window(std::function<void()> work);  // any thread: done by the window's
     void screenshot(std::function<void(nlohmann::json)> reply);  // window thread
     HRESULT send_film(ICoreWebView2WebResourceRequestedEventArgs* args);
@@ -45,6 +51,10 @@ private:
     x4::GameFsOptions options_;
     CameraGuard camera_;
     bool no_camera_ = false;
+    bool no_dialogs_ = false;
+    std::deque<nlohmann::json> picks_;  // what the automation answers the next dialogs with
+    bool ending_ = false;  // asking the page because Windows wants to end the session
+    int exit_code_ = 0;
     bool close_unanswered_ = false;  // the page was asked whether to close and has not shown its question yet
     std::unique_ptr<Backend> backend_;
     std::unique_ptr<UpdateService> updater_;  // goes before the backend, whose settings it uses
@@ -54,7 +64,13 @@ private:
     Microsoft::WRL::ComPtr<ICoreWebView2Controller> controller_;
     Microsoft::WRL::ComPtr<ICoreWebView2> webview_;
     Microsoft::WRL::ComPtr<ICoreWebView2Environment> environment_;
-    std::mutex films_mutex_;
+    struct Lent {
+        Microsoft::WRL::ComPtr<IStream> stream;
+        std::size_t size = 0;
+    };
+    std::mutex films_mutex_;  // guards lent_ and films_
+    std::map<std::uint64_t, Lent> lent_;  // by the number in their address; oldest first
+    std::uint64_t next_lent_ = 1;
     std::vector<std::filesystem::path> films_;  // the ones the page may play, by the number in their address
 };
 

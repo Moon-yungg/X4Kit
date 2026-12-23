@@ -9,9 +9,12 @@
 #include <charconv>
 #include <filesystem>
 #include <format>
+#include <fstream>
 
+#include "json_text.h"
 #include "settings.h"
 #include "x4/catalog.h"
+#include "x4/entity.h"
 
 using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;
@@ -25,6 +28,7 @@ constexpr UINT kWork = WM_APP + 3;  // lParam: std::function<void()>* to call, o
 constexpr UINT kPick = WM_APP + 2;  // lParam: nlohmann::json* with the request for a folder or file, owned by the receiver
 constexpr wchar_t kClass[] = L"X4KitHostWindow";
 constexpr wchar_t kVirtualHost[] = L"x4kit.local";
+constexpr std::size_t kMaxLent = 800'000'000;  // of answers the page has not fetched yet; the largest one is 160 MB
 
 std::wstring widen(const std::string& s) {
     if (s.empty()) return {};
@@ -47,6 +51,19 @@ std::filesystem::path exe_folder() {
     GetModuleFileNameW(nullptr, buf, DWORD(std::size(buf)));
     return std::filesystem::path(buf).parent_path();
 }
+
+// a sentence of the window itself (a native message) in Windows' language, from the page's catalogs
+std::wstring said(const std::string& english) {
+    wchar_t language[16] = L"";
+    GetLocaleInfoW(MAKELCID(GetUserDefaultUILanguage(), SORT_DEFAULT), LOCALE_SISO639LANGNAME, language, static_cast<int>(std::size(language)));
+    std::ifstream f(exe_folder() / "web" / "locales" / (std::wstring(language) + L".json"));
+    const auto catalog = nlohmann::json::parse(f, nullptr, false);
+    const auto it = catalog.is_object() ? catalog.find(english) : catalog.end();
+    return widen(catalog.is_object() && it != catalog.end() && it->is_string() ? it->get<std::string>() : english);
+}
+
+// the page's own addresses; everything else belongs in a browser
+bool of_page(const wchar_t* uri) { return uri && std::wstring_view(uri).starts_with(std::wstring(L"https://") + kVirtualHost + L"/"); }
 
 // the title bar in the page's colours; Windows 10 only knows dark or light and refuses the rest
 void color_caption(HWND hwnd, bool dark, const std::string& color) {
@@ -92,9 +109,25 @@ bool HostWindow::create(int show, bool offscreen) {
         if (at == static_cast<std::ptrdiff_t>(films_.size())) films_.push_back(file);
         return std::format("https://{}/{}.mkv", kFilmHost, at);
     };
+    backend_->lend = [this](std::vector<std::uint8_t> bytes) -> std::string {
+        // the copy is made here, on the worker; the window only hands the stream on
+        ComPtr<IStream> stream;
+        stream.Attach(SHCreateMemStream(bytes.data(), static_cast<UINT>(bytes.size())));
+        if (!stream) throw x4::Error("not enough memory to show this");
+        std::lock_guard lock(films_mutex_);
+        // what a page that was closed or loaded anew never fetched must not stay for good
+        std::size_t kept = bytes.size();
+        for (auto& [n, l] : lent_) kept += l.size;
+        while (!lent_.empty() && (kept > kMaxLent || lent_.size() >= 64)) {
+            kept -= lent_.begin()->second.size;
+            lent_.erase(lent_.begin());
+        }
+        lent_[next_lent_] = {std::move(stream), bytes.size()};
+        return std::format("https://{}/bytes/{}", kFilmHost, next_lent_++);
+    };
     backend_->start();
     pipe_ = std::make_unique<EditorPipe>([this](const std::string& method, const nlohmann::json& params, std::function<void(nlohmann::json)> reply) { ask(method, params, std::move(reply)); });
-    updater_ = std::make_unique<UpdateService>([this](nlohmann::json state) { post_to_page(nlohmann::json{{"type", "event"}, {"name", "update"}, {"data", std::move(state)}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace)); },
+    updater_ = std::make_unique<UpdateService>([this](nlohmann::json state) { post_to_page(dump_json({{"type", "event"}, {"name", "update"}, {"data", std::move(state)}})); },
                                                [this] { return backend_->update_looked(); }, [this](long long when) { backend_->keep_update_looked(when); });
     create_webview();
     return true;
@@ -111,20 +144,24 @@ int HostWindow::run() {
 
 void HostWindow::create_webview() {
     auto data = data_folder() / "WebView2";
-    std::filesystem::create_directories(data);
+    std::error_code ec;
+    std::filesystem::create_directories(data, ec);
+    // (asked first: WebView2 answers a folder it cannot write to with a dialog of Edge's and never comes back)
+    const auto probe = data / L".x4kit-probe";
+    const bool writable = static_cast<bool>(std::ofstream(probe, std::ios::binary));
+    std::filesystem::remove(probe, ec);
+    if (!writable) return give_up(x4::L("X4Kit cannot write to its own folder for settings, %LOCALAPPDATA%\\X4Kit."), HRESULT_FROM_WIN32(ERROR_WRITE_FAULT));
     HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(
         nullptr, data.c_str(), nullptr,
         Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([this](HRESULT res, ICoreWebView2Environment* env) {
-            if (FAILED(res) || !env) {
-                MessageBoxW(hwnd_, L"The WebView2 runtime could not start. Install the Microsoft Edge WebView2 Runtime.",
-                            L"X4Kit", MB_ICONERROR);
-                return S_OK;
-            }
+            if (FAILED(res) || !env) return give_up(x4::L("The WebView2 runtime could not start. Install the Microsoft Edge WebView2 Runtime."), res), S_OK;
             environment_ = env;
             env->CreateCoreWebView2Controller(
                 hwnd_, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
                            [this](HRESULT r, ICoreWebView2Controller* controller) {
-                               if (FAILED(r) || !controller) return S_OK;
+                               if (r == E_ABORT) return S_OK;  // (the window was closed meanwhile)
+                               if (FAILED(r) || !controller)
+                                   return give_up(x4::L("X4Kit could not show its window. Another X4Kit may still be closing: try again in a moment. If that does not help, install the Microsoft Edge WebView2 Runtime again."), r), S_OK;
                                controller_ = controller;
                                controller_->get_CoreWebView2(&webview_);
                                if (ComPtr<ICoreWebView2Controller2> c2; SUCCEEDED(controller_.As(&c2)))
@@ -135,6 +172,41 @@ void HostWindow::create_webview() {
                                settings->put_AreDefaultContextMenusEnabled(FALSE);
                                settings->put_IsStatusBarEnabled(FALSE);
                                settings->put_AreDevToolsEnabled(TRUE);
+                               // F5, Ctrl+R, Ctrl+P, Ctrl+F and the like are the browser's: a reload would lose every unsaved
+                               // edit. The page's own shortcuts, F12 among them, and the keys of editing are not touched
+                               if (ComPtr<ICoreWebView2Settings3> s3; SUCCEEDED(settings.As(&s3))) s3->put_AreBrowserAcceleratorKeysEnabled(FALSE);
+                               // (only the zoom of those keys is worth having)
+                               EventRegistrationToken keys;
+                               controller_->add_AcceleratorKeyPressed(Callback<ICoreWebView2AcceleratorKeyPressedEventHandler>(
+                                                                          [](ICoreWebView2Controller* c, ICoreWebView2AcceleratorKeyPressedEventArgs* args) {
+                                                                              COREWEBVIEW2_KEY_EVENT_KIND kind;
+                                                                              UINT key = 0;
+                                                                              args->get_KeyEventKind(&kind);
+                                                                              args->get_VirtualKey(&key);
+                                                                              if (kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN || GetKeyState(VK_CONTROL) >= 0 || GetKeyState(VK_MENU) < 0) return S_OK;
+                                                                              double zoom = 1;
+                                                                              c->get_ZoomFactor(&zoom);
+                                                                              if (key == VK_OEM_PLUS || key == VK_ADD) zoom = std::min(zoom * 1.1, 3.0);
+                                                                              else if (key == VK_OEM_MINUS || key == VK_SUBTRACT) zoom = std::max(zoom / 1.1, 0.5);
+                                                                              else if (key == '0' || key == VK_NUMPAD0) zoom = 1;
+                                                                              else return S_OK;
+                                                                              c->put_ZoomFactor(zoom);
+                                                                              return args->put_Handled(TRUE);
+                                                                          }).Get(),
+                                                                      &keys);
+                               EventRegistrationToken leave;
+                               webview_->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>(
+                                                                    [](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) {  // (a file dropped on the window, too)
+                                                                        LPWSTR uri = nullptr;
+                                                                        args->get_Uri(&uri);
+                                                                        if (!of_page(uri)) args->put_Cancel(TRUE);
+                                                                        CoTaskMemFree(uri);
+                                                                        return S_OK;
+                                                                    }).Get(),
+                                                                &leave);
+                               webview_->add_NewWindowRequested(Callback<ICoreWebView2NewWindowRequestedEventHandler>(
+                                                                    [](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args) { return args->put_Handled(TRUE); }).Get(),
+                                                                &leave);
                                // the page is served from bin/web under a private host name, never from the network
                                ComPtr<ICoreWebView2_3> wv3;
                                if (SUCCEEDED(webview_.As(&wv3)))
@@ -151,8 +223,12 @@ void HostWindow::create_webview() {
                                webview_->add_WebMessageReceived(
                                    Callback<ICoreWebView2WebMessageReceivedEventHandler>(
                                        [this](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) {
-                                           LPWSTR json = nullptr;
-                                           if (SUCCEEDED(args->get_WebMessageAsJson(&json))) on_message(narrow(json));
+                                           LPWSTR json = nullptr, source = nullptr;
+                                           try {
+                                               if (SUCCEEDED(args->get_Source(&source)) && of_page(source) && SUCCEEDED(args->get_WebMessageAsJson(&json))) on_message(narrow(json));
+                                           } catch (const std::exception&) {  // (a message that is not as the page writes them)
+                                           }
+                                           CoTaskMemFree(source);
                                            CoTaskMemFree(json);
                                            return S_OK;
                                        })
@@ -164,9 +240,15 @@ void HostWindow::create_webview() {
                            .Get());
             return S_OK;
         }).Get());
-    if (FAILED(hr))
-        MessageBoxW(hwnd_, L"The WebView2 runtime is missing. Install the Microsoft Edge WebView2 Runtime.", L"X4Kit",
-                    MB_ICONERROR);
+    if (FAILED(hr)) give_up(x4::L("The WebView2 runtime is missing. Install the Microsoft Edge WebView2 Runtime."), hr);
+}
+
+void HostWindow::give_up(std::string sentence, HRESULT why) {
+    on_window([this, sentence = std::move(sentence), why] {  // (not inside WebView2's handler: a message runs a loop of its own)
+        if (!no_dialogs_) MessageBoxW(hwnd_, (said(sentence) + std::format(L"\n\n0x{:08X}", static_cast<unsigned>(why))).c_str(), L"X4Kit", MB_ICONERROR);
+        exit_code_ = 1;
+        PostMessageW(hwnd_, WM_CLOSE, 1, 0);
+    });
 }
 
 // A film as the player asks for it: from a byte on ("Range: bytes=N-"), read from the file as it plays. Only files that
@@ -178,6 +260,22 @@ HRESULT HostWindow::send_film(ICoreWebView2WebResourceRequestedEventArgs* args) 
     const std::string uri = narrow(text), start = std::string("https://") + kFilmHost + "/";
     CoTaskMemFree(text);
     if (!uri.starts_with(start)) return S_OK;
+    if (const std::string bytes = start + "bytes/"; uri.starts_with(bytes)) {
+        std::uint64_t number = 0;
+        Lent lent;
+        std::from_chars(uri.data() + bytes.size(), uri.data() + uri.size(), number);
+        {
+            std::lock_guard lock(films_mutex_);
+            if (auto it = lent_.find(number); it != lent_.end()) lent = std::move(it->second), lent_.erase(it);
+        }
+        ComPtr<ICoreWebView2WebResourceResponse> response;
+        const std::wstring allow = std::wstring(L"Access-Control-Allow-Origin: https://") + kVirtualHost;
+        if (lent.stream)
+            environment_->CreateWebResourceResponse(lent.stream.Get(), 200, L"OK", (allow + widen(std::format("\r\nContent-Type: application/octet-stream\r\nCache-Control: no-store\r\nContent-Length: {}", lent.size))).c_str(), &response);
+        else
+            environment_->CreateWebResourceResponse(nullptr, 404, L"Not Found", allow.c_str(), &response);
+        return args->put_Response(response.Get());
+    }
     std::filesystem::path file;
     std::size_t number = 0;
     if (std::from_chars(uri.data() + start.size(), uri.data() + uri.size(), number).ec == std::errc{}) {
@@ -220,7 +318,7 @@ void HostWindow::on_message(const std::string& text) {
         PostMessageW(hwnd_, kPick, 0, reinterpret_cast<LPARAM>(new nlohmann::json(std::move(msg))));
     else if (method == "capture.allow") {  // the page's button "camera on" was pressed (capture.h)
         camera_.allow();
-        post_to_page(nlohmann::json{{"type", "response"}, {"id", msg.value("id", nlohmann::json())}, {"result", true}}.dump());
+        post_to_page(dump_json({{"type", "response"}, {"id", msg.value("id", nlohmann::json())}, {"result", true}}));
     } else if (method.starts_with("update.")) {
         nlohmann::json reply = {{"id", msg.value("id", nlohmann::json())}};
         try {
@@ -230,7 +328,7 @@ void HostWindow::on_message(const std::string& text) {
             reply["message"] = e.what();
             reply["type"] = "error";
         }
-        post_to_page(reply.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
+        post_to_page(dump_json(reply));
     } else if (type == "request") backend_->submit(msg);
     else if (type == "mcpReply") {
         if (auto asked = page_asked_.extract(msg.value("token", std::uint64_t{0}))) {
@@ -240,11 +338,13 @@ void HostWindow::on_message(const std::string& text) {
     } else if (type == "theme") color_caption(hwnd_, msg.value("dark", true), msg.value("caption", std::string()));
     else if (type == "command" && msg.value("name", std::string()) == "closeAsked") close_unanswered_ = false;
     else if (type == "command" && msg.value("name", std::string()) == "close") PostMessageW(hwnd_, WM_CLOSE, 1, 0);
-    else if (type == "command" && msg.value("name", std::string()) == "devtools" && webview_) webview_->OpenDevToolsWindow();
+    else if (type == "command" && msg.value("name", std::string()) == "devtools" && webview_ && !no_dialogs_) webview_->OpenDevToolsWindow();
+    else if (type == "automationPick" && no_dialogs_) picks_.push_back(msg.value("path", nlohmann::json()));  // docs/EDITOR.md "Automation"
 }
 
 void HostWindow::post_to_page(std::string json) {
-    PostMessageW(hwnd_, kPostToPage, 0, reinterpret_cast<LPARAM>(new std::string(std::move(json))));
+    auto text = std::make_unique<std::string>(std::move(json));
+    if (PostMessageW(hwnd_, kPostToPage, 0, reinterpret_cast<LPARAM>(text.get()))) text.release();
 }
 
 void HostWindow::on_window(std::function<void()> work) {
@@ -258,17 +358,71 @@ void HostWindow::ask(const std::string& method, const nlohmann::json& params, st
         on_window([this, method, params, reply = std::move(reply)]() mutable {
             if (!webview_) return reply({{"message", "The X4Kit window is still starting"}});
             if (method == "editor.screenshot") return screenshot(std::move(reply));
-            const auto token = ++last_asked_;
-            page_asked_[token] = std::move(reply);
-            post_to_page(nlohmann::json{{"type", "event"}, {"name", "mcp"}, {"data", {{"token", token}, {"method", method}, {"params", params}}}}.dump());
+            ask_page(method, params, std::move(reply));
         });
         return;
     }
     const auto& known = mcp_methods();
     auto m = std::find_if(known.begin(), known.end(), [&](auto& k) { return method == k.name; });
     if (m == known.end()) return reply({{"message", "no request " + method}});  // (dialogs and the camera belong to the user)
-    post_to_page(nlohmann::json{{"type", "event"}, {"name", "mcp"}, {"data", {{"method", method}, {"writes", m->writes}}}}.dump());
+    post_to_page(dump_json({{"type", "event"}, {"name", "mcp"}, {"data", {{"method", method}, {"writes", m->writes}}}}));
     backend_->submit({{"method", method}, {"params", params}}, std::move(reply));
+}
+
+void HostWindow::ask_page(const std::string& method, const nlohmann::json& params, std::function<void(nlohmann::json)> reply) {
+    const auto token = ++last_asked_;
+    page_asked_[token] = std::move(reply);
+    post_to_page(dump_json({{"type", "event"}, {"name", "mcp"}, {"data", {{"token", token}, {"method", method}, {"params", params}}}}));
+}
+
+bool HostWindow::unsaved() {
+    if (!webview_) return false;
+    const auto answer = std::make_shared<std::optional<bool>>();
+    ask_page("editor.state", nlohmann::json::object(), [answer](nlohmann::json r) {
+        const auto state = r.value("result", nlohmann::json::object());
+        *answer = state.is_object() && !state.value("unsaved", nlohmann::json::array()).empty();
+    });
+    // Windows waits inside the window's procedure, five seconds at most; the page answers through the same messages
+    const auto until = GetTickCount64() + 2000;
+    for (auto now = GetTickCount64(); !*answer && now < until; now = GetTickCount64()) {
+        MsgWaitForMultipleObjects(0, nullptr, FALSE, static_cast<DWORD>(until - now), QS_ALLINPUT);
+        for (MSG msg; !*answer && PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE);) {
+            if (msg.message == WM_QUIT) return PostQuitMessage(static_cast<int>(msg.wParam)), false;
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    return answer->value_or(false);
+}
+
+void HostWindow::pick(const nlohmann::json& request) {
+    nlohmann::json result = nullptr;
+    ComPtr<IFileOpenDialog> dlg;
+    if (no_dialogs_) {
+        if (!picks_.empty()) {
+            result = std::move(picks_.front());
+            picks_.pop_front();
+        }
+    } else if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) {
+        DWORD opts = 0;
+        dlg->GetOptions(&opts);
+        const bool file = request.value("method", std::string()) == "dialog.pickFile";
+        dlg->SetOptions(opts | (file ? FOS_FILEMUSTEXIST : FOS_PICKFOLDERS) | FOS_FORCEFILESYSTEM);
+        auto params = request.value("params", nlohmann::json::object());
+        // a file: its kind's name and patterns, "*.glb;*.gltf"
+        const auto kind = widen(params.value("kind", std::string())), patterns = widen(params.value("patterns", std::string()));
+        if (const COMDLG_FILTERSPEC filter{kind.c_str(), patterns.c_str()}; file && !patterns.empty()) dlg->SetFileTypes(1, &filter);
+        auto title = widen(params.value("title", std::string()));
+        if (!title.empty()) dlg->SetTitle(title.c_str());
+        ComPtr<IShellItem> item;
+        PWSTR path = nullptr;
+        if (SUCCEEDED(dlg->Show(hwnd_)) && SUCCEEDED(dlg->GetResult(&item)) &&
+            SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+            result = narrow(path);
+            CoTaskMemFree(path);
+        }
+    }
+    post_to_page(dump_json({{"type", "response"}, {"id", request.value("id", nlohmann::json())}, {"result", result}}));
 }
 
 void HostWindow::screenshot(std::function<void(nlohmann::json)> reply) {
@@ -321,34 +475,18 @@ LRESULT HostWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
         }
         case kWork: {
             std::unique_ptr<std::function<void()>> work(reinterpret_cast<std::function<void()>*>(lp));
-            (*work)();
+            try {
+                (*work)();
+            } catch (const std::exception&) {  // (what an AI program asked for goes without an answer, X4Kit goes on)
+            }
             return 0;
         }
         case kPick: {
             std::unique_ptr<nlohmann::json> req(reinterpret_cast<nlohmann::json*>(lp));
-            nlohmann::json result = nullptr;
-            ComPtr<IFileOpenDialog> dlg;
-            if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) {
-                DWORD opts = 0;
-                dlg->GetOptions(&opts);
-                const bool file = req->value("method", std::string()) == "dialog.pickFile";
-                dlg->SetOptions(opts | (file ? FOS_FILEMUSTEXIST : FOS_PICKFOLDERS) | FOS_FORCEFILESYSTEM);
-                auto params = req->value("params", nlohmann::json::object());
-                // a file: its kind's name and patterns, "*.glb;*.gltf"
-                const auto kind = widen(params.value("kind", std::string())), patterns = widen(params.value("patterns", std::string()));
-                if (const COMDLG_FILTERSPEC filter{kind.c_str(), patterns.c_str()}; file && !patterns.empty()) dlg->SetFileTypes(1, &filter);
-                auto title = widen(params.value("title", std::string()));
-                if (!title.empty()) dlg->SetTitle(title.c_str());
-                ComPtr<IShellItem> item;
-                PWSTR path = nullptr;
-                if (SUCCEEDED(dlg->Show(hwnd_)) && SUCCEEDED(dlg->GetResult(&item)) &&
-                    SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
-                    result = narrow(path);
-                    CoTaskMemFree(path);
-                }
+            try {
+                pick(*req);
+            } catch (const std::exception&) {
             }
-            nlohmann::json reply = {{"type", "response"}, {"id", req->value("id", nlohmann::json())}, {"result", result}};
-            if (webview_) webview_->PostWebMessageAsJson(widen(reply.dump()).c_str());
             return 0;
         }
         case WM_DWMCOLORIZATIONCOLORCHANGED:  // Windows' accent colour changed: the page asks for it again
@@ -362,7 +500,22 @@ LRESULT HostWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             // not answer must not keep the window open: the second try closes
             if (wp == 1 || !webview_ || close_unanswered_) break;
             close_unanswered_ = true;
-            post_to_page(nlohmann::json{{"type", "event"}, {"name", "window.close"}, {"data", nullptr}}.dump());
+            post_to_page(R"({"type":"event","name":"window.close","data":null})");
+            return 0;
+        case WM_QUERYENDSESSION: {
+            // Windows signs out or shuts down: held up while something is unsaved, with the reason on Windows' own page
+            if (ending_) return FALSE;
+            ending_ = true;
+            const bool hold = unsaved();
+            ending_ = false;
+            if (!hold) return TRUE;
+            ShutdownBlockReasonCreate(hwnd_, said(x4::L("There are changes in X4Kit that are not saved yet.")).c_str());
+            post_to_page(R"({"type":"event","name":"window.close","data":null})");  // its question, for whoever goes back
+            return FALSE;
+        }
+        case WM_ENDSESSION:
+            ShutdownBlockReasonDestroy(hwnd_);
+            if (wp) DestroyWindow(hwnd_);  // (what is being written is finished: the workers are joined)
             return 0;
         case WM_DESTROY:
             pipe_.reset();
@@ -372,7 +525,7 @@ LRESULT HostWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
             controller_.Reset();
             webview_.Reset();
             environment_.Reset();
-            PostQuitMessage(0);
+            PostQuitMessage(exit_code_);
             return 0;
     }
     return DefWindowProcW(hwnd_, msg, wp, lp);

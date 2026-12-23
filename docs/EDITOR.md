@@ -28,7 +28,7 @@ As CDKit: `host/` is the native side, `frontend/` the page (React + TypeScript, 
 | --- | --- |
 | `host/main.cpp` | `wWinMain`: COM, options (`--game`, `--project`, the player's folder as the CLI finds it) |
 | `host/host_window.*` | the Win32 window, WebView2 setup, message pump; parses page messages and hands requests on |
-| `host/backend.*` | requests on two worker threads; the game opens on a loader thread (`game` event when done). Two views: the game with the open project, and without it (what the project's patches are written against; reopened only when the project changes) |
+| `host/backend.*` | requests on worker threads: one for all that writes (the mod, settings, what is open), in order, two for what only reads; the game opens on a loader thread (`game` event when done). Two views: the game with the open project, and without it (what the project's patches are written against; reopened only when the project changes) |
 | (backend) | the resolved texts of a language are built once per game view (all ~71 000, English as fallback) and kept for search and name display |
 | `host/mcp.*`, `mcp_methods.cpp`, `editor_pipe.*`, `frontend/src/shell/mcp.ts` | AI programs working in this window ([MCP.md](MCP.md)); with the backend in the library `x4_backend`, which `x4kit-cli mcp` shares |
 | `host/models.*` | `model.*`: meshes and facts for the 3D view |
@@ -85,7 +85,7 @@ A tab: the gear, Ctrl+comma, the palette. Every change applies at once.
 | Setting | Kept in |
 | --- | --- |
 | language, colours, accent, density | the page's storage (`services/viewState.ts`, `theme.ts`), in the WebView2 profile |
-| `gameFolder`, `userFolder`, `workshop`, `author`, `modFolder`, `mcp`, `updates` (RELEASING.md), `recentProjects` | `%LOCALAPPDATA%\X4Kit\settings.json` |
+| `gameFolder`, `userFolder`, `workshop`, `author`, `modFolder`, `mcp`, `updates` (RELEASING.md), `recentProjects`, `openProject` and `openTries` | `%LOCALAPPDATA%\X4Kit\settings.json` |
 
 Without a setting the game is looked for in Steam's libraries, GOG's registry keys and the usual folders of the built-in
 drives (`find_game_folder`); a chosen folder that is gone falls back to that. Nothing found: the start page asks, and takes
@@ -101,8 +101,17 @@ view asks for its names again; Monaco's own menus follow at the next start. "Sys
 
 ```
 page -> host  {type:"request", id, method, params} | {type:"command", name:"devtools"} | {type:"theme", dark, caption} (the title bar's colours)
-host -> page  {type:"response", id, result} | {type:"error", id, message} | {type:"event", name:"game", data}
+host -> page  {type:"response", id, result, generation?} | {type:"error", id, message, text?, args?, about?} | {type:"event", name:"game", data}
 ```
+
+- `generation`: the request made the host read the game again; its change is there from the `game` event with that number on
+  (`shell/reload.ts` waits for it).
+- `text` and `args`: the message as a key of the catalogs. `about`: the field it is about, or "name: field".
+
+**Large answers.** `model.mesh` and `model.textures` with `binary: true` name each buffer by its place, `{at, size}`, and
+give the address of all of them in `buffers` (`https://films.x4kit.local/bytes/<number>`): the page fetches it once
+(`frontend/src/buffers.ts`), the window forgets it then. Without `binary` (AI programs) the buffers are base64. A carrier's
+geometry is 106 MB; as text in a message it took about 1.3 s longer to show (23 Dec 2026, the game's files cached).
 
 | Method | Params | Result |
 | --- | --- | --- |
@@ -111,14 +120,14 @@ host -> page  {type:"response", id, result} | {type:"error", id, message} | {typ
 | `files.list` | `{path, mine?}` (`mine`: only what the open mod adds or changes; `files.search` too) | `{dirs:[{name,path}], files:[{name,path,size,source,owner,patches[]}]}` (one folder level) |
 | `files.raw` | `{path}` | `{text, source}` (the base file; up to 16 MiB) |
 | `files.merged` | `{path, overlaps?}` | `{text, steps:[{owner,origin,kind,applied,skipped,errors,messages[]}], overlaps[]}` |
-| `patch.preview` | `{path, text, short?}` | `{ops, diff}`: the patch from the game **without** the open project to `text` |
+| `patch.preview` | `{path, text}` | `{ops, diff, taken?}` (`taken`: operations of the mod's own patch it takes out or rewrites): the patch from the game **without** the open project to `text` |
 | `dialog.pickFolder` | `{title}` | the folder path or null (a native dialog, run by the window outside WebView2's handlers) |
 | `dialog.pickFile` | `{title, kind, patterns}` | a file's path or null; `patterns` as `*.glb;*.gltf` |
 | `project.open` | `{path}` | `{id, name, folder}`; the game reloads with it (`game` event) |
 | `project.new` | `{path, id, name, author}` | as `project.open`, after writing content.xml (game version and DLCs as dependencies) |
 | `project.close` | | `true`; the game reloads without it |
-| `project.author` | `{path, text, short?}` | `{ops, file, written, removed?}` (`removed`: back at the game's own, the earlier patch is gone): the project's patch for `path`, the whole difference between the game without the project and `text`; the game view reloads |
-| `project.check` | | `{loadPosition, loadCount, applied, errors, ownFiles, files[], overlaps[], problems[]}` (as `x4kit-cli check`) |
+| `project.author` | `{path, text, was}` | `{ops, file, written, taken, removed?, created?}` (`removed`: back at the game's own, the earlier patch is gone): the mod's patch for `path` so that it gives `text`; operations of the author's that still fit stay as written, comments and `if` too. `was`: the merged text the edit was made from. A stale one, or a patch file that came or went on disk since, is refused; without `was` an edit that takes out the author's operations is, too. A path nobody has becomes a new file; the game view reloads |
+| `project.check` | | `{loadPosition, loadCount, applied, errors, ownFiles, files[], overlaps[], problems[]}` (as `x4kit-cli check`; a problem `contradiction` names an entity's field and carries `message: {text, args}`) |
 | `project.pack` | `{out}` | `{folder, ext, subst, loose}` (as `x4kit-cli pack`) |
 | `files.icon` | `{name, directory}` | `{width,height,rgba}` (base64) or null |
 | `files.search` | `{query, limit?, mine?}` | `{total, results[]}`: virtual paths containing the text, name hits and short paths first; at most 10 000 (the page scrolls them virtually) |
@@ -286,7 +295,7 @@ model again, after a game reload), `panel?` (default true: facts and part list),
 around it, which then replaces "Choose equipment": the ship of a game start). It fills its container, which needs a
 height. Import it with `lazy(() => import("./ModelView"))` inside a `<Suspense>`, so three.js stays out of the shell.
 
-`model.mesh` gives one set of buffers in base64, little-endian, per vertex: `positions` Float32 x 3, `normals` Int8 x 4
+`model.mesh` gives one set of buffers ("Large answers" above), little-endian, per vertex: `positions` Float32 x 3, `normals` Int8 x 4
 (normalized, the fourth unused; null when a mesh has none: the page computes them), `uvs` Float32 x 2 (v down, as the
 files have it), `uvs2` Float16 x 2 (the third set, for dirt laid over a hull; for light the second; -30000 where there is
 none, null without any), `colors` and `masks` Uint8 x 4 (the tint, and paint / dirt / finish; null when no mesh has any); and
@@ -436,7 +445,11 @@ morph(name), bone(name), setMorphs(v)}`.
 The window thread only dispatches and paints; every game read, merge and diff runs in the backend's workers (CDKit's
 rule). File and folder entities show the system's icons. All UI text comes from the catalogs in every language
 (`npm run test` checks completeness, placeholders and that every literal key exists). No bold text. F12 opens the
-developer tools.
+developer tools; the browser's other keys (reload, find, print) are off. The window stays on its own page: no link, dropped
+file or new window leads away.
+
+**The mod open last** opens at the start. `openTries` counts starts that did not end in order; after two with the same mod
+X4Kit starts without it and says so.
 
 ## Hover names
 
@@ -456,11 +469,14 @@ it; `--no-activate` shows it without taking the focus; `--minimized` works too b
 camera at all, so no test switches the user's on (ANIMATIONS.md "Webcam").
 
 `node scripts/ui/drive.mjs [--args "--project <dir>"] [--visible] <steps.json>` starts the editor that way, runs the
-steps and closes it: `wait`, `click`, `drag`, `fill`, `press`, `focus`, `type`, `text`, `eval`, `screenshot`, `sleep`; selectors are CSS or
+steps and closes it: `wait`, `click`, `drag`, `fill`, `press`, `focus`, `type`, `text`, `eval`, `pick`, `screenshot`, `sleep`; selectors are CSS or
 `text=<exact text>`. `focus` lets the page believe it has the focus, which popups such as the suggestions of the code
 editor need; `type` then presses keys in it. In a page with the code editor, `["eval", "window.__x4kitEditor.hoverAt('text')"]` puts the
 cursor into the first occurrence of the text and opens its hover; read it with `["text", ".monaco-hover-content"]`. Example (2026-12-21, offscreen, the user's screen untouched): open `libraries/baskets.xml`, read
 the steps, capture the page.
+
+An automated run opens no native window on the user's screen: `["pick", path]` before the click is what the next folder or
+file dialog answers, without one it counts as cancelled; message boxes stay away.
 
 Two editors share one WebView2 profile, and the second one's DevTools port then never answers. To run beside another
 editor, give yours its own `--port` and `--args "--data <scratch folder>"`: profile, settings.json and builds then stay
@@ -491,3 +507,6 @@ The window's X does not close at once: the host sends the event `window.close`, 
 `closeAsked`, shows its question (`shell/QuitDialog.tsx`: save, discard or cancel; without unsaved changes only whether to
 close) and sends the command `close`. A page that is not up, or did not answer the first time, is closed without a
 question, so a hanging page never keeps the window open.
+
+When Windows signs out or shuts down, unsaved changes hold it up with the reason on Windows' own page, and the same question
+waits in the window.

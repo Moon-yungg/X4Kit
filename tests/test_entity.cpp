@@ -4,6 +4,7 @@
 #include "check.h"
 #include "x4/catalog.h"
 #include "x4/entity.h"
+#include "x4/model.h"
 #include "x4/error.h"
 #include "x4/map.h"
 #include "x4/map_edit.h"
@@ -272,9 +273,23 @@ TEST(entity_duplicate_remove_and_refusals) {
     CHECK(d && d->summary.added);
     CHECK_EQ(d->summary.name, std::string("Meine Zellen"));
     CHECK_EQ(s.project_changes(49).at(0).action, std::string("added"));
-    CHECK_THROWS(s.duplicate(kind("ware"), "cells", "ice", "", 49));
-    CHECK_THROWS(s.duplicate(kind("ware"), "cells", "bad id", "", 49));
-    CHECK_THROWS(s.edit(kind("ware"), "cells", {{"price_average", val("abc")}}, 49));
+    // what a user meets is a sentence the page can say in their language
+    auto refused = [](auto&& f, std::string_view text, std::string_view about = {}) {
+        try {
+            f();
+        } catch (const x4::MessageError& e) {
+            return e.message.text.contains(text) && e.about == about;
+        }
+        return false;
+    };
+    CHECK(refused([&] { s.duplicate(kind("ware"), "cells", "ice", "", 49); }, "already"));
+    CHECK(refused([&] { s.duplicate(kind("ware"), "cells", "bad id", "", 49); }, "letters, digits"));
+    CHECK(refused([&] { s.edit(kind("ware"), "cells", {{"price_average", val("abc")}}, 49); }, "not a number", "price_average"));
+    // a value out of its range is never bent into it, a name never emptied
+    CHECK(refused([&] { s.edit(kind("ware"), "cells", {{"volume", val("-5")}}, 49); }, "too small", "volume"));
+    CHECK(refused([&] { s.edit({{&kind("ware"), "cells", {{"volume", val("-5")}}}}, 49); }, "too small", "Energiezellen: volume"));
+    CHECK(refused([&] { s.edit(kind("ware"), "cells", {{"name", val("")}}, 49); }, "name cannot be empty", "name"));
+    CHECK(refused([&] { s.edit(kind("ware"), "my_cells", {{"name", val("  ")}}, 49); }, "name cannot be empty", "name"));
     CHECK_THROWS(s.edit(kind("ware"), "cells", {{"nope", val("1")}}, 49));
     CHECK(s.removed(kind("ware"), 44).empty());
     w.save(s.remove(kind("ware"), "ice"));
@@ -647,6 +662,59 @@ TEST(entity_save_adds_to_the_mods_own_patch) {
     CHECK_EQ(w.store().read(kind("ware"), "ice", 49)->values.at("transport").text, std::string("solid"));
 }
 
+TEST(entity_a_hand_written_patch_outlives_going_back) {
+    // back at the game's values, the author's comments and sleeping operations are still theirs
+    World w;
+    const std::string head = "<diff>\n  <!-- mine -->\n  <add sel=\"/wares\" if=\"//ware[@id='of_a_dlc']\"><ware id='x'/></add>\n",
+                      silent = "  <remove sel=\"/wares/ware[@id='nowhere']\" silent=\"1\"/>\n", tail = "</diff>\n",
+                      op = "  <replace sel=\"/wares/ware[@id='cells']/@volume\">5</replace>\n";
+    auto read = [&] {
+        std::ifstream in(w.root / "mod/libraries/wares.xml", std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    auto back = [&] { w.save(w.store().edit(kind("ware"), "cells", {{"volume", val("1")}}, 49)); };
+    w.put("mod/libraries/wares.xml", head + op + silent + tail);
+    w.reload();
+    back();
+    CHECK_EQ(read(), head + silent + tail);
+    back();  // nothing to do: not touched
+    CHECK_EQ(read(), head + silent + tail);
+    // no operation left: the file goes
+    w.put("mod/libraries/wares.xml", "<diff>\n" + op + tail);
+    w.reload();
+    back();
+    CHECK(!std::filesystem::exists(w.root / "mod/libraries/wares.xml"));
+}
+
+TEST(entity_values_that_contradict_each_other_are_told) {
+    World w;
+    CHECK(w.store().contradictions(49).empty());
+    w.save(w.store().edit(kind("ware"), "cells", {{"price_average", val("30")}}, 49));
+    auto found = w.store().contradictions(49);
+    CHECK_EQ(found.size(), std::size_t(1));
+    CHECK(found.at(0).id == "cells" && found[0].name == "Energiezellen" && found[0].message.text.contains("average"));
+    w.save(w.store().edit(kind("ware"), "cells", {{"price_min", val("40")}}, 49));
+    found = w.store().contradictions(49);
+    CHECK_EQ(found.size(), std::size_t(1));
+    CHECK_EQ(found.at(0).message.str(), std::string("The minimum 40 lies above the maximum 22."));
+    w.save(w.store().edit(kind("ware"), "cells", {{"price_max", val("50")}, {"price_average", val("45")}}, 49));
+    CHECK(w.store().contradictions(49).empty());
+}
+
+TEST(entity_a_mods_paths_stay_in_its_folder) {
+    World w;
+    x4::EditedFiles files;
+    files["extensions/my_mod/../../../evil.xml"] = x4::parse_xml(std::string_view("<a/>"), "a");
+    CHECK_THROWS(x4::write_project_files(*w.base, w.root / "mod", files));
+    CHECK(!std::filesystem::exists(w.root.parent_path() / "evil.xml"));
+}
+
+TEST(entity_tags_of_spaces_stay_as_written) {
+    World w;
+    w.save(w.store().edit(kind("ware"), "seta", {{"tags", val(" ")}}, 49));
+    CHECK_EQ(w.store().read(kind("research"), "seta", 49)->values.at("tags").text, std::string(" "));
+}
+
 TEST(entity_descriptions_are_sound) {
     std::set<std::string> ids;
     for (auto& k : x4::entity_kinds()) {
@@ -744,4 +812,155 @@ TEST(entity_text_a_script_still_reads_stays) {
         w.save(w.store().edit(kind("ware"), "cells", {{"name", d->game_values.at("name")}}, 44));
         CHECK_EQ(!w.store().document("t/0001-l044.xml")->select_nodes("//t[text()='Batteries']").empty(), !text.empty());
     }
+}
+
+TEST(entity_angles_of_a_rotation) {
+    // the frontend has the same pairs (frontend/src/angles.test.ts)
+    const std::pair<const char*, std::array<float, 4>> pairs[] = {
+        {"0 0 0", {0, 0, 0, 1}}, {"90 0 0", {0, 0.70710678f, 0, 0.70710678f}}, {"0 90 0", {-0.70710678f, 0, 0, 0.70710678f}},
+        {"0 0 180", {0, 0, 1, 0}}, {"30 20 -50", {-0.259736f, 0.160120f, -0.361284f, 0.881120f}}};
+    for (auto& [text, q] : pairs) {
+        const auto r = x4::angles_rotation(text);
+        for (std::size_t k = 0; k < 4; ++k) CHECK(std::abs(r[k] - q[k]) < 2e-3f);
+        CHECK_EQ(x4::angles_text(r), std::string(text));
+    }
+    CHECK_EQ(x4::angles_text({0, 0, 0, -1}), std::string("0 0 0"));
+    CHECK_EQ(x4::angles_text({0, 0, 0, 0}), std::string("0 0 0"));
+    CHECK_EQ(x4::angles_text(x4::angles_rotation("-180 0 0")), std::string("180 0 0"));
+    for (auto bad : {"", "1 2", "1 2 3 4", "a b c", "1 2 400", "1 2 nan", "1,2,3"}) CHECK_THROWS(x4::angles_rotation(bad));
+    // any angles give a rotation that reads back as the same rotation
+    for (int yaw = -180; yaw <= 180; yaw += 45)
+        for (int pitch = -90; pitch <= 90; pitch += 30)
+            for (int roll = -180; roll <= 180; roll += 45) {
+                const auto a = x4::angles_rotation(std::to_string(yaw) + " " + std::to_string(pitch) + " " + std::to_string(roll));
+                const auto b = x4::angles_rotation(x4::angles_text(a));
+                CHECK(std::abs(std::abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]) - 1) < 1e-4f);
+            }
+}
+
+static void add_turrets(World& w) {
+    std::vector<x4::CatalogInput> in;
+    auto add = [&](const char* path, const char* text) {
+        const auto src = "src/t" + std::to_string(in.size());
+        w.put(src, text);
+        in.push_back({path, w.root / src});
+    };
+    add("libraries/wares.xml", "<wares><ware id='ship_a' name='{20101,1}' transport='ship'><component ref='ship_a_macro'/></ware>"
+                               "<ware id='turret_t' name='{20101,1}' transport='equipment'><component ref='turret_t_macro'/></ware></wares>");
+    add("index/macros.xml", "<index><entry name='ship_a_macro' value='assets\\macros\\ship_a_macro'/><entry name='turret_t_macro' value='assets\\macros\\turret_t_macro'/></index>");
+    add("index/components.xml", "<index><entry name='ship_hull' value='assets\\ship_hull'/><entry name='turret_t' value='assets\\turret_t'/></index>");
+    add("assets/macros/ship_a_macro.xml", "<macros><macro name='ship_a_macro' class='ship_s'><component ref='ship_hull'/><properties><identification name='{20101,1}'/><hull max='3100'/></properties></macro></macros>");
+    add("assets/macros/turret_t_macro.xml", "<macros><macro name='turret_t_macro' class='turret'><component ref='turret_t'/><properties><rotationspeed max='5'/></properties></macro></macros>");
+    add("assets/ship_hull.xml", "<components><component name='ship_hull' class='ship_s'><connections>"
+                                "<connection name='con_space' tags='part'/>"
+                                "<connection name='con_turret_01' tags='turret medium '><offset><position x='1' y='2' z='3'/></offset></connection>"
+                                "<connection name='con_turret_02' tags='turret medium '><offset><position x='-1' y='2' z='3'/><quaternion qx='-2.3e-09' qy='0' qz='0.9999999' qw='1.1e-08'/></offset></connection>"
+                                "</connections></component></components>");
+    add("assets/turret_t.xml", "<components><component name='turret_t' class='turret'><connections>"
+                               "<connection name='con_base' tags='part'><offset><position x='0' y='1' z='0'/></offset><restrictions><restriction type='rotation_y'/></restrictions><parts><part name='base'/></parts></connection>"
+                               "<connection name='con_gun' parent='base' tags='part'><offset><position x='0' y='2' z='1'/></offset><restrictions><restriction type='rotation_x'><limits><min value='-10'/><max value='90'/></limits></restriction></restrictions></connection>"
+                               "</connections></component></components>");
+    x4::write_catalog(w.root / "02.cat", in);
+    w.reload();
+}
+
+static x4::EntityValue turned(const x4::EntityStore& s, const char* ship, const char* place, const char* angles) {
+    auto v = s.read(kind("ship"), ship, 44)->values.at("mounts");
+    for (auto& r : v.rows)
+        if (r.at("name").text == place) r["turn"] = val(angles);
+    return v;
+}
+
+TEST(entity_ship_turns_its_mounts) {
+    World w;
+    add_turrets(w);
+    auto d = w.store().read(kind("ship"), "ship_a", 44);
+    CHECK_EQ(d->values.at("mounts").rows.size(), std::size_t(2));  // not the hull's own connection
+    CHECK_EQ(d->values.at("mounts").rows[1].at("turn").text, std::string("0 0 180"));
+    CHECK_EQ(w.save(w.store().edit(kind("ship"), "ship_a", {{"mounts", turned(w.store(), "ship_a", "con_turret_01", "0 0 90")}}, 44)), std::size_t(1));
+    d = w.store().read(kind("ship"), "ship_a", 44);
+    CHECK_EQ(d->values.at("mounts").rows[0].at("turn").text, std::string("0 0 90"));
+    CHECK_EQ(d->game_values.at("mounts").rows[0].at("turn").text, std::string("0 0 0"));
+    CHECK(d->summary.modified);
+    auto c = w.store().project_changes(44);
+    CHECK_EQ(c.size(), std::size_t(1));
+    CHECK_EQ(c[0].kind + " " + c[0].id + " " + c[0].field + ": " + c[0].after, std::string("ship ship_a mounts: con_turret_01 0 0 90"));
+    // only the one given is touched, and the game's own spelling comes back: nothing is left
+    w.save(w.store().edit(kind("ship"), "ship_a", {{"mounts", turned(w.store(), "ship_a", "con_turret_02", "10 0 0")}}, 44));
+    x4::EntityValue back = w.store().read(kind("ship"), "ship_a", 44)->game_values.at("mounts");
+    auto undone = w.store().edit(kind("ship"), "ship_a", {{"mounts", back}}, 44);
+    CHECK_EQ(w.save(undone), std::size_t(0));
+    CHECK(!std::filesystem::exists(w.root / "mod/assets/ship_hull.xml"));
+    CHECK_THROWS(w.store().edit(kind("ship"), "ship_a", {{"mounts", turned(w.store(), "ship_a", "con_turret_02", "10 0")}}, 44));
+}
+
+TEST(entity_duplicated_ship_turns_its_own_mounts) {
+    World w;
+    add_turrets(w);
+    w.save(w.store().duplicate(kind("ship"), "ship_a", "ship_b", "Nova II", 44));
+    w.save(w.store().edit(kind("ship"), "ship_b", {{"mounts", turned(w.store(), "ship_b", "con_turret_01", "0 0 90")}}, 44));
+    CHECK(std::filesystem::exists(w.root / "mod/assets/ship_b.xml"));
+    CHECK_EQ(w.store().read(kind("ship"), "ship_b", 44)->values.at("mounts").rows[0].at("turn").text, std::string("0 0 90"));
+    CHECK_EQ(w.store().read(kind("ship"), "ship_a", 44)->values.at("mounts").rows[0].at("turn").text, std::string("0 0 0"));
+    // a second change stays in the same file
+    w.save(w.store().edit(kind("ship"), "ship_b", {{"mounts", turned(w.store(), "ship_b", "con_turret_01", "0 0 45")}}, 44));
+    CHECK_EQ(w.store().read(kind("ship"), "ship_b", 44)->values.at("mounts").rows[0].at("turn").text, std::string("0 0 45"));
+    auto c = w.store().project_changes(44);
+    CHECK_EQ(c.size(), std::size_t(1));
+    w.save(w.store().remove(kind("ship"), "ship_b"));
+    CHECK(!std::filesystem::exists(w.root / "mod/assets/ship_b.xml"));
+    CHECK(!std::filesystem::exists(w.root / "mod/index/components.xml"));
+}
+
+TEST(entity_weapon_firing_angle) {
+    World w;
+    add_turrets(w);
+    auto d = w.store().read(kind("weapon"), "turret_t", 44);
+    CHECK_EQ(d->values.at("tilt_min").text + " " + d->values.at("tilt_max").text, std::string("-10 90"));
+    CHECK(d->values.at("turns").present);
+    CHECK(d->values.at("yaw_min").text.empty());
+    auto save = [&](std::vector<x4::EntityChange> c) { return w.save(w.store().edit(kind("weapon"), "turret_t", c, 44)); };
+    CHECK_EQ(save({{"tilt_max", val("45")}}), std::size_t(1));
+    save({{"yaw_max", val("60")}});  // one end alone: its mirror goes with it
+    d = w.store().read(kind("weapon"), "turret_t", 44);
+    CHECK_EQ(d->values.at("yaw_min").text + " " + d->values.at("yaw_max").text, std::string("-60 60"));
+    const auto doc = w.store().document("assets/turret_t.xml");
+    const auto r = x4::turning_range(doc->select_node("//component").node());
+    CHECK(r.turns && r.tilts && r.yaw && (*r.yaw)[0] == -60 && r.tilt && (*r.tilt)[1] == 45);
+    CHECK(r.at[1] == 3 && r.at[2] == 0);  // as high as the gun, over the middle of the base
+    CHECK_EQ(w.store().project_changes(44).size(), std::size_t(3));
+    CHECK_THROWS(save({{"yaw_min", val("70")}}));  // above its other end
+    CHECK_THROWS(save({{"yaw_min", val("700")}}));
+    // all around again, and the game's own: nothing is left
+    save({{"yaw_min", val("")}, {"yaw_max", val("")}});
+    CHECK_EQ(save({{"tilt_max", val("90")}}), std::size_t(0));
+}
+
+TEST(entity_a_store_takes_over_what_a_save_did_not_touch) {
+    World w;
+    const auto base = w.base;
+    auto view = [&] {
+        x4::GameFsOptions o;
+        o.game = w.root;
+        o.extension_folders = {w.root / "mod"};
+        return std::shared_ptr<const x4::GameFs>(x4::GameFs::open(o, base.get()));
+    };
+    auto store = [&](std::shared_ptr<const x4::GameFs> g) {
+        return std::make_unique<x4::EntityStore>(g, base, std::make_shared<const x4::AssetIndex>(x4::AssetIndex::load(*g)), "my_mod",
+                                                 [g](int l) { return std::make_shared<const x4::TextDb>(x4::TextDb::load(*g, l)); });
+    };
+    auto before = store(view());
+    const auto wares = before->document("libraries/wares.xml"), old = before->document("libraries/wares.xml", false), icons = before->document("libraries/icons.xml");
+    w.put("mod/libraries/wares.xml", "<diff><add sel=\"/wares\"><ware id='fresh'/></add></diff>");
+    auto after = store(view());
+    after->take_over(*before);
+    CHECK(after->document("libraries/icons.xml") == icons);
+    CHECK(after->document("libraries/wares.xml", false) == old);
+    CHECK(after->document("libraries/wares.xml") != wares);
+    CHECK(bool(after->document("libraries/wares.xml")->select_node("//ware[@id='fresh']")));
+    // and back: the patched one is not carried on when the patch goes
+    std::filesystem::remove(w.root / "mod/libraries/wares.xml");
+    auto last = store(view());
+    last->take_over(*after);
+    CHECK(!last->document("libraries/wares.xml")->select_node("//ware[@id='fresh']"));
 }

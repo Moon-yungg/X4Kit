@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type * as Monaco from "monaco-editor";
 import { request } from "./bridge";
 import { t } from "./i18n";
+import { isDark, useTheme } from "./theme";
 
 export type MonacoApi = typeof Monaco;
 export type CodeInstance = Monaco.editor.IStandaloneCodeEditor;
@@ -99,8 +100,16 @@ function loadMonaco(): Promise<MonacoApi> {
   return loading;
 }
 
+// (one theme for all editors: whichever hears of a change first gives it the page's new colours)
+let themed = "";
 function useMonaco(): MonacoApi | null {
   const [api, setApi] = useState<MonacoApi | null>(null);
+  const { dark, accent } = useTheme();
+  useEffect(() => {
+    if (!api || themed === `${dark}${accent}`) return;
+    themed = `${dark}${accent}`;
+    defineTheme(api);
+  }, [api, dark, accent]);
   useEffect(() => {
     let live = true;
     loadMonaco().then((m) => live && setApi(m), (e: Error) => console.error("Monaco:", e));
@@ -122,11 +131,11 @@ function token(name: string, fallback: string): string {
   return hex(+m[1]) + hex(+m[2]) + hex(+m[3]) + (m[4] === undefined ? "" : hex(+m[4] * 255));
 }
 
-const THEME = "x4kit-dark";
+const THEME = "x4kit";
 function defineTheme(monaco: MonacoApi): void {
   const c = (name: string, fallback: string) => "#" + token(name, fallback);
   monaco.editor.defineTheme(THEME, {
-    base: "vs-dark",
+    base: isDark() ? "vs-dark" : "vs",
     inherit: true,
     rules: [
       { token: "tag", foreground: token("--accent", "5ea0ef") },

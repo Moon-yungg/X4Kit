@@ -9,6 +9,7 @@
 #include <format>
 #include <fstream>
 #include <optional>
+#include <utility>
 
 #include "update_install.h"
 #include "x4/catalog.h"
@@ -136,14 +137,16 @@ private:
     BCRYPT_HASH_HANDLE hash_ = nullptr;
 };
 
-// Windows' bsdtar reads zip and refuses absolute and ".." paths; its exit code, -1: it did not start
+// Windows' bsdtar reads zip and refuses absolute and ".." paths; its exit code, -1: it did not start. `to` is a folder
+// beside `zip`
 int unpack(const fs::path& zip, const fs::path& to) {
     wchar_t system[MAX_PATH];
     GetSystemDirectoryW(system, MAX_PATH);
-    auto line = std::format(L"\"{}\\tar.exe\" -xf \"{}\" -C \"{}\"", system, zip.wstring(), to.wstring());
+    // (named from their own folder: tar reads its arguments in the system's code page, which %TEMP% need not fit into)
+    auto line = std::format(L"\"{}\\tar.exe\" -xf \"{}\" -C \"{}\"", system, zip.filename().wstring(), to.filename().wstring());
     STARTUPINFOW si{sizeof si};
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) return -1;
+    if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, zip.parent_path().c_str(), &si, &pi)) return -1;
     WaitForSingleObject(pi.hProcess, INFINITE);
     DWORD code = 1;
     GetExitCodeProcess(pi.hProcess, &code);
@@ -196,17 +199,50 @@ UpdateService::UpdateService(std::function<void(json)> changed, std::function<lo
         error_ = L("The last update could not be installed. X4Kit kept the version you had.");
         state_ = State::Failed;
     }
-    worker_ = std::thread([note] {  // what the update before left behind
+    // an install that was cut short: undone before the page is loaded from half of it (a look at one folder otherwise)
+    if (const auto repaired = repair_install(exe_path().parent_path()); repaired == Repair::Undone) {
+        error_ = L("The last update could not be installed. X4Kit kept the version you had.");
+        state_ = State::Failed;
+    }
+    work([note] {  // what the update before left behind
         std::error_code ec;
         fs::remove(note, ec);
         remove_replaced(exe_path().parent_path());
         remove_left_behind();
-    });
+    }, "");
+    worker_ = std::thread([this] { run(); });
 }
 
 UpdateService::~UpdateService() {
     cancel_ = true;
+    {
+        std::lock_guard lock(mutex_);
+        stop_ = true;
+        jobs_.clear();
+    }
+    come_.notify_all();
     if (worker_.joinable()) worker_.join();
+}
+
+void UpdateService::run() {
+    for (;;) {
+        std::pair<std::function<void()>, std::string> job;
+        {
+            std::unique_lock lock(mutex_);
+            come_.wait(lock, [this] { return stop_ || !jobs_.empty(); });
+            if (stop_) return;
+            job = std::move(jobs_.front());
+            jobs_.pop_front();
+        }
+        try {
+            try {
+                job.first();
+            } catch (const std::exception& e) {
+                if (!job.second.empty()) set(State::Failed, job.second, e.what());
+            }
+        } catch (...) {  // (out of memory)
+        }
+    }
 }
 
 json UpdateService::describe() {
@@ -226,9 +262,12 @@ void UpdateService::set(State s, std::string error, std::string detail) {
     changed_(describe());
 }
 
-void UpdateService::work(std::function<void()> job) {
-    if (worker_.joinable()) worker_.join();  // (nothing long: the states allow one job at a time)
-    worker_ = std::thread(std::move(job));
+void UpdateService::work(std::function<void()> job, std::string failure) {
+    {
+        std::lock_guard lock(mutex_);
+        jobs_.emplace_back(std::move(job), std::move(failure));
+    }
+    come_.notify_all();
 }
 
 json UpdateService::request(const std::string& method, const json& params) {
@@ -243,14 +282,20 @@ json UpdateService::request(const std::string& method, const json& params) {
         if (now_in != State::Checking && now_in != State::Downloading && now_in != State::Ready) {
             const bool quiet = params.value("quiet", false);
             if (!quiet) set(State::Checking);
-            work([this, quiet] { check(quiet); });
+            bool looking;
+            {
+                std::lock_guard lock(mutex_);
+                looking = std::exchange(looking_, true);
+                loud_ = loud_ || !quiet;
+            }
+            if (!looking) work([this] { look(); }, L("GitHub's answer could not be read."));
         }
     } else if (method == "update.download") {
         if (now_in == State::Available) {
             cancel_ = false;
             received_ = 0;
             set(State::Downloading);
-            work([this, offer] { download(offer); });
+            work([this, offer] { download(offer); }, L("The update could not be saved. Is the disk full?"));
         }
     } else if (method == "update.cancel") {
         if (now_in == State::Downloading) cancel_ = true;
@@ -262,6 +307,27 @@ json UpdateService::request(const std::string& method, const json& params) {
         throw x4::Error("unknown method " + method);
     }
     return describe();
+}
+
+void UpdateService::look() {
+    for (;;) {
+        bool quiet;
+        {
+            std::lock_guard lock(mutex_);
+            quiet = !std::exchange(loud_, false);
+        }
+        try {
+            check(quiet);
+        } catch (...) {
+            std::lock_guard lock(mutex_);
+            looking_ = false;
+            throw;
+        }
+        std::lock_guard lock(mutex_);
+        if (loud_) continue;  // asked for while it looked of its own accord: that one gives its answer aloud
+        looking_ = false;
+        return;
+    }
 }
 
 void UpdateService::check(bool quiet) {
@@ -287,6 +353,7 @@ void UpdateService::check(bool quiet) {
     keep_(now());
     {
         std::lock_guard lock(mutex_);
+        if (loud_) return;  // (look() asks once more: no answer now that would be taken back)
         offer_ = offer;
     }
     set(!installed().build ? State::OwnBuild : is_update(installed(), offer.build) ? State::Available : State::UpToDate);

@@ -1,20 +1,26 @@
 // One entity as a page: who it is, then its sections as cards. The XML stays out of sight ("What gets written" shows
 // the patch for those who want it).
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type SyntheticEvent } from "react";
 import { request } from "../bridge";
 import { gameLanguage, useGame, useGeneration } from "../game";
 import { t } from "../i18n";
 import { Glyph } from "../icons";
+import { shortcutText } from "../shell/commands";
 import { fail, saveDocument } from "../shell/documents";
-import { openDocument, pinDocument } from "../shell/workbench";
-import { Button, Checkbox, cx, Dialog, EmptyState, ErrorState, GameText, IconButton, Section, Skeleton, TextField, toast, Toolbar, ToolbarSpacer } from "../ui";
-import { currentValue, discard, endStep, entityDoc, forgetSaved, isDirty, justSaved, redo, setField, setFields, undo, useDraft } from "./drafts";
+import { askRemoval } from "../shell/questions";
+import { reading, untilReloaded, useWorking } from "../shell/reload";
+import { closeDocument, openDocument, pinDocument } from "../shell/workbench";
+import { Button, Checkbox, cx, Dialog, EmptyState, ErrorState, GameText, IconButton, Section, Skeleton, Spinner, TextField, toast, Toolbar, ToolbarSpacer, ToolbarText } from "../ui";
+import { currentValue, discard, endStep, entityDoc, forgetSaved, isDirty, justSaved, redo, refusalOf, setField, setFields, undo, useDraft, useSaving } from "./drafts";
 import { EntityIcon } from "./EntityIcon";
+import { Refused } from "./fields";
 import { JobShips } from "./JobShips";
 import { EntityPlace } from "./Translations";
-import { kindById, plainEntity, sameValue, useKinds, useRemoved, type Entity, type Value } from "./model";
+import { kindById, plainEntity, sameValue, useEntities, useKinds, useRemoved, type Entity, type Value } from "./model";
 import { startWidgets } from "./starts";
 import { PlainFields, RowsWidget, widgets } from "./widgets";
+import { ShipView } from "./Mounts";
+import { rangeOf } from "./RangeWidget";
 import { Cards } from "./Cards";
 import { UsedInScripts } from "../scripts/UsedInScripts";
 
@@ -26,7 +32,7 @@ export function useEntity(kind: string, id: string) {
   const [state, setState] = useState<{ entity: Entity | null; error: string; missing: boolean }>({ entity: null, error: "", missing: false });
   useEffect(() => {
     let live = true;
-    request<Entity | null>("entity.get", { kind, id, lang: gameLanguage() }).then(plainEntity).then(
+    reading(entityDoc(kind, id), request<Entity | null>("entity.get", { kind, id, lang: gameLanguage() }).then((e) => plainEntity(e, kind))).then(
       (entity) => {
         if (!live) return;
         forgetSaved(entityDoc(kind, id));
@@ -45,14 +51,20 @@ export function useEntity(kind: string, id: string) {
 const fixedPlaces = new Set(["cluster", "sector"]);
 
 export const restore = (kind: string, id: string, name: string) =>
-  request("entity.revert", { kind, id, lang: gameLanguage() }).then(() => void toast(t("%1 is back in the game", name), { severity: "success" }), fail);
+  untilReloaded(entityDoc(kind, id), () => request("entity.revert", { kind, id, lang: gameLanguage() })).then(() => void toast(t("%1 is back in the game", name), { severity: "success" }), fail);
 
 function DuplicateDialog({ kind, entity, onClose }: { kind: string; entity: Entity; onClose: () => void }) {
   const [name, setName] = useState(t("%1 (copy)", entity.summary.name));
   const [id, setId] = useState(entity.summary.id + "_copy");
   const [busy, setBusy] = useState(false);
   const named = !!kindById(kind)?.sections.some((s) => s.fields.some((f) => f.key === "name"));
-  const valid = /^[A-Za-z0-9_]+$/.test(id) && (!named || name.trim() !== "");
+  // (macro names are read without regard to capitals: two ids that differ in them only would be one)
+  const same = (r: { id: string }) => r.id.toLowerCase() === id.toLowerCase();
+  const { rows } = useEntities(kind), taken = !!rows?.some(same), removed = useRemoved(kind).some(same);
+  const badId = !id ? t("It needs an id.") : !/^[A-Za-z0-9_]+$/.test(id) ? t("Only the letters a to z, digits and _ are possible.")
+    : taken ? t("The game or your mod already has something with this id.") : removed ? t("Your mod removed something with this id from the game. Choose another.") : "";
+  const badName = named && !name.trim() ? t("It needs a name.") : "";
+  const valid = !badId && !badName;
   // a game start: what the copy leaves out
   const start = kind === "gamestart", locked = !!entity.values.unlock?.rows?.length;
   const [open, setOpen] = useState(true);
@@ -60,7 +72,7 @@ function DuplicateDialog({ kind, entity, onClose }: { kind: string; entity: Enti
   const without = start ? [...(locked && open ? ["unlock"] : []), ...(scripts ? [] : ["scripts"])] : [];
   const create = () => {
     setBusy(true);
-    request("entity.duplicate", { kind, id: entity.summary.id, newId: id, name: named ? name.trim() : "", without, lang: gameLanguage() }).then(
+    untilReloaded(entityDoc(kind, id), () => request("entity.duplicate", { kind, id: entity.summary.id, newId: id, name: named ? name.trim() : "", without, lang: gameLanguage() })).then(
       () => {
         onClose();
         openDocument(entityDoc(kind, id));
@@ -73,9 +85,11 @@ function DuplicateDialog({ kind, entity, onClose }: { kind: string; entity: Enti
   };
   return (
     <Dialog title={t("Duplicate %1", entity.summary.name)} onClose={busy ? null : onClose} size="narrow"
-      footer={<><Button onClick={onClose} disabled={busy}>{t("Cancel")}</Button><Button variant="primary" onClick={create} disabled={!valid || busy}>{t("Create")}</Button></>}>
-      {named && <div className="form-row"><span className="form-label">{t("Name")}</span><div className="form-control"><TextField value={name} onChange={setName} autoFocus ariaLabel={t("Name")} /></div></div>}
-      <div className="form-row"><span className="form-label">{t("Id")}</span><div className="form-control"><TextField value={id} onChange={setId} invalid={!valid} ariaLabel={t("Id")} /></div></div>
+      footer={<><Button onClick={onClose} disabled={busy}>{t("Cancel")}</Button><Button variant="primary" onClick={create} disabled={!valid || busy}>{busy ? <><Spinner /> {t("Creating")}</> : t("Create")}</Button></>}>
+      {named && <div className="form-row"><span className="form-label">{t("Name")}</span><div className="form-control"><TextField value={name} onChange={setName} autoFocus invalid={!!badName} ariaLabel={t("Name")} /></div></div>}
+      {badName && <p className="form-warning" role="alert">{badName}</p>}
+      <div className="form-row"><span className="form-label">{t("Id")}</span><div className="form-control"><TextField value={id} onChange={setId} invalid={!!badId} ariaLabel={t("Id")} /></div></div>
+      {badId && <p className="form-warning" role="alert">{badId}</p>}
       <p className="form-note">{t("The id is the internal name; players never see it.")}</p>
       {start && locked && <Checkbox checked={open} onChange={setOpen} label={t("Open to all: the original has to be unlocked first")} />}
       {start && <Checkbox checked={scripts} onChange={setScripts} label={t("With the story and the extras of the original")} />}
@@ -130,6 +144,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
   const doc = entityDoc(kindId, id);
   const { entity: loaded, error, missing } = useEntity(kindId, id);
   const draft = useDraft(doc);
+  const saving = useSaving(), working = useWorking(doc);
   const project = useGame().project;
   const [dialog, setDialog] = useState<"" | "duplicate" | "patch" | "remove">("");
   const place = useMemo(() => ({ kind: kindId, id }), [kindId, id]);
@@ -138,7 +153,9 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
   if (gone)
     return (
       <EmptyState icon={Glyph.Delete} title={t("%1 is removed from the game by your mod", gone.name)} text={t("Restored, it is again as the game has it.")}
-        action={{ label: t("Restore"), icon: Glyph.Undo, onClick: () => void restore(kindId, id, gone.name) }} />
+        action={working ? undefined : { label: t("Restore"), icon: Glyph.Undo, onClick: () => void restore(kindId, id, gone.name) }}>
+        {working && <Spinner />}
+      </EmptyState>
     );
   if (missing) return <ErrorState title={t("%1 is not in the game any more", id)} error={t("It may belong to an extension that is switched off.")} />;
   if (error && !loaded) return <ErrorState title={t("This could not be opened")} error={error} />;
@@ -160,29 +177,46 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
     pinDocument(doc);
     setFields(doc, Object.entries(fields).map(([key, v]) => ({ key, value: v, saved: entity.values[key] })), join);
   };
+  const range = kindId === "weapon" ? rangeOf(value) : null;
   const labelOf = (key: string) => kind.sections.flatMap((s) => s.fields).find((f) => f.key === key)?.label ?? key;
-  const remove = () =>
-    request("entity.revert", { kind: kindId, id, lang: gameLanguage() }).then(() => {
-      discard(doc);
-      toast(added ? t("%1 was removed from your mod", name) : t("%1 is back to the game's own", name), { severity: "success" });
-    }, fail);
+  // "entity.revert" takes back every change; of a copy or a new item nothing is left then, so that asks first
+  const remove = async () => {
+    if (added && !(await askRemoval(name))) return;
+    try {
+      await untilReloaded(doc, () => request("entity.revert", { kind: kindId, id, lang: gameLanguage() }));
+    } catch (e) {
+      return fail(e as Error);
+    }
+    discard(doc);
+    if (added) closeDocument(doc);
+    toast(added ? t("%1 was removed from your mod", name) : t("%1 is back to the game's own", name), { severity: "success" });
+  };
+  // a name that is emptied is not taken (fields.tsx): said, as the old one comes back
+  const emptied = (e: SyntheticEvent) => {
+    const input = e.target;
+    if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) || input.value.trim()) return;
+    const key = input.closest("[data-field]")?.getAttribute("data-field") ?? "";
+    const field = kind.sections.flatMap((s) => s.fields).find((f) => f.key === key);
+    if (field?.type === "name" && value(key).text) toast(t("%1 cannot be empty: the old text stays.", t(field.label)), { severity: "warning" });
+  };
 
   return (
-    <div className="entity-page" onBlur={() => endStep(doc)}>
+    <div className="entity-page" onBlur={(e) => (emptied(e), endStep(doc))} onKeyDown={(e) => e.key === "Enter" && e.target instanceof HTMLInputElement && emptied(e)}>
       <Toolbar label={name} className="entity-toolbar">
-        <Button icon={Glyph.Save} variant={dirty ? "primary" : "default"} disabled={!dirty} title="Ctrl+S" onClick={() => void saveDocument(doc)}>{t("Save")}</Button>
-        <Button icon={Glyph.Discard} variant="quiet" disabled={!dirty} onClick={() => discard(doc)}>{t("Discard")}</Button>
+        <Button icon={Glyph.Save} variant={dirty ? "primary" : "default"} disabled={!dirty || saving || working} title={shortcutText("Ctrl+S")} onClick={() => void saveDocument(doc)}>{t("Save")}</Button>
+        <Button icon={Glyph.Discard} variant="quiet" disabled={!dirty || saving} onClick={() => discard(doc)}>{t("Discard")}</Button>
         <IconButton icon={Glyph.Undo} label={t("Undo")} disabled={!draft.past.length} onClick={() => undo(doc)} />
         <IconButton icon={Glyph.Redo} label={t("Redo")} disabled={!draft.future.length} onClick={() => redo(doc)} />
+        {working && <ToolbarText><Spinner /> {t("X4Kit reads the game with the change")}</ToolbarText>}
         <ToolbarSpacer />
-        <Button icon={Glyph.Duplicate} variant="quiet" disabled={!project || dirty} onClick={() => setDialog("duplicate")}>{t("Duplicate")}</Button>
-        {!added && changed && <Button icon={Glyph.Reset} variant="quiet" disabled={!project || dirty} onClick={remove}>{t("Reset to game")}</Button>}
+        <Button icon={Glyph.Duplicate} variant="quiet" disabled={!project || dirty || working} onClick={() => setDialog("duplicate")}>{t("Duplicate")}</Button>
+        {!added && changed && <Button icon={Glyph.Reset} variant="quiet" disabled={!project || dirty || working} onClick={() => void remove()}>{t("Reset to game")}</Button>}
         {(added || !fixedPlaces.has(kindId)) && (
-          <Button icon={Glyph.Delete} variant="quiet" disabled={!project || dirty} onClick={() => (added ? void remove() : setDialog("remove"))}>{added ? t("Remove from mod") : t("Remove from the game")}</Button>
+          <Button icon={Glyph.Delete} variant="quiet" disabled={!project || dirty || working} onClick={() => (added ? void remove() : setDialog("remove"))}>{added ? t("Remove from mod") : t("Remove from the game")}</Button>
         )}
         <IconButton icon={Glyph.Code} label={t("What gets written")} onClick={() => setDialog("patch")} />
       </Toolbar>
-      <div className="entity-scroll">
+      <Refused.Provider value={refusalOf(doc)}><div className="entity-scroll" inert={working}>
         <header className="entity-head">
           <EntityIcon kind={kindId} icon={entity.summary.icon} size={64} />
           <div className="entity-title">
@@ -206,13 +240,16 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
           )}
           {entity.macro && entity.macroPath && (
             <Section title={t("3D model")} className="entity-section entity-section-wide">
-              <div className="entity-model"><Suspense fallback={<Skeleton />}><ModelView name={entity.macro} panel={false} /></Suspense></div>
+              {entity.values.mounts?.rows?.length
+                ? <ShipView macro={entity.macro} value={value("mounts")} game={game("mounts")} onChange={(v) => change("mounts", v)} />
+                : <div className="entity-model"><Suspense fallback={<Skeleton />}><ModelView name={entity.macro} panel={false} range={range} /></Suspense></div>}
             </Section>
           )}
           {kind.sections.map((s) => {
             // a macro value the entity does not have at all stays out of the way
             const own = startWidgets[s.widget];
             if (own?.hidden?.(value, game)) return null;
+            if (s.widget === "mounts") return null;  // below the 3D model
             const fields = s.fields.filter((f) => (!f.ifThere || value(f.key).text !== "") && (own || f.type === "rows" || !s.widget || ["price", "place", "colour", "factionlook"].includes(s.widget) || value(f.key).text !== "" || (entity.game[f.key]?.text ?? "") !== ""));
             if (!fields.length) return null;
             const Widget = own?.widget ?? (s.widget ? (widgets[s.widget] ?? RowsWidget) : PlainFields);
@@ -226,12 +263,12 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
           <UsedInScripts kind={kindId} id={id} />
         </Cards>
         </EntityPlace.Provider>
-      </div>
+      </div></Refused.Provider>
       {dialog === "remove" && (
         <Dialog title={t("Remove %1 from the game?", name)} role="alertdialog" size="narrow" onClose={() => setDialog("")}
           footer={<><Button onClick={() => setDialog("")}>{t("Cancel")}</Button><Button variant="primary" onClick={() => {
             setDialog("");
-            request("entity.remove", { kind: kindId, id, lang: gameLanguage() }).then(() => {
+            untilReloaded(doc, () => request("entity.remove", { kind: kindId, id, lang: gameLanguage() })).then(() => {
               discard(doc);
               toast(t("%1 is removed from the game", name), { severity: "success" });
             }, fail);

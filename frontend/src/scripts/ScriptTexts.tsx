@@ -8,6 +8,8 @@ import { t } from "../i18n";
 import { Glyph } from "../icons";
 import { fail } from "../shell/documents";
 import { askForMod } from "../shell/ModDialogs";
+import { askRemoval } from "../shell/questions";
+import { untilReloaded } from "../shell/reload";
 import { Button, cx, EmptyState, ErrorState, IconButton, SearchField, Skeleton, TextField, toast, Toolbar } from "../ui";
 import { addText, useModTexts, wordingOf } from "./Attributes";
 import { useAskedText } from "./model";
@@ -32,10 +34,10 @@ export function ScriptTexts() {
   }, [rows, query]);
   const virtual = useVirtualizer({ count: shown.length, getScrollElement: () => box.current, estimateSize: () => 44, overscan: 8 });
   const row = rows?.find((r) => r.key === chosen);
-  const run = async (work: () => Promise<unknown>) => {
+  const run = async (work: () => Promise<unknown>, done = t("Saved to your mod")) => {
     if (!gameState().project && !(await askForMod())) return;
     setBusy(true);
-    await work().then(() => toast(t("Saved to your mod"), { severity: "success" }), fail);
+    await untilReloaded("scripttexts", work).then(() => toast(done, { severity: "success" }), fail);
     setBusy(false);
   };
   if (error) return <ErrorState title={t("The list could not be read")} error={error} />;
@@ -79,7 +81,7 @@ export function ScriptTexts() {
               <div className="script-cue-head">
                 <h2 className="entity-id">{row.key}</h2>
                 <IconButton icon={Glyph.Copy} label={t("Copy the number for a script")} onClick={() => void navigator.clipboard?.writeText(row.key)} />
-                <IconButton icon={Glyph.Delete} label={row.used ? t("A script still names it") : t("Remove from mod")} disabled={busy || row.used > 0} onClick={() => void run(() => request("script.removeText", { key: row.key }))} />
+                <IconButton icon={Glyph.Delete} label={row.used ? t("A script still names it") : t("Remove from mod")} disabled={busy || row.used > 0} onClick={() => void askRemoval(wordingOf(row)).then((yes) => void (yes && run(() => request("script.removeText", { key: row.key }), t("%1 was removed from your mod", wordingOf(row)))))} />
               </div>
               {order.map((l) => (
                 <div key={l} className="form-row">

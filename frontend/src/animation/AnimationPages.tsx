@@ -9,7 +9,8 @@ import { t } from "../i18n";
 import { Glyph } from "../icons";
 import { pickFolder } from "../project";
 import { askForMod } from "../shell/ModDialogs";
-import { fail } from "../shell/documents";
+import { untilReloaded, useWorking } from "../shell/reload";
+import { fail, requestClose } from "../shell/documents";
 import { closeDocument, openDocument } from "../shell/workbench";
 import { Banner, Button, Dialog, EmptyState, ErrorState, Field, NumberField, Picker, Section, SelectField, Skeleton, Spinner, TextField, toast, Toolbar, ToolbarSpacer } from "../ui";
 import { unpackClip, type MotionClip } from "./clip";
@@ -110,6 +111,7 @@ export function MyAnimationDocument({ id }: { id: string }) {
   const { data, error } = useAnimations();
   const m = data?.mine.find((x) => x.id === id);
   const [removing, setRemoving] = useState(false);
+  const working = useWorking(myAnimationDoc(id));
   const motion = useMemo(() => (m ? [m.path] : []), [m]);
   if (error && !data) return <ErrorState title={t("This could not be opened")} error={error} />;
   if (!data) return <Skeleton />;
@@ -117,9 +119,9 @@ export function MyAnimationDocument({ id }: { id: string }) {
   const replaced = m.replace.map((p) => data.animations.find((a) => a.path === p));
   const like = m.like || kFirstChoice;
   const remove = () =>
-    request("animation.remove", { id }).then(() => {
-      toast(t("Taken back"), { severity: "success" });
+    untilReloaded(myAnimationDoc(id), () => request("animation.remove", { id })).then(() => {
       closeDocument(myAnimationDoc(id));
+      toast(t("%1 was removed from your mod", m.title), { severity: "success" });
     }, fail);
   return (
     <div className="entity-page">
@@ -127,7 +129,7 @@ export function MyAnimationDocument({ id }: { id: string }) {
         <Button icon={Glyph.Edit} variant="primary" onClick={() => editAnimation(m)}>{t("Edit")}</Button>
         <ToolbarSpacer />
         <Button icon={Glyph.Export} variant="quiet" onClick={() => void saveGlb(like, [m.path])}>{t("Export")}</Button>
-        <Button icon={Glyph.Delete} variant="quiet" onClick={() => setRemoving(true)}>{t("Remove from mod")}</Button>
+        <Button icon={Glyph.Delete} variant="quiet" disabled={working} onClick={() => setRemoving(true)}>{t("Remove from mod")}</Button>
       </Toolbar>
       <div className="entity-scroll">
         <header className="entity-head">
@@ -266,13 +268,15 @@ export function NewAnimationDocument({ page }: { page: string }) {
     ...(preview?.notes ?? []).map(say),
   ];
   const whole = preview?.whole ?? 0;
+  const lacks = !preview?.clip ? (!c.source && !recorded && !again ? t("Choose a file first.") : "") : !c.replace.length && !c.name ? t("Say what it replaces, or give it a name for scripts.") : "";
   const canSave = !!preview?.clip && (c.replace.length > 0 || !!c.name) && !busy;
   return (
     <div className="entity-page">
       <Toolbar label={t("New animation")} className="entity-toolbar">
-        <Button icon={Glyph.Save} variant="primary" disabled={!canSave} onClick={() => void save()}>{again ? t("Save") : t("Add to mod")}</Button>
+        <Button icon={Glyph.Save} variant="primary" disabled={!canSave} title={lacks || undefined} onClick={() => void save()}>{again ? t("Save") : t("Add to mod")}</Button>
         {reading && <span className="character-reading"><Spinner />{t("Reading")}</span>}
         <ToolbarSpacer />
+        <Button variant="quiet" icon={Glyph.Discard} disabled={busy} onClick={() => void requestClose(doc)}>{t("Discard")}</Button>
       </Toolbar>
       <div className="entity-scroll">
         <Cards>

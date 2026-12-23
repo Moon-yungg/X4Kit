@@ -8,6 +8,7 @@ import { GameIcon } from "../GameIcon";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { fail, saveDocument } from "../shell/documents";
+import { askRemoval } from "../shell/questions";
 import { closeDocument } from "../shell/workbench";
 import { Button, cx, EmptyState, ErrorState, Field, IconButton, NumberField, Section, SelectField, SidePane, Skeleton, Switch, TextField, toast, Toolbar, ToolbarSpacer } from "../ui";
 import { css, useColours } from "./colours";
@@ -92,6 +93,7 @@ export function MenuPage({ id }: { id: string }) {
     setAt(menu.rows[index + 1]?.id ?? menu.rows[index - 1]?.id ?? "");
   };
   const removeMenu = async () => {
+    if (stored && !(await askRemoval(menu.title || id))) return;
     try {
       if (stored) await uiRequest("ui.removeMenu", { id });
       discard(doc);

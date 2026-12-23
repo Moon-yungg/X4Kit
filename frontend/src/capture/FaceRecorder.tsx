@@ -5,8 +5,8 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { AnimationPlayerHandle, PlayerInfo } from "../animation/AnimationPlayer";
 import { startAnimation } from "../animation/importState";
 import { request } from "../bridge";
-import { discard, setField } from "../entities/drafts";
-import { gameLanguage, useGame, useGeneration } from "../game";
+import { discard, ownSteps, setField, useSaving } from "../entities/drafts";
+import { gameLanguage, gameState, useGeneration } from "../game";
 import { t } from "../i18n";
 import { Glyph } from "../icons";
 import { CharacterPicker } from "../characters/CharacterPickers";
@@ -14,7 +14,9 @@ import { characterName, useCharacters } from "../characters/model";
 import { isNothing, partModel, type Look as Body } from "../characters/parts";
 import { pickFolder } from "../project";
 import { askForMod } from "../shell/ModDialogs";
-import { fail } from "../shell/documents";
+import { fail, saveDocument } from "../shell/documents";
+import { askRemoval } from "../shell/questions";
+import { untilReloaded, useWorking } from "../shell/reload";
 import { pinDocument, useWorkbench } from "../shell/workbench";
 import { readView, writeView } from "../services/viewState";
 import { Banner, Button, Checkbox, IconButton, RangeField, Section, Select, toast, Toolbar, ToolbarSpacer } from "../ui";
@@ -77,7 +79,6 @@ function angles([x, y, z, w]: Turn): [number, number, number] {
 export function FaceRecorder({ doc }: { doc: string }) {
   const start = recorderStart(doc);
   const generation = useGeneration();
-  const project = useGame().project;
   const { active } = useWorkbench();
   const people = useCharacters().data;
   // the one asked for, else the last one chosen, else the first whose face can be seen with the mods that are on
@@ -179,11 +180,15 @@ export function FaceRecorder({ doc }: { doc: string }) {
     return [...keys].sort(kindOrder).map((key) => ({ key, label: kindLabel(key) }));
   }, [shown, compare, original]);
   const dirty = fresh && !!curves;
+  const states = useRef(0);
+  const newest = useRef(curves);
+  newest.current = curves;
   useEffect(() => {
-    // the tab's "*" and the question before closing (entities/drafts.ts)
-    if (dirty) setField(doc, "recording", { text: "1" }, { text: "" });
+    // the tab's "*" and the question before closing (entities/drafts.ts); each state its own number, so that what is
+    // changed while a save runs stays unsaved
+    if (dirty) setField(doc, "recording", { text: String(++states.current) }, { text: "" });
     else discard(doc);
-  }, [dirty, doc]);
+  }, [dirty, curves, doc]);
   useEffect(() => () => discard(doc), [doc]);
 
   // ---- showing a moment ----
@@ -265,37 +270,58 @@ export function FaceRecorder({ doc }: { doc: string }) {
     guessing.current = false;
   };
 
+  // the camera that runs, and the number of the start that may still bring one: a stop or the page's end overtakes it
+  const running = useRef<Camera | null>(null), turn = useRef(0), starting = useRef(false);
+  const off = () => {
+    turn.current++;
+    starting.current = false;
+    closeCamera(running.current);
+    running.current = null;
+    // (a countdown or a recording ends with it)
+    window.clearTimeout(live.current.stop);
+    if (audio.current) {
+      audio.current.onended = null;
+      audio.current.pause();
+    }
+  };
   const stopCamera = useCallback(() => {
-    setCamera((c) => {
-      closeCamera(c);
-      return null;
-    });
+    off();
+    setCamera(null);
     if (video.current) video.current.srcObject = null;
     setPhase((p) => (p === "reading" ? p : "idle"));
   }, []);
   // off as soon as the tab is not in front, and when the page goes
   useEffect(() => {
-    if (camera && active !== doc) stopCamera();
+    if (active !== doc && (camera || starting.current)) stopCamera();
   }, [active, doc, camera, stopCamera]);
   useEffect(() => () => {
-    setCamera((c) => (closeCamera(c), null));
+    off();
     tracker.current?.close();
   }, []);
 
   const startCamera = async (id?: string) => {
     setTrouble("");
+    const mine = ++turn.current, over = () => turn.current !== mine;
+    starting.current = true;
     try {
       tracker.current ??= new Tracker();
       const c = await openCamera(id);
+      if (over()) return closeCamera(c);
+      running.current = c;
       setCamera(c);
-      setDevices(await cameras());
+      const found = await cameras();
+      if (over()) return;
+      setDevices(found);
       const v = video.current!;
       v.srcObject = c.stream;
       await v.play();
+      if (over()) return;
       tracker.current.reset();
       setPhase("camera");
     } catch (e) {
-      setTrouble((e as Error).message);
+      if (!over()) setTrouble((e as Error).message);
+    } finally {
+      if (!over()) starting.current = false;
     }
   };
   // one picture after the other, as fast as the tracker takes them
@@ -469,14 +495,15 @@ export function FaceRecorder({ doc }: { doc: string }) {
   // ---- into the mod ----
   const save = async (): Promise<boolean> => {
     if (!curves) return true;
+    const done = () => newest.current === curves && setFresh(false);  // (changed meanwhile: that is not saved)
     try {
       if (!lineKey) {
         const rest = head ? restOf(await partModel(head), "Bip01 Head") : null;
-        startAnimation({ clip: clipOf(t("Face of %1", npcName), curves, names, rest), like: npc });
-        setFresh(false);
+        if (!(await startAnimation({ clip: clipOf(t("Face of %1", npcName), curves, names, rest), like: npc }))) return false;
+        done();
         return true;
       }
-      if (!project && !(await askForMod())) return false;
+      if (!gameState().project && !(await askForMod())) return false;
       const times = Array.from({ length: curves.length }, (_, i) => +(i / fps).toFixed(4));
       const list = Object.entries(curves.values).flatMap(([key, v]) => {
         const s = sounds.find((x) => "p:" + x.key === key);
@@ -484,7 +511,7 @@ export function FaceRecorder({ doc }: { doc: string }) {
         return withFace ? names(key).map((shape) => ({ sound: 0, shape, times, weights: Array.from(v) })) : [];
       });
       await request("voice.save", { key: lineKey, curves: list });
-      setFresh(false);
+      done();
       toast(t("Saved to your mod"), { severity: "success" });
       return true;
     } catch (e) {
@@ -499,11 +526,14 @@ export function FaceRecorder({ doc }: { doc: string }) {
     setRecorderSave(doc, () => (dirty ? saving.current() : Promise.resolve(true)));
     return () => void setRecorderSave(doc, null);
   }, [doc, dirty]);
-  const remove = () => request("voice.remove", { key: lineKey }).then(() => {
-    setRaw(null);
-    setFresh(false);
-    toast(t("The line moves as in the game again"), { severity: "success" });
-  }, fail);
+  const remove = async () => {
+    if (!(await askRemoval(t("your lip sync of \u201C%1\u201D", line?.text ?? lineKey)))) return;
+    await untilReloaded(doc, () => request("voice.remove", { key: lineKey })).then(() => {
+      setRaw(null);
+      setFresh(false);
+      toast(t("The line moves as in the game again"), { severity: "success" });
+    }, fail);
+  };
 
   // ---- editing ----
   const edit = (e: Edit) => {
@@ -511,6 +541,22 @@ export function FaceRecorder({ doc }: { doc: string }) {
     setUndone([]);
     setFresh(true);
   };
+  const undoEdit = () => {
+    if (!edits.length) return;
+    setUndone((u) => [edits[edits.length - 1], ...u]);
+    setEdits((e) => e.slice(0, -1));
+    setFresh(true);
+  };
+  const redoEdit = () => {
+    if (!undone.length) return;
+    setEdits((e) => [...e, undone[0]]);
+    setUndone((u) => u.slice(1));
+    setFresh(true);
+  };
+  const steps = useRef({ undo: undoEdit, redo: redoEdit });
+  steps.current = { undo: undoEdit, redo: redoEdit };
+  // (Ctrl+Z and Ctrl+Y come from the shell and mean the edits on the timeline)
+  useEffect(() => ownSteps(doc, { undo: () => steps.current.undo(), redo: () => steps.current.redo() }), [doc]);
   const span = selection.to > selection.from ? selection : { ...selection, from: 0, to: curves?.length ?? 0 };
   const chosen = selection.keys.length ? selection.keys : Object.keys(curves?.values ?? {});
   const npcName = useMemo(() => {
@@ -538,6 +584,7 @@ export function FaceRecorder({ doc }: { doc: string }) {
     };
   });
 
+  const saveRuns = useSaving(), working = useWorking(doc);
   const busy = phase === "countdown" || phase === "recording" || phase === "reading";
   const length = duration(shown ?? original ?? { length: 1, values: {}, turns: null });
   const region = (r: Region | "head", label: string) => (
@@ -548,15 +595,15 @@ export function FaceRecorder({ doc }: { doc: string }) {
   return (
     <div className="entity-page capture-page" data-phase={phase}>
       <Toolbar label={t("Face recorder")} className="entity-toolbar">
-        <Button icon={Glyph.Save} variant={dirty ? "primary" : "default"} disabled={!curves || busy} onClick={() => void save()}
+        <Button icon={Glyph.Save} variant={dirty ? "primary" : "default"} disabled={!curves || busy || saveRuns || working} onClick={() => void (dirty ? saveDocument(doc) : save())}
           title={lineKey ? t("Writes the lip sync of this line into your mod") : t("Opens it as a new animation of this NPC")}>{lineKey ? t("Save") : t("Make an animation of it")}</Button>
-        <IconButton icon={Glyph.Undo} label={t("Undo")} disabled={!edits.length} onClick={() => (setUndone((u) => [edits[edits.length - 1], ...u]), setEdits((e) => e.slice(0, -1)))} />
-        <IconButton icon={Glyph.Redo} label={t("Redo")} disabled={!undone.length} onClick={() => (setEdits((e) => [...e, undone[0]]), setUndone((u) => u.slice(1)))} />
+        <IconButton icon={Glyph.Undo} label={t("Undo")} disabled={!edits.length} onClick={undoEdit} />
+        <IconButton icon={Glyph.Redo} label={t("Redo")} disabled={!undone.length} onClick={redoEdit} />
         <ToolbarSpacer />
         <Button icon={Glyph.Import} variant="quiet" disabled={busy} onClick={() => file.current?.click()} title={t("A video of a face, or a recording of Live Link Face (CSV) or a 3D program (glTF)")}>{t("Bring in a file")}</Button>
         <Button icon={Glyph.Export} variant="quiet" disabled={!curves || busy} onClick={() => void exportAs("gltf").catch(fail)}>{t("Export as glTF")}</Button>
         <Button icon={Glyph.DocumentCsv} variant="quiet" disabled={!take || busy} onClick={() => void exportAs("csv").catch(fail)} title={t("ARKit's 52 values, as Live Link Face writes them")}>{t("Export as CSV")}</Button>
-        {lineKey && line?.mine && <Button icon={Glyph.Reset} variant="quiet" disabled={busy} onClick={() => void remove()}>{t("Remove from mod")}</Button>}
+        {lineKey && line?.mine && <Button icon={Glyph.Delete} variant="quiet" disabled={busy || working} onClick={() => void remove()}>{t("Remove from mod")}</Button>}
       </Toolbar>
       <input ref={file} type="file" hidden accept="video/*,.csv,.glb,.gltf" onChange={(e) => {
         const f = e.target.files?.[0];

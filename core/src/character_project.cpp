@@ -346,7 +346,10 @@ EditedFiles remove_character(const CharacterDocuments& documents, const std::str
             if (!path.ends_with(".xml")) continue;
             const std::string page_id = std::to_string(name->page), text_id = std::to_string(name->id);
             // a page of the game, or a text that was there without the mod, is not the character's
-            if (documents(path, false)->document_element().find_child_by_attribute("page", "id", page_id.c_str())) continue;
+            const auto game = document_or_empty(documents, path, false), now = document_or_empty(documents, path, true);
+            if (game->document_element().find_child_by_attribute("page", "id", page_id.c_str())) continue;
+            // (a language the text is not in stays as it is)
+            if (!now->document_element().find_child_by_attribute("page", "id", page_id.c_str()).find_child_by_attribute("t", "id", text_id.c_str())) continue;
             auto root = editable_document(files, documents, path).document_element();
             auto page = root.find_child_by_attribute("page", "id", page_id.c_str());
             page.remove_child(page.find_child_by_attribute("t", "id", text_id.c_str()));
@@ -490,25 +493,19 @@ void add_character_files(CharacterFiles& out, const CharacterDocuments& document
 
 std::vector<std::string> write_character(const GameFs& base, const std::filesystem::path& project, const CharacterFiles& out,
                                          const ProjectCharacter& character) {
-    std::vector<std::string> written;
-    for (auto& w : write_project_files(base, project, out.documents))
-        if (w.ops) written.push_back(w.path);
-    if (!out.files.empty()) {
-        std::error_code ec;
-        for (auto& old : own_files(project, character.place.id)) std::filesystem::remove(old, ec);
-        for (auto& [path, bytes] : out.files) {
-            const auto disk = project / utf8_path(path);
-            std::filesystem::create_directories(disk.parent_path());
-            std::ofstream f(disk, std::ios::binary);
-            f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-            f.close();
-            if (!f) throw Error("cannot write " + path);
-            written.push_back(path);
+    // the model stands ready before the first patch names it, and all of it takes effect together
+    FileSet set;
+    if (!out.files.empty())
+        for (auto& old : own_files(project, character.place.id)) {
+            const auto rel = old.lexically_relative(project).generic_u8string();
+            if (std::none_of(out.files.begin(), out.files.end(), [&](auto& f) { return f.first == std::string(rel.begin(), rel.end()); })) set.remove(old);
         }
-    }
-    const auto notes = notes_folder(project);
-    std::filesystem::create_directories(notes);
-    std::ofstream(notes / utf8_path(character.place.id + ".json"), std::ios::binary) << to_json(character).dump(2) << "\n";
+    for (auto& [path, bytes] : out.files) set.write(project / safe_relative(path), bytes);
+    set.write(notes_folder(project) / utf8_path(character.place.id + ".json"), to_json(character).dump(2) + "\n");
+    std::vector<std::string> written;
+    for (auto& w : write_project_files(base, project, out.documents, &set))
+        if (w.ops) written.push_back(w.path);
+    for (auto& [path, bytes] : out.files) written.push_back(path);
     return written;
 }
 

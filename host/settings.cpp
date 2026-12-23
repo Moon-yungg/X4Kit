@@ -6,8 +6,10 @@
 #include <format>
 #include <fstream>
 
+#include "json_text.h"
 #include "x4/catalog.h"
 #include "x4/error.h"
+#include "x4/files.h"
 #include "x4/gamelog.h"
 
 namespace x4host {
@@ -71,15 +73,16 @@ json read_settings() {
 
 void write_settings(const json& settings) {
     if (g_keep) return;
-    // beside it first: a full disk must not cost the settings there are
-    std::filesystem::create_directories(data_folder());
-    auto path = data_folder() / "settings.json", next = data_folder() / "settings.json.new";
-    {
-        std::ofstream f(next, std::ios::binary);
-        f << settings.dump(2);
-        if (!f.flush()) throw x4::Error("cannot write " + utf8(next));
+    x4::write_file(data_folder() / "settings.json", dump_json(settings, 2));  // (whole or not at all: a full disk does not cost those there are)
+}
+
+bool keep_if_possible(const json& settings) noexcept {
+    try {
+        write_settings(settings);
+        return !g_keep;
+    } catch (...) {
+        return false;
     }
-    std::filesystem::rename(next, path);
 }
 
 x4::GameFsOptions with_settings(const x4::GameFsOptions& command_line, const json& settings) {

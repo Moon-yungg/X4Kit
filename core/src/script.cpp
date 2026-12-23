@@ -9,6 +9,7 @@
 #include "project_text.h"
 #include "script_parts.h"
 #include "x4/error.h"
+#include "x4/message.h"
 #include "x4/md5.h"
 
 namespace x4 {
@@ -457,7 +458,7 @@ EditedFiles ScriptStore::edit(std::string_view id, std::string_view text, std::s
     if (project_.empty()) throw Error("no project is open");
     if (is_ai(path)) throw Error("AI scripts are only shown");
     const auto now = source(path);
-    if (now.version != version) throw Error("this script was changed elsewhere in the meantime: open it again");
+    if (now.version != version) throw MessageError({L("This script has changed since you opened it. Nothing was written."), {}});
     ScriptProblem broken;
     auto doc = script::parse(text, broken);
     if (!doc) throw Error("line " + std::to_string(broken.at.line) + ": " + broken.message);

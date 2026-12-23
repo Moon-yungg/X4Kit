@@ -614,11 +614,16 @@ TEST(character_written_into_a_project) {
     CHECK_THROWS(import_it());
     place.id = "hero";
 
+    // (the mod has texts in languages the game does not: a patch and a whole file)
+    f.put("mod/t/0001-l007.xml", "<diff/>");
+    f.put("mod/t/0001-l081.xml", "<language id='81'><page id='1'><t id='1'>x</t></page></language>");
     // out again: only what was there before is left
     {
         const auto now = x4::GameFs::open(with);
         x4::delete_character(*fs, f.root / "mod", x4::remove_character(documents(*now), "mymod", "hero", f.root / "mod"), "hero");
     }
+    CHECK(std::filesystem::remove(f.root / "mod/t/0001-l007.xml") && std::filesystem::remove(f.root / "mod/t/0001-l081.xml"));
+    std::filesystem::remove(f.root / "mod/t");
     CHECK(f.list("mod") == before);
     CHECK(!x4::project_character(f.root / "mod", "hero"));
     const auto patch = x4::load_xml_file(f.root / "mod/libraries/character_macros.xml");

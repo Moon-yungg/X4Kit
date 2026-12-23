@@ -182,7 +182,16 @@ TEST(ui_a_menu_becomes_lua_a_script_and_an_addon) {
     CHECK_EQ(g.store().readable(title, 49), std::string("Schwarzmarkt"));
     CHECK(!holds(g.file("t/0001-l044.xml"), "Welcome"));
 
+    // texts in languages the game lacks, one a patch, one a whole file with a text of the menu's
+    const auto key = *x4::parse_text_ref(title);
+    g.put("mod/t/0001-l007.xml", "<diff/>");
+    const std::string whole = "<language id='81'><page id='" + std::to_string(key.page) + "'><t id='" + std::to_string(key.id) + "'>x</t></page></language>";
+    g.put("mod/t/0001-l081.xml", whole);
+    g.reload();
     x4::remove_ui_menu(g.store(), *g.base, g.mod(), "shop");
+    CHECK_EQ(g.file("t/0001-l081.xml"), whole);  // the game loads neither: the author's, left alone
+    CHECK_EQ(g.file("t/0001-l007.xml"), std::string("<diff/>"));
+    CHECK(std::filesystem::remove(g.mod() / "t/0001-l007.xml") && std::filesystem::remove(g.mod() / "t/0001-l081.xml") && std::filesystem::remove(g.mod() / "t"));
     for (auto f : {"ui.xml", "ui", "md", "t/0001-l044.xml", "t/0001-l049.xml", ".x4kit"}) CHECK(!g.has(f));
 }
 

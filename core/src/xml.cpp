@@ -5,6 +5,8 @@
 #include <sstream>
 
 #include "x4/error.h"
+#include "x4/files.h"
+#include "xml_steps.h"
 
 namespace x4 {
 
@@ -35,20 +37,76 @@ std::string xpath_quote(std::string_view v) {
     return {};
 }
 
-std::string path_step(const pugi::xml_node& n, const std::vector<std::string>& keys) {
+std::size_t SiblingCounts::Named::with(const std::string& attribute, const std::string& value) const {
+    auto a = values.find(attribute);
+    if (a == values.end()) return 0;
+    auto v = a->second.find(value);
+    return v == a->second.end() ? 0 : v->second;
+}
+
+const SiblingCounts::Named* SiblingCounts::of(const pugi::xml_node& parent, const std::string& name) {
+    auto it = parents_.find(parent.internal_object());
+    if (it == parents_.end()) {
+        std::size_t n = 0;
+        for (auto c = parent.first_child(); c && n < 64; c = c.next_sibling()) ++n;
+        if (n < 64) return nullptr;
+        it = parents_.try_emplace(parent.internal_object()).first;
+        for (auto c : parent.children())
+            if (c.type() == pugi::node_element) change(c, 1);
+    }
+    return &it->second[name];
+}
+
+void SiblingCounts::change(const pugi::xml_node& n, int by) {
+    auto it = parents_.find(n.parent().internal_object());
+    if (it == parents_.end()) return;
+    it->second[n.name()].count += static_cast<std::size_t>(by);
+    for (auto a : n.attributes())
+        if (n.attribute(a.name()) == a) change(n, a.name(), by);
+}
+
+void SiblingCounts::change(const pugi::xml_node& n, const char* attribute, int by) {
+    auto it = parents_.find(n.parent().internal_object());
+    if (it == parents_.end()) return;
+    if (auto a = n.attribute(attribute)) it->second[n.name()].values[attribute][a.value()] += static_cast<std::size_t>(by);
+}
+
+void SiblingCounts::out(const pugi::xml_node& n) {
+    change(n, -1);
+    if (!parents_.empty()) forget(n);
+}
+
+void SiblingCounts::forget(const pugi::xml_node& n) {
+    parents_.erase(n.internal_object());
+    for (auto c : n.children()) forget(c);
+}
+
+namespace {
+std::string path_step(const pugi::xml_node& n, const std::vector<std::string>& keys, SiblingCounts* counts) {
     const std::string name = n.name();
     auto parent = n.parent();
+    const auto* known = counts ? counts->of(parent, name) : nullptr;
     for (auto& attr : keys) {
         auto a = n.attribute(attr.c_str());
         if (!a) continue;
         auto q = xpath_quote(a.value());
         if (q.empty()) continue;
+        if (known) {
+            if (known->with(attr, a.value()) == 1) return name + "[@" + attr + "=" + q + "]";
+            continue;
+        }
         int same = 0;
         for (auto s : parent.children(name.c_str())) {
             auto sa = s.attribute(attr.c_str());
             same += sa && std::string_view(sa.value()) == a.value();
         }
         if (same == 1) return name + "[@" + attr + "=" + q + "]";
+    }
+    if (known) {
+        if (known->count == 1) return name;
+        std::size_t index = 1;
+        for (auto s = n.previous_sibling(name.c_str()); s; s = s.previous_sibling(name.c_str())) ++index;
+        return name + "[" + std::to_string(index) + "]";
     }
     int count = 0, index = 0;
     for (auto s : parent.children(name.c_str())) {
@@ -57,10 +115,13 @@ std::string path_step(const pugi::xml_node& n, const std::vector<std::string>& k
     }
     return count == 1 ? name : name + "[" + std::to_string(index) + "]";
 }
+}  // namespace
+
+std::string path_step(const pugi::xml_node& n, const std::vector<std::string>& keys) { return path_step(n, keys, nullptr); }
 
 namespace {
-std::string attribute_step(const pugi::xml_node& n, const std::vector<std::string>& keys) {
-    std::string step = path_step(n, keys);
+std::string attribute_step(const pugi::xml_node& n, const std::vector<std::string>& keys, SiblingCounts* counts) {
+    std::string step = path_step(n, keys, counts);
     if (step.empty() || step.back() != ']' || step.find("[@") != std::string::npos) return step;  // keyed or single
     const std::string name = n.name();
     auto parent = n.parent();
@@ -88,8 +149,9 @@ std::string attribute_step(const pugi::xml_node& n, const std::vector<std::strin
         }
         return count;
     };
+    const auto* known = counts ? counts->of(parent, name) : nullptr;
     for (auto& c : cands)
-        if (matches({&c}) == 1) return name + c.pred;
+        if (known ? known->with(c.name, std::string(c.value)) == 1 : matches({&c}) == 1) return name + c.pred;
     for (std::size_t i = 0; i < cands.size(); ++i)
         for (std::size_t j = i + 1; j < cands.size(); ++j)
             if (matches({&cands[i], &cands[j]}) == 1) return name + cands[i].pred + cands[j].pred;
@@ -103,22 +165,26 @@ pugi::xml_node element_sibling(pugi::xml_node n, bool next) {
         if (n.type() == pugi::node_element) return n;
     return {};
 }
-}  // namespace
 
-std::string anchor_step(const pugi::xml_node& n, const std::vector<std::string>& keys) {
-    std::string step = attribute_step(n, keys);
+std::string anchor_step(const pugi::xml_node& n, const std::vector<std::string>& keys, SiblingCounts* counts) {
+    std::string step = attribute_step(n, keys, counts);
     if (!positional(step)) return step;
     // nothing on n itself tells it apart: name it from its direct neighbour, which another mod's insertion elsewhere
     // in the list does not shift (`find_sector[@macro='x']/following-sibling::do_if[1]`)
     for (bool from_prev : {true, false}) {
         auto nb = element_sibling(n, !from_prev);
         if (!nb) continue;
-        std::string ns = attribute_step(nb, keys);
+        std::string ns = attribute_step(nb, keys, counts);
         if (positional(ns)) continue;
         return ns + (from_prev ? "/following-sibling::" : "/preceding-sibling::") + n.name() + "[1]";
     }
     return step;
 }
+
+}  // namespace
+
+std::string anchor_step(const pugi::xml_node& n, const std::vector<std::string>& keys) { return anchor_step(n, keys, nullptr); }
+std::string anchor_step(const pugi::xml_node& n, const std::vector<std::string>& keys, SiblingCounts& counts) { return anchor_step(n, keys, &counts); }
 
 std::string node_path(const pugi::xml_node& n, const std::vector<std::string>& keys) {
     std::string path;
@@ -137,6 +203,23 @@ std::pair<std::size_t, std::size_t> line_col(std::string_view text, std::ptrdiff
     return {line, col};
 }
 
+namespace {
+// the next node of the whole document in reading order, without recursion; `depth` follows it
+pugi::xml_node step_through(pugi::xml_node n, std::size_t& depth) {
+    if (auto c = n.first_child()) return ++depth, c;
+    while (!n.next_sibling()) {
+        if (!depth) return {};
+        n = n.parent(), --depth;
+    }
+    return n.next_sibling();
+}
+
+bool only_spaces(const pugi::xml_node& n) {
+    const std::string_view v = n.value();
+    return n.type() == pugi::node_pcdata && !v.empty() && v.find_first_not_of(" \t\r\n") == v.npos && !n.next_sibling() && !n.previous_sibling();
+}
+}  // namespace
+
 XmlDoc parse_xml(std::string_view text, std::string_view name) {
     auto doc = std::make_unique<pugi::xml_document>();
     auto r = doc->load_buffer(text.data(), text.size(), kParseFlags, pugi::encoding_auto);
@@ -144,6 +227,11 @@ XmlDoc parse_xml(std::string_view text, std::string_view name) {
         auto [l, c] = line_col(text, r.offset);
         throw Error(std::string(name) + ":" + std::to_string(l) + ":" + std::to_string(c) + ": " + r.description());
     }
+    std::size_t depth = 0;
+    for (auto n = doc->first_child(); n; n = step_through(n, depth))
+        if (depth > kMaxXmlDepth)
+            throw Error(std::string(name) + ":" + std::to_string(line_col(text, n.offset_debug()).first) + ": elements are nested more than " +
+                        std::to_string(kMaxXmlDepth) + " deep");
     return doc;
 }
 
@@ -164,7 +252,27 @@ XmlDoc clone(const pugi::xml_document& doc) {
     return out;
 }
 
+void keep_spaces(pugi::xml_node root) {
+    std::vector<pugi::xml_node> found;
+    std::size_t depth = 0;
+    for (auto n = root.first_child(); n; n = step_through(n, depth))
+        if (only_spaces(n)) found.push_back(n);
+    for (auto n : found) {
+        auto parent = n.parent();
+        const std::string value = n.value();
+        parent.remove_child(n);
+        parent.append_child(pugi::node_cdata).set_value(value.c_str());
+    }
+}
+
 std::string to_string(const pugi::xml_document& doc) {
+    std::size_t depth = 0;
+    for (auto n = doc.first_child(); n; n = step_through(n, depth))
+        if (only_spaces(n)) {
+            auto kept = clone(doc);
+            keep_spaces(*kept);
+            return to_string(*kept);
+        }
     std::ostringstream os;
     unsigned flags = pugi::format_indent;
     // write our own declaration so the output is stable whatever the input had
@@ -183,10 +291,7 @@ std::string to_string(const pugi::xml_node& node) {
 }
 
 void save_xml(const pugi::xml_document& doc, const std::filesystem::path& path) {
-    if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path());
-    std::ofstream f(path, std::ios::binary);
-    if (!f) throw Error("cannot write " + path.string());
-    f << to_string(doc);
+    write_file(path, to_string(doc));
 }
 
 std::string direct_text(const pugi::xml_node& n, int* text_nodes) {

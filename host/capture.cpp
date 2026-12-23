@@ -14,6 +14,7 @@
 #include "x4/xac.h"
 #include "x4/xml.h"
 #include "x4/error.h"
+#include "x4/files.h"
 
 using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;
@@ -328,11 +329,8 @@ json Voices::handle(const VoiceContext& ctx, const std::string& method, const js
         auto file = folder / name;
         for (int n = 2; std::filesystem::exists(file); ++n) file = folder / (name.stem().wstring() + L" " + std::to_wstring(n) + name.extension().wstring());
         const auto bytes = from_base64(text);
-        std::ofstream f(file, std::ios::binary);
-        f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        f.flush();
+        x4::write_file(file, bytes);
         const auto u8 = file.u8string();
-        if (!f) throw x4::Error("cannot write " + std::string(u8.begin(), u8.end()));
         return {{"file", std::string(u8.begin(), u8.end())}};
     }
 

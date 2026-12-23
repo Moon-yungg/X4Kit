@@ -2,7 +2,7 @@
 // requests go to the backend; the page only hears of them, for the note in the status bar
 import { useSyncExternalStore } from "react";
 import { on, post } from "../bridge";
-import { dirtyDocs } from "../entities/drafts";
+import { dirtyDocs, unfinishedDocs } from "../entities/drafts";
 import { areas, openDocument, setWorkbench, workbench } from "./workbench";
 
 interface Asked {
@@ -48,7 +48,8 @@ export function answerAi(kinds: string[]) {
     timer = window.setTimeout(() => show(false), kShown);
     if (asked.token === undefined) return;
     const reply = (answer: Record<string, unknown>) => post({ type: "mcpReply", token: asked.token, ...answer });
-    const state = () => ({ area: workbench().area, page: workbench().active, open: workbench().open, unsaved: dirtyDocs() });
+    // (`unsaved` also holds Windows back when it signs out, host/host_window.cpp)
+    const state = () => ({ area: workbench().area, page: workbench().active, open: workbench().open, unsaved: [...new Set([...dirtyDocs(), ...unfinishedDocs()])] });
     if (asked.method === "editor.state") reply({ result: state() });
     else if (asked.method === "editor.open") {
       const wrong = openPage(asked.params?.page ?? "", kinds);

@@ -21,6 +21,8 @@
 //   ["viewport", width, height, scale?] the page laid out for a window of that size (pictures larger than the window)
 //   ["focus", selector?]                the page behaves as if its window had the focus (Monaco's suggestions need it)
 //   ["type", text]                      key presses into the page's focused element, after "focus"
+//   ["pick", path or null]              what the next folder or file dialog answers (none opens in an automated run: without
+//                                       this it counts as cancelled); several wait in their order
 //   ["sleep", ms]
 // Prints one line per step; exits 1 on the first failing step.
 import { spawn } from "node:child_process";
@@ -88,6 +90,10 @@ const send = (method, params = {}) =>
     pending.set(id, { resolve, reject });
     ws.send(JSON.stringify({ id, method, params }));
   });
+
+// (a file field would open Windows' dialog on the user's screen)
+await send("Page.enable");
+await send("Page.setInterceptFileChooserDialog", { enabled: true });
 
 // runs in the page: find by CSS or by exact visible text
 const FIND = `(sel) => {
@@ -170,6 +176,9 @@ try {
     } else if (cmd === "viewport") {
       await send("Emulation.setDeviceMetricsOverride", { width: a[0], height: a[1], deviceScaleFactor: a[2] ?? 1, mobile: false });
       console.log(`viewport ${a[0]} x ${a[1]}: ok`);
+    } else if (cmd === "pick") {
+      await evalPage(`window.chrome.webview.postMessage({ type: "automationPick", path: ${JSON.stringify(a[0] ?? null)} }), true`);
+      console.log(`pick ${a[0] ?? "nothing"}: ok`);
     } else if (cmd === "sleep") {
       await sleep(a[0]);
     } else throw new Error(`unknown step ${cmd}`);
@@ -178,6 +187,12 @@ try {
   console.error(`FAILED: ${e.message}`);
   failed = true;
 }
+if (child && !opt.keep) {
+  // closed in order first: what it is writing gets finished, and the open mod does not count as one X4Kit crashed with
+  const gone = new Promise((r) => child.once("exit", r));
+  await evalPage(`window.chrome.webview.postMessage({ type: "command", name: "close" }), true`).catch(() => {});
+  if (child.exitCode === null) await Promise.race([gone, sleep(8000)]);
+  if (child.exitCode === null) child.kill();
+}
 ws.close();
-if (child && !opt.keep) child.kill();
 process.exit(failed ? 1 : 0);

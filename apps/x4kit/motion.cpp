@@ -142,12 +142,7 @@ std::vector<std::uint8_t> read_disk(const std::string& path) {
     return {std::istreambuf_iterator<char>(f), {}};
 }
 void write_disk(const std::string& path, const std::vector<std::uint8_t>& bytes) {
-    const auto out = x4::utf8_path(path);
-    if (out.has_parent_path()) std::filesystem::create_directories(out.parent_path());
-    std::ofstream f(out, std::ios::binary);
-    f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    f.close();
-    if (!f) throw x4::Error("cannot write " + path);
+    x4::write_file(x4::utf8_path(path), bytes);
 }
 
 constexpr const char* kLike = "character_argon_male_cau_base_01_macro";

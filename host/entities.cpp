@@ -41,6 +41,7 @@ json field_json(const x4::Field& f, int game) {
     if (f.share) j["share"] = true;
     if (f.if_there || (f.until && game > f.until)) j["ifThere"] = true;
     if (f.repeats) j["repeats"] = true;
+    if (f.fixed_rows) j["fixedRows"] = true;
     if (f.quoted) j["quoted"] = true;
     if (!f.fallback.empty()) j["fallback"] = f.fallback;
     if (f.bracketed) j["bracketed"] = true;
@@ -301,7 +302,7 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
             out.push_back(f);
         }
         auto d = store.read(kind, id, lang);
-        for (const std::string& path : {kind.file, d ? d->macro_path : std::string()})
+        for (const std::string& path : {kind.file, d ? d->macro_path : std::string(), d ? d->component_path : std::string()})
             if (!path.empty() && !seen.contains(path))
                 if (auto lines = store.patch_lines(kind, id, path); !lines.empty())
                     out.push_back({{"path", path}, {"mine", lines}, {"added", ""}, {"taken", json::array()}});

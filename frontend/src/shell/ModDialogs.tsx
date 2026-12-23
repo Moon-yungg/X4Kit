@@ -5,11 +5,12 @@ import { t } from "../i18n";
 import { Glyph } from "../icons";
 import { newProject, openProject, pickFolder, type ProjectInfo } from "../project";
 import { readSettings } from "../settings";
+import { guardDrafts } from "./guard";
 import { setWorkbench } from "./workbench";
 import { Button, Dialog, Spinner, TextField, toast } from "../ui";
 
 let show: ((v: { saving: boolean; done: (ok: boolean) => void } | null) => void) | null = null;
-export const newMod = () => new Promise<boolean>((done) => show?.({ saving: false, done }));
+export const newMod = async () => (await guardDrafts()) && new Promise<boolean>((done) => show?.({ saving: false, done }));
 export const askForMod = () => new Promise<boolean>((done) => show?.({ saving: true, done }));
 
 // The mod being opened, shown where it was asked for (the start page, My mod) until the game is read with it
@@ -25,6 +26,7 @@ export const folderName = (folder: string) => folder.replace(/[\\/]+$/, "").spli
 
 // `folder`: one already known (a recent mod); else the user picks it
 export async function openMod(folder?: string): Promise<boolean> {
+  if (!(await guardDrafts())) return false;
   folder ??= (await pickFolder(t("Choose the folder of your mod"))) ?? undefined;
   if (!folder || opening) return false;
   setOpening(folder);
@@ -60,6 +62,9 @@ const opened = (mod: ProjectInfo) => gameWhen((g) => g.state === "error" || (g.s
 const idFrom = (name: string) =>
   name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\u00df/g, "ss").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
 
+// without a folder in the settings: where the last mod lies, unless that is where the game looks for its extensions
+const besideLast = (last = "") => (/[\\/]extensions[\\/][^\\/]+[\\/]*$/i.test(last) ? "" : last.replace(/[\\/]+[^\\/]+[\\/]*$/, ""));
+
 export function ModDialogs() {
   const [open, setOpen] = useState<{ saving: boolean; done: (ok: boolean) => void } | null>(null);
   const [name, setName] = useState("");
@@ -73,7 +78,7 @@ export function ModDialogs() {
     // the defaults of the settings, unless something was typed before
     if (v) readSettings().then((s) => {
       setAuthor((a) => a || s.author || "");
-      setFolder((f) => f || s.modFolder || "");
+      setFolder((f) => f || s.modFolder || besideLast(s.recentProjects?.[0]));
     }, () => {});
   };
   if (!open) return null;
@@ -83,6 +88,8 @@ export function ModDialogs() {
     setBusy(false);
   };
   const id = idFrom(name);
+  const lacks = !name.trim() ? t("Give the mod a name.") : !id ? t("The name needs at least one letter from a to z or a digit: the folder of the mod is named after it.") : !folder.trim() ? t("Choose the folder your mods are kept in.") : "";
+  const create = () => run(newProject({ path: `${folder.trim()}/${id}`, id, name: name.trim(), author: author.trim() }));
   const run = (action: Promise<ProjectInfo>) => {
     setBusy(true);
     action.then(opened).then(() => finish(true), (e: Error) => {
@@ -95,7 +102,7 @@ export function ModDialogs() {
       footer={
         <>
           <Button onClick={() => finish(false)} disabled={busy}>{t("Cancel")}</Button>
-          <Button variant="primary" disabled={busy || !id || !folder} onClick={() => run(newProject({ path: `${folder}/${id}`, id, name: name.trim(), author: author.trim() }))}>{t("Create mod")}</Button>
+          <Button variant="primary" disabled={busy || !!lacks} title={lacks || undefined} onClick={create}>{t("Create mod")}</Button>
         </>
       }>
       {open.saving && (
@@ -110,7 +117,7 @@ export function ModDialogs() {
         <TextField value={folder} onChange={setFolder} ariaLabel={t("Save in")} />
         <Button onClick={() => void pickFolder(t("Where should the mod be kept?")).then((f) => f && setFolder(f))}>{t("Choose\u2026")}</Button>
       </div></div>
-      {id && folder && <p className="form-note">{t("A new folder \u201C%1\u201D is made there.", id)}</p>}
+      <p className="form-note" role="status">{lacks || t("A new folder \u201C%1\u201D is made there.", id)}</p>
       {error && <p className="form-warning" role="alert">{error}</p>}
     </Dialog>
   );

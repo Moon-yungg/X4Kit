@@ -6,6 +6,7 @@ import { forgetSaved, missionDoc } from "../entities/drafts";
 import type { Value } from "../entities/model";
 import { gameLanguage, useGame, useGeneration } from "../game";
 import { t } from "../i18n";
+import { reading } from "../shell/reload";
 import { Glyph } from "../icons";
 
 export interface MissionSummary {
@@ -146,7 +147,7 @@ export function useMission(id: string, ops: string) {
   const [state, setState] = useState<{ mission: Mission | null; error: string; missing: boolean }>({ mission: null, error: "", missing: false });
   useEffect(() => {
     let live = true;
-    request<Mission | null>("mission.get", { id, lang: gameLanguage(), ...(ops ? { changes: { [kOps]: { text: ops } } } : {}) }).then(
+    reading(missionDoc(id), request<Mission | null>("mission.get", { id, lang: gameLanguage(), ...(ops ? { changes: { [kOps]: { text: ops } } } : {}) })).then(
       (mission) => {
         if (!live) return;
         forgetSaved(missionDoc(id));

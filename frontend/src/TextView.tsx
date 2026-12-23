@@ -32,18 +32,24 @@ export function TextView({ generation }: { generation: number }) {
 
   // debounced: the host searches all ~71 000 resolved texts of the language
   useEffect(() => {
+    setBusy(false);
     if (!query.trim()) {
       setResult(null);
+      setError("");
       return;
     }
+    let live = true;  // (an answer to an older question is dropped)
     const timer = setTimeout(() => {
       setBusy(true);
       setError("");
       request<{ total: number; results: Hit[] }>("text.search", { query: query.trim(), lang })
-        .then(setResult, (e: Error) => setError(e.message))
-        .finally(() => setBusy(false));
+        .then((r) => live && setResult(r), (e: Error) => live && (setResult(null), setError(e.message)))
+        .finally(() => live && setBusy(false));
     }, 250);
-    return () => clearTimeout(timer);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
   }, [query, lang, generation]);
 
   return (

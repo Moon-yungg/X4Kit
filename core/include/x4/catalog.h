@@ -4,7 +4,6 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <vector>
 
 namespace x4 {
@@ -22,8 +21,7 @@ struct CatalogEntry {
     std::string key;      // normalize_path(path)
     std::uint64_t offset = 0;
     std::uint64_t size = 0;
-    std::int64_t mtime = 0;  // unix seconds
-    std::string md5;         // hex, 32 chars
+    std::int64_t mtime = 0;  // unix seconds (the md5 of the line is not kept: half a million of them)
 };
 
 class Catalog {
@@ -35,7 +33,8 @@ public:
                          std::filesystem::path dat = {});
 
     const std::vector<CatalogEntry>& entries() const { return entries_; }
-    const CatalogEntry* find(std::string_view key) const;  // key from normalize_path; the last duplicate wins
+    // key from normalize_path; the last duplicate wins. Looks through them all: GameFs has the index over every catalog
+    const CatalogEntry* find(std::string_view key) const;
     std::vector<std::uint8_t> read(const CatalogEntry& e) const;
 
     const std::filesystem::path& cat_path() const { return cat_; }
@@ -44,7 +43,6 @@ public:
 private:
     std::filesystem::path cat_, dat_;
     std::vector<CatalogEntry> entries_;
-    std::unordered_map<std::string, std::size_t> index_;
 };
 
 struct CatalogInput {

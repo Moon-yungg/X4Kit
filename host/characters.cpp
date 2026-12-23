@@ -8,8 +8,10 @@
 #include <set>
 #include <span>
 
+#include "json_text.h"
 #include "x4/catalog.h"
 #include "x4/error.h"
+#include "x4/files.h"
 #include "x4/gltf.h"
 #include "x4/image.h"
 #include "x4/xml.h"
@@ -347,10 +349,7 @@ json Characters::handle(const CharacterContext& ctx, const std::string& method, 
         stem = stem.substr(0, stem.rfind('.'));
         const auto folder = x4::utf8_path(params.value("folder", std::string()));
         const auto file = free_name(folder, stem, ".glb");
-        std::ofstream f(file, std::ios::binary);
-        f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        f.close();
-        if (!f) throw x4::Error("cannot write " + utf8(file));
+        x4::write_file(file, bytes);
         return {{"file", utf8(file)}, {"notes", messages_json(g.notes)}};
     }
 
@@ -444,7 +443,7 @@ json Characters::handle(const CharacterContext& ctx, const std::string& method, 
             if (bytes.size() > kMaxPreview) bytes = x4::write_glb(x4::preview_character(r, *g, {}, {}, 256));
             if (bytes.size() <= kMaxPreview) out["glb"] = base64(bytes);
         } catch (const x4::MessageError& e) {
-            out["error"] = message_json(e.message);
+            out["error"] = error_json(e);
             if (e.message.text == x4::kNoWeights) out["needsBone"] = true;
         }
         return out;

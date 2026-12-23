@@ -1,11 +1,11 @@
 // One field of an entity form: its control by type, its unit, whether the mod changes it, and the way back to the
 // game's own value
 import { Translations } from "./Translations";
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { openDocument } from "../shell/workbench";
-import { Button, cx, EntityLink, formatDecimal, IconButton, NumberField, parseDecimal, SelectField, Switch, TextField, ValueButton } from "../ui";
+import { Button, cx, EntityLink, formatDecimal, IconButton, NumberField, SelectField, Switch, TextField, ValueButton } from "../ui";
 import { entityDoc } from "./drafts";
 import { EntityIcon } from "./EntityIcon";
 import { EntityPicker } from "./EntityPicker";
@@ -14,6 +14,9 @@ import { kindById, pageOf, refId, refText, sameValue, textValue, useSummary, typ
 import { FilmButton } from "./FilmPlayer";
 import { MusicButton } from "./MusicPlayer";
 import { fromPoints, toPoints } from "./loadout";
+
+// what the host refused at the last save, shown at its field until that is changed
+export const Refused = createContext<{ key: string; message: string } | null>(null);
 
 const number = (v: Value | undefined): number | null => {
   const n = v?.text ? Number(v.text) : NaN;
@@ -30,27 +33,13 @@ export function NumberInput({ field, value, onChange, label }: { field: Field; v
   const n = number(value);
   const name = label ?? t(field.label);
   // the file's relation runs over orders of magnitude (0.01 is 10 points, 0.1 is 20): nobody reads it as it stands
-  if (field.standing && n !== null)
-    return <NumberField value={toPoints(n)} min={field.min === 0 ? 0 : -30} max={30} digits={0} step={1} ariaLabel={name} onCommit={(next) => onChange(textValue(fromPoints(next)))} />;
-  if (n === null)
-    return (
-      <TextField
-        value={value.text}
-        placeholder={t("not set")}
-        ariaLabel={name}
-        inputMode="decimal"
-        onCommit={(text) => {
-          const parsed = parseDecimal(text);
-          if (text.trim() === "") return;
-          if (parsed === null) return false;
-          onChange(textValue(field.standing ? fromPoints(Math.max(-30, Math.min(30, parsed))) : numberText(parsed)));
-        }}
-      />
-    );
-  const step = field.type === "integer" ? Math.max(1, Math.round(Math.abs(n) / 100)) : Math.abs(n) >= 10 ? 1 : 0.1;
+  if (field.standing)
+    return <NumberField value={n === null ? null : toPoints(n)} placeholder={t("not set")} min={field.min === 0 ? 0 : -30} max={30} digits={0} step={1} ariaLabel={name} onCommit={(next) => onChange(textValue(fromPoints(next)))} />;
+  const step = field.type === "integer" ? Math.max(1, Math.round(Math.abs(n ?? 0) / 100)) : Math.abs(n ?? 0) >= 10 ? 1 : 0.1;
   return (
     <NumberField
       value={n}
+      placeholder={t("not set")}
       min={field.min}
       max={field.max}
       digits={field.type === "integer" ? 0 : undefined}
@@ -227,6 +216,7 @@ export function FieldRow({ field, value, game, dirty, onChange, own = false }: {
   own?: boolean;  // a field of the page's entity itself (not of a row in it): a name can be translated
 }) {
   const changed = game !== undefined && !sameValue(value, game);
+  const refused = useContext(Refused), why = own && refused?.key === field.key ? refused.message : "";
   const was = field.ungrouped ? (game?.text ?? "") : showValue(game);
   return (
     <div className={cx("form-row", changed && "form-row-changed", dirty && "form-row-dirty")} data-field={field.key}>
@@ -246,6 +236,7 @@ export function FieldRow({ field, value, game, dirty, onChange, own = false }: {
             <IconButton icon={Glyph.Reset} label={t("Back to the game's value: %1", was)} onClick={() => onChange(game!)} />
           </div>
         )}
+        {why && <div className="ui-field-error" role="alert">{why}</div>}
       </div>
     </div>
   );

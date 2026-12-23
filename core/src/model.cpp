@@ -375,6 +375,8 @@ struct Loader {
         add_parts(*c, world, where);
         model.attachments[index].parts = model.parts.size() - before;
         connect(m, *c, world, where, own_loadout(m, opt.loadout == "none" ? "" : "default"), depth + 1);
+        if (depth == 0)
+            for (std::size_t i = before; i < model.parts.size(); ++i) model.parts[i].slot_turn = slot->world.rot;
     }
 
     void check_choices(const ComponentDoc& c) {
@@ -520,6 +522,42 @@ EquipmentSlots equipment_slots(const GameFs& fs, const AssetIndex& ix, std::stri
     return out;
 }
 
+TurningRange turning_range(const pugi::xml_node& component) {
+    TurningRange r;
+    auto connections = component.child("connections");
+    pugi::xml_node pivots[2];  // it turns about the one and tilts about the other, which the first carries round
+    for (auto c : connections.children("connection"))
+        for (auto x : c.child("restrictions").children("restriction")) {
+            const std::string_view type = x.attribute("type").value();
+            if (type != "rotation_x" && type != "rotation_y") continue;
+            const bool tilt = type == "rotation_x";
+            (tilt ? r.tilts : r.turns) = true;
+            if (!pivots[tilt]) pivots[tilt] = c;
+            auto low = x.child("limits").child("min").attribute("value"), high = x.child("limits").child("max").attribute("value");
+            if (low && high) (tilt ? r.tilt : r.yaw) = std::array<float, 2>{low.as_float(), high.as_float()};
+        }
+    // its place: along the parts it hangs on
+    auto place = [&](pugi::xml_node pivot) {
+        Transform at;
+        for (int depth = 0; pivot && depth < 32; ++depth) {
+            Transform own;
+            auto offset = pivot.child("offset");
+            if (auto p = offset.child("position")) own.pos = {p.attribute("x").as_float(), p.attribute("y").as_float(), p.attribute("z").as_float()};
+            if (auto q = offset.child("quaternion"))
+                own.rot = {q.attribute("qx").as_float(), q.attribute("qy").as_float(), q.attribute("qz").as_float(), q.attribute("qw").as_float(1)};
+            at = own * at;
+            const std::string parent = pivot.attribute("parent").value();
+            pivot = parent.empty() ? pugi::xml_node() : connections.find_child([&](pugi::xml_node c) {
+                return static_cast<bool>(c.child("parts").find_child_by_attribute("part", "name", parent.c_str()));
+            });
+        }
+        return at.pos;
+    };
+    r.at = place(pivots[0] ? pivots[0] : pivots[1]);
+    if (pivots[0] && pivots[1]) r.at[1] = place(pivots[1])[1];
+    return r;
+}
+
 std::vector<Equipment> load_equipment(const GameFs& fs, const AssetIndex& ix) {
     static const std::set<std::string> classes = {"engine", "weapon", "turret", "shieldgenerator", "missilelauncher",
                                                   "missileturret", "bomblauncher"};
@@ -549,9 +587,11 @@ std::vector<Equipment> load_equipment(const GameFs& fs, const AssetIndex& ix) {
         auto* c = l.component(m.found->info.component);
         auto* mate = c ? component_connection(*c) : nullptr;
         if (!mate || slot_kind(words(tags_of(*mate))).empty()) continue;  // thrusters have no model and no slot
+        auto range = turning_range(c->node);  // about where it is fixed
+        for (std::size_t k = 0; k < 3; ++k) range.at[k] -= mate->world.pos[k];
         out.push_back({m.found->info.name, m.found->info.cls, m.found->info.ident_name.empty() ? m.found->info.ident_basename
                                                                                                : m.found->info.ident_name,
-                       ware == wares.end() ? std::string() : ware->second, tags_of(*mate)});
+                       ware == wares.end() ? std::string() : ware->second, tags_of(*mate), range});
     }
     return out;
 }

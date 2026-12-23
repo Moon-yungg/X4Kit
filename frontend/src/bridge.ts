@@ -1,6 +1,8 @@
 // The page's side of the host messages (host/backend.h): JSON objects over WebView2's message channel.
 //   page -> host: {type:"request", id, method, params} | {type:"command", name}
-//   host -> page: {type:"response", id, result} | {type:"error", id, message} | {type:"event", name, data}
+//   host -> page: {type:"response", id, result} | {type:"error", id, message, text?, args?, about?} | {type:"event", name, data}
+// An answer whose request made the host read the game again carries that load's number, `generation`
+import { t } from "./i18n";
 
 type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void };
 
@@ -19,18 +21,37 @@ interface HostMessage {
   id?: number;
   result?: unknown;
   message?: string;
+  text?: string;  // the message as a key of the catalogs, with `args` in it
+  args?: string[];
+  about?: string;  // the field it is about, or "name: field" when several things were saved at once
+  generation?: number;
   name?: string;
   data?: unknown;
 }
 
+// a refusal of the host, in the page's language
+export class HostError extends Error {
+  about: string;
+  constructor(m: Pick<HostMessage, "message" | "text" | "args" | "about">) {
+    const words = m.text ? t(m.text, ...(m.args ?? [])) : "", whose = m.about?.includes(": ") ? m.about.slice(0, m.about.lastIndexOf(": ")) : "";
+    super(words ? (whose ? whose + ": " : "") + words : (m.message ?? "error"));
+    this.about = m.about ?? "";
+  }
+}
+
+// the newest load a request of this page has begun (shell/reload.ts waits for it)
+let begun = 0;
+export const begunLoad = () => begun;
+
 webview?.addEventListener("message", (e) => {
   const m = e.data as HostMessage;
+  if (m.generation) begun = Math.max(begun, m.generation);
   if ((m.type === "response" || m.type === "error") && m.id !== undefined) {
     const p = pending.get(m.id);
     if (!p) return;
     pending.delete(m.id);
     if (m.type === "response") p.resolve(m.result);
-    else p.reject(new Error(m.message ?? "error"));
+    else p.reject(new HostError(m));
   } else if (m.type === "event" && m.name) {
     listeners.get(m.name)?.forEach((fn) => fn(m.data));
   }

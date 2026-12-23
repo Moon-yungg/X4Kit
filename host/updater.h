@@ -6,6 +6,8 @@
 //   page -> host: update.state | update.check {quiet} | update.download | update.cancel | update.prepare
 //   host -> page: event "update" with the state
 #include <atomic>
+#include <condition_variable>
+#include <deque>
 #include <filesystem>
 #include <functional>
 #include <mutex>
@@ -33,7 +35,10 @@ public:
     static void install_prepared(const std::vector<std::wstring>& arguments);
 
 private:
-    void work(std::function<void()> job);
+    // to the worker's queue, never waiting for it. `failure`: what the page shows if the job breaks down ("": nothing)
+    void work(std::function<void()> job, std::string failure);
+    void run();
+    void look();  // check() as often as asked for
     void check(bool quiet);
     void download(const UpdateOffer& offer);
     void set(State s, std::string error = {}, std::string detail = {});
@@ -42,7 +47,11 @@ private:
     std::function<void(nlohmann::json)> changed_;
     std::function<long long()> last_;
     std::function<void(long long)> keep_;
-    std::mutex mutex_;  // guards the next five
+    std::mutex mutex_;  // guards what follows, up to the atomics
+    std::condition_variable come_;
+    std::deque<std::pair<std::function<void()>, std::string>> jobs_;
+    bool stop_ = false;
+    bool looking_ = false, loud_ = false;  // a check waits or runs; the user asked for one meanwhile
     State state_ = State::Idle;
     UpdateOffer offer_;
     std::string error_, detail_;  // a sentence the page translates, and the technical side of it

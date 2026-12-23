@@ -1,5 +1,6 @@
 #include "x4/gamelog.h"
 
+#include <charconv>
 #include <regex>
 
 #include "x4/xml.h"
@@ -92,7 +93,8 @@ GameLog parse_game_log(std::string_view text) {
             }
             LogEntry e;
             e.category = trim(m[1].str());
-            e.time = std::stod(m[2].str());
+            const std::string time = m[2].str();  // (digits past what a number holds leave it at 0)
+            std::from_chars(time.data(), time.data() + time.size(), e.time);
             e.text = trim(msg);
             e.line = line_no;
             log.entries.push_back(std::move(e));

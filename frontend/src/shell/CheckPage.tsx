@@ -1,7 +1,7 @@
 // "Check" of "My mod": the mod on top of the game as X4 will load it: does every change find its place, and which other
 // extensions change the same things. The host's project.check, in plain words; the selectors stand in the tooltips
 import { useEffect, useState } from "react";
-import { useGame, useGeneration } from "../game";
+import { gameLanguage, useGame, useGeneration } from "../game";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { checkProject, type CheckResult } from "../project";
@@ -40,7 +40,7 @@ export function CheckPage() {
     if (!project || !generation) return;
     let live = true;
     setError("");
-    checkProject().then((r) => live && setResult(r), (e: Error) => live && setError(e.message));
+    checkProject(gameLanguage()).then((r) => live && setResult(r), (e: Error) => live && setError(e.message));
     return () => {
       live = false;
     };
@@ -50,6 +50,8 @@ export function CheckPage() {
   if (!result) return <Skeleton />;
   const name = (id: string) => (id === project.id ? t("your mod") : id);
   const failed = result.files.filter((f) => f.errors);
+  const pathsOf = (what: string) => result.problems.flatMap((p) => (p.problem !== "contradiction" && p.problem === what ? [p.path] : []));
+  const contradictions = result.problems.flatMap((p) => (p.problem === "contradiction" ? [p] : []));
   const reason = (status: string) => (status === "not found" ? t("the place it changes is not there") : status === "ambiguous" ? t("the place it changes is there several times") : t("it is not written correctly"));
   const how = (o: CheckResult["overlaps"][number]) =>
     o.kind === "builds on" ? t("%1 changes something that %2 brought in", name(o.later), name(o.earlier)) : t("%1 replaces what %2 changed", name(o.later), name(o.earlier));
@@ -59,7 +61,7 @@ export function CheckPage() {
       <div className="start-inner">
         <h1>{t("Check: %1", project.name || project.id)}</h1>
         <Banner severity={result.errors || result.problems.length ? "danger" : files ? "success" : "info"}>
-          {result.errors || result.problems.length ? t("Some changes do not reach the game.")
+          {result.errors || result.problems.length ? (result.errors || result.problems.length > contradictions.length ? t("Some changes do not reach the game.") : t("Values that contradict each other"))
             : files ? t("Everything fits: all changes find their place in the game.") : t("Nothing changed yet")}
         </Banner>
         <p className="check-summary">
@@ -67,15 +69,26 @@ export function CheckPage() {
         </p>
         {(failed.length > 0 || result.problems.length > 0) && (
           <Section title={t("Problems")}>
-            <ProblemGroup paths={result.problems.filter((p) => p.problem === "missingBase").map((p) => p.path)}
+            <ProblemGroup paths={pathsOf("missingBase")}
               title={(n) => t("%1 changes of files your game does not have", n)}
               text={t("Mostly files of a DLC you do not have. The game skips these changes; with the DLC they take effect.")} />
-            <ProblemGroup paths={result.problems.filter((p) => p.problem === "notXml").map((p) => p.path)}
+            <ProblemGroup paths={pathsOf("notXml")}
               title={(n) => t("%1 pictures, models or sounds at the game's own paths", n)}
               text={t("Files that are no XML cannot be patched. In an ext catalog they most likely do not replace the game's file; that is what subst catalogs are for. Not tried in the game yet.")} />
-            <ProblemGroup paths={result.problems.filter((p) => p.problem === "oldResources").map((p) => p.path)}
+            <ProblemGroup paths={pathsOf("oldResources")}
               title={() => t("Resources in regions no longer have an effect")}
               text={t("Since X4 9.00 a sector holds its resources itself. Set them in the form of the sector; in 8.00 the regions still count.")} />
+            {contradictions.length > 0 && (
+              <div className="check-group">
+                <div className="check-group-title">{t("Values that contradict each other")}</div>
+                {contradictions.map((c) => (
+                  <div key={`${c.kind}:${c.id}:${c.field}`} className="check-row">
+                    <EntityLink title={c.id} onClick={() => openDocument(`entity:${c.kind}:${c.id}`)}>{c.name || c.id}</EntityLink>
+                    <div className="check-text">{t(c.label)}: {t(c.message.text, ...c.message.args)}</div>
+                  </div>
+                ))}
+              </div>
+            )}
             {failed.map((f) => (
               <div key={f.path} className="check-row">
                 <File path={f.path} />

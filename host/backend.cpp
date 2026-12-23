@@ -6,7 +6,9 @@
 #include "entities.h"
 #include "gameicons.h"
 #include "interface.h"
+#include "json_text.h"
 #include "map.h"
+#include "mcp.h"
 #include "models.h"
 #include "settings.h"
 
@@ -17,7 +19,9 @@
 
 #include "x4/catalog.h"
 #include "x4/error.h"
+#include "x4/files.h"
 #include "x4/film.h"
+#include "x4/message.h"
 #include "x4/project.h"
 #include "x4/sound.h"
 #include "x4/summary.h"
@@ -30,7 +34,27 @@ using nlohmann::json;
 
 namespace {
 
-constexpr std::size_t kWorkers = 2;              // a merge of a big library is ~100 ms; two keep the tree responsive
+constexpr std::size_t kWorkers = 2;              // for reading: a merge of a big library is ~100 ms; two keep the tree responsive
+constexpr auto kStartedWell = std::chrono::seconds(20);  // a mod open that long did not bring X4Kit down
+thread_local std::uint64_t t_reloaded = 0;       // the load the request this worker carries out has begun (its answer's "generation")
+
+// changes when an XML file of the mod's folder does: names, sizes and times, no content
+std::string files_stamp(const std::filesystem::path& folder) {
+    std::vector<std::string> found;
+    std::error_code ec, one;
+    for (auto it = std::filesystem::recursive_directory_iterator(folder, std::filesystem::directory_options::skip_permission_denied, ec);
+         !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+        if (it->path().filename() == ".git") it.disable_recursion_pending();
+        if (it->path().extension() != ".xml" || !it->is_regular_file(one)) continue;
+        const auto name = it->path().u8string();
+        found.push_back(std::format("{}|{}|{}\n", std::string(name.begin(), name.end()), it->file_size(one), it->last_write_time(one).time_since_epoch().count()));
+    }
+    std::sort(found.begin(), found.end());
+    std::string all;
+    for (auto& f : found) all += f;
+    return all;
+}
+
 constexpr std::size_t kMaxText = 16 * 1024 * 1024;  // larger files are not sent to the page as text
 
 std::string step_kind(const x4::MergeStep& s) {
@@ -66,26 +90,69 @@ json overlap_json(const x4::Overlap& o) {
             {"later", o.later}, {"earlierSel", o.earlier_sel}, {"laterSel", o.later_sel}};
 }
 
+// what goes to the one writing worker. An export only makes a new file outside the mod: it need not wait for an import
+bool takes_turns(const std::string& method) {
+    if (method == "settings.set") return true;
+    if (method.ends_with(".export")) return false;
+    const auto& known = mcp_methods();  // (complete: frontend/src/mcp.test.ts)
+    return std::any_of(known.begin(), known.end(), [&](auto& m) { return m.writes && method == m.name; });
+}
+
+bool changes_mod(const std::string& method) {
+    return takes_turns(method) && !method.starts_with("settings.") && (!method.starts_with("project.") || method == "project.author");
+}
+
+// where a file new to the game goes in the project: a path below its folder that every Windows takes and that is no part of
+// how a mod is packed. `vpath` as the game would name it, with or without extensions/<mod>/
+std::filesystem::path new_file_place(const x4::Extension& project, std::string vpath) {
+    if (const auto own = "extensions/" + x4::normalize_path(project.dir) + "/"; vpath.starts_with(own)) vpath.erase(0, own.size());
+    if (vpath.starts_with("extensions/")) throw x4::Error("the game has no " + vpath + ", and a new file belongs into the open mod");
+    const bool type = vpath.ends_with(".xml") || vpath.ends_with(".lua") || vpath.ends_with(".txt") || vpath.ends_with(".md");
+    if (!type || vpath.size() > 200) throw x4::Error("a new file ends in .xml, .lua, .txt or .md: " + vpath);
+    for (std::size_t at = 0; at <= vpath.size();) {
+        const auto end = std::min(vpath.find('/', at), vpath.size());
+        const auto part = vpath.substr(at, end - at), stem = part.substr(0, part.find('.'));
+        const bool device = stem == "con" || stem == "prn" || stem == "aux" || stem == "nul" ||
+                            (stem.size() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) && stem[3] >= '0' && stem[3] <= '9');
+        const bool odd = std::any_of(part.begin(), part.end(), [](char c) { return c < 32 || c > 126 || std::string_view("<>:\"|?*").contains(c); });
+        if (part.empty() || part.front() == '.' || part.front() == ' ' || part.back() == '.' || part.back() == ' ' || device || odd)
+            throw x4::Error("not a path for a new file: " + vpath);
+        at = end + 1;
+    }
+    const auto file = project.folder / x4::utf8_path(vpath);
+    // (a junction in the mod may lead out of it)
+    const auto root = std::filesystem::weakly_canonical(project.folder), real = std::filesystem::weakly_canonical(file);
+    if (std::mismatch(root.begin(), root.end(), real.begin(), real.end()).first != root.end()) throw x4::Error("not a path inside the mod: " + vpath);
+    if (std::filesystem::exists(file)) throw x4::Error("the mod already has " + vpath);
+    return file;
+}
+
 }  // namespace
 
 Backend::Backend(std::function<void(std::string)> send, x4::GameFsOptions options)
     : send_(std::move(send)), command_line_(std::move(options)), options_(with_settings(command_line_, read_settings())) {
-    for (std::size_t i = 0; i < kWorkers; ++i)
-        workers_.emplace_back([this] {
-            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);  // the shell icon calls need COM
-            for (;;) {
-                std::function<void()> job;
-                {
-                    std::unique_lock lock(mutex_);
-                    cv_.wait(lock, [this] { return stopping_ || !jobs_.empty(); });
-                    if (stopping_ && jobs_.empty()) break;
-                    job = std::move(jobs_.front());
-                    jobs_.pop_front();
-                }
-                job();
-            }
-            CoUninitialize();
-        });
+    for (std::size_t i = 0; i < kWorkers; ++i) workers_.emplace_back([this] { work(jobs_); });
+    workers_.emplace_back([this] { work(writes_); });
+}
+
+void Backend::work(Jobs& jobs) {
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);  // the shell icon calls need COM
+    for (;;) {
+        std::function<void()> job;
+        {
+            std::unique_lock lock(mutex_);
+            cv_.wait(lock, [&] { return stopping_ || !jobs.empty(); });
+            if (stopping_ && jobs.empty()) break;
+            job = std::move(jobs.front());
+            jobs.pop_front();
+        }
+        try {
+            job();
+            if (start_counted_ && std::chrono::steady_clock::now() - began_ > kStartedWell) started_well();
+        } catch (...) {  // (not even the answer could be made: out of memory)
+        }
+    }
+    CoUninitialize();
 }
 
 Backend::~Backend() {
@@ -93,11 +160,13 @@ Backend::~Backend() {
         std::lock_guard lock(mutex_);
         stopping_ = true;
         jobs_.clear();  // queued requests are dropped: the page is gone
+        writes_.clear();
     }
     cv_.notify_all();
     for (auto& w : workers_) w.join();
     std::lock_guard reload(reload_mutex_);
     if (loader_.joinable()) loader_.join();
+    if (start_counted_) started_well();
 }
 
 void Backend::start() {
@@ -108,12 +177,20 @@ void Backend::start() {
         if (auto last = s.find("openProject"); last != s.end() && last->is_string()) {
             const auto folder = x4::utf8_path(last->get<std::string>());
             std::error_code ec;
-            if (std::filesystem::exists(folder / "content.xml", ec)) {
+            // Counted until X4Kit has run a while or was closed in order. A mod that brought it down twice in a row stays
+            // closed: X4Kit must always start
+            const auto count = s.find("openTries");
+            const auto tries = count != s.end() && count->is_number_integer() ? count->get<long long>() : 0;
+            const bool there = std::filesystem::exists(folder / "content.xml", ec);
+            if (there && tries < 2) {
                 options_.extension_folders = {folder};
+                s["openTries"] = tries + 1;
+                start_counted_ = keep_if_possible(s);
             } else {
-                start_note_ = utf8(folder);  // moved or gone: the page says so once
+                start_note_ = {{there ? "failedProject" : "missingProject", utf8(folder)}};  // the page says so once
                 s.erase("openProject");
-                write_settings(s);
+                s.erase("openTries");
+                keep_if_possible(s);
             }
         }
     }
@@ -128,7 +205,14 @@ void Backend::start() {
     reload(true);
 }
 
-void Backend::reload(bool with_base) {
+void Backend::started_well() {
+    start_counted_ = false;
+    std::lock_guard lock(settings_mutex_);
+    auto s = read_settings();
+    if (s.erase("openTries")) keep_if_possible(s);
+}
+
+void Backend::reload(bool with_base, const std::function<void()>& change, bool remember) {
     // the loader is its own thread, not a pool worker: requests waiting in views() hold workers and must not starve it
     std::lock_guard serial(reload_mutex_);
     if (loader_.joinable()) loader_.join();
@@ -137,30 +221,40 @@ void Backend::reload(bool with_base) {
     std::shared_ptr<const x4::GameFs> old_base;
     {
         std::lock_guard lock(fs_mutex_);
+        if (change) change();
         loading_ = true;
+        t_reloaded = ++generation_;
         opt = options_;
         project = project_;
         old_base = views_.base;
     }
-    loader_ = std::thread([this, opt, project, old_base, with_base] {
+    auto load = [this, opt, project, old_base, with_base, remember] {
         Views v;
         std::string error;
         try {
-            v.game = x4::GameFs::open(opt);
+            if (project) v.files = files_stamp(project->folder);
             if (!project) {
-                v.base = v.game;
-            } else if (!with_base && old_base) {
-                v.base = old_base;  // the game without the project does not change when the project does
+                v.game = v.base = x4::GameFs::open(opt);
             } else {
-                auto without = opt;
-                without.extension_folders.clear();
-                without.exclude_ids = {project->id};
-                v.base = x4::GameFs::open(without);
+                if (!with_base && old_base) {
+                    v.base = old_base;  // the game without the project does not change when the project does
+                } else {
+                    auto without = opt;
+                    without.extension_folders.clear();
+                    without.exclude_ids = {project->id};
+                    v.base = x4::GameFs::open(without);
+                }
+                v.game = x4::GameFs::open(opt, v.base.get());  // laid over the other: only the project is read
             }
         } catch (const std::exception& e) {
             error = e.what();
             v = {};
+        } catch (...) {
+            error = "the game could not be read";
+            v = {};
         }
+        v.project = project;
+        if (error.empty() && remember && project) remember_project(project->folder);
         {
             std::lock_guard lock(fs_mutex_);
             views_ = std::move(v);
@@ -169,10 +263,26 @@ void Backend::reload(bool with_base) {
         }
         fs_cv_.notify_all();
         announce();
-    });
+    };
+    try {
+        loader_ = std::thread(load);
+    } catch (const std::system_error&) {  // (no more threads: nobody may wait for this one)
+        load();
+    }
 }
 
-void Backend::announce() { send_(json{{"type", "event"}, {"name", "game"}, {"data", game_state()}}.dump()); }
+void Backend::announce() {
+    try {
+        json state;
+        try {
+            state = game_state();
+        } catch (const std::exception& e) {
+            state = {{"state", "error"}, {"error", e.what()}};
+        }
+        send_(dump_json({{"type", "event"}, {"name", "game"}, {"data", std::move(state)}}));
+    } catch (...) {  // (out of memory; the page asks for the state itself when it starts)
+    }
+}
 
 Backend::Views Backend::views() {
     std::unique_lock lock(fs_mutex_);
@@ -186,8 +296,8 @@ json Backend::game_state() {
     json project = nullptr;
     if (project_)
         project = {{"id", project_->id}, {"name", project_->name}, {"folder", utf8(project_->folder)}};
-    if (loading_) return {{"state", "loading"}, {"project", project}};
-    if (!fs_error_.empty() || !views_.game) return {{"state", "error"}, {"error", fs_error_}, {"project", project},
+    if (loading_) return {{"state", "loading"}, {"generation", generation_}, {"project", project}};
+    if (!fs_error_.empty() || !views_.game) return {{"state", "error"}, {"generation", generation_}, {"error", fs_error_}, {"project", project},
                 {"noGame", !x4::is_game_folder(options_.game.empty() ? x4::find_game_folder() : options_.game)}};
     auto& fs = *views_.game;
     json ext = json::array();
@@ -203,10 +313,9 @@ json Backend::game_state() {
                              {"game", player.contains(e.id) ? player.at(e.id) : e.enabled}, {"on", loaded.contains(e.id)},
                              {"egosoft", e.id.starts_with("ego_dlc_")}, {"project", project_ && project_->id == e.id},
                              {"workshop", e.workshop}});
-    json notice = nullptr;
-    if (!start_note_.empty()) notice = {{"missingProject", start_note_}};
     return {{"state", "ready"},
-            {"notice", notice},
+            {"generation", generation_},
+            {"notice", start_note_},
             {"installed", installed},
             {"folder", utf8(fs.game_folder())},
             {"version", fs.game_version()},
@@ -250,13 +359,14 @@ void Backend::remember_project(const std::filesystem::path& folder) {
         if (r.is_string() && r != recent[0] && recent.size() < 10) recent.push_back(r);
     s["recentProjects"] = recent;
     s["openProject"] = utf8(folder);  // opened again at the next start
-    write_settings(s);
+    s.erase("openTries");
+    keep_if_possible(s);
 }
 
 void Backend::forget_open_project() {
     std::lock_guard lock(settings_mutex_);
     auto s = read_settings();
-    if (s.erase("openProject")) write_settings(s);
+    if (s.erase("openProject") + s.erase("openTries")) keep_if_possible(s);
 }
 
 std::shared_ptr<const Backend::Texts> Backend::texts(const std::shared_ptr<const x4::GameFs>& fs, int lang) {
@@ -293,11 +403,13 @@ std::shared_ptr<const x4::AssetIndex> Backend::asset_index(const std::shared_ptr
 std::shared_ptr<const x4::EntityStore> Backend::entities(const Views& v, const std::string& project_id) {
     std::lock_guard lock(entity_mutex_);
     if (entities_fs_ != v.game || !entities_) {
-        entities_ = std::make_shared<const x4::EntityStore>(
+        auto fresh = std::make_shared<x4::EntityStore>(
             v.game, v.base, asset_index(v.game), project_id, [this, game = v.game](int lang) {
                 auto t = texts(game, lang);
                 return std::shared_ptr<const x4::TextDb>(t, &t->db);
             });
+        if (entities_) fresh->take_over(*entities_);  // what the save did not touch is not read anew
+        entities_ = std::move(fresh);
         entities_fs_ = v.game;
     }
     return entities_;
@@ -311,30 +423,26 @@ std::shared_ptr<const x4::MissionStore> Backend::missions(const Views& v, const 
 }
 
 json Backend::write_files(const Views& v, const x4::Extension& project, const x4::EditedFiles& files, bool keep_texts) {
-    // A packed mod keeps its patches in catalogs: a loose patch beside them would hold all of the mod's changes a
-    // second time. Until X4Kit edits packed mods (as an add-on or unpacked), it writes nothing into one.
-    std::error_code ec;
-    for (auto& e : std::filesystem::directory_iterator(project.folder, ec))
-        if (auto n = e.path().filename().string(); n.ends_with(".cat") && (n.starts_with("ext_") || n.starts_with("subst_")))
-            throw x4::Error("This mod is packed (" + n + "): unpack it in \"My mod\" to change it.");
     json out = json::array();
     // (asked before the files change; a text somebody made for scripts stays until they remove it)
     const auto left_over = keep_texts ? x4::EditedFiles{} : entities(v, project.id)->unused_texts(files);
-    for (auto* set : {&files, &left_over})
-        for (auto& w : x4::write_project_files(*v.base, project.folder, *set)) out.push_back({{"path", w.path}, {"ops", w.ops}});
+    try {
+        for (auto* set : {&files, &left_over})
+            for (auto& w : x4::write_project_files(*v.base, project.folder, *set)) out.push_back({{"path", w.path}, {"ops", w.ops}});
+    } catch (...) {  // (some may be written: the view has to show what is there now)
+        reload(false);
+        throw;
+    }
     reload(false);
     return out;
 }
 
 json Backend::open_project(const std::filesystem::path& folder) {
     auto ext = x4::parse_extension(folder);  // throws without a content.xml
-    remember_project(folder);
-    {
-        std::lock_guard lock(fs_mutex_);
+    reload(true, [&] {
         project_ = ext;
         options_.extension_folders = {folder};
-    }
-    reload(true);
+    }, true);
     return {{"id", ext.id}, {"name", ext.name}, {"folder", utf8(folder)}, {"packed", x4::is_packed_extension(folder)}};
 }
 
@@ -354,11 +462,11 @@ void Backend::keep_update_looked(long long when) {
     std::lock_guard lock(settings_mutex_);
     auto s = read_settings();
     s["updateLooked"] = when;
-    write_settings(s);
+    keep_if_possible(s);
 }
 
 void Backend::submit(const json& msg) {
-    submit(msg, [this](json reply) { send_(reply.dump(-1, ' ', false, json::error_handler_t::replace)); });
+    submit(msg, [this](json reply) { send_(dump_json(reply)); });
 }
 
 void Backend::submit(const json& msg, std::function<void(json)> answer) {
@@ -367,16 +475,37 @@ void Backend::submit(const json& msg, std::function<void(json)> answer) {
     auto params = msg.value("params", json::object());
     std::lock_guard lock(mutex_);
     if (stopping_) return;
-    jobs_.emplace_back([this, id, method, params, answer = std::move(answer)] {
+    const bool writes = takes_turns(method);
+    (writes ? writes_ : jobs_).emplace_back([this, writes, id, method, params, answer = std::move(answer)] {
         json reply;
+        t_reloaded = 0;
         try {
+            if (writes && changes_mod(method)) look_for_changes();
             reply = {{"type", "response"}, {"id", id}, {"result", handle(method, params)}};
+        } catch (const x4::MessageError& e) {
+            reply = {{"type", "error"}, {"id", id}, {"message", e.what()}};
+            reply.update(error_json(e));
         } catch (const std::exception& e) {
             reply = {{"type", "error"}, {"id", id}, {"message", e.what()}};
+        } catch (...) {
+            reply = {{"type", "error"}, {"id", id}, {"message", "unknown error"}};
         }
+        if (t_reloaded) reply["generation"] = t_reloaded;
         answer(std::move(reply));
     });
-    cv_.notify_one();
+    cv_.notify_all();  // (each of the two queues has workers of its own)
+}
+
+// Another program (a text editor, git) may have changed the mod's files since they were read, and a save made from the old
+// ones would write over that. So before anything is written the mod is read again if its files are not as they were
+void Backend::look_for_changes() {
+    Views v;
+    {
+        std::unique_lock lock(fs_mutex_);
+        fs_cv_.wait(lock, [this] { return !loading_; });
+        v = views_;
+    }
+    if (v.project && files_stamp(v.project->folder) != v.files) reload(false);
 }
 
 json Backend::handle(const std::string& method, const json& params) {
@@ -413,28 +542,26 @@ json Backend::handle(const std::string& method, const json& params) {
             const int percent = total ? static_cast<int>(done * 100 / total) : 100;
             if (percent == shown) return;
             shown = percent;
-            send_(json{{"type", "event"}, {"name", "unpack"}, {"data", {{"percent", percent}}}}.dump());
+            send_(dump_json({{"type", "event"}, {"name", "unpack"}, {"data", {{"percent", percent}}}}));
         });
         return open_project(to);
     }
     if (method == "project.close") {
-        {
-            std::lock_guard lock(fs_mutex_);
+        reload(true, [&] {
             project_.reset();
             options_.extension_folders.clear();
-        }
+        });
         forget_open_project();  // closed by the user: the next start begins without a mod
-        reload(true);
         return true;
     }
 
     auto v = views();
     auto& fs = *v.game;
-    std::optional<x4::Extension> project;
-    {
-        std::lock_guard lock(fs_mutex_);
-        project = project_;
-    }
+    const auto& project = v.project;
+    // A packed mod keeps its patches in catalogs: a loose patch beside them would hold all of the mod's changes a second
+    // time. Until X4Kit edits packed mods (as an add-on or unpacked), it writes nothing into one.
+    if (project && changes_mod(method) && x4::is_packed_extension(project->folder))
+        throw x4::MessageError({x4::L("This mod is packed, so X4Kit only reads it. Unpack it once to change it."), {}});
 
     const VoiceContext spoken{v.game, v.base, project, [this, game = v.game](int lang) {
                                   auto t = texts(game, lang);
@@ -492,7 +619,7 @@ json Backend::handle(const std::string& method, const json& params) {
         return animations_.handle({v.game, v.base, entities(v, project ? project->id : std::string()), project, [this] { reload(false); }}, method, params);
     if (method.starts_with("character."))
         return characters_.handle({v.game, v.base, entities(v, project ? project->id : std::string()), project, [this] { reload(false); },
-                                   [this](const json& p) { send_(json{{"type", "event"}, {"name", "character"}, {"data", p}}.dump()); }},
+                                   [this](const json& p) { send_(dump_json({{"type", "event"}, {"name", "character"}, {"data", p}})); }},
                                   method, params);
     if (method.starts_with("ship.")) {
         const int lang = params.value("lang", x4::kEnglish);
@@ -505,7 +632,7 @@ json Backend::handle(const std::string& method, const json& params) {
                                   return it != t->resolved.end() && it->first == *key ? it->second : x4::missing_text(*key);
                               },
                               [this] { reload(false); },
-                              [this](const json& p) { send_(json{{"type", "event"}, {"name", "ship"}, {"data", p}}.dump()); }},
+                              [this](const json& p) { send_(dump_json({{"type", "event"}, {"name", "ship"}, {"data", p}})); }},
                              method, params);
     }
     if (method.starts_with("ui."))
@@ -530,7 +657,8 @@ json Backend::handle(const std::string& method, const json& params) {
         const int lang = params.value("lang", x4::kEnglish);
         // names as the forms read them: any number of references in one text ("{999840,204810} {999840,101}"), the mods' texts too
         auto store = entities(v, project ? project->id : std::string());
-        ModelContext ctx{v.game, asset_index(v.game), [store, lang](const std::string& s) -> std::string { return store->readable(s, lang); }};
+        ModelContext ctx{v.game, asset_index(v.game), [store, lang](const std::string& s) -> std::string { return store->readable(s, lang); }, {}};
+        if (params.value("binary", false)) ctx.lend = lend;  // (the page asks so; an assistant reads the answer itself)
         return handle_model(ctx, method, params);
     }
     auto of_project = [&](const x4::VirtualFile& f) {
@@ -705,22 +833,58 @@ json Backend::handle(const std::string& method, const json& params) {
     if (method == "patch.preview" || method == "project.author") {
         // against the game without the project: the project's patch for a path is the whole difference to the edit
         auto vpath = x4::normalize_path(params.value("path", ""));
-        auto base = v.base->merge_xml(vpath);
-        auto edited = x4::parse_xml(std::string_view(params.value("text", std::string())), "edited");
-        x4::DiffOptions o;
-        o.short_selectors = params.value("short", false);
-        auto d = x4::make_diff(*base.doc, *edited, o);
-        if (method == "patch.preview") return {{"ops", d.ops}, {"diff", x4::to_string(*d.diff)}};
-        if (!project) throw x4::Error("no project is open");
-        auto dest = project->folder / x4::utf8_path(vpath);
-        if (d.ops == 0) {  // back at the game's own: an earlier patch of this file has nothing left to say
-            const bool removed = std::filesystem::remove(dest);
-            if (removed) reload(false);
-            return {{"ops", 0}, {"file", utf8(dest)}, {"written", false}, {"removed", removed}};
+        if (const auto there = v.base->find(vpath); !there || !there->base) {
+            // new to the game: a file of the mod's own, as it is
+            if (!project) throw x4::Error("no project is open");
+            const auto file = new_file_place(*project, vpath);
+            const auto text = params.value("text", std::string());
+            if (file.extension() == ".xml") {
+                const auto doc = x4::parse_xml(std::string_view(text), "the new file");
+                if (std::string_view(doc->document_element().name()) == "diff") throw x4::Error("the game has no " + vpath + " to patch");
+            }
+            if (method == "patch.preview") return {{"ops", 1}, {"diff", text}, {"created", true}};
+            x4::write_file(file, text);
+            reload(false);
+            return {{"ops", 1}, {"file", utf8(file)}, {"written", true}, {"created", true}};
         }
-        x4::save_xml(*d.diff, dest);
-        reload(false);  // the project view shows the new patch; the base stays
-        return {{"ops", d.ops}, {"file", utf8(dest)}, {"written", true}};
+        const bool preview = method == "patch.preview";
+        const auto text = params.value("text", std::string());
+        const auto edited = x4::parse_xml(std::string_view(text), "edited");
+        if (!project) {
+            if (!preview) throw x4::Error("no project is open");
+            auto d = x4::make_diff(*v.base->merge_xml(vpath).doc, *edited, x4::project_diff_options(vpath));
+            return {{"ops", d.ops}, {"diff", x4::to_string(*d.diff)}};
+        }
+        // The mod's patch may be somebody's own work, and it can change under an open editor. A text made from another
+        // state would take out what came since: the caller says what it was made from (`was`), and a patch file that came
+        // or went since the game was read counts as changed too
+        const auto dest = project->folder / x4::safe_relative(vpath);
+        if (!preview) {
+            const auto seen = v.game->find(vpath);
+            const bool known = seen && std::any_of(seen->patches.begin(), seen->patches.end(), [&](auto& p) { return p.owner == project->id && p.source == x4::Source::Loose; });
+            std::error_code ec;
+            const bool moved = known != std::filesystem::exists(dest, ec);
+            if (moved) reload(false);
+            if (moved || (params.contains("was") && x4::to_string(*v.game->merge_xml(vpath).doc) != params["was"].get_ref<const std::string&>()))
+                throw x4::MessageError({x4::L("%1 has changed since it was read. Nothing was written: look at it again."), {vpath}});
+        }
+        const auto p = x4::project_patch(*v.base, project->folder, vpath, *edited);
+        if (preview) return {{"ops", p.ops}, {"diff", p.text}, {"taken", p.taken}};
+        if (!p.taken.empty() && !params.contains("was")) {
+            std::string which;
+            for (auto& o : p.taken) which += "\n" + o;
+            throw x4::Error("this takes out or rewrites operations of the mod's own patch " + vpath + "; nothing was written. Read the file and send the text you changed as `was`:" + which);
+        }
+        x4::FileSet set;
+        const bool removed = p.text.empty() && std::filesystem::exists(dest);
+        const bool written = p.added || p.whole || !p.taken.empty();
+        if (removed) set.remove(dest);  // (nothing differs from the game any more)
+        else if (written && !p.text.empty()) set.write(dest, p.text);
+        set.commit();
+        if (removed || written) reload(false);  // the project view shows the new patch; the base stays
+        json out = {{"ops", p.ops}, {"file", utf8(dest)}, {"written", written && !removed}, {"taken", p.taken}};
+        if (removed) out["removed"] = true;
+        return out;
     }
     if (method == "project.check") {
         if (!project) throw x4::Error("no project is open");
@@ -769,6 +933,9 @@ json Backend::handle(const std::string& method, const json& params) {
             for (auto& o : m.overlaps)
                 if (o.earlier == project->id || o.later == project->id) overlaps.push_back(overlap_json(o));
         }
+        for (auto& c : entities(v, project->id)->contradictions(params.value("lang", x4::kEnglish)))
+            problems.push_back({{"problem", "contradiction"}, {"kind", c.kind}, {"id", c.id}, {"name", c.name}, {"field", c.field}, {"label", c.label},
+                                {"message", {{"text", c.message.text}, {"args", c.message.args}}}});
         auto& order = fs.load_order();
         auto pos = std::find_if(order.begin(), order.end(), [&](auto& e) { return e.id == project->id; });
         return {{"loadPosition", pos - order.begin() + 1}, {"loadCount", order.size()}, {"applied", applied},

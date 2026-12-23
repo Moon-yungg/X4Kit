@@ -2,16 +2,18 @@
 // share, and the share of the sum each kind of mission takes (docs/MISSIONS.md, "Rewards")
 import { useEffect, useMemo, useState } from "react";
 import { request } from "../bridge";
-import { discard, endStep, forgetSaved, isDirty, justSaved, missionDoc, redo, setField, undo, useDraft } from "../entities/drafts";
+import { discard, endStep, forgetSaved, isDirty, justSaved, missionDoc, redo, setField, undo, useDraft, useSaving } from "../entities/drafts";
 import { PatchDialog } from "../entities/EntityDocument";
 import { FieldRow, NumberInput, showNumber } from "../entities/fields";
 import type { Field, Value } from "../entities/model";
 import { gameLanguage, useGame, useGeneration } from "../game";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
+import { shortcutText } from "../shell/commands";
 import { fail, saveDocument } from "../shell/documents";
+import { untilReloaded, useWorking } from "../shell/reload";
 import { openDocument, pinDocument } from "../shell/workbench";
-import { Button, cx, EntityLink, ErrorState, IconButton, Section, Skeleton, toast, Toolbar, ToolbarSpacer } from "../ui";
+import { Button, cx, EntityLink, ErrorState, IconButton, Section, Skeleton, Spinner, toast, Toolbar, ToolbarSpacer, ToolbarText } from "../ui";
 import { kRewards, type MissionSummary, type MissionValue } from "./model";
 import { useLevels } from "./parts";
 import { Cards } from "../entities/Cards";
@@ -27,6 +29,7 @@ const kSpread = 1.3;  // the script rolls up to this much on top (Reward_Money, 
 export function RewardsDocument() {
   const doc = missionDoc(kRewards);
   const draft = useDraft(doc);
+  const saving = useSaving(), working = useWorking(doc);
   const generation = useGeneration();
   const project = useGame().project;
   const levels = useLevels();
@@ -77,7 +80,7 @@ export function RewardsDocument() {
   const back = (v: MissionValue) =>
     changed(v) && <IconButton icon={Glyph.Reset} label={t("Back to the game's value: %1", showNumber(Number(v.game!.text)))} onClick={() => change(v, { text: v.game!.text })} />;
   const revert = () =>
-    request("mission.revert", { id: kRewards, lang: gameLanguage() }).then(() => {
+    untilReloaded(doc, () => request("mission.revert", { id: kRewards, lang: gameLanguage() })).then(() => {
       discard(doc);
       toast(t("%1 is back to the game's own", t("What missions pay")), { severity: "success" });
     }, fail);
@@ -86,15 +89,16 @@ export function RewardsDocument() {
   return (
     <div className="entity-page" onBlur={() => endStep(doc)}>
       <Toolbar label={t("What missions pay")} className="entity-toolbar">
-        <Button icon={Glyph.Save} variant={dirty ? "primary" : "default"} disabled={!dirty} title="Ctrl+S" onClick={() => void saveDocument(doc)}>{t("Save")}</Button>
-        <Button icon={Glyph.Discard} variant="quiet" disabled={!dirty} onClick={() => discard(doc)}>{t("Discard")}</Button>
+        <Button icon={Glyph.Save} variant={dirty ? "primary" : "default"} disabled={!dirty || saving || working} title={shortcutText("Ctrl+S")} onClick={() => void saveDocument(doc)}>{t("Save")}</Button>
+        <Button icon={Glyph.Discard} variant="quiet" disabled={!dirty || saving} onClick={() => discard(doc)}>{t("Discard")}</Button>
         <IconButton icon={Glyph.Undo} label={t("Undo")} disabled={!draft.past.length} onClick={() => undo(doc)} />
         <IconButton icon={Glyph.Redo} label={t("Redo")} disabled={!draft.future.length} onClick={() => redo(doc)} />
+        {working && <ToolbarText><Spinner /> {t("X4Kit reads the game with the change")}</ToolbarText>}
         <ToolbarSpacer />
-        <Button icon={Glyph.Reset} variant="quiet" disabled={!project || dirty || !modified} onClick={revert}>{t("Reset to game")}</Button>
+        <Button icon={Glyph.Reset} variant="quiet" disabled={!project || dirty || working || !modified} onClick={() => void revert()}>{t("Reset to game")}</Button>
         <IconButton icon={Glyph.Code} label={t("What gets written")} disabled={!project} onClick={() => setPatch(true)} />
       </Toolbar>
-      <div className="entity-scroll">
+      <div className="entity-scroll" inert={working}>
         <header className="entity-head">
           <span className="entity-icon entity-icon-large mission-icon" aria-hidden="true"><span className="ui-glyph">{glyph(Glyph.Money)}</span></span>
           <div className="entity-title">

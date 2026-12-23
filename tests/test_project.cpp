@@ -60,7 +60,9 @@ TEST(catalog_write_reads_back) {
     if (e) {
         auto body = c.read(*e);
         CHECK_EQ(std::string(body.begin(), body.end()), std::string("hello"));
-        CHECK_EQ(e->md5, x4::md5_hex(bytes("hello")));
+        std::ifstream cat(t.path / "ext_01.cat", std::ios::binary);  // (the entry does not keep the md5: read what was written)
+        const std::string text((std::istreambuf_iterator<char>(cat)), {});
+        CHECK(text.find(" " + x4::md5_hex(bytes("hello")) + "\n") != std::string::npos);
         CHECK(e->mtime > 1'600'000'000);
     }
     CHECK_THROWS(x4::write_catalog(t.path / "bad.cat", {{"line\nbreak", t.path / "a.xml"}}));

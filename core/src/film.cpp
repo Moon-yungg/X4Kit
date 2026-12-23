@@ -38,7 +38,7 @@ XmlDoc film_library(const GameFs& fs) {
         }
     };
     folder("cutscenes/");
-    for (auto& e : fs.load_order()) folder(normalize_path("extensions/" + e.id + "/cutscenes/"));
+    for (auto& e : fs.load_order()) folder(normalize_path("extensions/" + e.dir + "/cutscenes/"));
     return out;
 }
 

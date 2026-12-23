@@ -6,8 +6,10 @@
 #include <filesystem>
 #include <fstream>
 
+#include "json_text.h"
 #include "x4/catalog.h"
 #include "x4/error.h"
+#include "x4/files.h"
 #include "x4/image.h"
 #include "x4/texture.h"
 
@@ -17,6 +19,7 @@ namespace {
 using json = nlohmann::json;
 
 constexpr std::size_t kMaxPreview = 120'000'000;  // of .glb
+constexpr std::size_t kMaxKept = 200'000'000;     // of all the templates' .glb kept, as base64
 
 std::string base64(std::span<const std::uint8_t> d) {
     static const char* abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -287,7 +290,10 @@ json Ships::handle(const ShipContext& ctx, const std::string& method, const json
                 const auto bytes = x4::write_glb(t->around || seat ? x4::shell_view(*ctx.game, *ctx.index, *t) : x4::export_ship(*ctx.game, *ctx.index, ware, kind, made_from(ctx)));
                 if (bytes.size() <= kMaxPreview) glb = base64(bytes);
                 std::lock_guard lock(mutex_);
-                template_glb_[key] = glb;
+                std::size_t kept = glb.size();
+                for (auto& [k, v] : template_glb_) kept += v.size();
+                if (kept > kMaxKept) template_glb_.clear();
+                if (templates_of_ == ctx.game && glb.size() <= kMaxKept) template_glb_[key] = glb;
             }
             out["glb"] = glb;
         }
@@ -318,7 +324,7 @@ json Ships::handle(const ShipContext& ctx, const std::string& method, const json
             const auto bytes = x4::write_glb(preview_glb(fit, *g));
             if (bytes.size() <= kMaxPreview) out["glb"] = base64(bytes);
         } catch (const x4::MessageError& e) {
-            out["error"] = {{"text", e.message.text}, {"args", e.message.args}};
+            out["error"] = error_json(e);
         }
         return out;
     }
@@ -340,10 +346,7 @@ json Ships::handle(const ShipContext& ctx, const std::string& method, const json
         const auto folder = x4::utf8_path(params.value("folder", std::string()));
         auto file = folder / x4::utf8_path(ware + ".glb");
         for (int n = 2; std::filesystem::exists(file); ++n) file = folder / x4::utf8_path(ware + "_" + std::to_string(n) + ".glb");
-        std::ofstream f(file, std::ios::binary);
-        f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        f.close();
-        if (!f) throw x4::Error("cannot write " + utf8(file));
+        x4::write_file(file, bytes);
         return {{"file", utf8(file)}};
     }
 

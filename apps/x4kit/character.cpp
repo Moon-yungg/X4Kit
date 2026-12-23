@@ -428,11 +428,7 @@ int do_export(const CommandLine& a, const x4::GameFs& fs) {
                                         a.has("no-textures") ? nullptr : x4::texture_reader(fs));
     const auto bytes = x4::write_glb(g);
     const auto out = x4::utf8_path(option(a, "o"));
-    if (out.has_parent_path()) std::filesystem::create_directories(out.parent_path());
-    std::ofstream f(out, std::ios::binary);
-    f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    f.close();
-    if (!f) throw x4::Error("cannot write " + option(a, "o"));
+    x4::write_file(out, bytes);
     std::size_t triangles = 0;
     for (auto& m : g.meshes)
         for (auto& p : m.primitives) triangles += p.indices.size() / 3;

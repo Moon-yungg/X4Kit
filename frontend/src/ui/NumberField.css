@@ -1,0 +1,15 @@
+/* why a typed number is not taken: hangs beneath its field, so that no row grows and no compact field moves */
+.ui-number-why {
+  position: absolute;
+  position-area: bottom span-right;
+  position-try-fallbacks: flip-block, flip-inline;
+  z-index: 2;
+  margin: var(--space-4) 0;
+  padding: var(--space-4) var(--space-8);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-input);
+  background: var(--raised);
+  color: var(--danger);
+  font-size: var(--font-11);
+  white-space: nowrap;
+}

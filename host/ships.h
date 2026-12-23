@@ -41,7 +41,7 @@ private:
     std::shared_ptr<const x4::GltfFile> model_;
     std::shared_ptr<const x4::GameFs> templates_of_;
     std::map<std::string, std::shared_ptr<const x4::ShipTemplate>> templates_;  // "<kind>|<ware>"
-    std::map<std::string, std::string> template_glb_;  // the same -> base64 .glb with pictures
+    std::map<std::string, std::string> template_glb_;  // the same -> base64 .glb with pictures, together at most kMaxKept
     std::map<x4::OwnKind, std::vector<x4::ShipChoice>> choices_;  // (reading every weapon's component takes a moment)
     std::mutex write_mutex_;  // one import or removal at a time
 };

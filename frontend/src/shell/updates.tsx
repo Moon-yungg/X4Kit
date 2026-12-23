@@ -8,7 +8,7 @@ import { changeSettings, type Settings } from "../settings";
 import { Banner, Button, Field, Section, Switch } from "../ui";
 import { fail } from "./documents";
 import { openDocument } from "./workbench";
-import { dirtyDocs } from "../entities/drafts";
+import { dirtyDocs, unfinishedDocs } from "../entities/drafts";
 
 export interface UpdateState {
   state: "idle" | "checking" | "upToDate" | "ownBuild" | "available" | "downloading" | "ready" | "failed";
@@ -61,7 +61,7 @@ export async function installUpdate() {
   if ((await ask("update.prepare")).refused) throw new Error(t("Another X4Kit window is open. Close it first."));
   command("close");
 }
-const restart = () => (dirtyDocs().length ? quitForUpdate.forEach((fn) => fn()) : void installUpdate().catch(fail));
+const restart = () => (dirtyDocs().length || unfinishedDocs().length ? quitForUpdate.forEach((fn) => fn()) : void installUpdate().catch(fail));
 
 const mb = (bytes: number) => (bytes / 1048576).toLocaleString(document.documentElement.lang, { maximumFractionDigits: 1 });
 

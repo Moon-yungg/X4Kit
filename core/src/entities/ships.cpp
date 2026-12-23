@@ -1,4 +1,5 @@
 // Ships and their equipment: a ware (price, recipe, who sells it) plus its macro file (what it can do)
+#include <sstream>
 #include <string_view>
 
 #include "../shell.h"
@@ -63,6 +64,32 @@ const char* size_group(const pugi::xml_node& w) {
     if (words.size() > 2)
         if (auto s = label(words[1])) return s;
     return L("Other");
+}
+
+// how far a gun goes to each side of straight ahead, and up and down: in the component, so for every weapon with that model
+Field limit(const char* key, const char* label, const char* type, const char* end) {
+    return {.key = key, .label = label, .type = FieldType::Number, .path = std::string("//restriction[@type='") + type + "']/limits/" + end + "/@value", .part = 2,
+            .unit = L("°"), .min = -180, .max = 180};
+}
+
+// whether it has a part that turns that way at all
+Field turning(const char* key, const char* label, const char* type) {
+    return {.key = key, .label = label, .path = std::string("//restriction[@type='") + type + "']/@type", .part = 2, .readonly = true};
+}
+
+// the places of a ship where equipment hangs
+bool is_mount(const pugi::xml_node& c) {
+    std::istringstream list(c.attribute("tags").value());
+    bool found = false;
+    for (std::string w; list >> w;) {
+        if (w == "component") return false;
+        found |= w == "turret" || w == "weapon" || w == "engine" || w == "shield";
+    }
+    return found;
+}
+
+Field mount_place(const char* axis, const char* label) {
+    return {.key = axis, .label = label, .type = FieldType::Number, .path = std::string("offset/position/@") + axis, .unit = L("m"), .readonly = true};
 }
 
 Field macro_name(const char* key, const char* label, const char* attribute, const char* help = "") {
@@ -194,6 +221,17 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
             stat("jerk_strafe", L("Jerk: strafing"), "jerk/strafe/@value"),
             stat("jerk_angular", L("Jerk: turning"), "jerk/angular/@value"),
         }},
+        {"mounts", L("Which way equipment faces"), "mounts", {
+            {.key = "mounts", .label = L("Which way equipment faces"), .type = FieldType::Rows, .path = "connections/connection", .part = 2,
+             .help = L("Each place's turn, pitch and roll in degrees. All variants of the ship with the same hull share them."),
+             .fixed_rows = is_mount,
+             .columns = {{.key = "name", .label = L("Place"), .path = "@name", .readonly = true},
+                         {.key = "tags", .label = L("Tags"), .path = "@tags", .readonly = true},
+                         {.key = "group", .label = L("Group"), .path = "@group", .readonly = true},
+                         mount_place("x", L("To the right")), mount_place("y", L("Height")), mount_place("z", L("To the front")),
+                         {.key = "turn", .label = L("Turn, pitch, roll"), .path = "offset/angles()", .unit = L("°"),
+                          .help = L("Three numbers in degrees: sideways, up, about its own axis.")}}},
+        }},
     };
     ship.compare = {"maker", "purpose", "hull", "mass", "people", "price_average"};
     kinds.push_back(ship);
@@ -219,8 +257,14 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
             stat("zoom_factor", L("Zoom"), "zoom/@factor"),
             {.key = "bullet", .label = L("Projectile"), .path = "properties/bullet/@class", .part = 1, .readonly = true},
         }},
+        {"range", L("Firing angle"), "range", {
+            turning("turns", L("Turns sideways"), "rotation_y"), turning("tilts", L("Tilts up and down"), "rotation_x"),
+            limit("yaw_min", L("Sideways, from"), "rotation_y", "min"), limit("yaw_max", L("Sideways, to"), "rotation_y", "max"),
+            limit("tilt_min", L("Up and down, from"), "rotation_x", "min"), limit("tilt_max", L("Up and down, to"), "rotation_x", "max"),
+        }},
         ware_price_section(), ware_recipes_section(), ware_owners_section(),
     };
+    weapon.order["limits"] = {"min", "max"};
     add_hull(weapon.sections[1], false);
     weapon.compare = {"rotation", "hull", "overheat", "coolrate", "price_average"};
     kinds.push_back(weapon);

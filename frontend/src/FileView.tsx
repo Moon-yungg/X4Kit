@@ -1,11 +1,17 @@
 // One virtual file: the merged XML the game sees (editable), the base file, what each extension did, overlaps, and
 // the patch that turns the merged file into the edited text; the text views are Monaco (CodeEditor.tsx)
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { request } from "./bridge";
 import { CodeEditor, DiffView } from "./CodeEditor";
+import { discard, isDirty, justSaved, useDraft, useSaving } from "./entities/drafts";
+import { editFile, fileDoc, fileRead, rebaseFile } from "./fileDraft";
 import type { FileEntry } from "./FileTree";
 import { t } from "./i18n";
-import { authorPatch, type ProjectInfo } from "./project";
+import type { ProjectInfo } from "./project";
+import { shortcutText } from "./shell/commands";
+import { saveDocument } from "./shell/documents";
+import { pinDocument } from "./shell/workbench";
+import { Banner, Button } from "./ui";
 
 const ModelView = lazy(() => import("./ModelView"));  // brings three.js
 
@@ -36,43 +42,62 @@ interface Merged {
 
 type Tab = "merged" | "base" | "patch" | "changes" | "model";
 
-export function FileView({ file, project, generation, onNotice }: {
+// (one per file: the panel gives it the path as its key)
+export function FileView({ file, project, generation }: {
   file: FileEntry;
   project: ProjectInfo | null;
   generation: number;
-  onNotice: (n: { text: string; error: boolean }) => void;
 }) {
+  const doc = fileDoc(file.path);
+  const draft = useDraft(doc);
+  const saving = useSaving();
   const isXml = file.name.toLowerCase().endsWith(".xml");
   const [tab, setTab] = useState<Tab>("merged");
   const [merged, setMerged] = useState<Merged | null>(null);
-  const [edited, setEdited] = useState("");
+  const [clash, setClash] = useState(false);  // the file changed underneath the edits
+  const before = useRef<string | null>(null);
   const [base, setBase] = useState<string | null>(null);
   const [patch, setPatch] = useState<{ ops: number; diff: string } | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
+  // read again after every load: the edits stand in the drafts, the text before stays on screen meanwhile
   useEffect(() => {
-    setMerged(null);
     setBase(null);
     setPatch(null);
     setError("");
-    setTab("merged");
     if (!isXml) return;
+    let live = true;
     request<Merged>("files.merged", { path: file.path }).then(
       (m) => {
+        if (!live) return;
+        setClash(fileRead(doc, m.text, before.current));
+        before.current = m.text;
         setMerged(m);
-        setEdited(m.text);
       },
-      (e: Error) => setError(e.message),
+      (e: Error) => live && setError(e.message),
     );
-  }, [file.path, isXml, generation]);
+    return () => {
+      live = false;
+    };
+  }, [doc, file.path, isXml, generation]);
+  const edited = draft.changes.text?.text ?? justSaved(doc)?.text?.text ?? merged?.text ?? "";
+  const edit = (text: string) => {
+    if (!merged || text === edited) return;
+    pinDocument(doc);
+    editFile(doc, text, merged.text);
+  };
 
   useEffect(() => {
     if (tab !== "base" || base !== null || !isXml) return;
+    let live = true;
     request<{ text: string }>("files.raw", { path: file.path }).then(
-      (r) => setBase(r.text),
-      (e: Error) => setBase(e.message),
+      (r) => live && setBase(r.text),
+      (e: Error) => live && setBase(e.message),
     );
+    return () => {
+      live = false;
+    };
   }, [tab, base, file.path, isXml]);
 
   const preview = () => {
@@ -83,27 +108,11 @@ export function FileView({ file, project, generation, onNotice }: {
       .finally(() => setBusy(false));
   };
 
-  // writes the project's patch for this file; the host reloads and the merged view comes back with it applied
-  const author = () => {
-    setBusy(true);
-    authorPatch(file.path, edited)
-      .then(
-        (r) =>
-          onNotice({
-            text: r.written ? t("project.authored", { n: r.ops, file: r.file }) : r.removed ? t("Back to the game's own: the patch was removed from your mod.") : t("project.noChange"),
-            error: false,
-          }),
-        (e: Error) => onNotice({ text: e.message, error: true }),
-      )
-      .finally(() => setBusy(false));
-  };
-
   const header = (
     <header className="file-header">
       <div className="file-path">{file.path}</div>
       <div className="file-meta">
-        {t("file.source", { source: file.source || "-" })}
-        {file.patches.length > 0 && " \u00B7 " + t("file.patches", { list: file.patches.join(", ") })}
+        {[file.source && t("file.source", { source: file.source }), file.patches.length > 0 && t("file.patches", { list: file.patches.join(", ") })].filter(Boolean).join(" \u00B7 ")}
       </div>
     </header>
   );
@@ -122,7 +131,7 @@ export function FileView({ file, project, generation, onNotice }: {
       </section>
     );
 
-  const changed = merged !== null && edited !== merged.text;
+  const changed = merged !== null && isDirty(doc);
   // macro and component files have a 3D view of what the game loads (not of unwritten edits)
   const hasModel = merged !== null && /<(macros?|components?)[\s>]/.test(merged.text.slice(0, 4000));
   const tabs: Tab[] = ["merged", "base", "patch", "changes", ...(hasModel ? ["model" as const] : [])];
@@ -139,21 +148,27 @@ export function FileView({ file, project, generation, onNotice }: {
         <button className="action" disabled={!changed || busy} onClick={preview}>
           {t("action.previewPatch")}
         </button>
-        {project && (
-          <button className="action primary" disabled={!changed || busy} onClick={author} title={t("action.authorHint", { name: project.name || project.id })}>
-            {t("action.author")}
-          </button>
-        )}
-        <button className="action" disabled={!changed} onClick={() => merged && setEdited(merged.text)}>
+        <button className="action primary" disabled={!changed || busy || saving || clash} onClick={() => void saveDocument(doc)}
+          title={project ? t("action.authorHint", { name: project.name || project.id }) + "\n" + shortcutText("Ctrl+S") : shortcutText("Ctrl+S")}>
+          {t("action.author")}
+        </button>
+        <button className="action" disabled={!changed || saving} onClick={() => (discard(doc), setClash(false))}>
           {t("action.revert")}
         </button>
       </div>
       {error && <p className="error">{error}</p>}
+      {clash && changed && (
+        <Banner severity="warning">
+          {t("This file has changed since you began to edit it. The tab \u201C%1\u201D shows the difference between the file now and your text.", t("code.changes"))}{" "}
+          <Button onClick={() => merged && (rebaseFile(doc, merged.text), setClash(false))}>{t("Keep my text")}</Button>{" "}
+          <Button onClick={() => (discard(doc), setClash(false))}>{t("Take the file as it is now")}</Button>
+        </Banner>
+      )}
       <div className="editor-area">
         {/* the edit stays mounted while other tabs show: no multi-MB model rebuild, and undo and scroll survive */}
         {merged ? (
           <div className="code-pane" hidden={tab !== "merged"}>
-            <CodeEditor value={edited} onChange={setEdited} label={t("tab.merged")} />
+            <CodeEditor value={edited} onChange={edit} label={t("tab.merged")} />
           </div>
         ) : (
           tab === "merged" && !error && <p className="note">{t("file.merging")}</p>

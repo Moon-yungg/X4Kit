@@ -1,5 +1,6 @@
 // "Compare": all entities of a kind as a table, to sort, filter and edit in the cells. An edit is the same draft the
 // entity's form has (drafts.ts), so Save, undo and "My mod" know no difference. Only the rows in sight exist.
+import { shortcutText } from "../shell/commands";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { request } from "../bridge";
@@ -246,7 +247,7 @@ function CompareTable({ kind }: { kind: Kind }) {
   return (
     <div className="entity-page compare">
       <Toolbar label={t(kind.plural)} className="entity-toolbar">
-        <Button icon={Glyph.SaveAll} variant={dirty ? "primary" : "default"} disabled={!dirty} title="Ctrl+S" onClick={() => void saveDocument(doc)}>{t("Save all")}</Button>
+        <Button icon={Glyph.SaveAll} variant={dirty ? "primary" : "default"} disabled={!dirty} title={shortcutText("Ctrl+S")} onClick={() => void saveDocument(doc)}>{t("Save all")}</Button>
         <Button icon={Glyph.Discard} variant="quiet" disabled={!dirty} onClick={() => discard(doc)}>{t("Discard")}</Button>
         <IconButton icon={Glyph.Undo} label={t("Undo")} disabled={!steps.undo} onClick={() => undo(doc)} />
         <IconButton icon={Glyph.Redo} label={t("Redo")} disabled={!steps.redo} onClick={() => redo(doc)} />

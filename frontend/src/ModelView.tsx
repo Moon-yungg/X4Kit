@@ -2,12 +2,17 @@
 // name. three.js comes with this module only: the shell imports it lazily (React.lazy), so it loads on first use.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { request } from "./bridge";
-import { changedSlots, plainSlots, type Choices, type Slots } from "./equipment";
+import { requestBuffers } from "./buffers";
+import { changedSlots, gunOf, plainSlots, type Choices, type Slots } from "./equipment";
 import { EquipmentPanel } from "./EquipmentPanel";
+import type { Quat } from "./angles";
+import { FireMap } from "./FireMap";
+import type { Aim, FiringRange, Sight } from "./firingRange";
 import { t } from "./i18n";
 import { useLargeView } from "./LargeView";
 import { loadTextures, type Paint } from "./gameMaterials";
-import { boundsOf, hasLight, ModelScene, readParts, startsHidden, type LightSetting, type MeshData, type ShownPart } from "./modelScene";
+import { boundsOf, hasLight, ModelScene, readParts, startsHidden, type LightSetting, type MeshData, type ShownPart, type Stand, type Turns } from "./modelScene";
+import { Spinner } from "./ui";
 import { VirtualList } from "./VirtualList";
 import "./ModelView.css";
 
@@ -18,6 +23,7 @@ interface Info {
   class: string;
   component: string;
   names: string[];
+  range?: FiringRange | null;
   files: { role: "macro" | "component" | "geometry" | "mesh"; path: string; source: string }[];
 }
 
@@ -55,17 +61,39 @@ const sum = (parts: ShownPart[], of: "vertices" | "triangles") => parts.reduce((
 
 const number = (n: number, digits = 0) => n.toLocaleString(document.documentElement.lang || "en", { maximumFractionDigits: digits });
 
+export interface Mount {
+  name: string;
+  at: [number, number, number];
+  turn: Quat;
+}
+
+const kNoTurns: Turns = new Map();
+const kSleep = 30_000;  // ms out of sight until a view gives its graphics memory back
+const kLosses = 3;      // how often a view the graphics card dropped comes back by itself
+
+// Whoever holds an arrow key in a list of ships passes dozens of them: one model on its own is read at once, one that
+// follows another within a moment waits until the list stands still
+let lastTurn = -Infinity;
+function pause(): Promise<void> {
+  const now = performance.now(), quick = now - lastTurn < 600;
+  lastTurn = now;
+  return quick ? new Promise((done) => setTimeout(done, 200)) : Promise.resolve();
+}
+
 export interface ModelViewProps {
   name?: string;  // a macro or component, or a character macro (libraries/character_macros.xml)
   path?: string;  // or a virtual path: .xmf, .xac, or an XML file defining macros or components
   plan?: string;  // or a whole station: a construction plan's id (libraries/constructionplans.xml), its modules put together
   generation?: number;  // a new value reads the model again (the game was reloaded)
   panel?: boolean;  // the side panel with the facts and the part list; default true
+  range?: FiringRange | null;  // a gun's own page: how far it turns, with the unsaved changes; `at` comes from the host
+  mount?: Mount | null;  // the place of a ship to show: which way it faces, how far its gun turns
+  turns?: Turns;  // places turned by unsaved changes (memoized)
   equip?: Choices;  // the page around it decides what hangs in the slots (memoized); then nothing is chosen here
 }
 
 // Stands alone: it asks the host itself, and fills the box it is put in, which has to have a height
-export default function ModelView({ name, path, plan, generation = 0, panel = true, equip: given }: ModelViewProps) {
+export default function ModelView({ name, path, plan, generation = 0, panel = true, equip: given, range, mount, turns = kNoTurns }: ModelViewProps) {
   // an XML file may define several macros or components: the first unless another is picked
   const [picked, setPicked] = useState("");
   const [info, setInfo] = useState<Info | null>(null);
@@ -85,6 +113,25 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
   const [large, sizeButton] = useLargeView();
   const canvas = useRef<HTMLDivElement>(null);
   const scene = useRef<ModelScene | null>(null);
+  // Only a view that is seen reads its model and holds a WebGL context, of which the browser keeps few. A tab behind
+  // another has no size; some time after that its scene goes, and comes back where the camera stood
+  const root = useRef<HTMLElement>(null);
+  const [awake, setAwake] = useState(false);
+  const stood = useRef<{ view: string; stand: Stand } | null>(null);
+  const losses = useRef(0);
+  useEffect(() => {
+    let timer = 0;
+    const watch = new ResizeObserver(([e]) => {
+      clearTimeout(timer);
+      if (e.contentRect.width > 0) setAwake(true);
+      else timer = window.setTimeout(() => setAwake(false), kSleep);
+    });
+    watch.observe(root.current!);
+    return () => {
+      clearTimeout(timer);
+      watch.disconnect();
+    };
+  }, []);
 
   const unticked = useRef((p: ShownPart) => startsHidden(p));
   unticked.current = (p) => startsHidden(p) && !(effects && p.light && !p.hidden);
@@ -97,26 +144,36 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
   const [choices, setChoices] = useState<{ target: object; equip: Choices }>({ target, equip: kNoChoices });
   const equip = given ?? (choices.target === target ? choices.equip : kNoChoices);
 
+  const seen = useRef(false);
+  if (awake) seen.current = true;
   useEffect(() => {
+    if (!seen.current) return;
     let live = true;
     setInfo(null);
     const lang = document.documentElement.lang === "de" ? 49 : 44;
     // without the info the view still works; what is wrong with the target shows from model.mesh
-    request<Info>("model.info", { ...target, lang }).then((i) => live && setInfo(i), () => {});
+    // (a moment later, so that running through a list does not ask about every ship passed)
+    const soon = setTimeout(() => void request<Info>("model.info", { ...target, lang }).then((i) => live && setInfo(i), () => {}), 200);
     return () => {
       live = false;
+      clearTimeout(soon);
     };
-  }, [target, generation]);
+  }, [seen.current, target, generation]);
 
+  const [slow, setSlow] = useState(false);
   useEffect(() => {
+    if (!awake) return;
     const key = JSON.stringify([view, lod, connected]);
     const same = model?.key === key ? model : null;
     const changed = same ? changedSlots(same.equip, equip) : [];
     if (same && !changed.length) return;
     let live = true;
     setError("");
-    const ask = (more: object) => request<MeshData>("model.mesh", { ...target, lod, connected, equip, ...more });
+    const ask = (more: object) => requestBuffers<MeshData>("model.mesh", { ...target, lod, connected, equip, ...more });
+    const patience = setTimeout(() => setSlow(true), 1500);
     const read = async () => {
+      if (!same && model?.view !== view) await pause();
+      if (!live) return;
       if (same && same.left !== "all") {
         const d = await ask({ lod: same.lod, only: changed });
         if (!live) return;
@@ -139,8 +196,10 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
     read().catch((e: Error) => live && setError(e.message));
     return () => {
       live = false;
+      clearTimeout(patience);
+      setSlow(false);
     };
-  }, [model, view, target, lod, connected, equip]);
+  }, [awake, model, view, target, lod, connected, equip]);
 
   // after the model, which should not wait for it (the first ship reads every piece of equipment in the game)
   const shownView = data?.view;
@@ -174,14 +233,39 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
     return p ? { ...p, scale: (p.scale ?? 1) * patternScale } : null;
   }, [worn, owner.paint, patternScale]);
 
+  // the firing range: of the gun this page is about, or of the one at the chosen place
+  const [ranged, setRanged] = useState(true);
+  const [sight, setSight] = useState<Sight | null>(null);
+  const gun = useMemo(() => (mount && equipment ? gunOf(equipment, mount.name, equip) : null), [mount, equipment, equip]);
+  const infoRange = info?.range;
+  const aim = useMemo<Aim | null>(() => {
+    if (mount) return { at: mount.at, turn: mount.turn, slot: mount.name, range: ranged ? (gun?.range ?? null) : null };
+    return range && ranged && infoRange ? { at: [0, 0, 0], turn: [0, 0, 0, 1], slot: "", range: { ...range, at: infoRange.at } } : null;
+  }, [mount, gun, range, infoRange, ranged]);
+
   const triangles = useMemo(() => sum(data?.parts ?? [], "triangles"), [data]);
   const materials = useRef<MeshData["materials"]>(undefined);  // those the scene has
   const laid = useRef({ view: "", key: "" });  // what the camera and the floor were set for
+  const drop = useRef(() => {
+    if (scene.current && laid.current.view) stood.current = { view: laid.current.view, stand: scene.current.stand() };
+    scene.current?.dispose();
+    scene.current = null;
+    laid.current = { view: "", key: "" };
+    materials.current = undefined;
+  });
   useEffect(() => {
+    if (!awake) return drop.current();
     if (!scene.current) {
       if (!triangles || !canvas.current) return;
       try {
         scene.current = new ModelScene(canvas.current);
+        scene.current.onSight = setSight;
+        scene.current.onLost = () => {
+          drop.current();
+          setAwake(false);
+          if (++losses.current > kLosses) setError(t("The graphics card stopped the 3D view several times. Close and open this page to try again."));
+          else setTimeout(() => root.current?.clientWidth && setAwake(true), 500);
+        };
       } catch (e) {
         setError(t("model.noWebgl", { error: (e as Error).message }));
         return;
@@ -193,35 +277,44 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
       materials.current = data?.materials;
     }
     s.sync(data?.parts ?? []);
+    s.setTurns(turns);
+    s.setAim(data ? aim : null);
     if (data && laid.current.key !== data.key) s.floor(data.parts);
     s.setLight(light);
     s.setOwner(paint, worn?.logo ?? "");
     s.show(hidden, effects, wireframe, grid, textured);
-    if (data && laid.current.view !== data.view) s.fit(true, data.front);  // the first look frames what is shown
+    if (data && laid.current.view !== data.view) {
+      s.fit(true, data.front);  // the first look frames what is shown
+      if (stood.current?.view === data.view) s.standAt(stood.current.stand);
+      stood.current = null;
+    }
     if (data) laid.current = { view: data.view, key: data.key };
-  }, [data, triangles, hidden, effects, wireframe, grid, textured, light, worn, paint]);
+  }, [awake, data, triangles, hidden, effects, wireframe, grid, textured, light, worn, paint, turns, aim]);
+  const [painted, setPainted] = useState(1);  // how much of the model has its pictures
   // the shapes are there; their pictures follow, and finer ones when the view is large
   useEffect(() => {
     const s = scene.current;
-    if (!data?.materials || !textured || !s) return;
+    if (!awake || !data?.materials || !textured || !s) return setPainted(1);
     let live = true;
+    const arrived = () => {
+      s.refresh();
+      const { ready, all } = s.progress();
+      setPainted(all ? ready / all : 1);
+    };
     const read = async () => {
-      await loadTextures(s.wanted(), 1024, () => live, () => s.refresh());
+      arrived();  // those that were there already
+      await loadTextures(s.wanted(), 1024, () => live, arrived);
       if (!live) return;
-      s.refresh();  // those that were there already
+      arrived();
+      setPainted(1);
       if (s.wantsFine()) await loadTextures(s.wanted(), 2048, () => live, () => s.refresh());
     };
-    read().catch(() => {});  // without textures the shapes stay plain
+    read().catch(() => live && setPainted(1));  // without textures the shapes stay plain
     return () => {
       live = false;
     };
-  }, [data, textured, large, worn, paint]);
-  useEffect(() => () => {
-    scene.current?.dispose();
-    scene.current = null;
-    laid.current = { view: "", key: "" };
-    materials.current = undefined;
-  }, []);
+  }, [awake, data, textured, large, worn, paint]);
+  useEffect(() => drop.current, []);
 
   const toggle = (i: number) => {
     const next = new Set(hidden);
@@ -238,6 +331,8 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
   };
 
   const parts = data?.parts ?? [];
+  // nothing the game shows: a line instead of an empty view
+  const nothing = !!data && !parts.some((p) => p.count && !p.hidden);
   const lit = useMemo(() => !!data?.parts.some(hasLight), [data]);
   // a ship is shown as in the game, plumes and lights on; other models (stations, props) start without them. Once per
   // model, when both its info and its parts are in (they come in either order); after that the switch is the user's
@@ -259,7 +354,7 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
   }, [data]);
 
   return (
-    <section className={large ? "model-view view-large" : "model-view"}>
+    <section ref={root} className={large ? "model-view view-large" : nothing && !panel ? "model-view model-view-empty" : "model-view"}>
       <div className="model-main">
         <div className="model-tools">
           <button className="action" disabled={!triangles} onClick={() => scene.current?.fit(true)}>{t("model.fit")}</button>
@@ -284,6 +379,12 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
               {t("Light effects")}
             </label>
           )}
+          {(mount ? !!gun?.range : !!range && !!infoRange) && (
+            <label className="model-check" title={t("Where the gun can fire, and where its own ship blocks it.")}>
+              <input type="checkbox" checked={ranged} onChange={(e) => setRanged(e.target.checked)} />
+              {t("Field of fire")}
+            </label>
+          )}
           {info?.kind === "macro" && (
             <label className="model-check" title={t("Engines, weapons, turrets, shields, bridge and docks")}>
               <input type="checkbox" checked={connected} onChange={(e) => setConnected(e.target.checked)} />
@@ -291,8 +392,8 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
             </label>
           )}
           {info?.kind !== "file" && info?.kind !== "character" && (
-            <select className="model-select" value={lod} onChange={(e) => setLod(Number(e.target.value))} aria-label={t("model.lod")}>
-              {[0, 1, 2, 3].map((l) => <option key={l} value={l}>{t("model.lodN", { lod: l })}</option>)}
+            <select className="model-select" value={data?.reduced ? (data.lod ?? lod) : lod} onChange={(e) => setLod(Number(e.target.value))} aria-label={t("model.lod")} title={t("model.lod")}>
+              {[0, 1, 2, 3].map((l) => <option key={l} value={l} disabled={!!data?.reduced && l < (data.lod ?? 0)}>{t("model.lodN", { lod: l })}</option>)}
             </select>
           )}
           {textured && data?.materials && (
@@ -319,15 +420,21 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
           )}
         </div>
         {error && <p className="error">{error}</p>}
-        {!error && !data && <p className="note">{t("model.loading")}</p>}
-        {data && !triangles && <p className="note">{t("model.empty")}</p>}
+        {nothing && <p className="note">{t("model.empty")}</p>}
         {data?.reduced && <p className="note">{t("model.reduced", { lod: data.lod ?? 0 })}</p>}
         {data?.left === "all" && <p className="note">{t("Too large with everything attached: showing the hull alone.")}</p>}
         {data?.left === "nested" && <p className="note">{t("Too large with everything attached: the docking bays are left out.")}</p>}
         {connected && equipment && !equipment.loadout && !Object.keys(equip).length && (
           <p className="note">{t("The game picks the equipment at run time, so the slots are empty here.")}</p>
         )}
-        <div className="model-canvas" ref={canvas}>{sizeButton}</div>
+        <div className="model-canvas" ref={canvas}>
+          {!nothing && sizeButton}
+          {!error && !data && <div className="model-wait"><Spinner />{slow ? t("Large ships and stations take a few seconds\u2026") : t("model.loading")}</div>}
+          {data && painted < 1 && <div className="model-wait model-wait-corner"><Spinner />{t("Textures: %1 %", Math.round(painted * 100))}</div>}
+          {data && aim?.range && sight && sight.aim.slot === aim.slot && (
+            <FireMap sight={sight} name={gun?.name || gun?.macro || ""} onPoint={(way) => scene.current?.pointAt(way)} />
+          )}
+        </div>
       </div>
       {/* the equipment column, always beside a model that has slots, unless the page around it chooses */}
       {equipment && !given && (

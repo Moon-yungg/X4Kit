@@ -1,0 +1,202 @@
+// writing files whole or not at all, and paths that must stay in their folder (x4/files.h)
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include "check.h"
+#include "x4/catalog.h"
+#include "x4/extension.h"
+#include "x4/files.h"
+#include "x4/message.h"
+#include "x4/project.h"
+#include "x4/xml.h"
+#include "x4/xml_diff.h"
+#include "x4/xml_patch.h"
+
+namespace {
+
+struct Folder {
+    std::filesystem::path root = std::filesystem::temp_directory_path() / ("x4kit-files-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
+    Folder() {
+        std::filesystem::remove_all(root);
+        std::filesystem::create_directories(root);
+    }
+    ~Folder() {
+        std::error_code ec;
+        std::filesystem::remove_all(root, ec);
+    }
+    void put(const std::filesystem::path& rel, std::string_view text) const {
+        std::filesystem::create_directories((root / rel).parent_path());
+        std::ofstream(root / rel, std::ios::binary) << text;
+    }
+    std::string get(const std::filesystem::path& rel) const {
+        std::ifstream f(root / rel, std::ios::binary);
+        return {std::istreambuf_iterator<char>(f), {}};
+    }
+    std::size_t entries() const {
+        std::size_t n = 0;
+        for ([[maybe_unused]] auto& e : std::filesystem::recursive_directory_iterator(root)) ++n;
+        return n;
+    }
+};
+
+template <class F>
+std::string refusal(F&& f) {
+    try {
+        f();
+    } catch (const x4::Error& e) {
+        return e.what();
+    }
+    return {};
+}
+
+}  // namespace
+
+TEST(files_are_written_whole_or_not_at_all) {
+    Folder f;
+    x4::write_file(f.root / "a/b/new.txt", "one");
+    x4::write_file(f.root / "a/b/new.txt", "two");
+    CHECK_EQ(f.get("a/b/new.txt"), std::string("two"));
+    CHECK_EQ(f.entries(), std::size_t(3));  // nothing beside it
+
+    // write-protected: said, and left as it is
+    f.put("locked.txt", "mine");
+    SetFileAttributesW((f.root / "locked.txt").c_str(), FILE_ATTRIBUTE_READONLY);
+    CHECK(refusal([&] { x4::write_file(f.root / "locked.txt", "x"); }).contains("locked.txt is write-protected"));
+    // a set with one file that cannot be written changes none of the others, and makes no folders
+    CHECK(!refusal([&] {
+        x4::FileSet set;
+        set.write(f.root / "a/b/new.txt", "three");
+        set.write(f.root / "c/d/more.txt", "x");
+        set.remove(f.root / "locked.txt");
+        set.commit();
+    }).empty());
+    SetFileAttributesW((f.root / "locked.txt").c_str(), FILE_ATTRIBUTE_NORMAL);
+    CHECK_EQ(f.get("a/b/new.txt") + f.get("locked.txt"), std::string("twomine"));
+    CHECK(!std::filesystem::exists(f.root / "c"));
+
+    // held open by another program
+    const HANDLE h = CreateFileW((f.root / "locked.txt").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    CHECK(refusal([&] { x4::write_file(f.root / "locked.txt", "x"); }).contains("open in another program"));
+    CloseHandle(h);
+    CHECK_EQ(f.get("locked.txt"), std::string("mine"));
+    CHECK_EQ(f.entries(), std::size_t(4));
+    x4::write_file(f.root / "locked.txt", "x");
+    CHECK_EQ(f.get("locked.txt"), std::string("x"));
+}
+
+TEST(files_paths_of_a_mod_stay_in_their_folder) {
+    for (auto bad : {"", "/", "/a", "\\a", "..", "../a", "a/../../b", "a\\..\\b", "c:/a", "c:a", "a.txt:stream", "nul", "a/CON.xml", "com1", "aux .txt", "a/.. /b", "...", "a\nb"})
+        CHECK_THROWS(x4::safe_relative(bad));
+    CHECK(x4::safe_relative("a//b/./c..d.xml") == std::filesystem::path("a/b/c..d.xml"));
+    CHECK(x4::safe_relative("console/com10.xml") == std::filesystem::path("console/com10.xml"));
+    for (auto bad : {"", "..", ".", "a/b", "a\\b", "c:", "nul", "x.", "x ", "a?b"}) CHECK(!x4::is_folder_name(bad));
+    for (auto good : {"my_mod", "SW Interworlds", "ws_123", ".hidden", "Mod 1.2", "\xc3\xa4mod"}) CHECK(x4::is_folder_name(good));
+    Folder f;
+    f.put("Mod/content.xml", "x");
+    CHECK(x4::is_inside(f.root / "Mod", f.root / "mod"));
+    CHECK(x4::is_inside(f.root / "Mod/sub/..", f.root / "x/../mod/"));
+    CHECK(x4::is_inside(f.root / "Mod/content.xml", f.root));
+    CHECK(!x4::is_inside(f.root / "Mod2", f.root / "Mod"));
+    CHECK_THROWS(x4::files_below(f.root / "nowhere"));  // not "no files"
+}
+
+TEST(unpack_refuses_a_catalog_that_leads_out) {
+    Folder f;
+    f.put("mod/content.xml", "<content id='m'/>");
+    f.put("a.txt", "x");
+    x4::write_catalog(f.root / "mod/ext_01.cat", {{"libraries/a.txt", f.root / "a.txt"}, {"../../evil.txt", f.root / "a.txt"}});
+    const auto n = f.entries();
+    CHECK_THROWS(x4::unpack_extension(f.root / "mod", f.root / "to/here"));
+    CHECK_EQ(f.entries(), n);  // not even the good one
+}
+
+TEST(xml_refuses_what_is_nested_without_end) {
+    auto nested = [](std::size_t n) {
+        std::string s;
+        for (std::size_t i = 0; i < n; ++i) s += "<a>";
+        for (std::size_t i = 0; i < n; ++i) s += "</a>";
+        return s;
+    };
+    auto deepest = x4::parse_xml(std::string_view(nested(x4::kMaxXmlDepth)), "deep");
+    auto changed = x4::clone(*deepest);
+    changed->document_element().append_child("b");
+    CHECK_EQ(x4::make_diff(*deepest, *changed).ops, std::size_t(1));
+    CHECK(refusal([&] { x4::parse_xml(std::string_view(nested(100'000)), "deep.xml"); }).contains("nested"));
+}
+
+TEST(xml_operations_cannot_nest_without_end) {
+    auto d = x4::parse_xml(std::string_view("<a/>"), "a");
+    std::string ops = "<diff><add sel='/a'><b/></add>";
+    for (int i = 0; i < 1000; ++i) ops += "<add sel='//b[not(b)]'><b/></add>";
+    const auto rep = x4::apply_diff(*d, x4::parse_xml(std::string_view(ops + "</diff>"), "diff")->document_element());
+    CHECK(rep.errors() > 700 && rep.errors() < 1000);
+}
+
+TEST(xml_text_of_spaces_survives) {
+    auto a = x4::parse_xml(std::string_view("<r><w id='1' tags='x'/><w id='2'>t</w></r>"), "a"), b = x4::clone(*a);
+    b->document_element().first_child().attribute("tags").set_value(" ");
+    b->document_element().last_child().first_child().set_value("  ");
+    const auto text = x4::to_string(*x4::make_diff(*a, *b).diff);
+    auto again = x4::clone(*a);
+    CHECK_EQ(x4::apply_diff(*again, x4::parse_xml(std::string_view(text), "diff")->document_element()).errors(), std::size_t(0));
+    CHECK(x4::xml_equal(*again, *b));
+    CHECK(x4::xml_equal(*x4::parse_xml(std::string_view(x4::to_string(*b)), "b"), *b));
+}
+
+TEST(diff_of_a_long_list_that_changes_on_the_way) {
+    // the counts of siblings are kept while the list changes: selectors must stay what a fresh count gives
+    std::string from = "<r><p>", to = from;
+    for (int i = 0; i < 300; ++i) {
+        const auto n = std::to_string(i), k = std::to_string(i % 7);
+        from += "<t u='" + n + "' v='" + k + "'/><s v='" + k + "'>" + n + "</s>";
+        if (i % 5) to += "<t u='" + std::to_string(i % 3 ? i : i + 1000) + "' w='1'/>";
+        if (i % 4 == 0) to += "<t v='new'/>";
+        to += "<s v='" + std::to_string(i % 11) + "'>" + n + "</s>";
+    }
+    auto a = x4::parse_xml(std::string_view(from + "</p></r>"), "a"), b = x4::parse_xml(std::string_view(to + "</p></r>"), "b");
+    x4::DiffOptions o;
+    for (bool in_place : {false, true}) {
+        o.pair_in_place = in_place;
+        CHECK(x4::make_diff(*a, *b, o).ops > 100);  // (it checks itself with the patch engine)
+        CHECK(x4::make_diff(*b, *a, o).ops > 100);
+    }
+}
+
+TEST(pack_and_install_leave_the_source_alone) {
+    Folder f;
+    f.put("src/my_mod/content.xml", "<content id='my_mod'/>");
+    f.put("src/my_mod/libraries/wares.xml", "<diff/>");
+    x4::pack_project(f.root / "src/my_mod", f.root / "out");
+    x4::pack_project(f.root / "src/my_mod", f.root / "out");  // over its own
+    const auto n = f.entries();
+    // onto itself: the marker of a build makes the folder look replaceable
+    f.put("src/my_mod/.x4kit-build", "x");
+    CHECK(refusal([&] { x4::pack_project(f.root / "src/my_mod", f.root / "src"); }).contains("the mod itself"));
+    CHECK(f.get("src/my_mod/libraries/wares.xml") == "<diff/>");
+    CHECK(refusal([&] { x4::install_extension(f.root / "out/my_mod", f.root / "OUT"); }).contains("the mod itself"));
+    CHECK_EQ(f.entries(), n + 1);
+    CHECK_EQ(x4::install_extension(f.root / "out/my_mod", f.root / "ext").size(), std::size_t(5));
+    x4::install_extension(f.root / "out/my_mod", f.root / "ext");
+    CHECK(std::filesystem::exists(f.root / "ext/my_mod/ext_01.dat"));
+    CHECK_EQ(f.entries(), n + 1 + 7);  // nothing is left beside
+    // something of the installed one is in use: it stays whole
+    const HANDLE h = CreateFileW((f.root / "ext/my_mod/ext_01.dat").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    CHECK(refusal([&] { x4::install_extension(f.root / "out/my_mod", f.root / "ext"); }).contains("in use"));
+    CloseHandle(h);
+    CHECK_EQ(f.entries(), n + 1 + 7);
+
+    // an id that is no folder name: the mod opens, but is not built elsewhere
+    for (auto id : {"../../evil", "a/b", "..", "nul", "c:x"}) {
+        f.put("bad/content.xml", std::string("<content id='") + id + "'/>");
+        CHECK_EQ(x4::parse_extension(f.root / "bad").id, std::string(id));
+        CHECK(refusal([&] { x4::pack_project(f.root / "bad", f.root / "o1/o2/o3"); }).contains("change the id"));
+    }
+    CHECK(!std::filesystem::exists(f.root / "o1"));
+    CHECK_THROWS(x4::uninstall_extension(f.root / "ext/my_mod", ".."));
+}

@@ -4,13 +4,15 @@
 // host ship.* (docs/SHIPS.md, docs/MODELS.md)
 import { useEffect, useMemo, useRef, useState } from "react";
 import { on, request } from "../bridge";
-import { entityDoc } from "../entities/drafts";
+import { entityDoc, setUnfinished } from "../entities/drafts";
 import { gameLanguage, gameState } from "../game";
 import { GameIcon } from "../GameIcon";
+import { anglesOf, mirrored, rotationOf, type Angles } from "../angles";
+import { AngleFields } from "../entities/Mounts";
 import { t } from "../i18n";
 import { Glyph } from "../icons";
 import { askForMod } from "../shell/ModDialogs";
-import { fail } from "../shell/documents";
+import { fail, requestClose } from "../shell/documents";
 import { closeDocument, openDocument } from "../shell/workbench";
 import { Button, Checkbox, cx, IconButton, EmptyState, ErrorState, Picker, RangeField, Section, SelectField, Skeleton, Spinner, Switch, TextField, toast, Toolbar, ToolbarSpacer } from "../ui";
 import { useLargeView } from "../LargeView";
@@ -185,6 +187,11 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
   const [large, sizeButton] = useLargeView();
   const stage = useRef<ShipStage | null>(null);
   const [noGl, setNoGl] = useState("");
+  // filled in but not made yet: closing asks (entities/drafts.ts setUnfinished)
+  const begun = useRef(JSON.stringify([source, o]));
+  const now = JSON.stringify([source, o]);
+  useEffect(() => setUnfinished(doc, now !== begun.current ? () => {} : null), [doc, now]);
+  useEffect(() => () => setUnfinished(doc, null), [doc]);
 
   useEffect(() => {
     request<Template[]>("ship.templates", { kind, lang: gameLanguage() }).then(setTemplates, (e: Error) => setTrouble(e.message));
@@ -195,7 +202,9 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
         // (the identity means "looks as the template's")
         const points: Record<string, number[]> = {};
         for (const [k, v] of Object.entries(mine.options.points)) points[k] = v[6] === 1 ? v.slice(0, 3) : v;
-        setO({ ...mine.options, points, allowOutside: false });
+        const options = { ...mine.options, points, allowOutside: false };
+        begun.current = JSON.stringify([mine.source, options]);
+        setO(options);
         setSource(mine.source);
         setTyped(mine.source);
       }, fail);
@@ -293,7 +302,10 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
   const ready = !!preview && !preview.error && !!id && !reading && !busy;
   const groups = useMemo(() => kinds.map((k) => [k, (preview?.points ?? []).filter((p) => p.kind === k)] as const).filter(([, l]) => l.length), [preview?.points]);
 
+  const lacks = !source ? t("Choose a model first.") : !id ? t("Give it a name first.") : "";
+
   const choose = (file: string) => {
+    if (file === source) return;
     setSource(file);
     setTyped(file);
     if (!o.name) {
@@ -310,6 +322,19 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
     };
     set(p, way);
     if (mirror && p.partner) set(preview?.points?.find((x) => x.name === p.partner), other[way] ?? way);
+    change({ points });
+  };
+  // turned by degrees; straight ahead is written as 0 0 0 -1, since the identity means "as the template's"
+  const turned = new Set(["engine", "weapon", "turret", "shield", "dock", "snap"]);
+  const turn = (p: ShipPoint, a: Angles) => {
+    const points = { ...o.points };
+    const set = (q: ShipPoint | undefined, to: Angles) => {
+      if (!q) return;
+      const r = rotationOf(to);
+      points[q.name] = [...(o.points[q.name]?.slice(0, 3) ?? q.position), ...(r[3] === 1 ? [0, 0, 0, -1] : r)];
+    };
+    set(p, a);
+    if (mirror && p.partner) set(preview?.points?.find((x) => x.name === p.partner), mirrored(a));
     change({ points });
   };
   const pick = async () => {
@@ -349,10 +374,10 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
   return (
     <div className="entity-page">
       <Toolbar label={text.title} className="entity-toolbar">
-        <Button icon={Glyph.Import} variant="primary" disabled={!ready} onClick={() => void run()}>{again ? t("Import again") : t("Add to my mod")}</Button>
+        <Button icon={Glyph.Import} variant="primary" disabled={!ready} title={lacks || undefined} onClick={() => void run()}>{again ? t("Import again") : t("Add to my mod")}</Button>
         {(reading || busy) && <span className="ship-reading"><Spinner />{busy ? ({ read: t("Reading the model"), fit: t("Fitting it to the template"), pictures: t("Converting the pictures"), write: t("Writing into your mod") } as Record<string, string>)[step] ?? t("Working") : t("Trying it on")}</span>}
         <ToolbarSpacer />
-        <Button variant="quiet" icon={Glyph.Discard} disabled={busy} onClick={() => closeDocument(doc)}>{t("Discard")}</Button>
+        <Button variant="quiet" icon={Glyph.Discard} disabled={busy} onClick={() => void requestClose(doc)}>{t("Discard")}</Button>
       </Toolbar>
       <div className="entity-scroll">
         <header className="entity-head">
@@ -365,7 +390,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
           <Section title={t("Your model")} className="entity-section entity-section-wide">
             <div className="form-row"><span className="form-label">{t("File")}</span><div className="form-control">
               <TextField value={typed} onChange={setTyped} ariaLabel={t("File")} placeholder={t("a .glb, .gltf, .fbx or .obj file")} disabled={again}
-                onBlur={() => typed.trim() !== source && choose(typed.trim())} onKeyDown={(e) => e.key === "Enter" && choose(typed.trim())} />
+                onBlur={() => choose(typed.trim())} onKeyDown={(e) => e.key === "Enter" && choose(typed.trim())} />
               {!again && <Button icon={Glyph.Folder} onClick={() => void pick().catch(fail)}>{t("Choose\u2026")}</Button>}
             </div></div>
             <div className="form-row"><span className="form-label">{t("Name")}</span><div className="form-control">
@@ -516,6 +541,11 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
                 <div className="form-row"><span className="form-label">{t("The next module joins")}</span><div className="form-control">
                   <SelectField ariaLabel={t("The next module joins")} value={wayOf(o.points[chosen.name])} onChange={(w) => look(chosen, w)}
                     options={[{ value: "", label: t("As at the template") }, ...Object.keys(ways).map((w) => ({ value: w, label: wayLabel(w) }))]} />
+                </div></div>
+              )}
+              {chosen && !stays && !view?.around && turned.has(chosen.kind) && (
+                <div className="form-row"><span className="form-label">{t("Which way %1 faces", pointLabel(chosen))}</span><div className="form-control">
+                  <AngleFields value={anglesOf(chosen.rotation)} onChange={(a) => turn(chosen, a)} />
                 </div></div>
               )}
               <div className="ship-points">

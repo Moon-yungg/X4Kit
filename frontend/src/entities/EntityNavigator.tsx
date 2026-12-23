@@ -7,13 +7,14 @@ import { Glyph, glyph } from "../icons";
 import { useViewState } from "../services/viewState";
 import { openDocument, pinDocument, useWorkbench } from "../shell/workbench";
 import { Button, cx, EmptyState, ErrorState, GameText, IconButton, SearchField, Skeleton, useRowHeight } from "../ui";
+import { groupHeading } from "../ui/groupHeading";
 import "../ships/ships.css";
 import { MyShips } from "../ships/MyShips";
 import { columnsOf } from "./columns";
 import { entityDoc, isDirty, kResearchTree, tableDoc, useDraftVersion } from "./drafts";
 import { restore } from "./EntityDocument";
 import { EntityIcon } from "./EntityIcon";
-import { kindGlyph, useEntities, useKinds, useRemoved, type Summary } from "./model";
+import { inSteps, kindGlyph, useEntities, useKinds, useRemoved, type Summary } from "./model";
 import { useGalaxyMembers } from "../map/galaxyChoice";
 
 type Line = { group: string; count: number; open: boolean } | { row: Summary; gone?: boolean };
@@ -48,7 +49,7 @@ export function EntityNavigator({ area }: { area: string }) {
   const lines = useMemo(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     const hits = (rows ?? []).filter((r) => (!onlyMine || r.modified || r.added) && words.every((w) => `${r.name} ${r.id}`.toLowerCase().includes(w)));
-    hits.sort((a, b) => a.name.localeCompare(b.name));
+    if (!kind || !inSteps(kind.id)) hits.sort((a, b) => a.name.localeCompare(b.name));
     const groups = new Map<string, Summary[]>();
     for (const r of hits) {
       const g = r.groupName ? t(r.groupName) : "";
@@ -66,7 +67,7 @@ export function EntityNavigator({ area }: { area: string }) {
       const open = words.length > 0 || !closed.has(g);
       return [{ group: g, count: list.length, open }, ...(open ? list.map((row): Line => ({ row })) : [])];
     }), ...last];
-  }, [rows, removed, query, onlyMine, closed]);
+  }, [rows, removed, query, onlyMine, closed, kind]);
 
   const virtual = useVirtualizer({ count: lines.length, getScrollElement: () => box.current, estimateSize: () => height, overscan: 12 });
   const at = lines.findIndex((l) => "row" in l && kind && entityDoc(kind.id, l.row.id) === active);
@@ -146,7 +147,7 @@ export function EntityNavigator({ area }: { area: string }) {
                 const style = { transform: `translateY(${v.start}px)`, height: v.size };
                 if (!("row" in l))
                   return (
-                    <div key={"g:" + l.group} className="nav-group" style={style} onClick={() => show(v.index, true)}>
+                    <div key={"g:" + l.group} className="nav-group" style={style} {...groupHeading(l.open, () => show(v.index, true))}>
                       <span className="ui-glyph" aria-hidden="true">{glyph(l.open ? Glyph.ChevronDown : Glyph.ChevronRight)}</span>
                       {l.group === kGone ? t("Removed by your mod") : l.group || t("Other")}
                       <span className="nav-count">{l.count}</span>

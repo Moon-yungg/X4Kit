@@ -63,7 +63,7 @@ What a replaced module loses (not a dock, yard or processing module): the templa
 `snap` connections say where the next module joins; their own +z points outwards, and 660 of 733 lie on that face of the
 hull's box. The import keeps each point's direction and moves it to the model's last face along it, so two modules stay in
 line. A point whose line misses the model is named in the checks. Points can be dragged, placed by an empty of the same
-name, and turned to one of six directions.
+name, and turned to one of six directions or by degrees.
 
 27 of the templates, all of them parts of landmark stations, have no snap; the checks say so.
 
@@ -190,6 +190,9 @@ restrictions and the muzzles' parents, never by name.
 - `ship export` gives the template in these pieces, named and with their origins: the best start.
 - A turning or tilting part without a mesh stays as a hidden box of 10 cm, as the game has them (`detail_xs_rotator`,
   `hidden="true"`, a few triangles), so that what hangs on it still moves.
+
+Steering jets (`p1_effect_unlit`) have no `diffuse_map`, only a `color_glow_map`: the 3D view draws them with that; without it
+they are white squares.
 
 ### Poses
 

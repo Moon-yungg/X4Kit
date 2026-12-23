@@ -1,5 +1,6 @@
 // The research as a tree: what must be researched before what, what a research costs and which blueprints it opens. A
 // line drawn from one card to another is a requirement of the second; edits are the drafts of the research's own form
+import { shortcutText } from "../shell/commands";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { request } from "../bridge";
 import { discard, draftOf, entityDoc, forgetSaved, isDirty, justSaved, kResearchTree, redo, setTableField, tableSteps, undo, useDraftVersion } from "../entities/drafts";
@@ -153,7 +154,7 @@ export function ResearchTree() {
   return (
     <div className="map-page">
       <Toolbar label={t("Research tree")} className="entity-toolbar">
-        <Button icon={Glyph.Save} variant={dirty ? "primary" : "default"} disabled={!dirty} title="Ctrl+S" onClick={() => void saveDocument(kResearchTree)}>{t("Save")}</Button>
+        <Button icon={Glyph.Save} variant={dirty ? "primary" : "default"} disabled={!dirty} title={shortcutText("Ctrl+S")} onClick={() => void saveDocument(kResearchTree)}>{t("Save")}</Button>
         <IconButton icon={Glyph.Undo} label={t("Undo")} disabled={!steps.undo} onClick={() => undo(kResearchTree)} />
         <IconButton icon={Glyph.Redo} label={t("Redo")} disabled={!steps.redo} onClick={() => redo(kResearchTree)} />
         <Button icon={Glyph.Discard} variant="quiet" disabled={!dirty} onClick={() => discard(kResearchTree)}>{t("Discard")}</Button>

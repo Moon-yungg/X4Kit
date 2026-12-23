@@ -10,6 +10,14 @@
 
 namespace x4 {
 
+std::shared_ptr<const pugi::xml_document> document_or_empty(const DocumentSource& document, const std::string& path, bool with_project) {
+    try {
+        if (auto doc = document(path, with_project)) return doc;
+    } catch (const Error&) {
+    }
+    return std::make_shared<const pugi::xml_document>();
+}
+
 pugi::xml_document& editable_document(EditedFiles& files, const DocumentSource& document, const std::string& path) {
     auto& doc = files[path];
     if (!doc) {

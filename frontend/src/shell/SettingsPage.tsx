@@ -5,12 +5,13 @@ import { useDensity, type Density } from "../density";
 import { useGame } from "../game";
 import { languages, languageSetting, setLanguage, t, useLanguage, type LanguageSetting } from "../i18n";
 import { Glyph } from "../icons";
-import { openProject, pickFolder } from "../project";
+import { pickFolder } from "../project";
 import { changeSettings, useSettings, type Place, type Refused, type SettingValues } from "../settings";
 import { setAccentColor, setThemeMode, useTheme, type ThemeMode } from "../theme";
 import { AccentColorField, Banner, Button, EntityLink, Field, IconButton, Section, SelectField, Skeleton, Spinner, Switch, TextField, toast } from "../ui";
 import { allCommands, shortcutText } from "./commands";
 import { fail } from "./documents";
+import { openMod } from "./ModDialogs";
 import { UpdateSection } from "./updates";
 
 const languageNames: Record<(typeof languages)[number], string> = { en: "English", de: "Deutsch" };  // each in itself
@@ -165,7 +166,7 @@ export function SettingsPage() {
             </Section>
             <Section title={t("Recent mods")} actions={<Button icon={Glyph.Delete} disabled={busy || !recent.length} onClick={() => void set({ recentProjects: null }).catch(fail)}>{t("Clear list")}</Button>}
               hint={recent.length ? t("Clearing the list deletes no mod.") : t("No mods opened yet.")}>
-              {recent.map((r) => <div key={r} className="settings-recent"><EntityLink onClick={() => openProject(r).catch(fail)}>{r}</EntityLink></div>)}
+              {recent.map((r) => <div key={r} className="settings-recent"><EntityLink onClick={() => void openMod(r)}>{r}</EntityLink></div>)}
             </Section>
           </>
         )}

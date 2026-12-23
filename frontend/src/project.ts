@@ -24,7 +24,10 @@ export interface CheckResult {
   ownFiles: number;
   files: { path: string; kind: string; applied: number; errors: number; messages: CheckMessage[]; others: string[] }[];
   overlaps: { kind: string; target: string; earlier: string; later: string; earlierSel: string; laterSel: string }[];
-  problems: { path: string; problem: "missingBase" | "notXml" | "oldResources" }[];
+  problems: (
+    | { path: string; problem: "missingBase" | "notXml" | "oldResources" }
+    | { problem: "contradiction"; kind: string; id: string; name: string; field: string; label: string; message: { text: string; args: string[] } }
+  )[];
 }
 
 export const pickFolder = (title: string) => request<string | null>("dialog.pickFolder", { title });
@@ -33,9 +36,9 @@ export const openProject = (path: string) => request<ProjectInfo>("project.open"
 export const newProject = (p: { path: string; id: string; name: string; author: string }) =>
   request<ProjectInfo>("project.new", p);
 export const closeProject = () => request<boolean>("project.close");
-export const checkProject = () => request<CheckResult>("project.check");
+export const checkProject = (lang: number) => request<CheckResult>("project.check", { lang });
 export const packProject = (out: string) =>
   request<{ folder: string; ext: number; subst: number; loose: number }>("project.pack", { out });
 export const installProject = (to: string) => request<{ folder: string; files: number }>("project.install", { to });
-export const authorPatch = (path: string, text: string) =>
-  request<{ ops: number; file: string; written: boolean; removed?: boolean }>("project.author", { path, text });
+export const authorPatch = (path: string, text: string, was: string) =>  // `was`: the merged text the edit came from
+  request<{ ops: number; file: string; written: boolean; removed?: boolean; taken?: string[] }>("project.author", { path, text, was });

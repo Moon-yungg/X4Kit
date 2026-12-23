@@ -8,6 +8,7 @@
 
 #include "x4/catalog.h"
 #include "x4/error.h"
+#include "x4/files.h"
 #include "x4/xml.h"
 
 namespace x4 {
@@ -39,8 +40,7 @@ Extension parse_extension(const std::filesystem::path& folder) {
         std::ifstream named(folder / ".x4kit-folder");
         if (std::string line; named && std::getline(named, line)) {
             while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
-            // (one plain folder name, nothing that leaves the extensions folder)
-            if (!line.empty() && line.size() <= 100 && line.find_first_of("/\\:") == std::string::npos && line != "." && line != "..") e.dir = line;
+            if (is_folder_name(line)) e.dir = line;  // (nothing that leaves the extensions folder)
         }
         if (e.dir.empty()) e.dir = e.id;
     }

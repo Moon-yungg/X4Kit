@@ -96,6 +96,14 @@ void apply_add(OpResult& r, const pugi::xml_node& op, const pugi::xpath_node& hi
         r.message = "cannot add a sibling of the root element";
         return;
     }
+    // operation on operation could nest past what parse_xml lets in, and pugixml frees a tree by recursion
+    std::size_t depth = 0;
+    for (auto n = target; n; n = n.parent()) ++depth;
+    if (depth > kMaxXmlDepth) {
+        r.status = OpStatus::Invalid;
+        r.message = "nested deeper than " + std::to_string(kMaxXmlDepth) + " elements";
+        return;
+    }
     pugi::xml_node anchor;  // the last inserted node, so several payload nodes keep their order
     for (auto c : op.children()) {
         if (!is_payload(c)) continue;

@@ -1,13 +1,15 @@
 // An imported character: its look, its name, where it appears; read again from its file, or out of the mod
 import { lazy, Suspense, useEffect, useState } from "react";
 import { request } from "../bridge";
-import { discard, endStep, forgetSaved, isDirty, justSaved, myCharacterDoc, redo, setField, undo, useDraft } from "../entities/drafts";
+import { discard, endStep, forgetSaved, isDirty, justSaved, myCharacterDoc, redo, setField, undo, useDraft, useSaving } from "../entities/drafts";
 import { textValue, type Value } from "../entities/model";
 import { gameLanguage, useGame, useGeneration } from "../game";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
+import { shortcutText } from "../shell/commands";
 import { fail, saveDocument } from "../shell/documents";
-import { closeDocument, openDocument } from "../shell/workbench";
+import { untilReloaded } from "../shell/reload";
+import { closeDocument, openDocument, pinDocument } from "../shell/workbench";
 import { Banner, Button, cx, Dialog, ErrorState, IconButton, Section, Skeleton, Switch, TextField, toast, Toolbar, ToolbarSpacer } from "../ui";
 import { CharacterChips, GroupChips } from "./CharacterPickers";
 import { ImportProgress } from "./ImportProgress";
@@ -29,7 +31,7 @@ export function MyCharacterDocument({ id }: { id: string }) {
   const { data, error } = useCharacters();
   const generation = useGeneration();
   const game = useGame();
-  const draft = useDraft(doc);
+  const draft = useDraft(doc), saving = useSaving();
   const c = data?.mine.find((m) => m.id === id);
   const like = useCharacter(c?.like);
   const [busy, setBusy] = useState(false);
@@ -51,7 +53,10 @@ export function MyCharacterDocument({ id }: { id: string }) {
 
   const saved: Record<string, Value> = { ...valuesOf(c), ...justSaved(doc) };
   const value = (key: string) => draft.changes[key] ?? saved[key];
-  const change = (key: string, v: Value) => setField(doc, key, v, saved[key]);
+  const change = (key: string, v: Value) => {
+    pinDocument(doc);
+    setField(doc, key, v, saved[key]);
+  };
   const dirty = isDirty(doc);
   const title = value("title").text || id;
   const random = value("randomName").text !== "0";
@@ -74,11 +79,11 @@ export function MyCharacterDocument({ id }: { id: string }) {
     setAsking(false);
     setBusy(true);
     try {
-      await request("character.remove", { id });
+      await untilReloaded(doc, () => request("character.remove", { id }));
       discard(doc);
       notesOf.delete(id);
-      toast(t("%1 was removed from your mod", title), { severity: "success" });
       closeDocument(doc);
+      toast(t("%1 was removed from your mod", title), { severity: "success" });
     } catch (e) {
       fail(e as Error);
       setBusy(false);
@@ -88,8 +93,8 @@ export function MyCharacterDocument({ id }: { id: string }) {
   return (
     <div className="entity-page" onBlur={() => endStep(doc)}>
       <Toolbar label={title} className="entity-toolbar">
-        <Button icon={Glyph.Save} variant={dirty ? "primary" : "default"} disabled={!dirty || busy} title="Ctrl+S" onClick={() => void saveDocument(doc)}>{t("Save")}</Button>
-        <Button icon={Glyph.Discard} variant="quiet" disabled={!dirty} onClick={() => discard(doc)}>{t("Discard")}</Button>
+        <Button icon={Glyph.Save} variant={dirty ? "primary" : "default"} disabled={!dirty || busy || saving} title={shortcutText("Ctrl+S")} onClick={() => void saveDocument(doc)}>{t("Save")}</Button>
+        <Button icon={Glyph.Discard} variant="quiet" disabled={!dirty || saving} onClick={() => discard(doc)}>{t("Discard")}</Button>
         <IconButton icon={Glyph.Undo} label={t("Undo")} disabled={!draft.past.length} onClick={() => undo(doc)} />
         <IconButton icon={Glyph.Redo} label={t("Redo")} disabled={!draft.future.length} onClick={() => redo(doc)} />
         <ToolbarSpacer />
@@ -136,6 +141,7 @@ export function MyCharacterDocument({ id }: { id: string }) {
             <div className={row("title")}><span className="form-label">{t("Name")}</span><div className="form-control">
               <TextField value={value("title").text} onChange={(v) => change("title", textValue(v))} ariaLabel={t("Name")} />
             </div></div>
+            {!value("title").text.trim() && <p className="form-note" role="status">{t("Without a name it is called %1.", id)}</p>}
             <div className={row("randomName")}><span className="form-label">{t("In the game")}</span><div className="form-control">
               <Switch checked={random} onChange={(on) => change("randomName", textValue(on ? "1" : "0"))} label={random ? t("Everyone gets a random name") : t("Everyone is called %1", title)} />
             </div></div>

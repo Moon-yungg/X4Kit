@@ -933,9 +933,9 @@ ShipFit fit_ship(const GltfFile& model, const ShipTemplate& like, const ShipImpo
         if (auto it = o.points.find(p.name); it != o.points.end() && !like.around) {
             const auto turned = p.place.rot;
             p.place = it->second;
-            // a place without a direction of its own: a module's points and a weapon's parts keep the template's, which
-            // says where the next module joins and which way a turret looks
-            if (like.kind != OwnKind::Ship && p.place.rot == std::array<float, 4>{0, 0, 0, 1}) p.place.rot = turned;
+            // a place without a direction of its own keeps the template's: which way a turret stands and where the next
+            // module joins (0 0 0 -1 is the same as none, and means it)
+            if (p.place.rot == std::array<float, 4>{0, 0, 0, 1}) p.place.rot = turned;
         }
         if (p.kind == ShipPointKind::Joint)
             for (auto& part : fit.parts)

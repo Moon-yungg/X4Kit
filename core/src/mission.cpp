@@ -963,6 +963,7 @@ MissionStore::MissionStore(std::shared_ptr<const GameFs> game, std::shared_ptr<c
     std::lock_guard lock(cache_->mutex);
     if (cache_->base != base_) {
         cache_->scans.clear();
+        cache_->pages.clear();
         cache_->base = base_;
     }
 }
@@ -1112,6 +1113,41 @@ MissionSummary MissionStore::summary(const std::string& path, const MissionScan&
     return m;
 }
 
+// A mod's own texts stand on a page of its own; then neither version of the file has to be read again to know that the
+// game's are as they were. Any patch this does not see through counts as a change.
+bool MissionStore::only_new_pages(const std::string& file) const {
+    auto vf = game_->find(file);
+    if (!vf || !base_->find(file)) return false;
+    std::set<std::uint32_t> named;
+    for (auto& p : vf->patches) {
+        if (p.owner != project_) continue;
+        const auto patch = parse_xml(game_->read(p), p.origin());
+        if (!is_diff_document(*patch)) return false;
+        for (auto op : patch->document_element().children()) {
+            if (op.type() != pugi::node_element) continue;
+            const std::string_view sel = trim(op.attribute("sel").value());
+            if (std::string_view(op.name()) == "add" && !op.attribute("type") && sel == "/language") {
+                for (auto c : op.children())
+                    if (c.type() == pugi::node_element) named.insert(c.attribute("id").as_uint());
+                continue;
+            }
+            constexpr std::string_view head = "/language/page[@id='";
+            if (!sel.starts_with(head)) return false;
+            const auto id = digits(sel.substr(head.size(), std::min(sel.find('\'', head.size()), sel.size()) - head.size()));
+            if (!id) return false;
+            named.insert(*id);
+        }
+    }
+    std::lock_guard lock(cache_->mutex);
+    auto it = cache_->pages.find(file);
+    if (it == cache_->pages.end()) {
+        std::set<std::uint32_t> pages;
+        for (auto p : base_->merge_xml(file).doc->document_element().children("page")) pages.insert(p.attribute("id").as_uint());
+        it = cache_->pages.emplace(file, std::move(pages)).first;
+    }
+    return std::none_of(named.begin(), named.end(), [&](auto id) { return it->second.contains(id); });
+}
+
 const std::set<TextKey>& MissionStore::changed_texts() const {
     {
         std::lock_guard lock(mutex_);
@@ -1121,10 +1157,10 @@ const std::set<TextKey>& MissionStore::changed_texts() const {
     if (!project_.empty() && game_ != base_)
         for (int l : TextDb::languages(*game_)) {
             const auto file = TextDb::path_for(l);
-            if (!touched(file)) continue;
-            TextDb now, before;
-            now.add(*document(file));
-            before.add(*document(file, false));
+            if (!touched(file) || only_new_pages(file)) continue;
+            TextDb now, before;  // (the documents are not kept: 20 MB each, for every language the mod speaks)
+            now.add(*game_->merge_xml(file).doc);
+            before.add(*base_->merge_xml(file).doc);
             for (auto& [k, raw] : now.texts())
                 if (auto old = before.raw(k); old && *old != raw) out.insert(k);
         }
@@ -1608,7 +1644,26 @@ void MissionStore::change(EditedFiles& files, const std::string& path, const std
             for (auto& t : text_tokens(x.attribute().value())) ++uses["{" + std::to_string(t.key.page) + "," + std::to_string(t.key.id) + "}"];
     std::map<std::string, std::string> written;  // new readable text -> its reference: one text for all places set alike
 
-    for (auto& c : changes) {
+    // Of several numbers in one expression the last goes first: one set to 0 or 1 is no longer counted among them, and
+    // those behind it would be looked for in the wrong place
+    std::vector<const MissionChange*> ordered;
+    for (auto& c : changes) ordered.push_back(&c);
+    {
+        auto split = [](const std::string& key) {
+            const auto at = key.rfind('~');
+            const auto n = at == key.npos ? std::nullopt : digits(std::string_view(key).substr(at + 1));
+            return std::pair(n ? key.substr(0, at) : key, n.value_or(0));
+        };
+        std::map<std::string, std::size_t> first;
+        for (auto& c : changes) first.emplace(split(c.key).first, first.size());
+        std::stable_sort(ordered.begin(), ordered.end(), [&](auto* a, auto* b) {
+            const auto x = split(a->key), y = split(b->key);
+            return x.first == y.first ? x.second > y.second : first.at(x.first) < first.at(y.first);
+        });
+    }
+
+    for (auto* change : ordered) {
+        auto& c = *change;
         auto refuse = [&](const std::string& why) { throw Error(c.key + ": '" + c.text.substr(0, 80) + "' " + why); };
         if (auto k = parse_text_key(c.key)) {
             // only the texts the script's variants name, not any text of the game

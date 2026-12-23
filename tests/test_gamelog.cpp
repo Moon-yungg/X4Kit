@@ -28,6 +28,8 @@ TEST(gamelog_entries_continuations_and_separators) {
 }
 
 TEST(gamelog_garbage_does_not_throw) {
+    const auto big = x4::parse_game_log("[=ERROR=] " + std::string(400, '9') + ".5 text\n");
+    CHECK_EQ(big.entries.size(), std::size_t(1));
     auto log = x4::parse_game_log("no header\n[broken 1.0\n\n[X] notanumber text\n\xff\xfe");
     CHECK(log.entries.empty());
 }

@@ -3,18 +3,21 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { request } from "../bridge";
-import { discard, endStep, isDirty, justSaved, missionDoc, redo, replaceChanges, setFields, undo, useDraft } from "../entities/drafts";
+import { discard, draftOf, endStep, isDirty, justSaved, missionDoc, operation, redo, replaceChanges, setFields, undo, useDraft, useSaving } from "../entities/drafts";
 import { PatchDialog } from "../entities/EntityDocument";
 import type { Value } from "../entities/model";
 import { gameLanguage, gameState, useGame } from "../game";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { useViewState } from "../services/viewState";
+import { shortcutText } from "../shell/commands";
 import { fail, saveDocument } from "../shell/documents";
 import { askForMod } from "../shell/ModDialogs";
+import { askRemoval } from "../shell/questions";
+import { untilReloaded, useWorking } from "../shell/reload";
 import { closeDocument, pinDocument } from "../shell/workbench";
 import { BlockDialog, useBlocks } from "./blocks";
-import { Banner, Button, cx, EmptyState, ErrorState, IconButton, SearchField, Skeleton, Switch, Tabs, toast, Toolbar, ToolbarSpacer } from "../ui";
+import { Banner, Button, cx, EmptyState, ErrorState, IconButton, SearchField, Skeleton, Spinner, Switch, Tabs, toast, Toolbar, ToolbarSpacer, ToolbarText } from "../ui";
 import { RewardsDocument } from "./RewardsDocument";
 import { blockGlyph, kOps, kRewards, missionEntries, sameText, sentence, shownCues, stepGlyph, useMission, valuesOf, withOperation, type MissionOp, type MissionValue, type ShownCue } from "./model";
 import { blockOf, CueBody, cueTitle, StepActions, summaryOf, useLevels, type Edit } from "./parts";
@@ -56,6 +59,8 @@ export function MissionDocument({ id }: { id: string }) {
 function ScriptDocument({ id }: { id: string }) {
   const doc = missionDoc(id);
   const draft = useDraft(doc);
+  const saving = useSaving(), working = useWorking(doc);
+  const queue = useRef<Promise<unknown>>(Promise.resolve()), last = useRef("");
   const ops = draft.changes[kOps]?.text ?? "";
   const { mission, error, missing } = useMission(id, ops);
   const blocks = useBlocks()?.blocks ?? [];
@@ -115,13 +120,25 @@ function ScriptDocument({ id }: { id: string }) {
 
   const { summary } = mission;
   const dirty = isDirty(doc);
-  const operate = async (op: MissionOp) => {
-    if (!gameState().project && !(await askForMod())) return;
-    const next = withOperation(draft.changes, op);
-    // the host tries it first: what it refuses never becomes part of the draft
-    await request("mission.get", { id, lang: gameLanguage(), changes: next });
-    pinDocument(doc);
-    replaceChanges(doc, next);
+  // Changes of the steps one after the other, each made from the draft the one before left; the host tries each first:
+  // what it refuses never becomes part of the draft
+  const operate = (op: MissionOp): Promise<void> => {
+    const chosen = ops + JSON.stringify(op);  // on this outline: a second click on the same button before the new one is there
+    const next = queue.current.then(async () => {
+      if (last.current === chosen && (draftOf(doc).changes[kOps]?.text ?? "") !== ops) return;
+      if (!gameState().project && !(await askForMod())) return;
+      for (;;) {
+        const before = draftOf(doc).changes, changes = withOperation(before, op);
+        await request("mission.get", { id, lang: gameLanguage(), changes });
+        if (draftOf(doc).changes !== before) continue;  // (a value was typed, or a save ended, while it was tried)
+        pinDocument(doc);
+        replaceChanges(doc, changes);
+        last.current = chosen;
+        return;
+      }
+    });
+    queue.current = next.catch(() => {});
+    return operation(doc, next);
   };
   const edit: Edit = {
     value,
@@ -142,14 +159,16 @@ function ScriptDocument({ id }: { id: string }) {
       }));
     },
   };
-  const removeOwn = () =>
-    request("mission.remove", { id }).then(() => {
+  const removeOwn = async () => {
+    if (!(await askRemoval(summary.name))) return;
+    await untilReloaded(doc, () => request("mission.remove", { id })).then(() => {
       discard(doc);
-      toast(t("%1 was removed from your mod", summary.name), { severity: "success" });
       closeDocument(doc);
+      toast(t("%1 was removed from your mod", summary.name), { severity: "success" });
     }, fail);
+  };
   const revert = () =>
-    request("mission.revert", { id, lang: gameLanguage() }).then(() => {
+    untilReloaded(doc, () => request("mission.revert", { id, lang: gameLanguage() })).then(() => {
       discard(doc);
       toast(t("%1 is back to the game's own", summary.name), { severity: "success" });
     }, fail);
@@ -179,13 +198,14 @@ function ScriptDocument({ id }: { id: string }) {
   return (
     <div className="entity-page mission-page" onBlur={() => endStep(doc)}>
       <Toolbar label={summary.name} className="entity-toolbar">
-        <Button icon={Glyph.Save} variant={dirty ? "primary" : "default"} disabled={!dirty} title="Ctrl+S" onClick={() => void saveDocument(doc)}>{t("Save")}</Button>
-        <Button icon={Glyph.Discard} variant="quiet" disabled={!dirty} onClick={() => discard(doc)}>{t("Discard")}</Button>
+        <Button icon={Glyph.Save} variant={dirty ? "primary" : "default"} disabled={!dirty || saving || working} title={shortcutText("Ctrl+S")} onClick={() => void saveDocument(doc)}>{t("Save")}</Button>
+        <Button icon={Glyph.Discard} variant="quiet" disabled={!dirty || saving} onClick={() => discard(doc)}>{t("Discard")}</Button>
         <IconButton icon={Glyph.Undo} label={t("Undo")} disabled={!draft.past.length} onClick={() => undo(doc)} />
         <IconButton icon={Glyph.Redo} label={t("Redo")} disabled={!draft.future.length} onClick={() => redo(doc)} />
+        {working && <ToolbarText><Spinner /> {t("X4Kit reads the game with the change")}</ToolbarText>}
         <ToolbarSpacer />
-        {summary.own ? <Button icon={Glyph.Delete} variant="quiet" disabled={dirty} onClick={removeOwn}>{t("Remove from mod")}</Button>
-          : <Button icon={Glyph.Reset} variant="quiet" disabled={!project || dirty || !summary.modified} onClick={revert}>{t("Reset to game")}</Button>}
+        {summary.own ? <Button icon={Glyph.Delete} variant="quiet" disabled={dirty || working} onClick={() => void removeOwn()}>{t("Remove from mod")}</Button>
+          : <Button icon={Glyph.Reset} variant="quiet" disabled={!project || dirty || working || !summary.modified} onClick={() => void revert()}>{t("Reset to game")}</Button>}
         <IconButton icon={Glyph.Code} label={t("What gets written")} disabled={!project} onClick={() => setPatch(true)} />
       </Toolbar>
       <Tabs label={t("Views")} className="mission-tabs" active={view} onChange={setView}
@@ -204,12 +224,12 @@ function ScriptDocument({ id }: { id: string }) {
         ? <Course cues={cues} all={words.length > 0 || onlyChanged} chosen={chosen} onChoose={setChosen} changed={changedCue} edit={edit} />
         : <EmptyState title={onlyChanged ? t("Your mod changes nothing here yet") : t("Nothing found")} />
       ) : view !== "detail" ? (
-        <div className="entity-scroll">
+        <div className="entity-scroll" inert={working}>
           {head}
           <Overview mission={mission} entries={entries} edit={edit} onCourse={(cue) => { setChosen(cue ?? ""); setQuery(""); setOnlyChanged(false); setView("course"); }} />
         </div>
       ) : (
-      <div className="entity-scroll" ref={scroll}>
+      <div className="entity-scroll" ref={scroll} inert={working}>
           <div ref={top} className="mission-top">
             {head}
           </div>

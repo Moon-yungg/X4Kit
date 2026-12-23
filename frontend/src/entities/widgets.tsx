@@ -13,6 +13,7 @@ import { shareText } from "../ui/numbers";
 import { fromPoints, toPoints } from "./loadout";
 import { channels, freeColour, namedColour, ownColour } from "./colour";
 import { sameValue, textValue, twinsLeft, useSummary, type Field, type Row, type Section, type Value } from "./model";
+import { RangeWidget } from "./RangeWidget";
 import { TaskSettings } from "./tasks";
 
 export interface WidgetProps {
@@ -137,11 +138,11 @@ function Twins({ field, value, saved, dirty, labelOf, onChanges }: WidgetProps &
 }
 
 function PriceWidget(props: WidgetProps) {
-  const { section, value, game, onChange } = props;
+  const { section, value, game, onChanges } = props;
   const [min, avg, max] = section.fields.map((f) => num(value(f.key)));
   const at = max > min ? Math.min(100, Math.max(0, ((avg - min) / (max - min)) * 100)) : 50;
   const valid = min <= avg && avg <= max;
-  const scale = (factor: number) => section.fields.forEach((f) => onChange(f.key, textValue(numberText(Math.round(num(value(f.key)) * factor)))));
+  const scale = (factor: number) => onChanges(Object.fromEntries(section.fields.map((f) => [f.key, textValue(numberText(Math.round(num(value(f.key)) * factor)))])));
   const gameAvg = num(game(section.fields[1].key));
   return (
     <>
@@ -278,25 +279,31 @@ function OwnersWidget({ section, value, onChange }: WidgetProps) {
 
 export const standing = (r: number) => (r <= -0.1 ? "At war" : r < -0.01 ? "Hostile" : r < 0.01 ? "Neutral" : r < 0.1 ? "Friendly" : "Allied");
 
-function RelationsWidget({ section, value, game, onChange }: WidgetProps) {
+function RelationsWidget({ section, value, game, onChange, onChanges }: WidgetProps) {
   const field = section.fields[0];
+  const drag = useRef<"" | "begun" | "on">("");  // one pull of a slider is one undo step, however many values it passes
   const [adding, setAdding] = useState(false);
   const rows = value(field.key).rows ?? [];
   const before = new Map((game(field.key)?.rows ?? []).map((r) => [r.faction.text, r]));
   const set = (next: Row[]) => onChange(field.key, { text: "", rows: next });
+  const names = rows.map((r) => r.faction.display || r.faction.text);
   const sorted = [...rows].sort((a, b) => (a.faction.display ?? a.faction.text).localeCompare(b.faction.display ?? b.faction.text));
   return (
     <div className="relations">
       {sorted.map((r) => {
-        const v = num(r.relation), n = toPoints(v), name = r.faction.display || r.faction.text;
-        const change = (to: number) => set(rows.map((x) => (x === r ? { ...x, relation: textValue(fromPoints(to)) } : x)));
+        const v = num(r.relation), n = toPoints(v), plain = r.faction.display || r.faction.text;
+        const name = names.indexOf(plain) === names.lastIndexOf(plain) ? plain : `${plain} (${r.faction.text})`;  // two are called "Criminals"
+        const change = (to: number) => {
+          onChanges({ [field.key]: { text: "", rows: rows.map((x) => (x === r ? { ...x, relation: textValue(fromPoints(to)) } : x)) } }, drag.current === "on");
+          if (drag.current) drag.current = "on";
+        };
         const old = before.get(r.faction.text);
         return (
           <div key={r.faction.text} className={cx("relation", (!old || !sameValue(old.relation, r.relation)) && "relation-changed")}>
             <EntityIcon kind="faction" id={r.faction.text} />
             <EntityLink title={r.faction.text} onClick={() => openDocument(entityDoc("faction", r.faction.text))}>{name}</EntityLink>
             <input type="range" min={-30} max={30} step={1} value={n} aria-label={t("Relation to %1", name)} className={n < 0 ? "relation-bad" : n > 0 ? "relation-good" : undefined}
-              onChange={(e) => change(Number(e.target.value))} />
+              onPointerDown={() => (drag.current = "begun")} onPointerUp={() => (drag.current = "")} onPointerCancel={() => (drag.current = "")} onChange={(e) => change(Number(e.target.value))} />
             <NumberField value={n} min={-30} max={30} digits={0} step={1} ariaLabel={t("Relation to %1", name)} onCommit={change} />
             <span className="relation-word">{t(standing(v))}</span>
             <IconButton icon={Glyph.Cancel} label={t("Remove %1", name)} onClick={() => set(rows.filter((x) => x !== r))} />
@@ -374,7 +381,8 @@ function RowsGrid({ field, rows, onChange }: { field: Field; rows: Row[]; onChan
       )}
       {(first?.type === "ref" || lists) && first.ref
         ? <Button variant="quiet" icon={Glyph.Add} onClick={() => setPicking(true)}>{lists ? t("Add row") : t("Add")}</Button>
-        : first?.type === "text" && <div className="rows-add"><AddWord label={t(first.label)} onAdd={(word) => add(textValue(word))} /></div>}
+        : first?.type === "text" ? <div className="rows-add"><AddWord label={t(first.label)} onAdd={(word) => add(textValue(word))} /></div>
+        : !rows.length && <p className="form-note rows-note">{t("The game has nothing set here.")}</p>}
       {picking && first.ref && (
         <EntityPicker kind={first.ref} exclude={lists || field.repeats ? [] : rows.map((r) => r[first.key]?.text ?? "")} onCancel={() => setPicking(false)}
           onPick={(id, name) => {
@@ -404,16 +412,13 @@ function AddWord({ label, onAdd }: { label: string; onAdd: (word: string) => voi
 
 // where a job or a station belongs: the place is picked by the sector's name, its class goes with it
 function PlaceWidget(props: WidgetProps) {
-  const { section, value, onChange } = props;
+  const { section, value, onChanges } = props;
   const [picking, setPicking] = useState(false);
   const place = value("location_macro"), area = value("location_class");
   const areas = section.fields.find((f) => f.key === "location_class")?.choices ?? [];
   const name = areas.find((c) => c.value === area.text)?.label;
   const everywhere = areas.some((c) => c.value === "galaxy");
-  const set = (cls: string, macro: Value) => {
-    onChange("location_class", textValue(cls));
-    onChange("location_macro", macro);
-  };
+  const set = (cls: string, macro: Value) => onChanges({ location_class: textValue(cls), location_macro: macro });
   return (
     <>
       <div className="form-row" data-field="location_macro">
@@ -454,6 +459,7 @@ export const widgets: Record<string, ComponentType<WidgetProps>> = {
   place: PlaceWidget,
   taskparams: TaskSettings,
   stats: PlainFields,
+  range: RangeWidget,
   factionlook: FactionLook,
   colour: ColourFields,
 };

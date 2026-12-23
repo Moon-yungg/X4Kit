@@ -1,16 +1,19 @@
 // A script as a page: its steps, or its source, two views of one unsaved text
 import { useEffect, useMemo, useRef, useState } from "react";
 import { request } from "../bridge";
-import { discard, endStep, forceScript, isDirty, justSaved, missionDoc, redo, scriptDoc, setField, undo, useDraft } from "../entities/drafts";
+import { discard, draftOf, endStep, forceScript, isDirty, justSaved, missionDoc, operation, redo, scriptDoc, setField, undo, useDraft, useSaving } from "../entities/drafts";
 import { PatchDialog } from "../entities/EntityDocument";
 import { gameState, useGame } from "../game";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { useViewState } from "../services/viewState";
+import { shortcutText } from "../shell/commands";
 import { fail, saveDocument } from "../shell/documents";
 import { askForMod } from "../shell/ModDialogs";
+import { askRemoval } from "../shell/questions";
+import { untilReloaded, useWorking } from "../shell/reload";
 import { closeDocument, openDocument, pinDocument } from "../shell/workbench";
-import { Banner, Button, cx, Dialog, EntityLink, ErrorState, IconButton, Skeleton, Tabs, toast, Toolbar, ToolbarSpacer } from "../ui";
+import { Banner, Button, cx, Dialog, EntityLink, ErrorState, IconButton, Skeleton, Spinner, Tabs, toast, Toolbar, ToolbarSpacer, ToolbarText } from "../ui";
 import { kSource, onPlace, problemText, takePlace, useAnswer, useScript, type Analysis, type Problem, type ScriptNode, type ScriptOp } from "./model";
 import { ScriptSource } from "./ScriptSource";
 import { ScriptSteps } from "./ScriptSteps";
@@ -19,6 +22,7 @@ import "./scripts.css";
 export function ScriptDocument({ id }: { id: string }) {
   const doc = scriptDoc(id);
   const draft = useDraft(doc);
+  const saving = useSaving(), working = useWorking(doc);
   const { script, error, missing } = useScript(id);
   const project = useGame().project;
   const [kept, setView] = useViewState("scriptView", "steps");
@@ -71,7 +75,8 @@ export function ScriptDocument({ id }: { id: string }) {
     if (!script) return;
     pinDocument(doc);
     if (step) endStep(doc);
-    setField(doc, kSource, { text: next, was: script.version }, { text: script.text });
+    // (the version the edits began with: a script changed underneath since is refused, not written over)
+    setField(doc, kSource, { text: next, was: draftOf(doc).changes[kSource]?.was ?? script.version }, { text: justSaved(doc)?.[kSource]?.text ?? script.text });
     latest.current = next;
   }, [doc, script]);
   const operate = (op: ScriptOp): Promise<string> => {
@@ -83,7 +88,7 @@ export function ScriptDocument({ id }: { id: string }) {
       return r.at;
     });
     queue.current = next.catch(() => {});
-    return next;
+    return operation(doc, next);
   };
 
   if (missing) return <ErrorState title={t("%1 is not in the game any more", id)} error={t("It may belong to an extension that is switched off.")} />;
@@ -92,18 +97,26 @@ export function ScriptDocument({ id }: { id: string }) {
 
   const { summary } = script;
   const dirty = isDirty(doc);
+  const clash = dirty && !saving && !justSaved(doc) && draft.changes[kSource]?.was !== script.version;
+  const keepMine = () => {
+    const mine = draft.changes[kSource].text;
+    discard(doc);
+    setField(doc, kSource, { text: mine, was: script.version }, { text: script.text });
+  };
   const fresh = (analysis.data?.problems ?? []).filter((p) => !p.known);
   const known = (analysis.data?.problems.length ?? 0) - fresh.length;
   const go = (p: { line: number; column: number }) => {
     setView("source");
     setPlace({ line: p.line, column: p.column, key: Date.now() });
   };
-  const back = () =>
-    request(summary.own ? "script.remove" : "script.revert", { id }).then(() => {
+  const back = async () => {
+    if (summary.own && !(await askRemoval(summary.name))) return;
+    await untilReloaded(doc, () => request(summary.own ? "script.remove" : "script.revert", { id })).then(() => {
       discard(doc);
-      toast(summary.own ? t("%1 was removed from your mod", summary.name) : t("%1 is back to the game's own", summary.name), { severity: "success" });
       if (summary.own) closeDocument(doc);
+      toast(summary.own ? t("%1 was removed from your mod", summary.name) : t("%1 is back to the game's own", summary.name), { severity: "success" });
     }, fail);
+  };
   // (from the steps to the same step in the source)
   const turn = (next: string) => {
     if (next === "source" && view === "steps" && chosen.cue) setPlace({ line: outline.data?.find((n) => n.at === chosen.line && n.at)?.line ?? lineOfCue(text, chosen.cue), column: 1, key: Date.now() });
@@ -113,13 +126,14 @@ export function ScriptDocument({ id }: { id: string }) {
     <div className="entity-page script-page" onBlur={() => endStep(doc)}>
       {!ai && (
       <Toolbar label={summary.name} className="entity-toolbar">
-            <Button icon={Glyph.Save} variant={dirty ? "primary" : "default"} disabled={!dirty} title="Ctrl+S" onClick={() => void saveDocument(doc)}>{t("Save")}</Button>
-            <Button icon={Glyph.Discard} variant="quiet" disabled={!dirty} onClick={() => discard(doc)}>{t("Discard")}</Button>
+            <Button icon={Glyph.Save} variant={dirty ? "primary" : "default"} disabled={!dirty || saving || working || clash} title={shortcutText("Ctrl+S")} onClick={() => void saveDocument(doc)}>{t("Save")}</Button>
+            <Button icon={Glyph.Discard} variant="quiet" disabled={!dirty || saving} onClick={() => discard(doc)}>{t("Discard")}</Button>
             <IconButton icon={Glyph.Undo} label={t("Undo")} disabled={!draft.past.length} onClick={() => undo(doc)} />
             <IconButton icon={Glyph.Redo} label={t("Redo")} disabled={!draft.future.length} onClick={() => redo(doc)} />
+        {working && <ToolbarText><Spinner /> {t("X4Kit reads the game with the change")}</ToolbarText>}
         <ToolbarSpacer />
         {summary.mission && <Button icon={Glyph.Quest} variant="quiet" disabled={dirty} title={dirty ? t("Save first: the mission page reads the saved script") : undefined} onClick={() => openDocument(missionDoc(id))}>{t("As a mission")}</Button>}
-        <Button icon={Glyph.Reset} variant="quiet" disabled={!project || dirty || !(summary.own || summary.modified)} onClick={() => void back()}>{summary.own ? t("Remove from mod") : t("Reset to game")}</Button>
+        <Button icon={summary.own ? Glyph.Delete : Glyph.Reset} variant="quiet" disabled={!project || dirty || working || !(summary.own || summary.modified)} onClick={() => void back()}>{summary.own ? t("Remove from mod") : t("Reset to game")}</Button>
         <IconButton icon={Glyph.Code} label={t("What gets written")} disabled={!dirty} onClick={() => setPatch(true)} />
       </Toolbar>
       )}
@@ -135,6 +149,13 @@ export function ScriptDocument({ id }: { id: string }) {
         </div>
       </header>
       {ai && <div className="script-note"><Banner severity="info">{t("AI scripts tell ships and people how to carry out an order. X4Kit shows them and links what they name; it does not change them.")}</Banner></div>}
+      {clash && (
+        <div className="script-note"><Banner severity="warning">
+          {t("This script has changed since you began to edit it. Your text is based on the older one.")}{" "}
+          <Button onClick={keepMine}>{t("Keep my text")}</Button>{" "}
+          <Button onClick={() => discard(doc)}>{t("Take the script as it is now")}</Button>
+        </Banner></div>
+      )}
       <Tabs className="script-tabs" label={t("Views of the script")} active={view} onChange={turn} tabs={ai ? [{ id: "source", label: t("Source") }] : [{ id: "steps", label: t("Steps") }, { id: "source", label: t("Source") }]}
         end={fresh.length ? <button type="button" className="script-problems script-problems-new" data-problems={fresh.length} onClick={() => go(fresh[0])}>{fresh.length === 1 ? t("1 problem") : t("%1 problems", fresh.length)}</button>
           : analysis.data && !ai && <span className="script-problems" data-problems={0}>{known ? t("No new problems (%1 that were there before)", known) : t("No problems")}</span>} />
@@ -143,7 +164,7 @@ export function ScriptDocument({ id }: { id: string }) {
           {fresh.slice(0, 4).map((p, i) => <EntityLink key={i} onClick={() => go(p)}>{t("Line %1", p.line)}: {problemText(p)}</EntityLink>)}
         </div>
       )}
-      <div className="script-body">
+      <div className="script-body" inert={working}>
         {view === "source" ? (
           <ScriptSource value={text} script={id} readonly={ai} analysis={analysis.data} current={analysis.of === text} place={place} onChange={(next) => change(next, false)} />
         ) : outline.error && outline.of === text ? (

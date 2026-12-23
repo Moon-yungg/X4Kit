@@ -62,13 +62,6 @@ std::string read_file(const std::filesystem::path& p) {
     std::ifstream f(p, std::ios::binary);
     return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
 }
-void write_file(const std::filesystem::path& p, const std::string& text) {
-    std::filesystem::create_directories(p.parent_path());
-    std::ofstream f(p, std::ios::binary);
-    f << text;
-    f.close();
-    if (!f) throw Error("cannot write " + p.string());
-}
 
 std::string md5_of(std::string_view s) { return md5_hex({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()}); }
 
@@ -425,7 +418,7 @@ void drop_texts(EditedFiles& files, const DocumentSource& documents, const std::
     for (auto& e : std::filesystem::directory_iterator(project / "t", ec)) {
         if (e.path().extension() != ".xml") continue;
         const std::string path = "t/" + normalize_path(e.path().filename().string());
-        const auto now = documents(path, true), game = documents(path, false);
+        const auto now = document_or_empty(documents, path, true), game = document_or_empty(documents, path, false);
         for (auto& ref : gone) {
             const auto key = parse_text_ref(ref);
             if (!key) continue;
@@ -470,13 +463,12 @@ void write_menus(const EntityStore& store, const GameFs& base, const std::filesy
     auto gone = texts_of(before);
     for (auto& t : texts_of(menus)) gone.erase(t);
     drop_texts(texts, documents, project, gone);
-    write_project_files(base, project, texts);
-
-    std::error_code ec;
+    FileSet set;  // everything takes effect together, or nothing does
+    std::vector<std::filesystem::path> emptied;
     auto put = [&](const std::filesystem::path& rel, const std::string& text) {
-        if (!text.empty()) return write_file(project / rel, text);
-        std::filesystem::remove(project / rel, ec);
-        if (rel.has_parent_path()) std::filesystem::remove((project / rel).parent_path(), ec);  // (only when empty)
+        if (!text.empty()) return set.write(project / rel, text);
+        set.remove(project / rel);
+        if (rel.has_parent_path()) emptied.push_back((project / rel).parent_path());
     };
     put(kLuaFile, menus.empty() ? "" : marked(menus_lua(mod, menus), "-- ", ""));
     put(kScriptFile, script.empty() ? "" : marked(script, "<!-- ", " -->"));
@@ -484,10 +476,13 @@ void write_menus(const EntityStore& store, const GameFs& base, const std::filesy
     std::set<std::string> ids;
     for (auto& m : menus) {
         ids.insert(m.id);
-        write_file(notes_folder(project) / (m.id + ".json"), write_ui_menu(m));
+        set.write(notes_folder(project) / (m.id + ".json"), write_ui_menu(m));
     }
     for (auto& m : before)
-        if (!ids.contains(m.id)) std::filesystem::remove(notes_folder(project) / (m.id + ".json"), ec);
+        if (!ids.contains(m.id)) set.remove(notes_folder(project) / (m.id + ".json"));
+    write_project_files(base, project, texts, &set);
+    std::error_code ec;
+    for (auto& p : emptied) std::filesystem::remove(p, ec);  // (only when empty)
     for (auto p : {".x4kit/menus", ".x4kit"}) std::filesystem::remove(project / p, ec);
 }
 

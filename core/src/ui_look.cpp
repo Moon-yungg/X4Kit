@@ -234,17 +234,12 @@ UiPictureFiles reset_picture(const EntityStore& store, std::string_view name) {
 
 void write_picture(const GameFs& base, const std::filesystem::path& project, const UiPictureFiles& files) {
     const auto disk = project / utf8_path(files.file);
-    if (!files.bytes.empty()) {  // the file first: an entry without one would show nothing
-        std::filesystem::create_directories(disk.parent_path());
-        std::ofstream f(disk, std::ios::binary);
-        f.write(reinterpret_cast<const char*>(files.bytes.data()), static_cast<std::streamsize>(files.bytes.size()));
-        f.close();
-        if (!f) throw Error("cannot write " + files.file);
-    }
-    write_project_files(base, project, files.documents);
+    FileSet set;  // the file goes with its entry: one without the other would show nothing
+    if (!files.bytes.empty()) set.write(disk, files.bytes);
+    else set.remove(disk);
+    write_project_files(base, project, files.documents, &set);
     if (!files.bytes.empty()) return;
     std::error_code ec;
-    std::filesystem::remove(disk, ec);
     for (auto p = disk.parent_path(); p != project && p.has_relative_path(); p = p.parent_path())
         if (!std::filesystem::remove(p, ec)) break;  // (only when empty)
 }

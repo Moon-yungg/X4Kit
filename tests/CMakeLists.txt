@@ -3,6 +3,7 @@ add_executable(x4kit-tests
     test_catalog.cpp
     test_character.cpp
     test_extension.cpp
+    test_files.cpp
     test_patch.cpp
     test_diff.cpp
     test_entity.cpp

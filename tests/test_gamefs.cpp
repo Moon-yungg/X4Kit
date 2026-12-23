@@ -3,6 +3,7 @@
 
 #include "check.h"
 #include "x4/catalog.h"
+#include "x4/error.h"
 #include "x4/gamefs.h"
 #include "x4/text.h"
 
@@ -244,4 +245,85 @@ TEST(gamefs_x4kits_own_switch_goes_over_the_game) {
     CHECK(ids(*x4::GameFs::open(o)) == std::set<std::string>{"on_in_game"});
     o.overrides = {{"on_in_game", false}, {"off_in_game", true}};
     CHECK(ids(*x4::GameFs::open(o)) == std::set<std::string>{"off_in_game"});
+}
+
+namespace {
+// what two views of the game know about every file, in the order they give them
+std::string told(const x4::GameFs& fs) {
+    std::string out;
+    std::size_t n = 0;
+    for (auto& [path, vf] : fs.files()) {
+        ++n;
+        out += path + "|" + vf.path + "|" + (vf.base ? vf.base->path + "<" + vf.base->origin() : "-");
+        for (auto& p : vf.patches) out += " + " + p.path + "<" + p.origin();
+        out += "\n";
+        CHECK(fs.find(path) == &vf);
+        CHECK(&fs.files().at(path) == &vf);
+        CHECK(fs.files().lower_bound(path)->first == path);
+    }
+    CHECK_EQ(n, fs.files().size());
+    return out;
+}
+}  // namespace
+
+TEST(gamefs_a_project_over_the_view_without_it_is_the_same_as_read_anew) {
+    FakeGame g;
+    g.base("01.cat", {{"libraries/wares.xml", kWares}, {"libraries/z.xml", "<z/>"}, {"a.xml", "<a/>"}});
+    const std::string patch = "<diff><add sel=\"/wares\"><ware id='x'/></add></diff>";
+    g.ext("aa", "", {{"libraries/wares.xml", patch}, {"md/own.xml", "<x/>"}});
+    g.ext("zz", "<dependency id=\"mine\" optional=\"true\"/>", {{"libraries/wares.xml", patch}, {"extensions/mine/md/new.xml", "<diff/>"}});
+    const auto mine = g.root / "work" / "mine";
+    FakeGame::put(mine / "content.xml", "<content id=\"mine\" version=\"100\"/>");
+    FakeGame::put(mine / "libraries" / "wares.xml", patch);
+    FakeGame::put(mine / "md" / "new.xml", "<mdscript name='n'/>");
+    FakeGame::put(mine / "a.xml", "<diff/>");
+    FakeGame::put(mine / "zzz.xml", "<last/>");
+    x4::GameFsOptions with;
+    with.game = g.root;
+    with.extension_folders = {mine};
+    auto o = with;
+    o.extension_folders.clear();
+    o.exclude_ids = {"mine"};
+    const auto without = x4::GameFs::open(o);
+    const auto before = told(*without);
+    const auto anew = told(*x4::GameFs::open(with));
+    CHECK_EQ(told(*x4::GameFs::open(with, without.get())), anew);
+    CHECK(anew.find("libraries/wares.xml|libraries/wares.xml|libraries/wares.xml<01.cat + libraries/wares.xml<aa/libraries/wares.xml (loose) + "
+                    "libraries/wares.xml<mine/libraries/wares.xml (loose) + libraries/wares.xml<zz/libraries/wares.xml (loose)") != std::string::npos);
+    CHECK_EQ(told(*without), before);  // the shared part is as it was
+    // the view outlives the one it was made from
+    {
+        auto first = x4::GameFs::open(o);
+        auto second = x4::GameFs::open(with, first.get());
+        first.reset();
+        CHECK_EQ(told(*second), anew);
+        CHECK_EQ(second->merge_xml("libraries/wares.xml").errors(), std::size_t(0));
+    }
+    // a substitute, and another set of extensions: read anew, with the same answer
+    FakeGame::put(mine / "subst" / "libraries" / "z.xml", "<z mine='1'/>");
+    CHECK_EQ(told(*x4::GameFs::open(with, without.get())), told(*x4::GameFs::open(with)));
+    g.ext("late", "", {{"a.xml", "<diff/>"}});
+    CHECK_EQ(told(*x4::GameFs::open(with, without.get())), told(*x4::GameFs::open(with)));
+}
+
+TEST(gamefs_a_broken_extension_is_left_out) {
+    FakeGame g;
+    g.base("01.cat", {{"libraries/wares.xml", kWares}});
+    g.ext("good", "", {{"md/x.xml", "<x/>"}});
+    g.ext("broken", "", {{"ext_01.cat", "nonsense"}});       // (and no .dat)
+    g.ext("huge", "", {{"ext_99999999999.cat", "nonsense"}});  // a number no catalog has
+    x4::GameFsOptions o;
+    o.game = g.root;
+    const auto fs = x4::GameFs::open(o);
+    CHECK_EQ(fs->load_order().size(), std::size_t(2));
+    CHECK(fs->find("extensions/good/md/x.xml") != nullptr);
+    CHECK(!fs->warnings().empty() && fs->warnings().back().find("broken is left out") == 0);
+    o.extension_folders = {g.root / "extensions" / "broken"};  // the open project itself: said, not skipped
+    bool threw = false;
+    try {
+        x4::GameFs::open(o);
+    } catch (const x4::Error&) {
+        threw = true;
+    }
+    CHECK(threw);
 }

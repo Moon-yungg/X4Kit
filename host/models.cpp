@@ -90,10 +90,28 @@ std::string base64(const void* data, std::size_t size) {
     return out;
 }
 
-template <class T>
-std::string base64(const std::vector<T>& v) {
-    return base64(v.data(), v.size() * sizeof(T));
-}
+// the buffers of one answer: in it as base64, or side by side for the page to fetch, each named by its place. As text in
+// a message the 100 MB of a carrier took longer than reading it from the game
+class Packed {
+public:
+    explicit Packed(bool lent) : lent_(lent) {}
+    template <class T>
+    json put(const std::vector<T>& v) {
+        const std::size_t size = v.size() * sizeof(T);
+        if (!lent_) return base64(v.data(), size);
+        const std::size_t at = (bytes_.size() + 3) / 4 * 4;  // (floats are read where they lie)
+        bytes_.resize(at + size);
+        if (size) std::memcpy(bytes_.data() + at, v.data(), size);
+        return {{"at", at}, {"size", size}};
+    }
+    void send(const ModelContext& ctx, json& answer) {
+        if (lent_) answer["buffers"] = ctx.lend(std::move(bytes_));
+    }
+
+private:
+    bool lent_;
+    std::vector<std::uint8_t> bytes_;
+};
 
 json bounds_json(const x4::Bounds& b) {
     if (b.empty) return nullptr;
@@ -211,18 +229,21 @@ public:
         part["solid"] = bounds_json(solid);
     }
 
-    json result(json parts) const {
-        return {{"positions", base64(positions_)},
-                {"normals", no_normals_ ? json(nullptr) : json(base64(normals_))},  // null: the page computes them
-                {"uvs", base64(uvs_)},
-                {"uvs2", uvs2_.empty() ? json(nullptr) : json(base64(uvs2_))},
-                {"colors", colors_.empty() ? json(nullptr) : json(base64(colors_))},
-                {"masks", masks_.empty() ? json(nullptr) : json(base64(masks_))},
-                {"indices", base64(indices_)},
+    json result(const ModelContext& ctx, json parts) const {
+        Packed out(bool(ctx.lend));
+        json r = {{"positions", out.put(positions_)},
+                {"normals", no_normals_ ? json(nullptr) : out.put(normals_)},  // null: the page computes them
+                {"uvs", out.put(uvs_)},
+                {"uvs2", uvs2_.empty() ? json(nullptr) : out.put(uvs2_)},
+                {"colors", colors_.empty() ? json(nullptr) : out.put(colors_)},
+                {"masks", masks_.empty() ? json(nullptr) : out.put(masks_)},
+                {"indices", out.put(indices_)},
                 {"vertices", positions_.size() / 3},
                 {"triangles", indices_.size() / 3},
                 {"bounds", bounds_json(bounds_)},
                 {"parts", std::move(parts)}};
+        out.send(ctx, r);
+        return r;
     }
 
     const std::set<std::string>& materials() const { return used_; }
@@ -345,6 +366,7 @@ json textures_request(const ModelContext& ctx, const json& params) {
     if (files.size() > 64) throw x4::Error("too many textures in one request");
     const auto size = static_cast<std::uint32_t>(std::clamp(params.value("size", 1024), 4, 4096));
     std::vector<json> answers(files.size());
+    std::vector<std::vector<std::uint8_t>> pictures(files.size());
     std::atomic<std::size_t> next = 0;
     auto work = [&] {
         for (std::size_t i; (i = next++) < files.size();) {
@@ -366,7 +388,8 @@ json textures_request(const ModelContext& ctx, const json& params) {
                 json levels = json::array();
                 for (auto& l : t.levels) levels.push_back({l.width, l.height, l.size});
                 const bool plain = layers || t.format == x4::PixelFormat::Masks;
-                answers[i] = {{"format", plain ? "RGBA" : x4::to_string(t.format)}, {"levels", levels}, {"data", base64(t.data)}};
+                answers[i] = {{"format", plain ? "RGBA" : x4::to_string(t.format)}, {"levels", levels}};
+                pictures[i] = std::move(t.data);
             } catch (const std::exception&) {
                 // a broken texture leaves its place plain; `x4kit-cli texture --check` names it
             }
@@ -377,7 +400,12 @@ json textures_request(const ModelContext& ctx, const json& params) {
         for (std::size_t t = 1; t < std::min<std::size_t>(4, files.size()); ++t) helpers.emplace_back(work);
         work();
     }
-    return {{"textures", answers}};
+    Packed out(bool(ctx.lend));
+    for (std::size_t i = 0; i < files.size(); ++i)
+        if (!answers[i].is_null()) answers[i]["data"] = out.put(pictures[i]);
+    json r = {{"textures", answers}};
+    out.send(ctx, r);
+    return r;
 }
 
 // an actor's visible meshes: placed by their nodes and turned right-handed, as `x4kit-cli mesh` exports them
@@ -433,7 +461,7 @@ json character_mesh(const ModelContext& ctx, const x4::CharacterMacro& c) {
             parts.push_back(std::move(part));
         }
     }
-    auto r = w.result(std::move(parts));
+    auto r = w.result(ctx, std::move(parts));
     r["materials"] = materials_json(materials, w, true);
     r["front"] = 1;
     r["unit"] = "cm";
@@ -455,7 +483,7 @@ json file_mesh(const ModelContext& ctx, const std::string& path) {
         w.add(x4::xmf_mesh(x4::read_xmf(bytes)), {}, true, materials_of(*shared, *ctx.game).effects(), part);
         parts.push_back(std::move(part));
     }
-    auto r = w.result(std::move(parts));
+    auto r = w.result(ctx, std::move(parts));
     r["materials"] = materials_json(materials_of(*shared, *ctx.game), w, xac);
     r["front"] = xac ? 1 : -1;
     r["unit"] = xac ? "cm" : "m";  // docs/formats/xac.md: actors are modelled in centimetres
@@ -584,7 +612,7 @@ json plan_mesh(const ModelContext& ctx, const std::string& id, int wanted) {
                     parts.push_back(std::move(part));
                 }
             }
-            auto r = w.result(std::move(parts));
+            auto r = w.result(ctx, std::move(parts));
             r["materials"] = materials_json(materials, w);
             r["maker"] = "";
             r["patternScale"] = 1;
@@ -644,6 +672,7 @@ json mesh_request(const ModelContext& ctx, const json& params) {
                     part["file"] = p.file;
                     part["error"] = p.error;
                     part["slot"] = p.slot;
+                    if (!p.slot.empty()) part["turn"] = p.slot_turn;
                     part["light"] = x4::is_effect(m.meshes[i], effects);
                     part["hidden"] = p.invisible;
                     if (!p.uv_animations.empty()) part["moves"] = uv_animations_json(p.uv_animations);
@@ -651,7 +680,7 @@ json mesh_request(const ModelContext& ctx, const json& params) {
                     m.meshes[i] = {};  // copied: do not hold a big model twice
                     parts.push_back(std::move(part));
                 }
-                auto r = w.result(std::move(parts));
+                auto r = w.result(ctx, std::move(parts));
                 r["materials"] = materials_json(materials, w);
                 r["maker"] = maker;
                 r["patternScale"] = pattern_scale(ctx, t.name);
@@ -670,6 +699,14 @@ json mesh_request(const ModelContext& ctx, const json& params) {
 }
 
 // a ship's equipment slots and what fits each: slots with the same choices share one entry of `fits`
+json range_json(const x4::TurningRange& r) {
+    if (!r.turns && !r.tilts) return nullptr;
+    json j = {{"turns", r.turns}, {"tilts", r.tilts}, {"at", r.at}};
+    if (r.yaw) j["yaw"] = *r.yaw;
+    if (r.tilt) j["tilt"] = *r.tilt;
+    return j;
+}
+
 json slots_request(const ModelContext& ctx, const json& params) {
     auto t = read_target(ctx, params);
     json r = {{"macro", ""}, {"loadout", ""}, {"slots", json::array()}, {"fits", json::array()}, {"items", json::array()}};
@@ -689,7 +726,7 @@ json slots_request(const ModelContext& ctx, const json& params) {
             auto [it, fresh] = item.try_emplace(i, item.size());
             if (fresh)
                 r["items"].push_back({{"macro", all[i].macro}, {"name", all[i].name.empty() ? "" : ctx.resolve_text(all[i].name)},
-                                      {"icon", "upgrade_" + all[i].macro}, {"sold", !all[i].ware.empty()}});
+                                      {"icon", "upgrade_" + all[i].macro}, {"sold", !all[i].ware.empty()}, {"range", range_json(all[i].range)}});
             fit.push_back(it->second);
         }
         auto [it, fresh] = fits.try_emplace(fit, fits.size());
@@ -739,6 +776,7 @@ json info_request(const ModelContext& ctx, const json& params) {
         auto doc = x4::read_index_file(*ctx.game, m->path, &origin);
         add_file("component", m->path, origin);
         if (auto node = x4::find_component(*doc, component)) {
+            r["range"] = range_json(x4::turning_range(node));
             if (r["kind"] == "component") r["class"] = node.attribute("class").as_string();
             auto geometry = x4::normalize_path(node.child("source").attribute("geometry").as_string());
             if (!geometry.empty()) add_file("geometry", geometry, "");

@@ -1,6 +1,6 @@
 // Short feedback that needs no answer ("Saved" with Undo, "Copied"): toast() from anywhere, shown bottom right by the
-// one <ToastHost /> (App), at most three at a time, the rest queued; each leaves after 5 s (its timer starts when it is
-// shown) unless dismissed first. The host registers as an overlay, so toasts stay above the native 3D views.
+// one <ToastHost /> (App), three at a time, the rest queued; each leaves after 5 s (its timer starts when it is
+// shown) unless dismissed first. Those that stay until dismissed (errors) never hold back one that passes ("Saved"). The host registers as an overlay, so toasts stay above the native 3D views.
 import { useRef, useSyncExternalStore } from 'react';
 import { t, useCatalog } from '../services/i18n';
 import { Glyph } from '../icons';
@@ -30,9 +30,16 @@ let nextId = 1;
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
 const listeners = new Set<() => void>();
 
+// on screen: the first three, and at least one that leaves by itself beside three that stay
+export function visibleToasts(all: ToastItem[]): ToastItem[] {
+  const stay = all.filter((item) => item.duration <= 0).slice(0, kMaxToasts);
+  const pass = all.filter((item) => item.duration > 0).slice(0, Math.max(1, kMaxToasts - stay.length));
+  return all.filter((item) => stay.includes(item) || pass.includes(item));
+}
+
 function changed() {
   // (a toast's time runs from when it is shown: a queued one starts when one before it leaves)
-  for (const item of items.slice(0, kMaxToasts))
+  for (const item of visibleToasts(items))
     if (item.duration > 0 && !timers.has(item.id)) timers.set(item.id, setTimeout(() => dismissToast(item.id), item.duration));
   listeners.forEach((listener) => listener());
 }
@@ -52,9 +59,10 @@ export function dismissToast(id: number) {
   changed();
 }
 
-// the toasts on screen (the first kMaxToasts) and how many wait
+// the toasts on screen and how many wait
 export function toastState(): { shown: ToastItem[]; queued: number } {
-  return { shown: items.slice(0, kMaxToasts), queued: Math.max(0, items.length - kMaxToasts) };
+  const shown = visibleToasts(items);
+  return { shown, queued: items.length - shown.length };
 }
 
 // (tests: back to no toasts and no timers)
@@ -73,7 +81,7 @@ function subscribe(listener: () => void) {
 export function ToastHost() {
   useCatalog();
   const all = useSyncExternalStore(subscribe, () => items);
-  const shown = all.slice(0, kMaxToasts);
+  const shown = visibleToasts(all);
   const box = useRef<HTMLDivElement>(null);
   const registered = useOverlay(box, shown.length > 0);
   if (!shown.length) return null;

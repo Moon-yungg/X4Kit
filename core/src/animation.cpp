@@ -415,21 +415,15 @@ std::vector<ProjectAnimation> project_animations(const std::filesystem::path& pr
 
 std::vector<std::string> write_animation(const GameFs& base, const std::filesystem::path& project, const EditedFiles& documents, const ProjectAnimation& a, const std::vector<std::uint8_t>& file) {
     if (!simple_id(a.id)) throw Error("bad id");
-    std::vector<std::string> written;
-    for (auto& w : write_project_files(base, project, documents))
-        if (w.ops) written.push_back(w.path);
     const std::string path = animation_file_path(a.id, a.face);
-    std::error_code ec;
-    std::filesystem::remove(project / utf8_path(animation_file_path(a.id, !a.face)), ec);
-    const auto disk = project / utf8_path(path);
-    std::filesystem::create_directories(disk.parent_path());
-    std::ofstream f(disk, std::ios::binary);
-    f.write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
-    f.close();
-    if (!f) throw Error("cannot write " + path);
+    FileSet set;
+    set.write(project / utf8_path(path), file);
+    set.remove(project / utf8_path(animation_file_path(a.id, !a.face)));
+    set.write(notes_folder(project) / utf8_path(a.id + ".json"), to_json(a).dump(a.recorded ? -1 : 2) + "\n");
+    std::vector<std::string> written;
+    for (auto& w : write_project_files(base, project, documents, &set))
+        if (w.ops) written.push_back(w.path);
     written.push_back(path);
-    std::filesystem::create_directories(notes_folder(project));
-    std::ofstream(notes_folder(project) / utf8_path(a.id + ".json"), std::ios::binary) << to_json(a).dump(a.recorded ? -1 : 2) << "\n";
     return written;
 }
 

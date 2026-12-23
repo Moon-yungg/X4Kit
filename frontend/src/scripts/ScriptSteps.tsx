@@ -8,6 +8,7 @@ import { fail } from "../shell/documents";
 import { Button, cx, EmptyState, IconButton, SearchField, Skeleton, TextField, Tree, type TreeNode } from "../ui";
 import { AddDialog } from "./AddElement";
 import { AttributeForm, Pieces } from "./Attributes";
+import { attributeWords } from "./words";
 import { attributeOf, cuesOf, elementName, linesOf, namesTo, useDescribed, type CueRow, type ScriptNode, type ScriptOp } from "./model";
 
 const canHold = (n: ScriptNode) => /^(do_(if|elseif|else|all|any|while|for_each)|check_any|check_all|conditions|actions|params|run_actions|include_actions|signal_cue|signal_cue_instantly)$/.test(n.name ?? "");
@@ -47,7 +48,7 @@ function Line({ node, level, open, names, script, readonly, onToggle, run, onAdd
         <span className="script-line-values">
           {node.words?.length ? <span>{node.words.map((w) => (typeof w === "string" ? w : t(w.key))).join(" ").replace(/\( /g, "(").replace(/ \)/g, ")")}</span>
             : attributes.filter((a) => a.name !== "comment").map((a) => (
-              <span key={a.name} className="script-line-value"><span className="script-line-key">{a.name}</span> {a.pieces ? <Pieces pieces={a.pieces} script={script} /> : a.value}</span>
+              <span key={a.name} className="script-line-value"><span className="script-line-key" title={a.name}>{attributeWords.has(a.name) ? t(attributeWords.get(a.name)!) : a.name}</span> {a.pieces ? <Pieces pieces={a.pieces} script={script} /> : a.value}</span>
             ))}
           {node.text && <span>{node.text}</span>}
           {attributeOf(node, "comment") && <span className="script-line-note">{attributeOf(node, "comment")}</span>}

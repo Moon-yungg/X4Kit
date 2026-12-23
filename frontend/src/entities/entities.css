@@ -1,4 +1,4 @@
-:root { --form-box-width: 420px; --form-slot-width: 32px; }
+:root { --form-box-width: 420px; --form-slot-width: 32px; --film-back: #000; }
 /* Entity lists, entity pages and their special editors; colours and sizes are the kit's tokens (ui/tokens.css) */
 .nav-kinds { display: flex; flex-direction: column; padding: 0 var(--space-8) var(--space-8); }
 .nav-kind { display: flex; align-items: center; gap: var(--space-8); height: 28px; padding: 0 var(--space-8); border: 0; border-radius: var(--radius-field); background: none; color: var(--text-dim); cursor: pointer; text-align: left; }
@@ -27,7 +27,7 @@
 .entity-icon-large { border-radius: var(--radius-card); background: var(--card); box-shadow: var(--edge-shadow); }
 
 .entity-page { display: flex; flex-direction: column; height: 100%; background: var(--pane); }
-.entity-toolbar { flex: none; padding: var(--space-4) var(--space-12); }
+.entity-toolbar { flex: none; flex-wrap: wrap; row-gap: var(--space-4); height: auto; min-height: var(--height-toolbar); padding: var(--space-4) var(--space-12); }
 .entity-scroll { flex: 1; min-height: 0; overflow: auto; container-type: inline-size; }
 .entity-head { display: flex; gap: var(--space-16); align-items: center; padding: var(--space-16) var(--space-24) var(--space-8); }
 .entity-title { min-width: 0; user-select: text; }
@@ -109,17 +109,17 @@
 .recipe-ware > :last-child { min-width: 0; text-align: left; overflow-wrap: anywhere; }
 .empty-part { color: var(--text-dim); padding: var(--space-4) var(--space-8); }
 
-.relations { display: grid; grid-template-columns: repeat(auto-fill, minmax(430px, 1fr)); column-gap: var(--space-24); }
-.relation { display: grid; grid-template-columns: 16px 130px 1fr 62px 74px 24px; align-items: center; gap: var(--space-8); height: 30px; padding-left: var(--space-8); border-left: 2px solid transparent; }
+.relations { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(430px, 100%), 1fr)); column-gap: var(--space-24); }
+.relation { display: grid; grid-template-columns: 16px minmax(60px, 130px) minmax(40px, 1fr) 62px minmax(0, 74px) 24px; align-items: center; gap: var(--space-8); height: 30px; padding-left: var(--space-8); border-left: 2px solid transparent; }
 .relation-changed { border-left-color: var(--accent); }
 .relation > button:first-of-type { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.relation input[type='range'] { width: 100%; }
+.relation input[type='range'] { width: 100%; min-width: 0; }
 .relation input[type='range'].relation-bad::-webkit-slider-thumb { background: var(--danger); }
 .relation input[type='range'].relation-good::-webkit-slider-thumb { background: var(--success); }
-.relation-word { color: var(--text-dim); }
+.relation-word { color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .relation input:not([type='range']) { width: 62px; text-align: right; }
 
-.rows { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-8); padding: 0 var(--space-4) var(--space-8); }
+.rows { overflow-x: auto;  /* a wide table scrolls by itself, not the whole form */ display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-8); padding: 0 var(--space-4) var(--space-8); }
 .rows-cell, .rows-add, .ref-fixed { display: flex; align-items: center; gap: var(--space-8); }
 .rows-remove { width: 1px; }
 .rows-note { margin: 0; padding: 0 var(--space-12) var(--space-4); }
@@ -136,7 +136,7 @@
 
 /* the equipment column takes width from the 3D view: the box grows in height for it */
 :root { --entity-model-height: 340px; --entity-model-height-equipping: min(600px, 72vh); }
-.entity-model:has(.equipment) { height: var(--entity-model-height-equipping); }
+.entity-model:has(.equipment), .entity-model-ship { height: var(--entity-model-height-equipping); }
 .entity-model { height: var(--entity-model-height); display: flex; border-radius: var(--radius-card); overflow: hidden; }
 
 /* the table of a kind (CompareView.tsx): the header and the names stay in sight */
@@ -196,6 +196,19 @@
 .music-spoken { height: auto; align-items: flex-start; }
 .music-spoken .music-title { white-space: normal; overflow: visible; }
 .entity-swatch { display: inline-block; flex: none; border-radius: 3px; }
-.film-box { display: block; width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: var(--radius-field); }
+.film-box { display: block; width: 100%; aspect-ratio: 16 / 9; background: var(--film-back); border-radius: var(--radius-field); }
 .film-dialog .film-box { max-height: 66vh; }
 .rows-share { flex: none; min-width: 48px; text-align: right; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+
+/* a ship's places below its 3D view (Mounts.tsx), and a gun's range (RangeWidget.tsx) */
+:root { --mounts-height: 320px; --angle-field: 84px; }
+.mounts { padding-top: var(--space-12); }
+.mounts-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-8); }
+.mounts-lists { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--space-8) var(--space-16); align-items: start; max-height: var(--mounts-height); overflow: auto; }
+.mount-changed > span:first-child { color: var(--accent); }
+.mount-angles { display: flex; flex-wrap: wrap; gap: var(--space-8); padding: var(--space-4) var(--space-8) var(--space-8); }
+.mount-angles label { display: grid; grid-template-columns: var(--angle-field) auto; align-items: center; gap: 0 var(--space-4); }
+.mount-angles label > .form-note { grid-column: 1 / -1; margin: 0; }
+.mount-angles .ui-input { width: 100%; min-width: 0; }
+.range-box { flex-wrap: wrap; }
+.range-box > .ui-input { flex: 0 1 var(--angle-field); width: var(--angle-field); }

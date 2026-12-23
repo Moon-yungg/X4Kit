@@ -15,8 +15,10 @@ export interface GameState {
   installed?: { id: string; name: string; description: string; folder: string; game: boolean; on: boolean; egosoft: boolean; project: boolean; workshop: string }[];
   project?: ProjectInfo | null;
   error?: string;
+  generation?: number;  // the host's number of this load (shell/reload.ts), not the page's own below
   noGame?: boolean;  // an error because there is no X4 folder
-  notice?: { missingProject?: string } | null;  // the mod open last time is not where it was
+  // the mod open last time is not where it was, or X4Kit ended twice with it and so left it closed
+  notice?: { missingProject?: string; failedProject?: string } | null;
 }
 
 let game: GameState = { state: "loading" };

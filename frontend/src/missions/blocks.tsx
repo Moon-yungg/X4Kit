@@ -183,7 +183,13 @@ export function NewMissionDialog({ levels, onClose }: { levels: { value: string;
     setOpen(key);
   };
   const blockOf = (id: string) => kinds.find((b) => b.id === id)!;
-  const ready = file !== "" && complete(all.mission, form) && steps.length > 0 && steps.every((s) => complete(blockOf(s.block).fields, withTask(blockOf(s.block), s.values)));
+  // what is still needed, in the order it stands on the page
+  const gap = steps.findIndex((s) => !complete(blockOf(s.block).fields, withTask(blockOf(s.block), s.values)));
+  const lackOf = (fields: Field[], v: Values) => t(fields.find((f) => !f.optional && !(v[f.key]?.text ?? "").trim())?.label ?? "");
+  const lacks = !complete(all.mission, form) ? t("Still missing: %1.", lackOf(all.mission, form))
+    : !file ? t("The name needs at least one letter from a to z or a digit: the file of the mission is named after it.")
+    : !steps.length ? t("Add at least one step: what the player has to do.")
+    : gap >= 0 ? t("Still missing in step %1: %2.", gap + 1, lackOf(blockOf(steps[gap].block).fields, withTask(blockOf(steps[gap].block), steps[gap].values))) : "";
   const move = (i: number, by: number) => {
     const next = [...steps];
     [next[i], next[i + by]] = [next[i + by], next[i]];
@@ -208,7 +214,7 @@ export function NewMissionDialog({ levels, onClose }: { levels: { value: string;
   };
   return (
     <Dialog title={t("New mission")} size="wide" className="mission-new" onClose={busy ? null : onClose} closeOnBackdrop={false}
-      footer={<><Button onClick={onClose} disabled={busy}>{t("Cancel")}</Button><Button variant="primary" onClick={() => void create().catch(fail)} disabled={busy || !ready}>{t("Create mission")}</Button></>}>
+      footer={<><Button onClick={onClose} disabled={busy}>{t("Cancel")}</Button><Button variant="primary" onClick={() => void create().catch(fail)} disabled={busy || !!lacks} title={lacks || undefined}>{t("Create mission")}</Button></>}>
       <div className="mission-new-scroll">
       <p className="form-note">{t("Made from the building blocks of the game's own missions and checked against the game's rules for scripts. How it plays has not been tried: test it in the game.")}</p>
       <BlockForm fields={all.mission} values={form} onChange={setValues} levels={levels} />
@@ -241,7 +247,7 @@ export function NewMissionDialog({ levels, onClose }: { levels: { value: string;
         {kinds.map((b) => <Button key={b.id} icon={blockGlyph(b.id)} onClick={() => add(b)}>{t(b.label)}</Button>)}
       </div>
       </div>
-      {error && <p className="form-warning" role="alert">{error}</p>}
+      {error ? <p className="form-warning" role="alert">{error}</p> : lacks && <p className="form-note" role="status">{lacks}</p>}
     </Dialog>
   );
 }

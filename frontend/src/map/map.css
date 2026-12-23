@@ -9,7 +9,8 @@
 }
 .map-page { display: flex; flex-direction: column; height: 100%; background: var(--pane); }
 .map-page .ui-combo { flex: 0 0 160px; width: 160px; min-width: 160px; }
-.map-search { flex: 0 1 190px; min-width: 110px; display: flex; }
+.map-search { flex: 1 1 190px; max-width: 230px; display: flex; }
+.map-mode { flex: 1 1 150px; min-width: 150px; max-width: 200px; }
 .map-body { flex: 1; min-height: 0; display: flex; }
 .map-box { flex: 1; min-width: 0; position: relative; overflow: hidden; background: var(--view); cursor: grab; touch-action: none; }
 .map-box:active { cursor: grabbing; }

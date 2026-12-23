@@ -1,1 +1,21 @@
-:root { --model-space: #050609; --model-sun: #fff3e2; }
+:root { --model-space: #050609; --model-sun: #fff3e2; --model-text: #e8e8eb; --model-text-dim: #a2a4ab; }  /* (the view is dark in both themes) */
+
+/* what the view waits for: the shapes in the middle, their pictures in a corner */
+.model-wait { position: absolute; left: 50%; top: 50%; translate: -50% -50%; display: flex; align-items: center; gap: var(--space-8); padding: var(--space-4) var(--space-12); border-radius: var(--radius-field); background: color-mix(in srgb, var(--model-background) 86%, transparent); color: var(--model-text-dim); pointer-events: none; }
+.model-wait-corner { left: auto; top: auto; right: var(--space-8); bottom: var(--space-8); translate: none; font-size: var(--font-11); }
+/* a model with nothing to see: the line about it, and no empty box */
+.model-view-empty { height: auto; }
+.model-view-empty .model-canvas { display: none; }
+.entity-model:has(> .model-view-empty) { height: auto; }
+
+/* a gun's view all around, in the corner of the 3D view (FireMap.tsx) */
+.fire-map { position: absolute; left: var(--space-8); bottom: var(--space-8); width: calc(var(--fire-map-size) + 2 * var(--space-12)); padding: var(--space-8) var(--space-12); border-radius: var(--radius-field); background: color-mix(in srgb, var(--model-background) 86%, transparent); color: var(--model-text-dim); font-size: var(--font-11); }
+.model-tools > * { max-width: 100%; min-width: 0; }
+.fire-map-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--model-text); }
+.fire-map-view { position: relative; width: var(--fire-map-size); height: var(--fire-map-size); margin: var(--space-12) 0; }
+.fire-map-view canvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+.fire-map-round { border-radius: 50%; }
+.fire-map-nose { position: absolute; inset: calc(-1 * var(--space-8)); pointer-events: none; }
+.fire-map-nose i { position: absolute; left: 50%; top: 0; translate: -50% 0; border: 4px solid transparent; border-top: 0; border-bottom: 6px solid var(--model-text); }
+.fire-map-share { color: var(--model-text); font-size: var(--font-14); }
+.fire-map-way { min-height: 2.6em; }

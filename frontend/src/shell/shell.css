@@ -110,7 +110,9 @@ button.status-item:hover { background: var(--hover); color: var(--text); }
 .palette-list { max-height: 55vh; overflow: auto; padding-bottom: var(--space-4); }
 .palette-row { display: flex; align-items: center; gap: var(--space-8); height: 30px; padding: 0 var(--space-16); cursor: pointer; }
 .palette-row-active { background: var(--accent-soft); }
-.palette-hint { margin-left: auto; color: var(--text-disabled); }
+.palette-name { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.palette-id { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); font-size: var(--font-11); }
+.palette-hint { margin-left: auto; padding-left: var(--space-8); color: var(--text-disabled); white-space: nowrap; }
 .palette-empty { padding: var(--space-12) var(--space-16); color: var(--text-dim); }
 
 .about h1 { margin-bottom: 0; }

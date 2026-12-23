@@ -12,8 +12,9 @@ its own, no runtime.
 
 The script checks the UI, builds into its own folder (`build/deploy/build`), runs the tests and `verify --roundtrip` against
 the installed game, packs `X4Kit.exe`, `x4kit-cli.exe`, `web/` and the changelog into `X4Kit.zip`, refuses a package with a
-path of the computer's user in it, and publishes in `Moon-yungg/X4Kit-Releases`. `latest.json` goes up last. A broken upload is
-continued by running it again.
+path of the computer's user in it, and publishes in `Moon-yungg/X4Kit-Releases`. The release is a draft until every
+file is up with the SHA-256 it has here; then it is published. A broken upload is continued by running it again: what the
+same commit built is not built anew.
 
 The release's number (`X4KIT_BUILD_NUMBER`) is one more than the newest release's; editor and feed must carry the same one.
 A build of one's own has 0: it can look, but never offers an update to itself.
@@ -30,7 +31,8 @@ page: `frontend/src/shell/updates.tsx`.
 - Windows' `tar.exe` unpacks it into `%TEMP%\X4Kit-update\<process>`. "Restart and install" asks about unsaved work, closes
   the window, moves each replaced file to `.x4kit-replaced-N` beside the exe (a running file can be renamed, not
   overwritten), puts the new ones in and starts X4Kit again with the same arguments. On a failure everything goes back and
-  the next start says why. The replaced files go at the next start; those an AI program's `x4kit-cli mcp` still runs from, later.
+  the next start says why. An install cut short (power gone) is
+  undone at the next start. The replaced files go at the next start; those an AI program's `x4kit-cli mcp` still runs from, later.
 - It refuses while another window of the same X4Kit is open, and in a folder it may not write to.
 
 AI programs cannot reach any of it (`update.*` is not in `host/mcp_methods.cpp`).

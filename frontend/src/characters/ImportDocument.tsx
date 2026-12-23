@@ -6,7 +6,7 @@ import { gameLanguage, gameState } from "../game";
 import { t } from "../i18n";
 import { Glyph } from "../icons";
 import { askForMod } from "../shell/ModDialogs";
-import { fail } from "../shell/documents";
+import { fail, requestClose } from "../shell/documents";
 import { closeDocument, openDocument } from "../shell/workbench";
 import { Button, Checkbox, cx, EmptyState, ErrorState, Section, SelectField, Skeleton, Spinner, Switch, TextField, toast, Toolbar, ToolbarSpacer } from "../ui";
 import { CharacterChips, CharacterPicker, GroupChips } from "./CharacterPickers";
@@ -144,8 +144,10 @@ export function ImportDocument({ id: page }: { id: string }) {
     return named.map(({ value, label }) => ({ value, label }));
   }, [preview?.gameBones]);
   const ready = !!preview && !preview.error && !!id && !reading && !busy;
+  const lacks = !c.source ? t("Choose a model first.") : !id ? t("Give it a name first.") : "";
 
   const choose = (file: string) => {
+    if (file === c.source) return;  // (Enter on the path as it is: the bones chosen for it stay)
     // another model has other bones; its file name is a proposal for the name
     const title = fileName(file).replace(/\.[^.]*$/, "").replace(/[_-]+/g, " ");
     change({ source: file, ...(again ? {} : { bones: {}, rigidBone: "" }), ...(c.title ? {} : { title: title.charAt(0).toUpperCase() + title.slice(1) }) });
@@ -163,8 +165,8 @@ export function ImportDocument({ id: page }: { id: string }) {
       if (!again) justMade.add(r.id);
       notesOf.set(r.id, r.notes);
       toast(t("%1 is in your mod now", title), { severity: "success" });
-      closeDocument(doc);
       endImport(page);
+      closeDocument(doc);
       openDocument("mycharacter:" + r.id);
     } catch (e) {
       fail(e as Error);
@@ -194,13 +196,10 @@ export function ImportDocument({ id: page }: { id: string }) {
   return (
     <div className="entity-page">
       <Toolbar label={t("Import an NPC")} className="entity-toolbar">
-        <Button icon={Glyph.Import} variant="primary" disabled={!ready} onClick={() => void run()}>{again ? t("Import again") : t("Add to my mod")}</Button>
+        <Button icon={Glyph.Import} variant="primary" disabled={!ready} title={lacks || undefined} onClick={() => void run()}>{again ? t("Import again") : t("Add to my mod")}</Button>
         {reading && <span className="character-reading"><Spinner />{t("Trying it on")}</span>}
         <ToolbarSpacer />
-        <Button variant="quiet" icon={Glyph.Discard} disabled={busy} onClick={() => {
-          endImport(page);
-          closeDocument(doc);
-        }}>{t("Discard")}</Button>
+        <Button variant="quiet" icon={Glyph.Discard} disabled={busy} onClick={() => void requestClose(doc)}>{t("Discard")}</Button>
       </Toolbar>
       {busy && <ImportProgress />}
       <div className="entity-scroll">
@@ -214,7 +213,7 @@ export function ImportDocument({ id: page }: { id: string }) {
           <Section title={t("Your model")} className="entity-section entity-section-wide">
             <div className="form-row"><span className="form-label">{t("File")}</span><div className="form-control">
               <TextField value={typed} onChange={setTyped} ariaLabel={t("File")} placeholder={t("a .glb file")}
-                onBlur={() => typed.trim() !== c.source && choose(typed.trim())} onKeyDown={(e) => e.key === "Enter" && choose(typed.trim())} />
+                onBlur={() => choose(typed.trim())} onKeyDown={(e) => e.key === "Enter" && choose(typed.trim())} />
               <Button icon={Glyph.Folder} onClick={() => void pick().catch(fail)}>{t("Choose\u2026")}</Button>
             </div></div>
             <div className="form-row"><span className="form-label">{t("Name")}</span><div className="form-control">

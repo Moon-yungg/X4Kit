@@ -184,13 +184,77 @@ std::size_t MergeResult::errors() const {
     return n;
 }
 
-std::unique_ptr<GameFs> GameFs::open(const GameFsOptions& options) {
+FileTable::const_iterator::const_iterator(const FileTable& t, Map::const_iterator under, Map::const_iterator over)
+    : under_(under), under_end_(t.under_->end()), over_(over), over_end_(t.over_.end()) {
+    settle();
+}
+
+void FileTable::const_iterator::settle() {
+    if (over_ == over_end_) from_over_ = false;
+    else from_over_ = under_ == under_end_ || over_->first <= under_->first;
+}
+
+FileTable::const_iterator& FileTable::const_iterator::operator++() {
+    if (from_over_) {
+        if (under_ != under_end_ && under_->first == over_->first) ++under_;
+        ++over_;
+    } else {
+        ++under_;
+    }
+    settle();
+    return *this;
+}
+
+FileTable::const_iterator FileTable::find(const std::string& path) const {
+    auto it = lower_bound(path);
+    return it != end() && it->first == path ? it : end();
+}
+
+const VirtualFile& FileTable::at(const std::string& path) const {
+    auto over = over_.find(path);
+    return over != over_.end() ? over->second : under_->at(path);
+}
+
+VirtualFile& FileTable::edit(const std::string& path) {
+    auto [it, fresh] = over_.try_emplace(path);
+    if (fresh) {
+        if (auto below = under_->find(path); below != under_->end()) it->second = below->second;
+        else ++added_;
+    }
+    return it->second;
+}
+
+GameFs::Layer GameFs::read_layer(const Extension& e, bool project) {
+    Layer l;
+    l.owner = e.id;
+    l.dir = e.dir;
+    for (auto& cat : list_catalogs(e.folder, "ext_")) l.ext.push_back(std::make_shared<Catalog>(Catalog::open(cat)));
+    for (auto& cat : list_catalogs(e.folder, "subst_")) l.subst.push_back(std::make_shared<Catalog>(Catalog::open(cat)));
+    std::error_code ec;
+    for (auto it = std::filesystem::recursive_directory_iterator(e.folder, ec);
+         it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+        if (ec) break;
+        // dot folders and files (.git, editor state) are never game content
+        if (it->path().filename().string().starts_with(".")) {
+            if (it->is_directory()) it.disable_recursion_pending();
+            continue;
+        }
+        if (!it->is_regular_file()) continue;
+        auto key = normalize_path(std::filesystem::relative(it->path(), e.folder).generic_string());
+        if (skip_loose(key)) continue;
+        // a project keeps its substitutes under subst/ (packed into subst_01.cat, docs/PROJECTS.md)
+        if (project && key.starts_with("subst/")) l.subst_loose[key.substr(6)] = it->path();
+        else l.loose[key] = it->path();
+    }
+    return l;
+}
+
+std::unique_ptr<GameFs> GameFs::open(const GameFsOptions& options, const GameFs* without) {
     auto fs = std::unique_ptr<GameFs>(new GameFs());
     fs->game_ = options.game.empty() ? find_game_folder() : options.game;
     if (fs->game_.empty()) throw Error("X4 not found: pass --game <folder> or set X4KIT_GAME");
     if (!is_game_folder(fs->game_)) throw Error(fs->game_.string() + " is not an X4 folder (no 01.cat / version.dat)");
 
-    for (auto& cat : list_catalogs(fs->game_, "")) fs->base_.push_back(std::make_unique<Catalog>(Catalog::open(cat)));
 
     // explicit folders first: on a duplicate id the first one wins, so an open project shadows its installed build
     std::set<std::string> forced;
@@ -238,38 +302,103 @@ std::unique_ptr<GameFs> GameFs::open(const GameFsOptions& options) {
     }
     fs->active_ = x4::load_order(std::move(active), fs->warnings_);
 
+    if (without && fs->lay_over(*without)) return fs;
+
+    for (auto& cat : list_catalogs(fs->game_, "")) fs->base_.push_back(std::make_shared<Catalog>(Catalog::open(cat)));
+    std::vector<Extension> readable;
     for (auto& e : fs->active_) {
-        Layer l;
-        l.owner = e.id;
-        l.dir = e.dir;
-        for (auto& cat : list_catalogs(e.folder, "ext_")) l.ext.push_back(std::make_unique<Catalog>(Catalog::open(cat)));
-        for (auto& cat : list_catalogs(e.folder, "subst_")) l.subst.push_back(std::make_unique<Catalog>(Catalog::open(cat)));
         const bool project = fs->projects_.contains(normalize_path(e.id));
-        std::error_code ec;
-        for (auto it = std::filesystem::recursive_directory_iterator(e.folder, ec);
-             it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
-            if (ec) break;
-            // dot folders and files (.git, editor state) are never game content
-            if (it->path().filename().string().starts_with(".")) {
-                if (it->is_directory()) it.disable_recursion_pending();
-                continue;
-            }
-            if (!it->is_regular_file()) continue;
-            auto key = normalize_path(std::filesystem::relative(it->path(), e.folder).generic_string());
-            if (skip_loose(key)) continue;
-            // a project keeps its substitutes under subst/ (packed into subst_01.cat, docs/PROJECTS.md)
-            if (project && key.starts_with("subst/")) l.subst_loose[key.substr(6)] = it->path();
-            else l.loose[key] = it->path();
+        try {
+            fs->layers_.push_back(read_layer(e, project));
+            readable.push_back(e);
+        } catch (const std::exception& error) {
+            // somebody else's broken mod must not keep the game from opening; the open project says what is wrong with it
+            if (project) throw;
+            fs->warnings_.push_back(e.id + " is left out: " + error.what());
         }
-        fs->layers_.push_back(std::move(l));
     }
+    fs->active_ = std::move(readable);
     fs->build_index();
     return fs;
 }
 
+GameViews open_views(const GameFsOptions& options) {
+    GameViews v;
+    if (options.extension_folders.size() != 1) {
+        v.with = v.without = GameFs::open(options);
+        return v;
+    }
+    v.project = parse_extension(options.extension_folders[0]).id;
+    auto o = options;
+    o.extension_folders.clear();
+    o.exclude_ids.push_back(v.project);
+    v.without = GameFs::open(o);
+    v.with = GameFs::open(options, v.without.get());
+    return v;
+}
+
+// one view of the extension's own files: later catalogs win, loose files win over catalogs
+std::map<std::string, FileRef> GameFs::own_files(const Layer& l) {
+    std::map<std::string, FileRef> own;
+    for (auto& cat : l.ext)
+        for (auto& e : cat->entries()) own[e.key] = {e.key, l.owner, Source::ExtCatalog, cat.get(), &e, {}, e.size};
+    for (auto& [key, p] : l.loose) {
+        std::error_code ec;
+        own[key] = {key, l.owner, Source::Loose, nullptr, nullptr, p, std::filesystem::file_size(p, ec)};
+    }
+    return own;
+}
+
+bool GameFs::lay_over(const GameFs& without) {
+    if (without.game_ != game_ || projects_.size() != 1) return false;
+    // the other extensions, and their order, have to be the same
+    std::vector<std::string> before;
+    const Extension* project = nullptr;
+    std::set<std::string> after;
+    std::size_t at = 0;
+    for (auto& e : active_) {
+        if (projects_.contains(normalize_path(e.id))) {
+            project = &e;
+            continue;
+        }
+        if (at >= without.active_.size() || without.active_[at].id != e.id || without.active_[at].folder != e.folder) return false;
+        ++at;
+        if (project) after.insert(e.id);
+    }
+    if (!project || at != without.active_.size()) return false;
+    Layer l = read_layer(*project, true);
+    // a substitute can bring a path into the base game, which changes what other extensions' files there are
+    if (!l.subst.empty() || !l.subst_loose.empty()) return false;
+
+    base_ = without.base_;
+    layers_ = without.layers_;
+    tombstones_ = without.tombstones_;
+    files_ = without.files_;
+    const std::string prefix = "extensions/" + normalize_path(l.dir) + "/";
+    for (auto& [key, ref] : own_files(l)) {
+        auto below = without.files_.find(key);
+        if ((below != without.files_.end() && below->second.base) || key.starts_with("extensions/")) {
+            auto& vf = files_.edit(key);
+            vf.path = key;
+            vf.patches.insert(std::find_if(vf.patches.begin(), vf.patches.end(), [&](auto& p) { return after.contains(p.owner); }), ref);
+        } else {
+            FileRef r = ref;
+            r.path = prefix + key;
+            auto& vf = files_.edit(r.path);
+            vf.path = r.path;
+            if (vf.base) vf.patches.push_back(r);
+            else vf.base = r;
+        }
+    }
+    l.loose.clear();
+    layers_.push_back(std::move(l));
+    return true;
+}
+
 void GameFs::build_index() {
+    FileTable::Map files;
     auto add_base = [&](FileRef r) {
-        auto& vf = files_[r.path];
+        auto& vf = files[r.path];
         vf.path = r.path;
         vf.base = std::move(r);
     };
@@ -277,8 +406,8 @@ void GameFs::build_index() {
         for (auto& e : cat->entries()) {
             // a 0-byte entry over a file of an earlier catalog deletes it: how a patch moved files out of the base
             // game (07.cat empties the transdrone container files the Terran DLC now ships)
-            if (e.size == 0 && files_.contains(e.key)) {
-                files_.erase(e.key);
+            if (e.size == 0 && files.contains(e.key)) {
+                files.erase(e.key);
                 ++tombstones_;
                 continue;
             }
@@ -295,33 +424,28 @@ void GameFs::build_index() {
         }
 
     for (auto& l : layers_) {
-        // one view of the extension's own files: later catalogs win, loose files win over catalogs
-        std::map<std::string, FileRef> own;
-        for (auto& cat : l.ext)
-            for (auto& e : cat->entries()) own[e.key] = {e.key, l.owner, Source::ExtCatalog, cat.get(), &e, {}, e.size};
-        for (auto& [key, p] : l.loose) {
-            std::error_code ec;
-            own[key] = {key, l.owner, Source::Loose, nullptr, nullptr, p, std::filesystem::file_size(p, ec)};
-        }
+        auto own = own_files(l);
         const std::string prefix = "extensions/" + normalize_path(l.dir) + "/";
         for (auto& [key, ref] : own) {
-            auto it = files_.find(key);
-            bool targets_existing = (it != files_.end() && it->second.base) || key.starts_with("extensions/");
+            auto it = files.find(key);
+            bool targets_existing = (it != files.end() && it->second.base) || key.starts_with("extensions/");
             if (targets_existing) {
-                auto& vf = files_[key];
+                auto& vf = files[key];
                 vf.path = key;
                 vf.patches.push_back(ref);
             } else {
                 // a file the base does not have: it is the extension's own, addressed through its folder
                 FileRef r = ref;
                 r.path = prefix + key;
-                auto& vf = files_[r.path];
+                auto& vf = files[r.path];
                 vf.path = r.path;
                 if (vf.base) vf.patches.push_back(r);
                 else vf.base = r;
             }
         }
     }
+    files_ = FileTable(std::move(files));
+    for (auto& l : layers_) l.loose.clear(), l.subst_loose.clear();
 }
 
 std::string GameFs::game_version() const {

@@ -11,6 +11,8 @@
 //   --no-activate          show the window without taking the focus from the user's window
 //   --minimized            start minimized without activation (the page works but does not paint: no screenshots)
 //   --offscreen            a window outside every monitor, no taskbar button, never activated: automated runs
+//   With --automation or --offscreen no dialog of Windows opens either: a choice of a file or folder counts as cancelled,
+//   unless the script has given the path (the step "pick" of drive.mjs)
 #include <windows.h>
 #include <objbase.h>
 #include <shellapi.h>
@@ -73,6 +75,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     {
         x4host::HostWindow window(instance, options);
         if (automation_port > 0 && fake_camera.empty()) window.keep_camera_off();
+        if (automation_port > 0 || offscreen) window.keep_dialogs_off();
         if (window.create(show, offscreen)) code = window.run();
     }
     x4host::UpdateService::install_prepared(arguments);

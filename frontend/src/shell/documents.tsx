@@ -1,7 +1,7 @@
 // The document tabs: which page a tab id shows, its title and "*", saving and closing
 import type { IDockviewPanelHeaderProps, IDockviewPanelProps } from "dockview-react";
-import { useState, type FunctionComponent } from "react";
-import { discard, draftsOf, isDirty, kResearchTree, parseEntityDoc, parseMissionDoc, parseTableDoc, saveDrafts, useDraft, useDraftVersion } from "../entities/drafts";
+import { useRef, useState, type FunctionComponent } from "react";
+import { dirtyDocs, discard, draftsOf, isDirty, kResearchTree, parseEntityDoc, parseMissionDoc, parseTableDoc, saveDrafts, unfinishedDocs, useDraft, useDraftVersion, useSaving, whenOperated } from "../entities/drafts";
 import { EntityDocument } from "../entities/EntityDocument";
 import { EntityIcon } from "../entities/EntityIcon";
 import { kindById, useEntities, useKinds } from "../entities/model";
@@ -16,12 +16,13 @@ import { characterName, useCharacter, useCharacters } from "../characters/model"
 import { MyCharacterDocument } from "../characters/MyCharacterDocument";
 import { ShipImport } from "../ships/ShipImport";
 import { lazy as lazyPage, Suspense as PageSuspense } from "react";
-import { saveRecorder } from "../capture/recorderState";
+import "../capture/recorderState";  // (how a recording saves)
 // (the face recorder brings the tracker and its measured table: loaded with its first tab)
 const FaceRecorder = lazyPage(() => import("../capture/FaceRecorder").then((m) => ({ default: m.FaceRecorder })));
 import { FileIcon } from "../FileIcon";
 import type { FileEntry } from "../FileTree";
 import { FileView } from "../FileView";
+import { fileDoc } from "../fileDraft";
 import { gameState, useGame, useGeneration } from "../game";
 import { t, useLanguage } from "../i18n";
 import { Glyph, glyph } from "../icons";
@@ -43,52 +44,64 @@ import { AboutPage } from "./AboutPage";
 import { CheckPage } from "./CheckPage";
 import { SettingsPage } from "./SettingsPage";
 import { StartPage } from "./StartPage";
+import { commitTyping } from "./commands";
 import { askForMod } from "./ModDialogs";
 import { closeDocument, dockApi, pinDocument, useWorkbench } from "./workbench";
 
 export const fail = (e: Error) => void toast(e.message, { severity: "danger", duration: 0 });
 
-// saving needs a mod to save into: the first Save asks for one and then goes on
-export const saveDocument = (doc: string) => (doc.startsWith("facerecorder:") ? saveRecorder(doc) : saveDocuments(doc === "map" ? movedClusters() : draftsOf(doc)));
+// Saving needs a mod to save into: the first Save asks for one and then goes on. True: all of it stands in the mod now;
+// what could not be saved stays as it is, each with its reason in a message
+export async function saveDocument(doc: string): Promise<boolean> {
+  await whenOperated();
+  return saveDocuments(draftsOf(doc));
+}
 export async function saveDocuments(docs: string[]): Promise<boolean> {
   if (!docs.length) return true;
-  if (!gameState().project && !(await askForMod())) return false;
-  try {
-    await saveDrafts(docs);
-    toast(t("Saved to your mod"), { severity: "success" });
-    return true;
-  } catch (e) {
-    fail(e as Error);
-    return false;
-  }
+  // (a free recording becomes an animation page and needs no mod yet)
+  if (!gameState().project && docs.some((d) => d !== "facerecorder:new") && !(await askForMod())) return false;
+  const { saved, failed } = await saveDrafts(docs);
+  if (saved.some((d) => !d.startsWith("facerecorder:"))) toast(t("Saved to your mod"), { severity: "success" });
+  [...new Set(failed.map((f) => f.error.message))].filter(Boolean).forEach((m) => fail(new Error(m)));
+  return !failed.length;
+}
+export async function saveAll(): Promise<boolean> {
+  await whenOperated();
+  return saveDocuments(dirtyDocs());
 }
 
 let ask: ((doc: string) => void) | null = null;
 // what closing a tab would lose: a table's edits that no form of their own holds open
 const lost = (doc: string) => (parseTableDoc(doc) === null && doc !== kResearchTree ? draftsOf(doc) : draftsOf(doc).filter((d) => !dockApi()?.getPanel(d)));
-export function requestClose(doc: string) {
-  if (lost(doc).length && ask) ask(doc);
+const isUnfinished = (doc: string) => unfinishedDocs().includes(doc);
+export async function requestClose(doc: string) {
+  commitTyping();
+  await whenOperated();
+  if ((lost(doc).length || isUnfinished(doc)) && ask) ask(doc);
   else closeDocument(doc);
 }
 export function CloseDialog() {
   const [doc, setDoc] = useState("");
+  const saving = useSaving();
   ask = setDoc;
   if (!doc) return null;
+  const form = isUnfinished(doc);  // an import: there is nothing yet that could be saved
   const close = () => {
-    lost(doc).forEach(discard);
+    lost(doc).concat(doc).forEach(discard);
     closeDocument(doc);
     setDoc("");
   };
   return (
-    <Dialog title={t("Save your changes?")} size="narrow" onClose={() => setDoc("")}
+    <Dialog title={form ? t("Close without finishing?") : t("Save your changes?")} size="narrow" onClose={saving ? null : () => setDoc("")}
       footer={
         <>
-          <Button onClick={() => setDoc("")}>{t("Cancel")}</Button>
-          <Button variant="danger" onClick={close}>{t("Discard")}</Button>
-          <Button variant="primary" onClick={() => void saveDocument(doc).then((ok) => ok && (closeDocument(doc), setDoc("")))}>{t("Save")}</Button>
+          <Button disabled={saving} onClick={() => setDoc("")}>{t("Cancel")}</Button>
+          <Button variant="danger" disabled={saving} onClick={close}>{t("Discard")}</Button>
+          {/* (what fails says why; the page stays open with its edits) */}
+          {!form && <Button variant="primary" disabled={saving} onClick={() => void saveDocument(doc).then((ok) => (ok && !lost(doc).length && closeDocument(doc), setDoc("")))}>{t("Save")}</Button>}
         </>
       }>
-      <p>{t("Without saving, your edits are lost.")}</p>
+      <p>{form ? t("What you filled in here is not in your mod yet. Closed, it is lost.") : t("Without saving, your edits are lost.")}</p>
     </Dialog>
   );
 }
@@ -97,7 +110,11 @@ function EntityTitle({ doc }: { doc: string }) {
   const at = parseEntityDoc(doc)!;
   const draft = useDraft(doc);
   const { rows } = useEntities(at.kind);
-  const name = draft.changes.name?.text ?? rows?.find((r) => r.id === at.id)?.name ?? at.id;
+  // (an item one removed is in no list any more: its tab keeps the name it had)
+  const last = useRef("");
+  const known = rows?.find((r) => r.id === at.id)?.name;
+  if (known) last.current = known;
+  const name = draft.changes.name?.text || known || last.current || at.id;
   return (
     <>
       <EntityIcon kind={at.kind} id={at.id} />
@@ -197,24 +214,28 @@ export function DocumentTab(props: IDockviewPanelHeaderProps) {
   const file = kind === "file" ? id.slice(5) : "";
   return (
     <div className={cx("doc-tab", preview === id && "doc-tab-preview")} title={file || undefined} onDoubleClick={() => pinDocument(id)}
-      onAuxClick={(e) => e.button === 1 && requestClose(id)}>
+      onAuxClick={(e) => e.button === 1 && void requestClose(id)}>
       {kind === "table" ? <TableTitle doc={id} /> : kind === "map" ? <MapTitle /> : kind === "entity" ? <EntityTitle doc={id} />
         : kind === "mission" ? <MissionTitle doc={id} />
         : kind === "uicolours" ? <ColoursTab /> : kind === kResearchTree ? <ResearchTab /> : kind === "uimenu" ? <MenuTab doc={id} />
         : kind === "script" ? <ScriptTitle doc={id} />
         : kind.endsWith("character") ? <CharacterTitle doc={id} />
         : kind.endsWith("animation") ? <AnimationTitle doc={id} />
-        : file ? <><FileIcon name={file} directory={false} /><span className="tab-name">{file.split("/").pop()}</span></>
+        : file ? <FileTitle path={file} />
         : <><span className="ui-glyph">{glyph((pages[kind] ?? pages.start).glyph)}</span><span className="tab-name">{t((pages[kind] ?? pages.start).label)}</span></>}
       <IconButton className="doc-tab-close" icon={Glyph.Cancel} label={t("Close")} onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => {
           e.stopPropagation();
-          requestClose(id);
+          void requestClose(id);
         }} />
     </div>
   );
 }
 
+function FileTitle({ path }: { path: string }) {
+  useDraftVersion();
+  return <><FileIcon name={path} directory={false} /><span className="tab-name">{path.split("/").pop()}{isDirty(fileDoc(path)) && " *"}</span></>;
+}
 const EntityPanel = ({ params }: IDockviewPanelProps<{ id: string }>) => {
   const at = parseEntityDoc(params.id);
   return at && <EntityDocument kind={at.kind} id={at.id} />;
@@ -224,7 +245,7 @@ const FilePanel = ({ params }: IDockviewPanelProps<{ id: string; file?: FileEntr
   const project = useGame().project ?? null;
   const path = params.id.slice(5);
   const file = params.file ?? { name: path.split("/").pop()!, path, size: 0, source: "", owner: "", patches: [] };
-  return <FileView file={file} project={project} generation={generation} onNotice={(n) => toast(n.text, { severity: n.error ? "danger" : "success" })} />;
+  return <FileView key={path} file={file} project={project} generation={generation} />;
 };
 function MapTitle() {
   useDraftVersion();

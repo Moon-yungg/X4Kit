@@ -4,6 +4,7 @@
 // docs/formats/extensions.md (layering) and docs/formats/xml_diff.md (merge)
 #include <cstdint>
 #include <filesystem>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -107,9 +108,57 @@ struct MergeResult {
     std::size_t errors() const;
 };
 
+// Every virtual file by its normalized path, in order. The game has half a million of them, so a view with an open mod
+// is a few changed files lying over the shared table of the view without it.
+class FileTable {
+public:
+    using Map = std::map<std::string, VirtualFile>;
+
+    class const_iterator {
+    public:
+        using iterator_category = std::forward_iterator_tag;
+        using value_type = Map::value_type;
+        using difference_type = std::ptrdiff_t;
+        using pointer = const value_type*;
+        using reference = const value_type&;
+        const_iterator() = default;
+        reference operator*() const { return from_over_ ? *over_ : *under_; }
+        pointer operator->() const { return &**this; }
+        const_iterator& operator++();
+        const_iterator operator++(int) { auto old = *this; ++*this; return old; }
+        bool operator==(const const_iterator& o) const { return under_ == o.under_ && over_ == o.over_; }
+
+    private:
+        friend class FileTable;
+        const_iterator(const FileTable& t, Map::const_iterator under, Map::const_iterator over);
+        void settle();  // which of the two comes next; one path in both: the upper
+        Map::const_iterator under_, under_end_, over_, over_end_;
+        bool from_over_ = false;
+    };
+
+    FileTable() : under_(std::make_shared<Map>()) {}
+    explicit FileTable(Map all) : under_(std::make_shared<const Map>(std::move(all))) {}
+    const_iterator begin() const { return {*this, under_->begin(), over_.begin()}; }
+    const_iterator end() const { return {*this, under_->end(), over_.end()}; }
+    const_iterator lower_bound(const std::string& path) const { return {*this, under_->lower_bound(path), over_.lower_bound(path)}; }
+    const_iterator find(const std::string& path) const;
+    const VirtualFile& at(const std::string& path) const;  // throws std::out_of_range
+    bool contains(const std::string& path) const { return over_.contains(path) || under_->contains(path); }
+    std::size_t size() const { return under_->size() + added_; }
+
+    VirtualFile& edit(const std::string& path);  // the file to change in this view alone; a new one is empty
+
+private:
+    std::shared_ptr<const Map> under_;
+    Map over_;
+    std::size_t added_ = 0;  // those of over_ that under_ does not have
+};
+
 class GameFs {
 public:
-    static std::unique_ptr<GameFs> open(const GameFsOptions& options);
+    // `without`: the same game without the open project (options.extension_folders); what the two share is taken from it
+    // instead of being read and kept a second time
+    static std::unique_ptr<GameFs> open(const GameFsOptions& options, const GameFs* without = nullptr);
 
     const std::filesystem::path& game_folder() const { return game_; }
     std::string game_version() const;  // version.dat, e.g. "800"
@@ -119,7 +168,7 @@ public:
     std::size_t catalog_count() const;
     std::size_t tombstones() const { return tombstones_; }  // base files deleted by a later 0-byte entry
 
-    const std::map<std::string, VirtualFile>& files() const { return files_; }
+    const FileTable& files() const { return files_; }
     const VirtualFile* find(std::string_view path) const;  // any spelling; normalized here
     std::vector<std::uint8_t> read(const FileRef& f) const;
 
@@ -129,24 +178,32 @@ public:
 
 private:
     struct Layer {
-        Layer() = default;
-        Layer(Layer&&) = default;
-        Layer(const Layer&) = delete;  // move-only (catalogs are owned); lets vector move instead of copy
         std::string owner;
         std::string dir;  // Extension::dir: its own files are extensions/<dir>/...
-        std::vector<std::unique_ptr<Catalog>> ext, subst;
-        std::map<std::string, std::filesystem::path> loose, subst_loose;
+        std::vector<std::shared_ptr<const Catalog>> ext, subst;
+        std::map<std::string, std::filesystem::path> loose, subst_loose;  // (only until the index is built)
     };
+    static Layer read_layer(const Extension& e, bool project);
+    static std::map<std::string, FileRef> own_files(const Layer& l);
     void build_index();
+    bool lay_over(const GameFs& without);  // false: the two differ in more than the project
 
     std::filesystem::path game_;
-    std::vector<std::unique_ptr<Catalog>> base_;
+    std::vector<std::shared_ptr<const Catalog>> base_;
     std::vector<Extension> all_, active_;
     std::vector<Layer> layers_;  // parallel to active_
     std::vector<std::string> warnings_;
-    std::map<std::string, VirtualFile> files_;
+    FileTable files_;
     std::size_t tombstones_ = 0;
     std::set<std::string> projects_;  // ids from extension_folders (normalized)
 };
+
+// the game with the one open project (options.extension_folders) and without it, as the stores want both; no project:
+// the same view twice
+struct GameViews {
+    std::shared_ptr<const GameFs> with, without;
+    std::string project;  // its id
+};
+GameViews open_views(const GameFsOptions& options);
 
 }  // namespace x4

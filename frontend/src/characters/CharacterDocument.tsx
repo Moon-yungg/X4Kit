@@ -1,11 +1,12 @@
 // One NPC of the game: its look in 3D, the parts it is made of, and the groups the game picks it from
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { request } from "../bridge";
-import { characterDoc, discard, forgetSaved, isDirty, justSaved, myCharacterDoc, redo, setField, undo, useDraft } from "../entities/drafts";
+import { characterDoc, discard, forgetSaved, isDirty, justSaved, myCharacterDoc, redo, setField, undo, useDraft, useSaving } from "../entities/drafts";
 import { useGeneration } from "../game";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { pickFolder } from "../project";
+import { shortcutText } from "../shell/commands";
 import { fail, saveDocument } from "../shell/documents";
 import { openDocument, pinDocument } from "../shell/workbench";
 import { Banner, Button, cx, ErrorState, IconButton, Section, Skeleton, toast, Toolbar, ToolbarSpacer } from "../ui";
@@ -52,7 +53,7 @@ export function CharacterDocument({ id }: { id: string }) {
   const [part, setPart] = useState("");  // the one chosen last: what Export saves
   const [copying, setCopying] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const draft = useDraft(doc);
+  const draft = useDraft(doc), saving = useSaving();
   useEffect(() => {
     let live = true;
     request<Details | null>("character.get", { id }).then((d) => live && setDetails(d), fail);
@@ -91,8 +92,8 @@ export function CharacterDocument({ id }: { id: string }) {
   return (
     <div className="entity-page">
       <Toolbar label={name} className="entity-toolbar">
-        <Button icon={Glyph.Save} variant={dirty ? "primary" : "default"} disabled={!dirty} title="Ctrl+S" onClick={() => void saveDocument(doc)}>{t("Save")}</Button>
-        <Button icon={Glyph.Discard} variant="quiet" disabled={!dirty} onClick={() => discard(doc)}>{t("Discard")}</Button>
+        <Button icon={Glyph.Save} variant={dirty ? "primary" : "default"} disabled={!dirty || saving} title={shortcutText("Ctrl+S")} onClick={() => void saveDocument(doc)}>{t("Save")}</Button>
+        <Button icon={Glyph.Discard} variant="quiet" disabled={!dirty || saving} onClick={() => discard(doc)}>{t("Discard")}</Button>
         <IconButton icon={Glyph.Undo} label={t("Undo")} disabled={!draft.past.length} onClick={() => undo(doc)} />
         <IconButton icon={Glyph.Redo} label={t("Redo")} disabled={!draft.future.length} onClick={() => redo(doc)} />
         <ToolbarSpacer />

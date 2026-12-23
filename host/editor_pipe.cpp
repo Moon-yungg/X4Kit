@@ -9,6 +9,7 @@
 #include <mutex>
 #include <optional>
 
+#include "json_text.h"
 #include "settings.h"
 #include "x4/error.h"
 
@@ -101,7 +102,7 @@ public:
     json call(const std::string& method, const json& params) override {
         const auto id = ++last_;
         std::string line;
-        if (!write_line(pipe_.h, nullptr, json{{"id", id}, {"method", method}, {"params", params}}.dump(-1, ' ', false, json::error_handler_t::replace)) ||
+        if (!write_line(pipe_.h, nullptr, dump_json({{"id", id}, {"method", method}, {"params", params}})) ||
             !read_line(pipe_.h, nullptr, rest_, line))
             throw x4::Error("X4Kit was closed. Call x4_connect to go on without it, or once it is open again.");
         auto reply = json::parse(line);
@@ -165,7 +166,10 @@ void EditorPipe::listen() {
             }
             auto& c = clients.emplace_back();
             c.thread = std::thread([this, pipe, &c] {
-                serve(pipe);
+                try {
+                    serve(pipe);
+                } catch (...) {  // (out of memory: this client is gone, nobody else)
+                }
                 c.over = true;
             });
         }
@@ -205,7 +209,7 @@ void EditorPipe::serve(void* pipe) {
         }
         out.erase("type");
         out["id"] = id;
-        if (!write_line(pipe, stop_, out.dump(-1, ' ', false, json::error_handler_t::replace))) break;
+        if (!write_line(pipe, stop_, dump_json(out))) break;
     }
 }
 

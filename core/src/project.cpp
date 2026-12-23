@@ -5,8 +5,11 @@
 #include <fstream>
 #include <map>
 
+#include "x4/entity.h"
 #include "x4/error.h"
 #include "x4/extension.h"
+#include "x4/files.h"
+#include "x4/message.h"
 #include "x4/xml.h"
 
 namespace x4 {
@@ -17,30 +20,44 @@ constexpr const char* kMarker = ".x4kit-build";
 
 bool is_loose_ui(const std::string& key) { return key == "ui.xml" || key.starts_with("ui/"); }
 
+// what an extension is installed under: its id, unless it remembers another name. A mod can be opened with any id, but
+// "..", "a/b" or "con" would build it somewhere else, or nowhere
+std::filesystem::path folder_for(const Extension& e) {
+    if (!is_folder_name(e.dir))
+        throw MessageError({L("The game loads a mod from a folder named by its id, and Windows cannot have a folder \"%1\": change the id in content.xml."), {e.dir}});
+    return utf8_path(e.dir);
+}
+
+// a folder being built, gone again unless it was put in its place
+struct Building {
+    std::filesystem::path at;
+    explicit Building(const std::filesystem::path& dest) : at(name_beside(dest)) { std::filesystem::create_directories(at); }
+    ~Building() {
+        std::error_code ec;
+        std::filesystem::remove_all(at, ec);
+    }
+};
+
+std::string generic_utf8(const std::filesystem::path& p) {
+    auto s = p.generic_u8string();
+    return {s.begin(), s.end()};
+}
+
 }  // namespace
 
 ProjectFiles scan_project(const std::filesystem::path& project) {
     if (!std::filesystem::exists(project / "content.xml")) throw Error(project.string() + " has no content.xml");
     ProjectFiles out;
-    std::error_code ec;
-    for (auto it = std::filesystem::recursive_directory_iterator(project, ec);
-         it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
-        if (ec) throw Error("cannot read " + project.string() + ": " + ec.message());
-        if (it->path().filename().string().starts_with(".")) {
-            if (it->is_directory()) it.disable_recursion_pending();
-            continue;
-        }
-        if (!it->is_regular_file()) continue;
-        auto u8 = std::filesystem::relative(it->path(), project).generic_u8string();
-        std::string rel(u8.begin(), u8.end());
+    for (auto& file : files_below(project, [](auto& p) { return p.filename().native().starts_with(L"."); })) {
+        const std::string rel = generic_utf8(file.lexically_relative(project));
         std::string key = normalize_path(rel);
         if (key == "content.xml") continue;
         auto dot = key.rfind('.');
         std::string ext = dot == std::string::npos ? "" : key.substr(dot);
         if (ext == ".cat" || ext == ".dat") throw Error(rel + ": a project holds files, not catalogs");
-        if (key.starts_with("subst/")) out.subst.push_back({rel.substr(6), it->path()});
-        else if (is_loose_ui(key)) out.loose.push_back({rel, it->path()});
-        else out.ext.push_back({rel, it->path()});
+        if (key.starts_with("subst/")) out.subst.push_back({rel.substr(6), file});
+        else if (is_loose_ui(key)) out.loose.push_back({rel, file});
+        else out.ext.push_back({rel, file});
     }
     auto by_path = [](const CatalogInput& a, const CatalogInput& b) { return a.path < b.path; };
     std::sort(out.ext.begin(), out.ext.end(), by_path);
@@ -51,6 +68,12 @@ ProjectFiles scan_project(const std::filesystem::path& project) {
 
 bool is_packed_extension(const std::filesystem::path& folder) {
     return !list_catalogs(folder, "ext_").empty() || !list_catalogs(folder, "subst_").empty();
+}
+
+static std::string read_bytes(const std::filesystem::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    if (!f) throw Error("cannot open " + p.string());
+    return {std::istreambuf_iterator<char>(f), {}};
 }
 
 UnpackResult unpack_extension(const std::filesystem::path& packed, const std::filesystem::path& out,
@@ -76,34 +99,35 @@ UnpackResult unpack_extension(const std::filesystem::path& packed, const std::fi
     for (auto* group : {&ext, &subst})
         for (auto& [key, s] : *group) total += s.entry->size;
     std::vector<std::filesystem::path> loose;
-    for (auto& f : std::filesystem::recursive_directory_iterator(packed, ec)) {
-        if (!f.is_regular_file()) continue;
-        auto rel = std::filesystem::relative(f.path(), packed).generic_string();
-        const auto name = f.path().filename().string();
+    for (auto& f : files_below(packed)) {
+        const auto rel = generic_utf8(f.lexically_relative(packed)), name = generic_utf8(f.filename());
         const bool catalog = rel.find('/') == std::string::npos && (name.ends_with(".cat") || name.ends_with(".dat"));
         if (catalog || rel == "content.xml" || name.starts_with(".")) continue;
-        loose.push_back(f.path());
-        total += f.file_size();
+        loose.push_back(f);
+        total += std::filesystem::file_size(f);
     }
+    // (a path that leaves the folder is a hostile catalog: found before anything is written)
+    for (auto* group : {&ext, &subst})
+        for (auto& [key, s] : *group) safe_relative(s.entry->path);
     if (auto room = std::filesystem::space(out.has_parent_path() ? out.parent_path() : out, ec); !ec && room.available < total + total / 20)
         throw Error("not enough room: " + std::to_string(total / 1'000'000) + " MB needed, " +
                     std::to_string(room.available / 1'000'000) + " MB free");
 
     UnpackResult r;
     std::filesystem::create_directories(out);
-    std::filesystem::copy_file(packed / "content.xml", out / "content.xml");
+    write_file(out / "content.xml", read_bytes(packed / "content.xml"));
     // the published folder name: the mod's own paths (index entries, materials) say extensions/<it>/
     {
-        auto u = packed.filename().u8string();
-        std::ofstream(out / ".x4kit-folder") << std::string(u.begin(), u.end()) << "\n";
+        write_file(out / ".x4kit-folder", generic_utf8(packed.filename()) + "\n");
     }
     auto write = [&](const std::filesystem::path& dest, const Source& s) {
-        // (a path that escapes the folder would be a hostile catalog)
-        if (s.entry->key.find("..") != std::string::npos || s.entry->key.starts_with("/"))
-            throw Error("bad path in " + s.catalog->cat_path().string() + ": " + s.entry->path);
         std::filesystem::create_directories(dest.parent_path());
         auto bytes = s.catalog->read(*s.entry);
-        std::ofstream(dest, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        // (a new folder: nothing to replace, and thousands of files, so not write_file)
+        std::ofstream f(dest, std::ios::binary);
+        f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        f.close();
+        if (!f) throw Error("cannot write " + dest.string());
         // the catalog's time again, so that a new pack writes the same lines
         std::filesystem::last_write_time(dest, std::chrono::clock_cast<std::chrono::file_clock>(
                                                    std::chrono::sys_seconds(std::chrono::seconds(s.entry->mtime))), ec);
@@ -114,15 +138,15 @@ UnpackResult unpack_extension(const std::filesystem::path& packed, const std::fi
     for (auto& [key, s] : ext) {
         if (is_loose_ui(key) || key.starts_with("subst/"))
             r.notes.push_back(s.entry->path + ": in a catalog, but its path makes the source form treat it otherwise");
-        write(out / utf8_path(s.entry->path), s);
+        write(out / safe_relative(s.entry->path), s);
         ++r.ext;
     }
     for (auto& [key, s] : subst) {
-        write(out / "subst" / utf8_path(s.entry->path), s);
+        write(out / "subst" / safe_relative(s.entry->path), s);
         ++r.subst;
     }
     for (auto& f : loose) {
-        auto dest = out / std::filesystem::relative(f, packed);
+        auto dest = out / f.lexically_relative(packed);
         std::filesystem::create_directories(dest.parent_path());
         std::filesystem::copy_file(f, dest);
         done += std::filesystem::file_size(f);
@@ -154,6 +178,10 @@ void create_project(const std::filesystem::path& dir, const NewProject& p) {
     save_xml(doc, dir / "content.xml");
 }
 
+[[noreturn]] static void throw_same_folder(const std::filesystem::path& folder) {
+    throw MessageError({L("%1 is the mod itself, or holds it: choose another folder to put it in."), {generic_utf8(folder)}});
+}
+
 PackResult pack_project(const std::filesystem::path& project, const std::filesystem::path& out) {
     auto ext = parse_extension(project);
     auto files = scan_project(project);
@@ -163,24 +191,23 @@ PackResult pack_project(const std::filesystem::path& project, const std::filesys
             if (normalize_path(f.path).ends_with(".xml")) load_xml_file(f.source);
 
     PackResult r;
-    r.folder = out / utf8_path(ext.dir);
-    if (std::filesystem::exists(r.folder)) {
-        if (!std::filesystem::exists(r.folder / kMarker))
-            throw Error(r.folder.string() + " exists and was not made by x4kit pack; not replacing it");
-        std::filesystem::remove_all(r.folder);
-    }
-    std::filesystem::create_directories(r.folder);
-    std::filesystem::copy_file(project / "content.xml", r.folder / "content.xml");
+    r.folder = out / folder_for(ext);
+    if (is_inside(project, r.folder)) throw_same_folder(r.folder);
+    if (std::filesystem::exists(r.folder) && !std::filesystem::exists(r.folder / kMarker))
+        throw Error(r.folder.string() + " exists and was not made by x4kit pack; not replacing it");
+    const Building made(r.folder);
+    std::filesystem::copy_file(project / "content.xml", made.at / "content.xml");
     // the name it is published under goes with it: an install of a renamed build still lands there
-    std::ofstream(r.folder / ".x4kit-folder") << ext.dir << "\n";
-    if (!files.ext.empty()) write_catalog(r.folder / "ext_01.cat", files.ext);
-    if (!files.subst.empty()) write_catalog(r.folder / "subst_01.cat", files.subst);
+    write_file(made.at / ".x4kit-folder", ext.dir + "\n");
+    if (!files.ext.empty()) write_catalog(made.at / "ext_01.cat", files.ext);
+    if (!files.subst.empty()) write_catalog(made.at / "subst_01.cat", files.subst);
     for (auto& f : files.loose) {
-        auto dest = r.folder / utf8_path(f.path);
+        auto dest = made.at / utf8_path(f.path);
         std::filesystem::create_directories(dest.parent_path());
         std::filesystem::copy_file(f.source, dest);
     }
-    std::ofstream(r.folder / kMarker) << "built by x4kit-cli pack from " << project.string() << "\n";
+    write_file(made.at / kMarker, "built by x4kit-cli pack from " + generic_utf8(project) + "\n");
+    replace_folder(made.at, r.folder);
     r.ext = files.ext.size();
     r.subst = files.subst.size();
     r.loose = files.loose.size();
@@ -192,28 +219,25 @@ std::vector<std::filesystem::path> install_extension(const std::filesystem::path
     if (!std::filesystem::exists(built / kMarker))
         throw Error(built.string() + " is not a folder built by x4kit pack; install takes pack's output");
     auto ext = parse_extension(built);
-    auto dest = extensions_dir / utf8_path(ext.dir);
-    if (std::filesystem::exists(dest)) {
-        if (!std::filesystem::exists(dest / kMarker))
-            throw Error(dest.string() + " exists and was not installed by x4kit; not replacing it");
-        std::filesystem::remove_all(dest);
-    }
+    auto dest = extensions_dir / folder_for(ext);
+    if (is_inside(built, dest)) throw_same_folder(dest);
+    if (std::filesystem::exists(dest) && !std::filesystem::exists(dest / kMarker))
+        throw Error(dest.string() + " exists and was not installed by x4kit; not replacing it");
+    const auto files = files_below(built);
+    const Building made(dest);
     std::vector<std::filesystem::path> written;
-    for (auto it = std::filesystem::recursive_directory_iterator(built); it != std::filesystem::recursive_directory_iterator();
-         ++it) {
-        auto to = dest / std::filesystem::relative(it->path(), built);
-        if (it->is_directory()) {
-            std::filesystem::create_directories(to);
-        } else {
-            std::filesystem::create_directories(to.parent_path());
-            std::filesystem::copy_file(it->path(), to);
-            written.push_back(to);
-        }
+    for (auto& f : files) {
+        const auto rel = f.lexically_relative(built);
+        std::filesystem::create_directories((made.at / rel).parent_path());
+        std::filesystem::copy_file(f, made.at / rel);
+        written.push_back(dest / rel);
     }
+    replace_folder(made.at, dest);
     return written;
 }
 
 void uninstall_extension(const std::filesystem::path& extensions_dir, const std::string& id) {
+    if (!is_folder_name(id)) throw Error("'" + id + "' is not the name of an extension's folder");
     auto dest = extensions_dir / utf8_path(id);
     if (!std::filesystem::exists(dest / "content.xml")) throw Error(dest.string() + " is not an installed extension");
     if (!std::filesystem::exists(dest / kMarker))

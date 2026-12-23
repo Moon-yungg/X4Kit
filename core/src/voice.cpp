@@ -167,23 +167,7 @@ std::filesystem::path project_lip_sync(const std::filesystem::path& project, con
 
 void save_lip_sync(const std::filesystem::path& project, const VoiceLine& l, const std::vector<LipCurve>& curves) {
     const auto bytes = write_motion(lip_motion(l, curves));
-    const auto file = project_lip_sync(project, l);
-    std::filesystem::create_directories(file.parent_path());
-    // (beside it first: a full disk leaves the earlier one as it was)
-    auto beside = file;
-    beside += ".new";
-    {
-        std::ofstream f(beside, std::ios::binary);
-        f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        f.flush();
-        if (!f) {
-            f.close();
-            std::error_code ec;
-            std::filesystem::remove(beside, ec);
-            throw Error("cannot write " + file.string());
-        }
-    }
-    std::filesystem::rename(beside, file);
+    write_file(project_lip_sync(project, l), bytes);
 }
 
 bool remove_lip_sync(const std::filesystem::path& project, const VoiceLine& l) {

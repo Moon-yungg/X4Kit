@@ -49,7 +49,7 @@ int check(const x4::GameFs& fs) {
 
 int cmd_voice(const CommandLine& a, x4::GameFs& fs) {
     if (a.has("check")) return check(fs);
-    const int lang = a.has("lang") ? std::stoi(a.get("lang")) : x4::kEnglish;
+    const int lang = a.has("lang") ? static_cast<int>(number_of(a.get("lang"), "--lang", 0, 999)) : x4::kEnglish;
     if (a.pos.size() > 1) {
         auto l = x4::VoiceLine::parse(a.pos[1]);
         if (!l) throw x4::Error("a line is written l049/10201/1000001");

@@ -10,6 +10,7 @@ import { Glyph, glyph } from "../icons";
 import { fail } from "../shell/documents";
 import { askForMod } from "../shell/ModDialogs";
 import { Button, Dialog, EntityLink, IconButton, Picker, Select, TextField } from "../ui";
+import { attributeWords } from "./words";
 import { literalOf, neededUnless, openThing, type ElementHelp, type Piece } from "./model";
 
 export interface ModText {
@@ -116,6 +117,7 @@ function Row({ attribute, value, pieces, script, readonly, onChange, onRemove }:
   const input = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
   const [choosing, setChoosing] = useState(false);
   const { choices } = attribute;
+  const word = attributeWords.get(attribute.name);
   const fixed = !!choices?.length && !attribute.expression;
   const flag = fixed && choices.every((c) => c.value === "true" || c.value === "false");
   const typed = kindOfType[attribute.type];
@@ -127,7 +129,7 @@ function Row({ attribute, value, pieces, script, readonly, onChange, onRemove }:
   };
   return (
     <div className="form-row script-attribute" data-attribute={attribute.name}>
-      <span className="form-label" title={attribute.help}>{attribute.name}{attribute.required && <span className="form-help">{t("needed")}</span>}</span>
+      <span className="form-label" title={[attribute.name, attribute.help].filter(Boolean).join("\n")}>{word ? <>{t(word)}<span className="nav-id">{attribute.name}</span></> : attribute.name}{attribute.required && <span className="form-help">{t("needed")}</span>}</span>
       <div className="form-control">
         {fixed ? (
           <Select className="ui-input" value={value} disabled={readonly} aria-label={attribute.name} onChange={(e) => onChange(e.target.value)}>
@@ -181,7 +183,7 @@ export function AttributeForm({ help, values, pieces = {}, script, readonly, hid
           <div className="form-control">
             <Select className="ui-input" value="" aria-label={t("Set something else")} data-add-attribute onChange={(e) => e.target.value && setAdded([...added, e.target.value])}>
               <option value="">{t("Set something else")}</option>
-              {rest.map((a) => <option key={a.name} value={a.name} title={a.help}>{a.help ? `${a.name}: ${a.help.slice(0, 90)}` : a.name}</option>)}
+              {rest.map((a) => <option key={a.name} value={a.name} title={a.help}>{[attributeWords.has(a.name) ? `${t(attributeWords.get(a.name)!)} (${a.name})` : a.name, a.help?.slice(0, 90)].filter(Boolean).join(": ")}</option>)}
             </Select>
           </div>
         </div>

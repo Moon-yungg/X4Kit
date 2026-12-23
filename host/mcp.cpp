@@ -7,8 +7,10 @@
 #include <set>
 #include <thread>
 
+#include "json_text.h"
 #include "x4/catalog.h"
 #include "x4/error.h"
+#include "x4/files.h"
 
 namespace x4host {
 
@@ -95,12 +97,12 @@ const std::vector<Tool>& tools() {
         {"text_search", "Search the game's texts", "Texts of the game holding the words, with their {page,id}", {{"text", text("words, or a {page,id}")}, {"lang", lang}, {"limit", limit}}, {"text"}},
         {"file_search", "Search game files", "Paths of the game's files holding the text", {{"text", text("e.g. libraries/ or _macro.xml")}, {"limit", limit}}, {"text"}},
         {"file_read", "Read a game file", "An XML file as the game sees it, with every extension and the open mod applied", {{"path", text("e.g. libraries/wares.xml")}, {"find", text("only lines around this text")}, {"line", number("first line, counted from 1")}, {"lines", number("how many (default 400)")}, {"base", flag("the file without any extension")}}, {"path"}},
-        {"file_write", "Change a game file", "For what no entity covers: replaces a passage of the merged file; X4Kit writes only the difference into the mod. `old` must occur exactly once. For a new file give `text` alone", {{"path", text("the file's path")}, {"old", text("the passage as file_read shows it")}, {"new", text("what takes its place")}, {"text", text("the whole file instead of old and new")}, {"preview", flag("show the patch, do not write")}}, {"path"}, Does::Write},
+        {"file_write", "Change a game file", "For what no entity covers: replaces a passage of the merged file; X4Kit writes only the difference into the mod. `old` must occur exactly once. A file the game does not have is made in the mod from `text` alone (.xml, .lua, .txt, .md; never over one that is there)", {{"path", text("the file's path")}, {"old", text("the passage as file_read shows it")}, {"new", text("what takes its place")}, {"text", text("the whole file instead of old and new")}, {"preview", flag("show the patch, do not write")}}, {"path"}, Does::Write},
         {"game_picture", "See a picture", "A picture of the game (an entity's `icon`) to look at", {{"name", text("the picture's name")}}, {"name"}},
 
         {"x4_methods", "All requests", "Every request behind X4Kit's pages, with its parameters: map, NPCs, animations, voices, interface colours and menus, sounds ...", {{"find", text("e.g. map or character")}}, {}},
-        {"x4_query", "Ask", "Runs a reading request from x4_methods", {{"method", text("e.g. map.get")}, {"params", object("its parameters")}, {"part", text("only this member of the answer, e.g. clusters of map.get; find, from and limit work on a list")}, {"find", find}, {"from", from}, {"limit", limit}, {"save_to", text("write the whole answer into this new .json file instead")}}, {"method"}},
-        {"x4_call", "Change", "Runs any request from x4_methods, also those that write into the mod", {{"method", text("e.g. map.addSector")}, {"params", object("its parameters")}}, {"method"}, Does::Destroy},
+        {"x4_query", "Ask", "Runs a reading request from x4_methods", {{"method", text("e.g. map.get")}, {"params", object("its parameters")}, {"part", text("only this member of the answer, e.g. clusters of map.get; find, from and limit work on a list")}, {"find", find}, {"from", from}, {"limit", limit}}, {"method"}},
+        {"x4_call", "Change", "Runs any request from x4_methods, also those that write into the mod; or saves an answer as a file", {{"method", text("e.g. map.addSector")}, {"params", object("its parameters")}, {"part", text("only this member of the answer")}, {"save_to", text("write the whole answer into this new .json file instead")}}, {"method"}, Does::Destroy},
 
         {"editor_open", "Show in X4Kit", "Opens a page in the user's X4Kit window, so that they see it", {{"kind", kind}, {"id", id}, {"page", text("instead of kind and id: mission:<id>, file:<path>, map, check, uicolours, script:<id>, table:<kind>, or area:<economy, ships, stations, jobs, factions, characters, missions, scripts, universe, gamestarts, basics, interface, mod, files>")}}, {}},
         {"editor_look", "Look at X4Kit", "A picture of the user's X4Kit window, and which pages are open or unsaved", {}, {}},
@@ -114,13 +116,13 @@ std::string lower(std::string s) {
     return s;
 }
 
-std::string dump(const json& j) { return j.dump(-1, ' ', false, json::error_handler_t::replace); }
+std::string dump(const json& j) { return dump_json(j); }
 
 // base64 and the like, which nobody reads: left out, with its size
 void leave_out_data(json& j) {
     if (j.is_string()) {
         const auto& s = j.get_ref<const std::string&>();
-        if (s.size() > kMaxString && s.find(' ') == s.npos) j = "(" + std::to_string(s.size()) + " characters of data left out; x4_query with save_to writes them into a file)";
+        if (s.size() > kMaxString && s.find(' ') == s.npos) j = "(" + std::to_string(s.size()) + " characters of data left out; x4_call with save_to writes them into a file)";
     } else if (j.is_structured()) {
         for (auto& v : j) leave_out_data(v);
     }
@@ -129,15 +131,16 @@ void leave_out_data(json& j) {
 std::string filled(std::string text, const json& args) {
     for (std::size_t i = args.size(); i-- > 0;)  // (%10 before %1)
         if (const auto at = text.find("%" + std::to_string(i + 1)); at != text.npos)
-            text.replace(at, std::to_string(i + 1).size() + 1, args[i].is_string() ? args[i].get<std::string>() : args[i].dump());
+            text.replace(at, std::to_string(i + 1).size() + 1, args[i].is_string() ? args[i].get<std::string>() : dump(args[i]));
     return text;
 }
 
 // {text: "... %1", args: [...]}, which the page says in its language, as the sentence itself
 void fill_messages(json& j) {
     if (!j.is_structured()) return;
-    if (j.is_object() && j.size() == 2 && j.contains("text") && j["text"].is_string() && j.contains("args") && j["args"].is_array()) {
-        j = filled(j["text"], j["args"]);
+    const bool about = j.is_object() && j.contains("about") && j["about"].is_string();
+    if (j.is_object() && j.size() == (about ? 3 : 2) && j.contains("text") && j["text"].is_string() && j.contains("args") && j["args"].is_array()) {
+        j = (about ? j["about"].get<std::string>() + ": " : std::string()) + filled(j["text"], j["args"]);
         return;
     }
     for (auto& v : j) fill_messages(v);
@@ -508,8 +511,12 @@ json McpServer::call_tool(const std::string& name, const json& args) {
         return numbered_lines(r.at("text").get_ref<const std::string&>(), args);
     }
     if (name == "file_write") {
-        const auto whole = edited_text(args, [&] { return ask("files.merged", {{"path", str("path")}}).at("text").get<std::string>(); });
-        return say(ask(args.value("preview", false) ? "patch.preview" : "project.author", {{"path", str("path")}, {"text", whole}}));
+        json p = {{"path", str("path")}};
+        p["text"] = edited_text(args, [&] {
+            p["was"] = ask("files.merged", {{"path", str("path")}}).at("text");  // (a passage named exactly is one that was read)
+            return p["was"].get<std::string>();
+        });
+        return say(ask(args.value("preview", false) ? "patch.preview" : "project.author", p));
     }
     if (name == "script_read" || name == "script_write") {
         const auto s = ask("script.get", {{"id", str("id")}});
@@ -579,10 +586,8 @@ json McpServer::call_tool(const std::string& name, const json& args) {
             const auto file = x4::utf8_path(str("save_to"));
             std::error_code ec;
             if (file.extension() != ".json" || std::filesystem::exists(file, ec)) throw x4::Error("save_to must name a new .json file");
-            std::ofstream f(file, std::ios::binary);
             const auto s = dump(r);
-            f << s;
-            if (!f.flush()) throw x4::Error("cannot write " + str("save_to"));
+            x4::write_file(file, s);
             return say({{"file", str("save_to")}, {"characters", s.size()}});
         }
         leave_out_data(r);

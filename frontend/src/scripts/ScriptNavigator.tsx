@@ -6,6 +6,7 @@ import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { openDocument, pinDocument, useWorkbench } from "../shell/workbench";
 import { cx, EmptyState, ErrorState, SearchField, Skeleton, useRowHeight } from "../ui";
+import { groupHeading } from "../ui/groupHeading";
 import { kAiTopic, topicRank, useScripts, type ScriptSummary } from "./model";
 import { NewScriptDialog } from "./NewScript";
 import "./scripts.css";
@@ -93,7 +94,7 @@ export function ScriptNavigator() {
                 const style = { transform: `translateY(${v.start}px)`, height: v.size };
                 if (!("row" in l))
                   return (
-                    <div key={"g:" + l.group} className="nav-group" data-script-group={l.group} style={style} onClick={() => show(v.index, true)}>
+                    <div key={"g:" + l.group} className="nav-group" data-script-group={l.group} style={style} {...groupHeading(l.open, () => show(v.index, true))}>
                       <span className="ui-glyph" aria-hidden="true">{glyph(l.open ? Glyph.ChevronDown : Glyph.ChevronRight)}</span>
                       <span className="nav-name">{l.title}</span>
                       <span className="nav-count">{l.count}</span>

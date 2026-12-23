@@ -5,7 +5,9 @@ import { request } from "../bridge";
 import { characterDoc, discard, draftOf, entityDoc, forgetSaved, justSaved, scriptDoc, setField } from "../entities/drafts";
 import { gameLanguage, useGame, useGeneration } from "../game";
 import { t } from "../i18n";
+import { reading } from "../shell/reload";
 import { openDocument } from "../shell/workbench";
+import { elementWords } from "./words";
 
 export interface ScriptSummary {
   id: string;  // the script's path
@@ -77,13 +79,18 @@ export interface Use {
 }
 
 export const problemText = (p: Problem) => (p.element ? p.element + ": " : "") + t(p.message, ...(p.args.length ? p.args : [""]));
-const named = (s: ScriptSummary): ScriptSummary => (s.nameKey ? { ...s, name: t(s.name) } : s);
+// a script of one's own is called as its file, whose name keeps no capitals ("mein_test"); the one the menu editor writes
+// (core/src/ui_menu.cpp) is not the user's to edit
+const kMade = "Made by X4Kit";
+const named = (s: ScriptSummary): ScriptSummary => (s.nameKey ? { ...s, name: t(s.name) }
+  : s.own && /(^|\/)md\/x4kit_menus\.xml$/.test(s.id) ? { ...s, name: t("Your own menus"), group: kMade }
+  : s.own && !s.mission ? { ...s, name: s.name.replace(/(^|\s)\p{Ll}/gu, (c) => c.toUpperCase()) } : s);
 
 // the list's order: one's own, then other mods by name, then the game's by topic
 export const topics = ["Your own scripts", "", "Mission offers", "Stories", "Wars and subscriptions", "Game starts", "Tutorials", "Timelines and scenarios", "Ventures",
   "People and conversations", "Factions, economy and space", "Building blocks of the scripts", "Other", "AI scripts: how ships and people act"];
 export const kAiTopic = topics[topics.length - 1];
-export const topicRank = (s: ScriptSummary) => (s.groupName ? 1 : Math.max(0, topics.indexOf(s.group)));
+export const topicRank = (s: ScriptSummary) => (s.groupName ? 1 : s.group === kMade ? 0.5 : Math.max(0, topics.indexOf(s.group)));
 
 let list: { generation: number; promise: Promise<ScriptSummary[]>; rows?: ScriptSummary[] } | null = null;
 export function listScripts(generation: number): Promise<ScriptSummary[]> {
@@ -121,7 +128,7 @@ export function useScript(id: string) {
   const last = useRef("");
   useEffect(() => {
     let live = true;
-    request<Script | null>("script.get", { id, lang: gameLanguage() }).then(
+    reading(scriptDoc(id), request<Script | null>("script.get", { id, lang: gameLanguage() })).then(
       (script) => {
         if (!live) return;
         const doc = scriptDoc(id), edited = draftOf(doc).changes[kSource];
@@ -201,7 +208,10 @@ export const elementCounts = (): Promise<Record<string, number>> => (counts ??= 
   return {} as Record<string, number>;
 }));
 
-export const elementName = (n: { name?: string; label?: string }) => (n.label ? t(n.label) : (n.name ?? "").replace(/_/g, " "));
+export const elementName = (n: { name?: string; label?: string }) => {
+  const label = n.label || elementWords.get(n.name ?? "");
+  return label ? t(label) : (n.name ?? "").replace(/_/g, " ");
+};
 
 // --- places and links
 

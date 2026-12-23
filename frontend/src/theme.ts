@@ -41,7 +41,7 @@ let accentChoice = savedAccent === 'theme' || savedAccent === '#000000' || saved
 if (savedAccent !== accentChoice && savedAccent !== 'system') write(kAccentKey, accentChoice);
 let systemAccent = '';
 const listeners = new Set<() => void>();
-const system = window.matchMedia('(prefers-color-scheme: dark)');
+const system: MediaQueryList = window.matchMedia?.('(prefers-color-scheme: dark)') ?? ({ matches: true, addEventListener() {} } as unknown as MediaQueryList);  // (none in the tests)
 
 export function themeMode(): ThemeMode {
   return mode;
