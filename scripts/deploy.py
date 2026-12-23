@@ -135,6 +135,12 @@ def publish(tag, version, files, notes):
     # upload is continued by running this again
     if release_of(tag) is None:
         out_of("gh", "release", "create", tag, "-R", REPO, "--draft", "--title", f"X4Kit {version}", "--notes-file", str(notes))
+        for wait in (1, 2, 4, 8, 15, 30):  # (GitHub lists a new draft a moment later)
+            time.sleep(wait)
+            if release_of(tag):
+                break
+        else:
+            sys.exit("GitHub does not list the new draft yet: run this again")
     for f in files:
         for attempt in range(1, 7):
             if is_up(release_of(tag), f):
