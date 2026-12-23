@@ -2,18 +2,34 @@
 import { useSyncExternalStore } from "react";
 import { readView, writeView } from "./services/viewState";
 
-export const languages = ["en", "de"] as const;
-export type Language = (typeof languages)[number];
+// every language X4 has (its libraries/languages.xml): the catalog's name, the language in itself, X4's own number for it
+export const languageList = [
+  { id: "en", name: "English", game: 44 },
+  { id: "de", name: "Deutsch", game: 49 },
+  { id: "fr", name: "Fran\u00E7ais", game: 33 },
+  { id: "it", name: "Italiano", game: 39 },
+  { id: "es", name: "Espa\u00F1ol", game: 34 },
+  { id: "pt-BR", name: "Portugu\u00EAs (Brasil)", game: 55 },
+  { id: "pl", name: "Polski", game: 48 },
+  { id: "cs", name: "\u010Ce\u0161tina", game: 42 },
+  { id: "ru", name: "\u0420\u0443\u0441\u0441\u043A\u0438\u0439", game: 7 },
+  { id: "zh-CN", name: "\u7B80\u4F53\u4E2D\u6587", game: 86 },
+  { id: "zh-TW", name: "\u7E41\u9AD4\u4E2D\u6587", game: 88 },
+  { id: "ja", name: "\u65E5\u672C\u8A9E", game: 81 },
+  { id: "ko", name: "\uD55C\uAD6D\uC5B4", game: 82 },
+] as const;
+export type Language = (typeof languageList)[number]["id"];
+const known = (id: string): id is Language => languageList.some((l) => l.id === id);
 
 let catalog: Record<string, string> = {};
 let version = 0;
 const subscribers = new Set<() => void>();
 
-// what the user chose (Settings), kept in the page's storage; "system": Windows' language when X4Kit has it
+// what the user chose (Settings), kept in the page's storage; "system": the system's language when X4Kit has it
 export type LanguageSetting = Language | "system";
 export function languageSetting(): LanguageSetting {
   const kept = readView<string>("language", "system");
-  return (languages as readonly string[]).includes(kept) ? (kept as Language) : "system";
+  return known(kept) ? kept : "system";
 }
 export async function setLanguage(next: LanguageSetting): Promise<void> {
   writeView("language", next);
@@ -23,8 +39,34 @@ export async function setLanguage(next: LanguageSetting): Promise<void> {
 export function pickLanguage(): Language {
   const chosen = languageSetting();
   if (chosen !== "system") return chosen;
-  const nav = navigator.language.toLowerCase();
-  return (languages.find((l) => nav.startsWith(l)) ?? "en") as Language;
+  return nearestLanguage(navigator.languages?.length ? navigator.languages : [navigator.language]);
+}
+
+// the first of the wanted languages X4Kit has, whatever the country ("es-MX" is es, "pt-PT" pt-BR); Chinese goes by its script
+export function nearestLanguage(wanted: readonly string[]): Language {
+  for (const tag of wanted) {
+    const [base] = tag.toLowerCase().split("-");
+    if (base === "zh") return /hant|tw|hk|mo/i.test(tag.slice(2)) ? "zh-TW" : "zh-CN";
+    const found = languageList.find((l) => l.id.toLowerCase().split("-")[0] === base);
+    if (found) return found.id;
+  }
+  return "en";
+}
+
+// the language of what comes from the game (ships, wares, sectors ...): X4's number, or "page": the one of X4Kit's own texts
+export type GameLanguageSetting = number | "page";
+export function gameLanguageSetting(): GameLanguageSetting {
+  const kept = readView<GameLanguageSetting>("gameLanguage", "page");
+  return languageList.some((l) => l.game === kept) ? kept : "page";
+}
+export function setGameLanguage(next: GameLanguageSetting): void {
+  writeView("gameLanguage", next);
+  version++;
+  subscribers.forEach((s) => s());
+}
+export function gameLanguage(): number {
+  const chosen = gameLanguageSetting();
+  return chosen !== "page" ? chosen : (languageList.find((l) => l.id === document.documentElement.lang)?.game ?? 44);
 }
 
 export async function loadLanguage(lang: Language): Promise<void> {

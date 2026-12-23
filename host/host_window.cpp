@@ -54,9 +54,13 @@ std::filesystem::path exe_folder() {
 
 // a sentence of the window itself (a native message) in Windows' language, from the page's catalogs
 std::wstring said(const std::string& english) {
-    wchar_t language[16] = L"";
-    GetLocaleInfoW(MAKELCID(GetUserDefaultUILanguage(), SORT_DEFAULT), LOCALE_SISO639LANGNAME, language, static_cast<int>(std::size(language)));
-    std::ifstream f(exe_folder() / "web" / "locales" / (std::wstring(language) + L".json"));
+    wchar_t tag[LOCALE_NAME_MAX_LENGTH] = L"";
+    LCIDToLocaleName(MAKELCID(GetUserDefaultUILanguage(), SORT_DEFAULT), tag, static_cast<int>(std::size(tag)), 0);
+    // as nearestLanguage in frontend/src/i18n.ts
+    std::wstring language(tag, std::wcscspn(tag, L"-"));
+    if (language == L"pt") language = L"pt-BR";
+    if (language == L"zh") language = std::wstring_view(tag) == L"zh-TW" || std::wstring_view(tag) == L"zh-HK" || std::wstring_view(tag) == L"zh-MO" ? L"zh-TW" : L"zh-CN";
+    std::ifstream f(exe_folder() / "web" / "locales" / (language + L".json"));
     const auto catalog = nlohmann::json::parse(f, nullptr, false);
     const auto it = catalog.is_object() ? catalog.find(english) : catalog.end();
     return widen(catalog.is_object() && it != catalog.end() && it->is_string() ? it->get<std::string>() : english);

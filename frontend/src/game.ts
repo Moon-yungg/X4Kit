@@ -2,7 +2,7 @@
 // know when to read again
 import { useSyncExternalStore } from "react";
 import { on, request } from "./bridge";
-import { onLanguage } from "./i18n";
+import { gameLanguage, onLanguage } from "./i18n";
 import type { ProjectInfo } from "./project";
 
 export interface GameState {
@@ -33,11 +33,12 @@ function set(next: GameState) {
 }
 
 on<GameState>("game", set);
-// the game's names come in the page's language: to every view a new language is a new load
-let language = document.documentElement.lang;
+// to every view another language, of the page or of the game's names, is a new load
+const spoken = () => `${document.documentElement.lang} ${gameLanguage()}`;
+let language = spoken();
 onLanguage(() => {
-  if (language === document.documentElement.lang) return;
-  language = document.documentElement.lang;
+  if (language === spoken()) return;
+  language = spoken();
   if (!generation) return;
   generation++;
   listeners.forEach((l) => l());
@@ -65,5 +66,4 @@ export const gameWhen = (test: (g: GameState) => boolean) =>
 export const useGame = () => useSyncExternalStore(subscribe, () => game);
 export const useGeneration = () => useSyncExternalStore(subscribe, () => generation);
 
-// X4's language ids are telephone country codes
-export const gameLanguage = () => (document.documentElement.lang === "de" ? 49 : 44);
+export { gameLanguage };

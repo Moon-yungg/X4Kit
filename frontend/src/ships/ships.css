@@ -46,7 +46,7 @@ fieldset.ship-import { margin: 0; border: 0; min-width: 0; }
 .ship-pick-preview { display: flex; align-items: center; justify-content: center; padding: var(--space-16); }
 .ship-new { padding: 0 var(--space-8) var(--space-8); }
 .ship-new { display: flex; flex-direction: column; gap: var(--space-4); }
-.ship-new > button { width: 100%; justify-content: center; }
+.ship-new > button { width: 100%; justify-content: center; height: auto; min-height: var(--height-field); white-space: normal; }
 .ship-mine { display: flex; flex-direction: column; gap: var(--space-2); padding: 0 var(--space-8) var(--space-8); }
 .ship-mine-row { display: flex; align-items: center; gap: var(--space-4); }
 .ship-mine-name { flex: 1; min-width: 0; text-align: left; background: none; border: 0; color: var(--accent); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; padding: var(--space-2) var(--space-4); }

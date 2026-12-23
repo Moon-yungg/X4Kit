@@ -65,7 +65,7 @@ function TextPicker({ onPick, onCancel }: { onPick: (key: string) => void; onCan
 // what can be named in a script and chosen from a list
 const kinds: { kind: string; label: string }[] = [
   { kind: "ware", label: "Ware" }, { kind: "ship", label: "Ship" }, { kind: "module", label: "Station module" }, { kind: "faction", label: "Faction" },
-  { kind: "race", label: "Race" }, { kind: "sector", label: "Sector" }, { kind: "cluster", label: "System" }, { kind: "weapon", label: "Weapon" }, { kind: "shield", label: "Shield" }, { kind: "engine", label: "Engine" },
+  { kind: "race", label: "Race" }, { kind: "sector", label: "Sector" }, { kind: "cluster", label: "Star system" }, { kind: "weapon", label: "Weapon" }, { kind: "shield", label: "Shield" }, { kind: "engine", label: "Engine" },
   { kind: "text", label: "Text of your mod" },
 ];
 export function ThingDialog({ onPick, onClose }: { onPick: (literal: string) => void; onClose: () => void }) {

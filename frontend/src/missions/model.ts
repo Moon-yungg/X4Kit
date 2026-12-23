@@ -77,7 +77,8 @@ export interface Mission {
 }
 
 export const sentence = (words: Word[]) =>
-  words.map((w) => (typeof w === "string" ? w : t(w.key))).join(" ").replace(/\( /g, "(").replace(/ \)/g, ")").replace(/ :/g, ":");
+  // (the core marks a name with the German pair, whichever language reads it)
+  words.map((w) => (typeof w === "string" ? w.replace(/\u201E([^\u201C]*)\u201C/g, (_, name: string) => t("\u201C%1\u201D", name)) : t(w.key))).join(" ").replace(/\( /g, "(").replace(/ \)/g, ")").replace(/ :/g, ":");
 const named = (s: MissionSummary): MissionSummary => (s.nameKey ? { ...s, name: t(s.name) } : s);
 
 // the list's order: what a player meets first

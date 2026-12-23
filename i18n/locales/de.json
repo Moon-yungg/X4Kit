@@ -3539,7 +3539,6 @@
   "X4Kit is free software: its source code is public. Mods made with it are yours. Parts of the interface come from CDKit, by Daebak and Dofo7777.": "X4Kit ist freie Software: Der Quellcode ist öffentlich. Mods, die du damit machst, gehören dir. Teile der Oberfläche stammen aus CDKit, von Daebak und Dofo7777.",
   "Move the place": "Platz verschieben",
   "Turn the place": "Platz drehen",
-  "%1 % of its top speed": "%1 % des Reisetempos",
   "What fits here": "Was hier hineinpasst",
   "Which equipment the ship menu offers for this place.": "Welche Ausrüstung das Schiffsmenü für diesen Platz anbietet.",
   "nothing on sale": "nichts, was verkauft wird",
@@ -3552,5 +3551,12 @@
   "X4Kit's program part has stopped. What was saved is safe.": "Der Programmteil von X4Kit wurde unerwartet beendet. Was gespeichert war, ist sicher.",
   "X4Kit's window has stopped. What was saved is safe.": "Das Fenster von X4Kit wurde unerwartet beendet. Was gespeichert war, ist sicher.",
   "X4Kit is not complete: its page is missing.": "X4Kit ist nicht vollständig: Die Oberfläche fehlt.",
-  "X4Kit may not write to its own folder. Download the release yourself and put it there.": "X4Kit darf nicht in seinen eigenen Ordner schreiben. Lade die Version selbst herunter und lege sie dorthin."
+  "X4Kit may not write to its own folder. Download the release yourself and put it there.": "X4Kit darf nicht in seinen eigenen Ordner schreiben. Lade die Version selbst herunter und lege sie dorthin.",
+  "X4Kit's language": "Sprache von X4Kit",
+  "Language of the game's texts": "Sprache der Spieltexte",
+  "Like X4Kit": "Wie X4Kit",
+  "For ships, wares, sectors and everything else from X4. Names and descriptions you write go into your mod in this language.": "Für Schiffe, Waren, Sektoren und alles andere aus X4. Namen und Beschreibungen, die du schreibst, landen in dieser Sprache in deiner Mod.",
+  "Star system": "System",
+  "%1 % of the travel speed": "%1 % des Reisetempos",
+  "“%1”": "„%1“"
 }

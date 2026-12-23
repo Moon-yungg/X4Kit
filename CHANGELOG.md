@@ -3,6 +3,13 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.5]
+
+- X4Kit speaks every language X4 has: English, German, French, Italian, Spanish, Portuguese (Brazil), Polish, Czech, Russian,
+  Chinese (simplified and traditional), Japanese and Korean. It starts in your system's language; choose another in the
+  settings. The new translations have not been read by native speakers yet: tell me what sounds wrong (daebak91s on Discord).
+- The language of the game's texts is a choice of its own: X4Kit in German with English ship and ware names, for example.
+
 ## [0.9.4]
 
 - X4Kit runs on Linux now: one file, X4Kit.Linux.AppImage. Allow it to run as a program and start it. It is the same editor as

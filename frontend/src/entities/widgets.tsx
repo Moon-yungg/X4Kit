@@ -307,7 +307,7 @@ function RelationsWidget({ section, value, game, onChange, onChanges }: WidgetPr
             <input type="range" min={-30} max={30} step={1} value={n} aria-label={t("Relation to %1", name)} className={n < 0 ? "relation-bad" : n > 0 ? "relation-good" : undefined}
               onPointerDown={() => (drag.current = "begun")} onPointerUp={() => (drag.current = "")} onPointerCancel={() => (drag.current = "")} onChange={(e) => change(Number(e.target.value))} />
             <NumberField value={n} min={-30} max={30} digits={0} step={1} ariaLabel={t("Relation to %1", name)} onCommit={change} />
-            <span className="relation-word">{t(standing(v))}</span>
+            <span className="relation-word" title={t(standing(v))}>{t(standing(v))}</span>
             <IconButton icon={Glyph.Cancel} label={t("Remove %1", name)} onClick={() => set(rows.filter((x) => x !== r))} />
           </div>
         );

@@ -387,6 +387,7 @@ std::shared_ptr<const Backend::Texts> Backend::texts(const std::shared_ptr<const
         if (auto it = texts_.find(l); it != texts_.end()) return it->second;
         auto english = l == x4::kEnglish ? nullptr : get(x4::kEnglish);  // the fallback, built whole first
         auto t = std::make_shared<Texts>();
+        if (english && !std::ranges::contains(x4::TextDb::languages(*fs), l)) return texts_[l] = english;  // (a game without that language)
         t->db = x4::TextDb::load(*fs, l);
         x4::ResolveOptions opt;
         opt.fallback = english ? &english->db : nullptr;

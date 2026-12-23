@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { useDensity, type Density } from "../density";
 import { useGame } from "../game";
-import { languages, languageSetting, setLanguage, t, useLanguage, type LanguageSetting } from "../i18n";
+import { gameLanguageSetting, languageList, languageSetting, setGameLanguage, setLanguage, t, useLanguage, type LanguageSetting } from "../i18n";
 import { Glyph } from "../icons";
 import { pickFolder } from "../project";
 import { changeSettings, useSettings, type Place, type Refused, type SettingValues } from "../settings";
@@ -14,7 +14,6 @@ import { fail } from "./documents";
 import { openMod } from "./ModDialogs";
 import { UpdateSection } from "./updates";
 
-const languageNames: Record<(typeof languages)[number], string> = { en: "English", de: "Deutsch" };  // each in itself
 
 function refusal(what: Refused): string {
   if (what === "game") return t("This is not the X4 folder: it holds neither 01.cat nor version.dat. Choose the folder \u201CX4 Foundations\u201D, where the game itself is.");
@@ -92,7 +91,7 @@ function Extensions({ own, busy, onSet }: { own: Record<string, boolean>; busy: 
   );
 }
 
-const Row = ({ label, children }: { label: string; children: ReactNode }) => <Field label={label}>{children}</Field>;
+const Row = ({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) => <Field label={label} hint={hint}>{children}</Field>;
 
 export function SettingsPage() {
   useLanguage();
@@ -118,9 +117,13 @@ export function SettingsPage() {
         <h1>{t("Settings")}</h1>
         <p className="start-lead">{t("Every change applies at once.")}</p>
         <Section title={t("Language and appearance")}>
-          <Row label={t("Language")}>
-            <SelectField ariaLabel={t("Language")} value={languageSetting()} onChange={(v) => void setLanguage(v as LanguageSetting).catch(fail)}
-              options={[{ value: "system", label: t("Like the system") }, ...languages.map((l) => ({ value: l, label: languageNames[l] }))]} />
+          <Row label={t("X4Kit's language")}>
+            <SelectField ariaLabel={t("X4Kit's language")} value={languageSetting()} onChange={(v) => void setLanguage(v as LanguageSetting).catch(fail)}
+              options={[{ value: "system", label: t("Like the system") }, ...languageList.map((l) => ({ value: l.id, label: l.name }))]} />
+          </Row>
+          <Row label={t("Language of the game's texts")} hint={t("For ships, wares, sectors and everything else from X4. Names and descriptions you write go into your mod in this language.")}>
+            <SelectField ariaLabel={t("Language of the game's texts")} value={String(gameLanguageSetting())} onChange={(v) => setGameLanguage(v === "page" ? "page" : Number(v))}
+              options={[{ value: "page", label: t("Like X4Kit") }, ...languageList.map((l) => ({ value: String(l.game), label: l.name }))]} />
           </Row>
           <Row label={t("Colours")}>
             <SelectField ariaLabel={t("Colours")} value={theme.mode} onChange={(v) => setThemeMode(v as ThemeMode)}

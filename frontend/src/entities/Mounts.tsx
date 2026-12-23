@@ -7,7 +7,7 @@ import type { Turns } from "../modelScene";
 import type { PlayValues } from "../PlayPanel";
 import { request } from "../bridge";
 import { plainText } from "../ui/GameText";
-import { t } from "../i18n";
+import { gameLanguage, t } from "../i18n";
 import { Glyph } from "../icons";
 import { Button, Checkbox, cx, formatDecimal, IconButton, NumberField, Select, Skeleton } from "../ui";
 import { freshGroup, groupsFor, isOwnPlace, kOwnPlace, mountKind, mountSize, needsGroup, offersFor, partnerOf, placed, placesAt, sizesFor, takes, taking, type Gear, type MountKind, type Offer, type Point } from "./mountRows";
@@ -101,7 +101,7 @@ export function ShipView({ macro, value, game, onChange, play }: {
   const [gear, setGear] = useState<Gear[]>([]);
   useEffect(() => {
     let live = true;
-    request<Gear[]>("model.equipment", { lang: document.documentElement.lang === "de" ? 49 : 44 }).then((g) => live && setGear(g.map((x) => ({ ...x, name: plainText(x.name) }))), () => {});  // (without it a place is made as the game's are)
+    request<Gear[]>("model.equipment", { lang: gameLanguage() }).then((g) => live && setGear(g.map((x) => ({ ...x, name: plainText(x.name) }))), () => {});  // (without it a place is made as the game's are)
     return () => {
       live = false;
     };

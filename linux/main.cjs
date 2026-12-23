@@ -49,7 +49,9 @@ const toHost = (message) => { if (host?.stdin.writable) host.stdin.write((typeof
 // a sentence of the window itself in the system's language, from the page's catalogs
 function said(english) {
   try {
-    return JSON.parse(readFileSync(path.join(bin, "web", "locales", `${app.getLocale().slice(0, 2)}.json`), "utf8"))[english] || english;
+    const [base, land = ""] = app.getLocale().split("-");  // (as nearestLanguage in frontend/src/i18n.ts)
+    const language = base === "pt" ? "pt-BR" : base === "zh" ? (/hant|tw|hk|mo/i.test(land) ? "zh-TW" : "zh-CN") : base;
+    return JSON.parse(readFileSync(path.join(bin, "web", "locales", `${language}.json`), "utf8"))[english] || english;
   } catch {
     return english;
   }

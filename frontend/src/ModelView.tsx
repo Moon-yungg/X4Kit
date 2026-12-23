@@ -8,7 +8,7 @@ import { EquipmentPanel } from "./EquipmentPanel";
 import type { Quat } from "./angles";
 import { FireMap } from "./FireMap";
 import type { Aim, FiringRange, Sight } from "./firingRange";
-import { t } from "./i18n";
+import { gameLanguage, t } from "./i18n";
 import { useLargeView } from "./LargeView";
 import { PlayPanel, type PlayValues } from "./PlayPanel";
 import { loadTextures, type Paint } from "./gameMaterials";
@@ -178,7 +178,7 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
     if (!seen.current) return;
     let live = true;
     setInfo(null);
-    const lang = document.documentElement.lang === "de" ? 49 : 44;
+    const lang = gameLanguage();
     // without the info the view still works; what is wrong with the target shows from model.mesh
     // (a moment later, so that running through a list does not ask about every ship passed)
     const soon = setTimeout(() => void request<Info>("model.info", { ...target, lang }).then((i) => live && setInfo(i), () => {}), 200);
@@ -234,7 +234,7 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
   useEffect(() => {
     if (!shownView) return;
     let live = true;
-    const lang = document.documentElement.lang === "de" ? 49 : 44;
+    const lang = gameLanguage();
     request<Slots>("model.slots", { ...target, lang, places: latestPlaces.current }).then(plainSlots).then((d) => live && setSlots({ view: shownView, placesKey, data: d }), () => {});
     return () => {
       live = false;
@@ -268,7 +268,7 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
   useEffect(() => {
     if (!wears || owners.length) return;
     let live = true;
-    const lang = document.documentElement.lang === "de" ? 49 : 44;
+    const lang = gameLanguage();
     request<{ owners: Owner[] }>("model.owners", { lang }).then((d) => live && setOwners(d.owners.sort((a, b) => a.name.localeCompare(b.name))), () => {});
     return () => {
       live = false;

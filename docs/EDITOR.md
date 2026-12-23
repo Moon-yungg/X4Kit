@@ -35,7 +35,7 @@ As CDKit: `host/` is the native side, `frontend/` the page (React + TypeScript, 
 | `host/x4kit.rc`, `x4kit.ico` | the program's icon (id 1: window, taskbar, Explorer); `frontend/public/icon.png` and `splash.webp` are the page's |
 | `host/icons.cpp` | `files.icon`: the shell icon of a name's extension as RGBA |
 | `frontend/src/bridge.ts` | `request(method, params)` promises, `on(event)`, `command(name)` |
-| `frontend/src/i18n.ts` | UI text from `i18n/locales/<language>.json` (en, de) |
+| `frontend/src/i18n.ts` | UI text from `i18n/locales/<language>.json`, one for each language X4 has (`languageList`); which language the page and the game's names are in |
 | `frontend/src/FileTree.tsx`, `FileView.tsx` | the tree (only the rows in sight exist: a folder of 4408 files opens in 0.1 s with 50 rows in the page; arrows move, Enter or a click shows) and the file view |
 | `frontend/src/CodeEditor.tsx` | Monaco: `CodeEditor` (XML, editable or read-only) and `DiffView`; the theme from `styles.css` tokens; `window.__x4kitEditor` for UI automation |
 | `frontend/src/project.ts`, `shell/ModDialogs.tsx`, `shell/CheckPage.tsx` | project requests, the new-mod dialog, the check of the open mod ("Check" in "My mod") |
@@ -59,7 +59,13 @@ open mod asks for one. Raw files are the "Game files" area.
 | `frontend/src/missions/`, `host/missions.*` | the missions area: list, page and requests over `x4::MissionStore` (MISSIONS.md) |
 
 `i18n.ts` knows two kinds of keys: dotted ids with `{name}` placeholders, in every catalog, and English sentences with
-`%1`, which every language but English translates. `python scripts/add_translations.py de <file>` adds several at once.
+`%1`, which every language but English translates. `python scripts/add_translations.py de <file>` adds several at once. A new text
+goes into all twelve; use the game's own word for a thing of the game (its `t/0001-lNNN.xml`), and word counts so that any
+number fits ("Files: %1"), since Polish, Czech and Russian have more than two plural forms.
+
+Two languages are chosen apart (Settings): the page's (default: the system's, `nearestLanguage`) and that of the game's texts
+(`gameLanguage()`, default: the page's), the `lang` of every request. A name or description is written in the latter. A
+language the installed game lacks reads as English.
 
 ## Licences
 
@@ -85,7 +91,7 @@ A tab: the gear, Ctrl+comma, the palette. Every change applies at once.
 
 | Setting | Kept in |
 | --- | --- |
-| language, colours, accent, density | the page's storage (`services/viewState.ts`, `theme.ts`), in the WebView2 profile |
+| the two languages, colours, accent, density | the page's storage (`services/viewState.ts`, `theme.ts`), in the WebView2 profile |
 | `gameFolder`, `userFolder`, `workshop`, `author`, `modFolder`, `mcp`, `updates` (RELEASING.md), `recentProjects`, `openProject` and `openTries` | `%LOCALAPPDATA%\X4Kit\settings.json` |
 
 Without a setting the game is looked for in Steam's libraries, GOG's registry keys and the usual folders of the built-in
@@ -95,7 +101,7 @@ any folder in or just above the game's (`game_folder_near`).
 `--game` wins over `gameFolder` for that run (the page says so and locks the field), `gameFolder` over `X4KIT_GAME` and
 Steam. A folder without `01.cat` and `version.dat` is refused, and so is a player's folder without `config.xml`,
 `content.xml` or `uidata.xml`; the folder above "X4 Foundations" is taken as meant. Another folder or the Workshop switch
-opens the game again; the open mod stays open. A new language counts as a new load of the game (`game.ts`), so every
+opens the game again; the open mod stays open. A new language of either kind counts as a new load of the game (`game.ts`), so every
 view asks for its names again; Monaco's own menus follow at the next start. "System" is Windows' accent colour.
 
 ## Messages

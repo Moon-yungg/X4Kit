@@ -1,7 +1,7 @@
 // The game's language texts: search by text or {page,id}, in any language the game has (host text.search)
 import { useEffect, useState } from "react";
 import { request } from "./bridge";
-import { t } from "./i18n";
+import { gameLanguage, t } from "./i18n";
 import { useAskedText } from "./scripts/model";
 import { VirtualList } from "./VirtualList";
 
@@ -19,7 +19,7 @@ const languageKeys: Record<number, string> = {
 
 export function TextView({ generation }: { generation: number }) {
   const [languages, setLanguages] = useState<number[]>([]);
-  const [lang, setLang] = useState(navigator.language.toLowerCase().startsWith("de") ? 49 : 44);
+  const [lang, setLang] = useState(gameLanguage);
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<{ total: number; results: Hit[] } | null>(null);
   useAskedText(setQuery);  // a text named in a script

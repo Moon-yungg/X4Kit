@@ -16,7 +16,7 @@ a WebView2 UI (React + TypeScript) like CDKit's. XML is pugixml (DOM + XPath 1.0
 | `host/` | the editor's native side (`X4Kit.exe`): window, WebView2, request backend (docs/EDITOR.md) |
 | `linux/` | the editor's window on Linux (Electron) around `host/linux/`; packages with `scripts/build_linux.sh` (docs/LINUX.md) |
 | `frontend/` | the editor's UI (React + TypeScript, npm; built into `bin/web`) |
-| `i18n/locales/` | UI text per language (en, de) |
+| `i18n/locales/` | UI text per language: every language X4 has (13) |
 | `tests/` | unit tests, no framework (`CHECK` macro in `tests/check.h`) |
 | `docs/` | **`KNOWLEDGE.md` first** (short index: what is known where, how sure), `ARCHITECTURE.md`, `ROADMAP.md`, `CLI.md`, `formats/*.md` (each opens with `## Status`) |
 | `scripts/` | `setup_deps.py`; `deploy.py` makes a release (docs/RELEASING.md, `CHANGELOG.md`); research scripts in `scripts/re/<topic>/` with a README |

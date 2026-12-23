@@ -110,7 +110,7 @@
 .empty-part { color: var(--text-dim); padding: var(--space-4) var(--space-8); }
 
 .relations { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(430px, 100%), 1fr)); column-gap: var(--space-24); }
-.relation { display: grid; grid-template-columns: 16px minmax(60px, 130px) minmax(40px, 1fr) 62px minmax(0, 74px) 24px; align-items: center; gap: var(--space-8); height: 30px; padding-left: var(--space-8); border-left: 2px solid transparent; }
+.relation { display: grid; grid-template-columns: 16px minmax(60px, 130px) minmax(40px, 1fr) 62px minmax(0, 100px) 24px; align-items: center; gap: var(--space-8); height: 30px; padding-left: var(--space-8); border-left: 2px solid transparent; }
 .relation-changed { border-left-color: var(--accent); }
 .relation > button:first-of-type { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .relation input[type='range'] { width: 100%; min-width: 0; }

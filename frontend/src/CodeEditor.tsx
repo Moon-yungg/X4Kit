@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import type * as Monaco from "monaco-editor";
 import { request } from "./bridge";
-import { t } from "./i18n";
+import { gameLanguage, t } from "./i18n";
 import { isDark, useTheme } from "./theme";
 
 export type MonacoApi = typeof Monaco;
@@ -26,6 +26,17 @@ declare global {
 // so it is picked once from the page language at first load; a later language switch keeps them as they were.
 const nls: Record<string, () => Promise<unknown>> = {
   de: () => import("monaco-editor/nls/lang/de.js"),
+  fr: () => import("monaco-editor/nls/lang/fr.js"),
+  it: () => import("monaco-editor/nls/lang/it.js"),
+  es: () => import("monaco-editor/nls/lang/es.js"),
+  "pt-BR": () => import("monaco-editor/nls/lang/pt-br.js"),
+  pl: () => import("monaco-editor/nls/lang/pl.js"),
+  cs: () => import("monaco-editor/nls/lang/cs.js"),
+  ru: () => import("monaco-editor/nls/lang/ru.js"),
+  "zh-CN": () => import("monaco-editor/nls/lang/zh-cn.js"),
+  "zh-TW": () => import("monaco-editor/nls/lang/zh-tw.js"),
+  ja: () => import("monaco-editor/nls/lang/ja.js"),
+  ko: () => import("monaco-editor/nls/lang/ko.js"),
 };
 
 interface HoverInfo {
@@ -57,7 +68,7 @@ const plain = (s: string) => s.replace(/[\\`*_{}[\]()#+\-.!|<>~]/g, (c) => "\\" 
 
 // readable names on hover: texts in the page's language, macros with their class, file and source (host hover.info)
 function registerHover(monaco: MonacoApi) {
-  const lang = document.documentElement.lang === "de" ? 49 : 44;
+  const lang = gameLanguage();
   monaco.languages.registerHoverProvider("xml", {
     provideHover: async (model, position) => {
       const w = wordAt(model.getLineContent(position.lineNumber), position.column - 1);

@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { setCatalog, t } from "./i18n";
+import { languageList, setCatalog, t } from "./i18n";
 
 // every UI string in every language. Two kinds of keys: dotted ids ("tree.results", in every catalog, {name}
 // placeholders) and English sentences ("Save", "Open %1": their own English text, so en.json has none of them)
@@ -43,6 +43,10 @@ function used(): Map<string, string> {
 }
 
 describe("translation catalogs", () => {
+  it("are there for each language that can be chosen, and hold the same texts", () => {
+    expect(Object.keys(catalogs).sort()).toEqual(languageList.map((l) => l.id as string).sort());
+    for (const [lang, c] of others) expect(Object.keys(c).sort(), lang).toEqual(Object.keys(catalogs.de).sort());
+  });
   it("are complete and keep placeholders", () => {
     for (const [lang, c] of others) {
       expect(Object.keys(c).filter(dotted).sort(), lang).toEqual(Object.keys(catalogs.en).filter(dotted).sort());

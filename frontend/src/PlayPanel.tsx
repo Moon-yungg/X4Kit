@@ -7,7 +7,7 @@ import { request } from "./bridge";
 import { useEntities } from "./entities/model";
 import { chosen, type Choices, type Slots } from "./equipment";
 import type { FiringRange } from "./firingRange";
-import { t } from "./i18n";
+import { gameLanguage, t } from "./i18n";
 import type { ModelScene } from "./modelScene";
 import { braking, fireOf, flightOf, halfTurn, runUp, withShot, type Fire, type Flight, type Numbers, type PlayData, type PlayItem } from "./play";
 import type { Controls, PlayGun, PlayStage, PlayState } from "./playStage";
@@ -32,7 +32,6 @@ const kPatience = 24;  // seconds a programme may take on the screen
 const n = (v: number, digits = 0) => formatDecimal(v, digits, undefined, true);
 const metres = (v: number) => (v >= 1000 ? t("%1 km", n(v / 1000, 1)) : t("%1 m", n(v)));
 const seconds = (v: number) => t("%1 s", n(v, v < 10 ? 1 : 0));
-const language = () => (document.documentElement.lang === "de" ? 49 : 44);
 const same = (a: Numbers, b: Numbers) => Object.keys({ ...a, ...b }).every((k) => a[k] === b[k]);
 
 const still: Controls = { throttle: 0, yaw: 0, pitch: 0, roll: 0, fire: false };
@@ -157,7 +156,7 @@ export function PlayPanel({ scene, name, title, equipment, equip, values, range,
   useEffect(() => {
     let live = true;
     setError("");
-    request<PlayData>("model.play", { name, macros: wanted ? wanted.split("\n") : [], lang: language() }).then((d) => live && setData(d), (e: Error) => live && setError(e.message));
+    request<PlayData>("model.play", { name, macros: wanted ? wanted.split("\n") : [], lang: gameLanguage() }).then((d) => live && setData(d), (e: Error) => live && setError(e.message));
     return () => {
       live = false;
     };
@@ -268,7 +267,7 @@ export function PlayPanel({ scene, name, title, equipment, equip, values, range,
   const compare = (id: string) => {
     setPicking(false);
     const row = ships.rows?.find((r) => r.id === id);
-    if (row?.macro) request<PlayData>("model.play", { name: row.macro, macros: [], lang: language() }).then((d) => setOther({ id, name: row.name, data: d }), (e: Error) => setError(e.message));
+    if (row?.macro) request<PlayData>("model.play", { name: row.macro, macros: [], lang: gameLanguage() }).then((d) => setOther({ id, name: row.name, data: d }), (e: Error) => setError(e.message));
   };
 
   if (error) return <div className="play"><p className="error">{error}</p></div>;
@@ -294,7 +293,7 @@ export function PlayPanel({ scene, name, title, equipment, equip, values, range,
           {state.damage > 0 && <div className="play-line">{t("Damage dealt: %1", n(state.damage))}</div>}
           <div className="play-bars">
             {m && flight!.boost > 0 && (running === "boost" || running === "fly") && <Bar name={t("Boost")} share={m.boost / flight!.boostTime} look="play-bar-boost" />}
-            {m?.travelling && <Bar name={t("Travel drive")} share={m.speed / flight!.travel} look="play-bar-boost" says={t("%1 % of its top speed", Math.floor(Math.min(1, m.speed / flight!.travel) * 100 + 1e-6))} />}
+            {m?.travelling && <Bar name={t("Travel drive")} share={m.speed / flight!.travel} look="play-bar-boost" says={t("%1 % of the travel speed", Math.floor(Math.min(1, m.speed / flight!.travel) * 100 + 1e-6))} />}
             {(running === "fire" || running === "fly") && [...state.heat].map(([macro, h]) => <Bar key={macro} name={nameOf(macro)} share={h.share} look={h.loads ? "play-bar-boost" : h.overheated && "play-bar-hot"} says={h.loads ? (h.share < 1 ? t("reloading") : t("ready")) : h.overheated ? t("overheated") : ""} />)}
           </div>
           {running === "fire" && state.silent > 0 && <div className="play-line">{t("Cannot fire ahead: %1 of %2", state.silent, guns.length)}</div>}

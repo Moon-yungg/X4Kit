@@ -61,7 +61,7 @@ export function Choice({ kind, id, onPick, onClear, empty }: { kind: "item" | "f
         {id && (kind === "picture" ? <GameIcon name={id} size={18} /> : <EntityIcon kind={kind} id={id} size={18} />)}
         <span>{id ? name : empty ?? t("Choose \u2026")}</span>
       </button>
-      {id && onClear && <IconButton icon={Glyph.Cancel} label={t("Clear")} onClick={onClear} />}
+      {id && onClear && <IconButton icon={Glyph.Cancel} label={t("Remove")} onClick={onClear} />}
       {open && (kind === "picture" ? <PicturePicker current={id} onPick={pick} onCancel={() => setOpen(false)} /> : <EntityPicker kind={kind} current={id} onPick={pick} onCancel={() => setOpen(false)} />)}
     </span>
   );
@@ -116,7 +116,7 @@ export function MenuPage({ id }: { id: string }) {
       <span className="menu-button" style={{ backgroundColor: paint("button_background_default") }}>
         <span className="menu-button-icon">{r.picture && <GameIcon name={r.picture} size={20} />}</span>
         <span className="menu-button-text">{words}</span>
-        <span className="menu-button-cost">{r.action === "effects" && r.cost ? `${r.cost.toLocaleString()} Cr` : ""}</span>
+        <span className="menu-button-cost">{r.action === "effects" && r.cost ? `${r.cost.toLocaleString(document.documentElement.lang || undefined)} Cr` : ""}</span>
       </span>
     );
   };

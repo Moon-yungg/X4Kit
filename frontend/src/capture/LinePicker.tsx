@@ -24,7 +24,11 @@ export function LinePicker({ lang, onLang, onPick, onCancel }: { lang: number; o
   const [at, setAt] = useState(0);
   const box = useRef<HTMLDivElement>(null);
   const height = useRowHeight() * 2 + 6;
-  useEffect(() => void request<number[]>("voice.languages").then(setLanguages, () => {}), []);
+  const wish = useRef({ lang, onLang });
+  useEffect(() => void request<number[]>("voice.languages").then((spoken) => {
+    setLanguages(spoken);
+    if (spoken.length && !spoken.includes(wish.current.lang)) wish.current.onLang(spoken.includes(44) ? 44 : spoken[0]);  // (Italian, Polish ... have texts but no voices)
+  }, () => {}), []);
   useEffect(() => {
     let live = true;
     request<Found>("voice.search", { query, lang, page, mine }).then((f) => live && (setFound(f), setAt(0)), () => live && setFound({ total: 0, rows: [], voices: [] }));
