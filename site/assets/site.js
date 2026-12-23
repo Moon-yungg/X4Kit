@@ -290,7 +290,7 @@
     const { rel, zip } = release;
     const date = new Date(rel.published_at).toLocaleDateString(lang, { year: 'numeric', month: 'short', day: 'numeric' });
     const size = zip ? (zip.size / 1048576).toFixed(0) + ' MB' : '';
-    document.getElementById('releaseLine').innerHTML = [`${words[lang].latest} ${date}`, size, 'Windows 10 / 11'].filter(Boolean).map(p => `<span>${p}</span>`).join('');
+    document.getElementById('releaseLine').innerHTML = [`${words[lang].latest} ${date}`, size, 'Windows 10 / 11', lang === 'de' ? de['hero.portable'] : 'X4: Foundations 8.00 and 9.00'].filter(Boolean).map(p => `<span>${p}</span>`).join('');
     document.getElementById('heroBadge').textContent = `${words[lang].newBuild} ${date}`;
     document.getElementById('releaseNote')?.remove();
   };
