@@ -17,6 +17,7 @@ import { Glyph, glyph } from "./icons";
 import { CommandPalette, openPalette } from "./shell/CommandPalette";
 import { installKeys, registerCommands } from "./shell/commands";
 import { activeDocument, CloseDialog, documentComponents, fail, requestClose, saveAll, saveDocument, tabComponents } from "./shell/documents";
+import { ContactDialog, showContact } from "./shell/Contact";
 import { answerAi, useAiWorking } from "./shell/mcp";
 import { ModDialogs, newMod, openMod } from "./shell/ModDialogs";
 import { Questions } from "./shell/questions";
@@ -52,6 +53,7 @@ registerCommands([
   { id: "settings", label: "Settings", glyph: Glyph.Settings, shortcut: "Ctrl+,", run: () => openDocument("settings") },
   { id: "check", label: "Check the mod", glyph: Glyph.CheckMark, enabled: () => !!gameState().project, run: () => openDocument("check") },
   { id: "about", label: "About X4Kit", glyph: Glyph.Info, run: () => openDocument("about") },
+  { id: "contact", label: "Bugs and wishes", glyph: Glyph.Chat, run: () => showContact() },
   { id: "devtools", label: "Developer tools", glyph: Glyph.Code, shortcut: "F12", run: () => command("devtools") },
   ...areas.map((a, i) => ({ id: "area." + a.id, label: a.label, glyph: a.glyph, shortcut: i < 9 ? `Ctrl+${i + 1}` : undefined, run: () => setWorkbench({ area: a.id, navigator: true }) })),
 ]);
@@ -129,6 +131,10 @@ function StatusBar() {
           {unsaved === 1 ? t("1 thing not saved") : t("%1 things not saved", unsaved)}
         </button>
       )}
+      <button type="button" className="status-item" data-command="contact" onClick={() => showContact()}>
+        <span className="ui-glyph" aria-hidden="true">{glyph(Glyph.Chat)}</span>
+        {t("Bugs and wishes")}
+      </button>
       <button type="button" className="status-item" data-command="about" onClick={() => openDocument("about")}>
         <span className="ui-glyph" aria-hidden="true">{glyph(Glyph.Info)}</span>
         {t("About X4Kit")}
@@ -204,6 +210,7 @@ export function App() {
       <ModDialogs />
       <CloseDialog />
       <QuitDialog />
+      <ContactDialog />
       <Questions />
       <ToastHost />
     </div>

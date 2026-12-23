@@ -3318,5 +3318,8 @@
   "A gate joins these two already.": "Diese beiden verbindet schon ein Tor.",
   "%1 has changed since it was read. Nothing was written: look at it again.": "%1 wurde seit dem Lesen geändert. Es wurde nichts geschrieben: Sieh es dir noch einmal an.",
   "Values that contradict each other": "Werte, die sich widersprechen",
-  "This script has changed since you opened it. Nothing was written.": "Dieses Skript wurde geändert, seit du es geöffnet hast. Es wurde nichts geschrieben."
+  "This script has changed since you opened it. Nothing was written.": "Dieses Skript wurde geändert, seit du es geöffnet hast. Es wurde nichts geschrieben.",
+  "Bugs and wishes": "Fehler und Wünsche",
+  "Something does not work, or you miss something? Write to me on Discord.": "Etwas geht nicht, oder dir fehlt etwas? Schreib mir auf Discord.",
+  "Discord name": "Discord-Name"
 }

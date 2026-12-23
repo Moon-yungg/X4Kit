@@ -119,6 +119,11 @@ button.status-item:hover { background: var(--hover); color: var(--text); }
 .about-version { margin: var(--space-4) 0 0; color: var(--text-dim); user-select: text; }
 .about .start-lead { margin-bottom: var(--space-12); }
 .about-unofficial { display: flex; align-items: baseline; gap: var(--space-8); margin: 0 0 var(--space-24); padding: var(--space-12); border-radius: var(--radius-card); background: var(--info-soft); }
+.contact { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-12); margin: 0 0 var(--space-24); padding: var(--space-8) var(--space-12); border-radius: var(--radius-card); background: var(--card); }
+.contact-glyph { color: var(--accent); }
+.contact-text { flex: 1 1 240px; }
+.contact-name { font-family: var(--font-mono); user-select: text; }
+.ui-dialog .contact { margin: 0; padding: 0; background: none; }
 .about-part + .about-part { border-top: var(--hairline) solid var(--border); }
 .about-row { display: flex; align-items: center; gap: var(--space-8); width: 100%; min-height: 30px; padding: 0 var(--space-8); border: 0; border-radius: var(--radius-field); background: none; text-align: left; cursor: pointer; }
 .about-row:hover { background: var(--hover); }

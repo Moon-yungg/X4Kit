@@ -5,6 +5,7 @@ import { request } from "../bridge";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { ErrorState, Section, Skeleton } from "../ui";
+import { Contact } from "./Contact";
 
 interface Component {
   id: string;
@@ -69,6 +70,7 @@ export function AboutPage() {
           <span className="ui-glyph" aria-hidden="true">{glyph(Glyph.Info)}</span>
           {t("X4Kit is an unofficial tool. It is not made by Egosoft, nor supported by or affiliated with Egosoft. X4: Foundations and its content belong to Egosoft.")}
         </p>
+        <Contact />
         <Section title={t("Third-party software")} hint={t("X4Kit contains these components. Click one to read its licence.")}>
           {error ? <ErrorState title={t("The licences could not be read")} error={error} onRetry={load} />
             : !parts ? <Skeleton />

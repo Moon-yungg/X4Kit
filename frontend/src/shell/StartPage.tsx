@@ -1,6 +1,7 @@
 // The start page: a mod to work in, and what one can change, in the player's words
 import { useState } from "react";
 import { fail } from "./documents";
+import { Contact } from "./Contact";
 import { UpdateCard } from "./updates";
 import { gameState, useGame } from "../game";
 import { t } from "../i18n";
@@ -67,6 +68,7 @@ export function StartPage() {
         <p className="start-lead">{t("Pick something, edit it like a form, save. X4Kit writes the mod files for you.")}</p>
         {game.state === "error" && game.noGame && <FindGame />}
         <UpdateCard settings={settings} />
+        <Contact />
         <div className="start-topics">
           {topics.map((x) => (
             <button key={x.title} type="button" className="start-card" onClick={x.run}>

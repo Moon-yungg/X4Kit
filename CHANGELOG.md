@@ -23,6 +23,7 @@ the release notes, and X4Kit shows it next to the update.
 - Another broken extension no longer keeps your mod from opening.
 - Fixed: setting one of several numbers in a condition of a mission could make it impossible to save.
 - Fixed: the steering jets of ships showed as white squares.
+- Bugs and wishes: the start page and the status bar name a contact on Discord.
 - The window can be made smaller, and more of it can be used with the keyboard.
 
 ## [0.9.0]
