@@ -24,7 +24,11 @@ A build of one's own has 0: it can look, but never offers an update to itself.
 Nexus takes no program that updates itself ("auto update" does not count as crucial, File Submission Guidelines, read 23 Dec
 2026). `python scripts/deploy.py --nexus` builds without it (`-DX4KIT_UPDATES=OFF`: `host/updater_none.cpp` in place of
 `updater.cpp`, no WinHTTP, no update section in the settings), checks that nothing of it is left, and writes
-`build/deploy/nexus/X4Kit-X.Y.Z.zip`. It is uploaded by hand. The page has to carry the tag "AI-Generated Content".
+`build/deploy/nexus/X4Kit-X.Y.Z.zip` (it empties that folder first). The page has to carry the tag "AI-Generated Content".
+
+`python scripts/nexus_upload.py --key-file <file> --mod 2699` says what is on the page; with `--send` it uploads the package as the
+new main file, archives the one before and adds the version's section of the changelog. The key is the page owner's personal one,
+in a file outside the repository; no program prints it.
 
 ## How X4Kit updates
 

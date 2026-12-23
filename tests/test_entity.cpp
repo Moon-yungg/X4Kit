@@ -927,7 +927,7 @@ TEST(entity_ship_gets_new_places) {
     v = rows("ship_a");
     v.rows[0]["tags"] = val("weapon large");
     save("ship_a", v);
-    CHECK_EQ(rows("ship_a").rows[0].at("tags").text, std::string("turret medium "));
+    CHECK_EQ(rows("ship_a").rows[0].at("tags").text, std::string("component turret medium "));
     CHECK_THROWS(save("ship_a", with("ship_a", "con_other", "turret medium", "")));
     CHECK_THROWS(save("ship_a", with("ship_a", "con_x4kit_a", "medium", "")));
     CHECK_THROWS(save("ship_a", with("ship_a", "con_x4kit_a'", "turret", "")));
