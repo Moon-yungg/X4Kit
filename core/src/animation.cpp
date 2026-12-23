@@ -1,6 +1,7 @@
 // The game's animations by use, and one's own in a mod (x4/animation.h). An own file stands under the mod's folder and the
 // components' <animation ref> points there, as Egosoft's DLCs do it: nothing of the game's is overwritten. docs/ANIMATIONS.md
 #include "x4/animation.h"
+#include "x4/files.h"
 
 #include <algorithm>
 #include <cmath>
@@ -417,8 +418,8 @@ std::vector<std::string> write_animation(const GameFs& base, const std::filesyst
     if (!simple_id(a.id)) throw Error("bad id");
     const std::string path = animation_file_path(a.id, a.face);
     FileSet set;
-    set.write(project / utf8_path(path), file);
-    set.remove(project / utf8_path(animation_file_path(a.id, !a.face)));
+    set.write(in_folder(project, utf8_path(path)), file);
+    set.remove(in_folder(project, utf8_path(animation_file_path(a.id, !a.face))));
     set.write(notes_folder(project) / utf8_path(a.id + ".json"), to_json(a).dump(a.recorded ? -1 : 2) + "\n");
     std::vector<std::string> written;
     for (auto& w : write_project_files(base, project, documents, &set))
@@ -431,7 +432,7 @@ void delete_animation(const GameFs& base, const std::filesystem::path& project, 
     if (!simple_id(id)) throw Error("bad id");
     write_project_files(base, project, documents);
     std::error_code ec;
-    for (bool face : {false, true}) std::filesystem::remove(project / utf8_path(animation_file_path(id, face)), ec);
+    for (bool face : {false, true}) std::filesystem::remove(in_folder(project, utf8_path(animation_file_path(id, face))), ec);
     std::filesystem::remove(notes_folder(project) / utf8_path(id + ".json"), ec);
     for (auto p : {"assets/characters/animations/own", "assets/characters/animations", "assets/characters", "assets", ".x4kit/animations", ".x4kit", "libraries"})
         std::filesystem::remove(project / p, ec);  // (only empty folders go)

@@ -8,6 +8,7 @@
 
 #include "project_text.h"
 #include "x4/catalog.h"
+#include "x4/files.h"
 #include "x4/icons.h"
 #include "x4/ui.h"
 
@@ -233,7 +234,7 @@ UiPictureFiles reset_picture(const EntityStore& store, std::string_view name) {
 }
 
 void write_picture(const GameFs& base, const std::filesystem::path& project, const UiPictureFiles& files) {
-    const auto disk = project / utf8_path(files.file);
+    const auto disk = in_folder(project, utf8_path(files.file));
     FileSet set;  // the file goes with its entry: one without the other would show nothing
     if (!files.bytes.empty()) set.write(disk, files.bytes);
     else set.remove(disk);

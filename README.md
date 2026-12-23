@@ -22,6 +22,7 @@ What is known about the game's formats: [docs/KNOWLEDGE.md](docs/KNOWLEDGE.md). 
 - `docs/` - knowledge index, architecture, roadmap, CLI, `formats/*.md`
 - `scripts/` - `setup_deps.py` (third-party sources), research scripts under `scripts/re/<topic>/`
 
+- `linux/` - the editor's window on Linux (Electron)
 - `host/`, `frontend/` - the editor `X4Kit.exe`: native Win32 host with a WebView2 UI (React + TypeScript), as CDKit's;
   see [docs/EDITOR.md](docs/EDITOR.md)
 
@@ -35,6 +36,9 @@ python scripts\setup_deps.py   # once: pugixml and nlohmann/json into third_part
 build.bat                       # release build + tests, output build\release\bin\ (X4Kit.exe, x4kit-cli.exe)
 build.bat debug
 ```
+
+Linux: `scripts/build_linux.sh` (GCC 15 or Clang 19, CMake, Ninja, Python 3, Node.js) makes an AppImage; see
+[docs/LINUX.md](docs/LINUX.md).
 
 ## x4kit-cli
 

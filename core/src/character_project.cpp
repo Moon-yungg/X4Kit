@@ -10,6 +10,7 @@
 
 #include "project_text.h"
 #include "x4/catalog.h"
+#include "x4/files.h"
 #include "x4/character.h"
 #include "x4/error.h"
 #include "x4/extension.h"
@@ -161,7 +162,7 @@ std::string file_name(const std::filesystem::path& p) {
 std::vector<std::filesystem::path> own_files(const std::filesystem::path& project, const std::string& id) {
     std::vector<std::filesystem::path> out;
     std::error_code ec;
-    const auto folder = project / utf8_path(folder_of(id));
+    const auto folder = in_folder(project, utf8_path(folder_of(id)));
     if (std::filesystem::is_regular_file(folder / utf8_path(id + ".xac"), ec)) out.push_back(folder / utf8_path(id + ".xac"));
     for (auto& e : std::filesystem::directory_iterator(folder / "textures", ec)) {
         const auto name = file_name(e.path());
@@ -500,7 +501,7 @@ std::vector<std::string> write_character(const GameFs& base, const std::filesyst
             const auto rel = old.lexically_relative(project).generic_u8string();
             if (std::none_of(out.files.begin(), out.files.end(), [&](auto& f) { return f.first == std::string(rel.begin(), rel.end()); })) set.remove(old);
         }
-    for (auto& [path, bytes] : out.files) set.write(project / safe_relative(path), bytes);
+    for (auto& [path, bytes] : out.files) set.write(in_folder(project, safe_relative(path)), bytes);
     set.write(notes_folder(project) / utf8_path(character.place.id + ".json"), to_json(character).dump(2) + "\n");
     std::vector<std::string> written;
     for (auto& w : write_project_files(base, project, out.documents, &set))
@@ -518,7 +519,7 @@ void delete_character(const GameFs& base, const std::filesystem::path& project, 
     // folders that are empty now (remove leaves any other alone)
     for (auto p : {folder_of(id) + "/textures", folder_of(id), std::string("assets/characters"), std::string("assets"),
                    std::string(".x4kit/characters"), std::string(".x4kit"), std::string("libraries"), std::string("t")})
-        std::filesystem::remove(project / utf8_path(p), ec);
+        std::filesystem::remove(in_folder(project, utf8_path(p)), ec);
 }
 
 }  // namespace x4

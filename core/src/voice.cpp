@@ -1,4 +1,5 @@
 #include "x4/voice.h"
+#include "x4/files.h"
 
 #include <algorithm>
 #include <charconv>
@@ -163,7 +164,7 @@ Motion lip_motion(const VoiceLine& l, const std::vector<LipCurve>& curves) {
     return m;
 }
 
-std::filesystem::path project_lip_sync(const std::filesystem::path& project, const VoiceLine& l) { return project / "subst" / utf8_path(lip_sync_path(l)); }
+std::filesystem::path project_lip_sync(const std::filesystem::path& project, const VoiceLine& l) { return in_folder(project, std::filesystem::path("subst") / utf8_path(lip_sync_path(l))); }
 
 void save_lip_sync(const std::filesystem::path& project, const VoiceLine& l, const std::vector<LipCurve>& curves) {
     const auto bytes = write_motion(lip_motion(l, curves));

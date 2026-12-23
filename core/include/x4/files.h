@@ -41,6 +41,10 @@ private:
 // A path that came with a mod or a catalog, as one below some folder: throws Error for "..", a drive, a root, a stream
 // ("a:b") and the names Windows keeps for devices (con, nul, com1 ...)
 std::filesystem::path safe_relative(std::string_view utf8);
+
+// `rel` below `folder` as the files there spell it: the game's paths know no case, Linux' files do. What is not there keeps
+// the spelling given. On Windows simply folder / rel
+std::filesystem::path in_folder(const std::filesystem::path& folder, const std::filesystem::path& rel);
 // whether a text can be the name of one folder: what an extension is installed under
 bool is_folder_name(std::string_view utf8);
 

@@ -1,4 +1,4 @@
-// The page's side of the host messages (host/backend.h): JSON objects over WebView2's message channel.
+// The page's side of the host messages (host/backend.h): JSON objects over the window's message channel.
 //   page -> host: {type:"request", id, method, params} | {type:"command", name}
 //   host -> page: {type:"response", id, result} | {type:"error", id, message, text?, args?, about?} | {type:"event", name, data}
 // An answer whose request made the host read the game again carries that load's number, `generation`
@@ -11,7 +11,11 @@ interface WebView {
   addEventListener(type: "message", listener: (e: { data: unknown }) => void): void;
 }
 
-const webview: WebView | undefined = (window as unknown as { chrome?: { webview?: WebView } }).chrome?.webview;
+// WebView2's channel; on Linux the one of linux/preload.cjs, which carries text
+const linux = (window as unknown as { x4kitWindow?: { send(text: string): void; listen(fn: (text: string) => void): void } }).x4kitWindow;
+const webview: WebView | undefined = linux
+  ? { postMessage: (m) => linux.send(JSON.stringify(m)), addEventListener: (_, fn) => linux.listen((text) => fn({ data: JSON.parse(text) })) }
+  : (window as unknown as { chrome?: { webview?: WebView } }).chrome?.webview;
 const pending = new Map<number, Pending>();
 const listeners = new Map<string, Set<(data: unknown) => void>>();
 let nextId = 1;

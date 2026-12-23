@@ -27,7 +27,7 @@ function FindGame() {
   return (
     <div className="start-update" data-find-game>
       <span className="start-update-title">{t("Where is X4?")}</span>
-      <span className="settings-hint">{t("X4Kit looked in Steam, GOG and the usual folders and did not find the game. Show it the folder with X4.exe. In Steam: right-click X4, Manage, Browse local files.")}</span>
+      <span className="settings-hint">{t("X4Kit looked in Steam, GOG and the usual folders and did not find the game. Show it the folder \u201CX4 Foundations\u201D. In Steam: right-click X4, Manage, Browse local files.")}</span>
       {wrong && <Banner severity="danger">{wrong}</Banner>}
       <span className="settings-row">
         <Button variant="primary" icon={Glyph.Folder} disabled={busy} onClick={() => void pickFolder(t("Choose the folder \u201CX4 Foundations\u201D")).then((f) => f && use(f), fail)}>{t("Choose the folder\u2026")}</Button>

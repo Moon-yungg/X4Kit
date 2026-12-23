@@ -48,7 +48,7 @@ std::string generic_utf8(const std::filesystem::path& p) {
 ProjectFiles scan_project(const std::filesystem::path& project) {
     if (!std::filesystem::exists(project / "content.xml")) throw Error(project.string() + " has no content.xml");
     ProjectFiles out;
-    for (auto& file : files_below(project, [](auto& p) { return p.filename().native().starts_with(L"."); })) {
+    for (auto& file : files_below(project, [](auto& p) { return p.filename().native().starts_with(std::filesystem::path::value_type('.')); })) {
         const std::string rel = generic_utf8(file.lexically_relative(project));
         std::string key = normalize_path(rel);
         if (key == "content.xml") continue;

@@ -14,6 +14,7 @@ a WebView2 UI (React + TypeScript) like CDKit's. XML is pugixml (DOM + XPath 1.0
 | `core/` | `x4_core` static lib, public headers under `core/include/x4/` |
 | `apps/x4kit/` | CLI (`x4kit-cli.exe`); every core feature is reachable here before the editor gets it |
 | `host/` | the editor's native side (`X4Kit.exe`): window, WebView2, request backend (docs/EDITOR.md) |
+| `linux/` | the editor's window on Linux (Electron) around `host/linux/`; packages with `scripts/build_linux.sh` (docs/LINUX.md) |
 | `frontend/` | the editor's UI (React + TypeScript, npm; built into `bin/web`) |
 | `i18n/locales/` | UI text per language (en, de) |
 | `tests/` | unit tests, no framework (`CHECK` macro in `tests/check.h`) |
@@ -28,6 +29,8 @@ build.bat                             # vcvars64 (BuildTools 18) -> cmake --pres
 build\release\bin\x4kit-cli verify --roundtrip   # read-only check against the installed game; must stay "all good"
 cd frontend && npm run typecheck && npm run test   # the UI alone (the CMake build runs npm ci / npm run build itself)
 ```
+
+Linux, from Windows: `wsl -d Ubuntu-24.04 -u root -- bash scripts/linux_in_wsl.sh <folder>` builds, tests and packs.
 
 ## Rules
 
@@ -45,6 +48,8 @@ These rules apply to every AI agent: `AGENTS.md` points here. Change a rule here
   `docs/formats/xml_diff.md`. A patch the DLCs use that fails in `verify` is a bug in X4Kit until shown otherwise.
 - `make_diff` checks itself with the patch engine; never weaken that check. Changes to `xml_patch` or `xml_diff` keep
   `x4kit-cli verify --roundtrip` at "all good" for the DLCs and get a unit test.
+- Windows and Linux: system calls stay in the files that have both branches; paths from the game or a mod go through
+  `x4::in_folder` (Linux minds upper and lower case).
 - Comments explain why, English, dense one-liners. All documents are English.
 - Git Bash heredocs eat backslashes: write C++ and Windows paths with the Write/Edit tools. A C++ raw string whose text
   holds `)"` (XPath like `not(...)"`) needs a delimiter: `R"~( ... )~"`.

@@ -1,7 +1,11 @@
 #include "settings.h"
 
+#ifdef _WIN32
 #include <windows.h>
 #include <shlobj.h>
+#else
+#include <cstdlib>
+#endif
 
 #include <format>
 #include <fstream>
@@ -40,9 +44,14 @@ bool is_user_folder(const std::filesystem::path& p) {
 }
 
 std::filesystem::path own_folder() {
+#ifdef _WIN32
     std::wstring path(32768, 0);
     path.resize(GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size())));
     return std::filesystem::path(path).parent_path();
+#else
+    std::error_code ec;
+    return std::filesystem::read_symlink("/proc/self/exe", ec).parent_path();
+#endif
 }
 
 }  // namespace
@@ -54,11 +63,17 @@ bool mcp_allowed(const json& settings) {
 
 std::filesystem::path data_folder() {
     if (!g_data.empty()) return g_data;
+#ifdef _WIN32
     PWSTR p = nullptr;
     std::filesystem::path out;
     if (SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &p) == S_OK) out = p;
     CoTaskMemFree(p);
     return out / "X4Kit";
+#else
+    if (const char* config = std::getenv("XDG_CONFIG_HOME"); config && *config == '/') return std::filesystem::path(config) / "x4kit";
+    const char* home = std::getenv("HOME");
+    return std::filesystem::path(home ? home : "") / ".config" / "x4kit";
+#endif
 }
 
 void keep_settings() { g_keep = true; }
@@ -149,7 +164,13 @@ json describe_settings(const x4::GameFsOptions& command_line, const json& settin
     out["workshop"] = used.workshop;
     out["mcp"] = mcp_allowed(settings);
     if (auto on = settings.find("updates"); on == settings.end() || !on->is_boolean()) out["updates"] = true;  // looks unless switched off
+#ifdef _WIN32
     out["cli"] = utf8(own_folder() / "x4kit-cli.exe");
+#else
+    // (an AppImage's own folder is another one at every start: there the file itself answers to "mcp")
+    const char* image = std::getenv("APPIMAGE");
+    out["cli"] = image && *image ? std::string(image) : utf8(own_folder() / "x4kit-cli");
+#endif
     auto place = [&](const std::filesystem::path& cli, const char* key, const std::filesystem::path& folder) {
         const char* by = folder.empty() ? "" : !cli.empty() ? "commandLine" : folder == folder_of(settings, key) ? "setting" : "found";
         return json{{"folder", utf8(folder)}, {"by", by}};
@@ -160,11 +181,15 @@ json describe_settings(const x4::GameFsOptions& command_line, const json& settin
 }
 
 json system_accent() {
+#ifndef _WIN32
+    return nullptr;  // (no one place for it: the page keeps its own)
+#else
     DWORD abgr = 0, size = sizeof abgr;
     if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", L"AccentColor", RRF_RT_REG_DWORD, nullptr, &abgr,
                      &size) != ERROR_SUCCESS)
         return nullptr;
     return std::format("#{:02x}{:02x}{:02x}", abgr & 0xff, (abgr >> 8) & 0xff, (abgr >> 16) & 0xff);
+#endif
 }
 
 }  // namespace x4host

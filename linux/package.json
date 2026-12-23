@@ -1,0 +1,10 @@
+{
+  "name": "x4kit",
+  "productName": "X4Kit",
+  "version": "0.0.0",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "main": "main.cjs",
+  "scripts": { "test": "node --test" },
+  "devDependencies": { "electron": "45.8.2" }
+}

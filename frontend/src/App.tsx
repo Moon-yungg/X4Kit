@@ -194,7 +194,7 @@ export function App() {
         </button>
         {game.project && <Button className="shell-test" icon={Glyph.Play} data-test-mod title={t("Start X4 with your mod and see what the game says about it")} onClick={() => openDocument("gametest")}>{t("Test in the game")}</Button>}
       </header>
-      {!inHost && <Banner severity="warning">{t("Open this page in X4Kit.exe: it has no game data here.")}</Banner>}
+      {!inHost && <Banner severity="warning">{t("Open this page in X4Kit: it has no game data here.")}</Banner>}
       {game.state === "error" && <Banner severity="danger" action={game.noGame ? { label: t("Start"), onClick: () => openDocument("start") } : { label: t("Settings"), onClick: () => openDocument("settings") }}>{game.noGame ? t("X4 was not found. The start page asks for its folder.") : game.error}</Banner>}
       <div className="shell-body">
         <ActivityBar />

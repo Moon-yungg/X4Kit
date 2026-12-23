@@ -3,10 +3,12 @@
 #include <fstream>
 #include <string>
 
+#ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
+#endif
 
 #include "check.h"
 #include "x4/catalog.h"
@@ -66,7 +68,8 @@ TEST(files_are_written_whole_or_not_at_all) {
 
     // write-protected: said, and left as it is
     f.put("locked.txt", "mine");
-    SetFileAttributesW((f.root / "locked.txt").c_str(), FILE_ATTRIBUTE_READONLY);
+    const auto writable = std::filesystem::perms::owner_write | std::filesystem::perms::group_write | std::filesystem::perms::others_write;
+    std::filesystem::permissions(f.root / "locked.txt", writable, std::filesystem::perm_options::remove);  // (Windows: its attribute)
     CHECK(refusal([&] { x4::write_file(f.root / "locked.txt", "x"); }).contains("locked.txt is write-protected"));
     // a set with one file that cannot be written changes none of the others, and makes no folders
     CHECK(!refusal([&] {
@@ -76,14 +79,16 @@ TEST(files_are_written_whole_or_not_at_all) {
         set.remove(f.root / "locked.txt");
         set.commit();
     }).empty());
-    SetFileAttributesW((f.root / "locked.txt").c_str(), FILE_ATTRIBUTE_NORMAL);
+    std::filesystem::permissions(f.root / "locked.txt", std::filesystem::perms::owner_write, std::filesystem::perm_options::add);
     CHECK_EQ(f.get("a/b/new.txt") + f.get("locked.txt"), std::string("twomine"));
     CHECK(!std::filesystem::exists(f.root / "c"));
 
+#ifdef _WIN32  // (Linux replaces a file whoever has it open)
     // held open by another program
     const HANDLE h = CreateFileW((f.root / "locked.txt").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     CHECK(refusal([&] { x4::write_file(f.root / "locked.txt", "x"); }).contains("open in another program"));
     CloseHandle(h);
+#endif
     CHECK_EQ(f.get("locked.txt"), std::string("mine"));
     CHECK_EQ(f.entries(), std::size_t(4));
     x4::write_file(f.root / "locked.txt", "x");
@@ -99,8 +104,18 @@ TEST(files_paths_of_a_mod_stay_in_their_folder) {
     for (auto good : {"my_mod", "SW Interworlds", "ws_123", ".hidden", "Mod 1.2", "\xc3\xa4mod"}) CHECK(x4::is_folder_name(good));
     Folder f;
     f.put("Mod/content.xml", "x");
+#ifdef _WIN32
     CHECK(x4::is_inside(f.root / "Mod", f.root / "mod"));
     CHECK(x4::is_inside(f.root / "Mod/sub/..", f.root / "x/../mod/"));
+#else
+    CHECK(!x4::is_inside(f.root / "Mod", f.root / "mod"));
+    CHECK(x4::is_inside(f.root / "Mod/sub/..", f.root / "x/../Mod/"));
+    // the game's paths know no case: a file is found, and written again, as the mod spells it
+    f.put("Mod/Libraries/Wares.xml", "x");
+    CHECK_EQ(x4::in_folder(f.root / "Mod", "libraries/wares.xml").string(), (f.root / "Mod/Libraries/Wares.xml").string());
+    CHECK_EQ(x4::in_folder(f.root / "Mod", "libraries/Jobs.xml").string(), (f.root / "Mod/Libraries/Jobs.xml").string());
+    CHECK_EQ(x4::in_folder(f.root / "Mod", "md/new.xml").string(), (f.root / "Mod/md/new.xml").string());
+#endif
     CHECK(x4::is_inside(f.root / "Mod/content.xml", f.root));
     CHECK(!x4::is_inside(f.root / "Mod2", f.root / "Mod"));
     CHECK_THROWS(x4::files_below(f.root / "nowhere"));  // not "no files"
@@ -179,16 +194,22 @@ TEST(pack_and_install_leave_the_source_alone) {
     f.put("src/my_mod/.x4kit-build", "x");
     CHECK(refusal([&] { x4::pack_project(f.root / "src/my_mod", f.root / "src"); }).contains("the mod itself"));
     CHECK(f.get("src/my_mod/libraries/wares.xml") == "<diff/>");
+#ifdef _WIN32  // (Linux: another folder)
     CHECK(refusal([&] { x4::install_extension(f.root / "out/my_mod", f.root / "OUT"); }).contains("the mod itself"));
+#else
+    CHECK(refusal([&] { x4::install_extension(f.root / "out/my_mod", f.root / "out"); }).contains("the mod itself"));
+#endif
     CHECK_EQ(f.entries(), n + 1);
     CHECK_EQ(x4::install_extension(f.root / "out/my_mod", f.root / "ext").size(), std::size_t(5));
     x4::install_extension(f.root / "out/my_mod", f.root / "ext");
     CHECK(std::filesystem::exists(f.root / "ext/my_mod/ext_01.dat"));
     CHECK_EQ(f.entries(), n + 1 + 7);  // nothing is left beside
+#ifdef _WIN32
     // something of the installed one is in use: it stays whole
     const HANDLE h = CreateFileW((f.root / "ext/my_mod/ext_01.dat").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     CHECK(refusal([&] { x4::install_extension(f.root / "out/my_mod", f.root / "ext"); }).contains("in use"));
     CloseHandle(h);
+#endif
     CHECK_EQ(f.entries(), n + 1 + 7);
 
     // an id that is no folder name: the mod opens, but is not built elsewhere

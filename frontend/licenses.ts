@@ -1,4 +1,4 @@
-// Writes bin/web/licenses.json for the About page: X4Kit itself and every third-party component X4Kit.exe ships, with the full licence
+// Writes bin/web/licenses.json for the About page: X4Kit itself and every third-party component X4Kit ships, with the full licence
 // texts of the installed packages and sources. What is listed comes from the build itself: the npm packages whose
 // modules Vite put into the bundle, and the native sources scripts/setup_deps.py pins. A component without a licence
 // file, or a new one nobody described here, fails the build.
@@ -49,7 +49,7 @@ const native: Record<string, { name: string; license: string }> = {
   ufbx: { name: "ufbx", license: "MIT OR Unlicense" },
   jolt: { name: "Jolt Physics", license: "MIT" },
 };
-export function nativeComponents(webview2: string | undefined): Component[] {
+export function nativeComponents(webview2: string | undefined, electron?: string): Component[] {
   const pinned = [...read(join(root, "scripts", "setup_deps.py")).matchAll(/^ {4}\("(\w+)", "([^"]+?)(?:\.git)?", (?:"([^"]+)"|None), "([0-9a-f]{40})"\)/gm)];
   if (pinned.length < Object.keys(native).length) fail("scripts/setup_deps.py is not written as expected");
   const out: Component[] = pinned.map(([, folder, url, tag, commit]) => {
@@ -62,12 +62,17 @@ export function nativeComponents(webview2: string | undefined): Component[] {
     }
     return { id: folder, ...about, version: (tag ?? commit.slice(0, 7)).replace(/^v/, ""), url, text };
   });
-  if (!webview2) fail("X4KIT_WEBVIEW2 names the WebView2 SDK's folder; the CMake build sets it (target x4kit_editor_ui)");
-  const spec = read(join(webview2!, "Microsoft.Web.WebView2.nuspec"));
-  out.push({
-    id: "webview2", name: "Microsoft Edge WebView2 SDK", license: "BSD-3-Clause", url: "https://aka.ms/webview",
-    version: /<version>([^<]+)/.exec(spec)?.[1], text: joined(licenseFiles(webview2!)),
-  });
+  if (electron) {
+    // (Chromium's and the others' inside it: LICENSES.chromium.html, beside the program)
+    out.push({ id: "electron", name: "Electron", license: "MIT", url: "https://github.com/electron/electron", version: manifest(electron).version, text: joined(licenseFiles(electron)) });
+  } else {
+    if (!webview2) fail("X4KIT_WEBVIEW2 names the WebView2 SDK's folder (Linux: X4KIT_ELECTRON the one of the package electron); the CMake build sets it (target x4kit_editor_ui)");
+    const spec = read(join(webview2!, "Microsoft.Web.WebView2.nuspec"));
+    out.push({
+      id: "webview2", name: "Microsoft Edge WebView2 SDK", license: "BSD-3-Clause", url: "https://aka.ms/webview",
+      version: /<version>([^<]+)/.exec(spec)?.[1], text: joined(licenseFiles(webview2!)),
+    });
+  }
   out.push({
     id: "fluent", name: "Fluent System Icons", license: "MIT", url: "https://github.com/microsoft/fluentui-system-icons",
     text: read(join(root, "resources", "fluent", "LICENSE")),
@@ -148,7 +153,7 @@ export function licenses(): { main: () => Plugin; worker: () => Plugin } {
         // the icon font in the code editor is CC BY 4.0, which only Monaco's notices hold in full
         const font = Object.keys(bundle).some((f) => /codicon.*\.ttf$/.test(f));
         if (font && !/Attribution 4\.0 International/.test(npm.find((c) => c.id === "monaco-editor")?.text ?? "")) fail("the text of CC BY 4.0 (Monaco's codicon.ttf) is missing");
-        const source = JSON.stringify([...nativeComponents(process.env.X4KIT_WEBVIEW2), ...npm]);
+        const source = JSON.stringify([...nativeComponents(process.env.X4KIT_WEBVIEW2, process.env.X4KIT_ELECTRON), ...npm]);
         this.emitFile({ type: "asset", fileName: "licenses.json", source });
       },
     }),

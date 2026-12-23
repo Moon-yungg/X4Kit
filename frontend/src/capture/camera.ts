@@ -25,10 +25,10 @@ export async function openCamera(deviceId?: string): Promise<Camera> {
 }
 export function cameraTrouble(name: string, message = ""): string {
   if (name === "NotFoundError" || name === "DevicesNotFoundError") return t("No camera was found. Plug one in, or bring in a video file instead.");
-  if (name === "NotReadableError" || name === "TrackStartError" || name === "AbortError") return t("The camera is in use by another program, or Windows could not start it. Close the other program and try again.");
+  if (name === "NotReadableError" || name === "TrackStartError" || name === "AbortError") return t("The camera is in use by another program, or the system could not start it. Close the other program and try again.");
   if (name === "NotAllowedError" || name === "SecurityError")
     return /system/i.test(message)
-      ? t("Windows does not let programs use the camera. Turn it on under Settings, Privacy and security, Camera, for desktop apps.")
+      ? t("The system does not let programs use the camera. In Windows, turn it on under Settings, Privacy and security, Camera, for desktop apps.")
       : t("The camera was not allowed. Press the button again.");
   return t("The camera could not be started: %1", message || name);
 }

@@ -96,7 +96,12 @@ const CatalogEntry* Catalog::find(std::string_view key) const {
 std::vector<std::uint8_t> Catalog::read(const CatalogEntry& e) const {
     std::vector<std::uint8_t> out(static_cast<std::size_t>(e.size));
     if (e.size == 0) return out;
+    #ifdef _WIN32
     std::FILE* f = _wfopen(dat_.c_str(), L"rb");
+#else
+    std::FILE* f = std::fopen(dat_.c_str(), "rb");
+    const auto _fseeki64 = [](std::FILE* file, long long at, int from) { return fseeko(file, at, from); };
+#endif
     if (!f) throw Error("cannot open " + dat_.string());
     bool ok = _fseeki64(f, static_cast<long long>(e.offset), SEEK_SET) == 0 &&
               std::fread(out.data(), 1, out.size(), f) == out.size();

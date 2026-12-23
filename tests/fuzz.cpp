@@ -43,6 +43,9 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <psapi.h>
+#else
+#include <csignal>
+#include <sys/resource.h>
 #endif
 
 namespace {
@@ -80,7 +83,20 @@ std::size_t peak_memory() {
     return c.PeakWorkingSetSize;
 }
 #else
-std::size_t peak_memory() { return 0; }
+void on_crash(int signal) {
+    if (std::FILE* f = std::fopen("x4kit-fuzz-crash.bin", "wb")) {
+        if (g_current && !g_current->empty()) std::fwrite(g_current->data(), 1, g_current->size(), f);
+        std::fclose(f);
+    }
+    std::fprintf(stderr, "CRASH signal %d in %s (%zu bytes): input saved to x4kit-fuzz-crash.bin\n", signal, g_target, g_current ? g_current->size() : 0);
+    std::_Exit(3);
+}
+
+std::size_t peak_memory() {
+    rusage u{};
+    getrusage(RUSAGE_SELF, &u);
+    return static_cast<std::size_t>(u.ru_maxrss) * 1024;
+}
 #endif
 
 Bytes to_bytes(std::string_view s) { return Bytes(s.begin(), s.end()); }
@@ -362,6 +378,8 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
     SetUnhandledExceptionFilter(on_crash);
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+#else
+    for (int s : {SIGSEGV, SIGABRT, SIGFPE, SIGBUS, SIGILL}) std::signal(s, on_crash);
 #endif
     std::mt19937_64 rng(seed);
 

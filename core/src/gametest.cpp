@@ -16,6 +16,11 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <tlhelp32.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 namespace x4 {
@@ -111,16 +116,25 @@ const char* to_string(LogFinding::Kind k) {
 
 GameStart game_start(const std::filesystem::path& game, const std::filesystem::path& steam) {
     std::error_code ec;
-    if (!std::filesystem::exists(game / "X4.exe", ec)) throw MessageError({L("There is no X4.exe in %1."), {utf8_text(game)}});
+#ifdef _WIN32
+    const char *program = "X4.exe", *launcher = "steam.exe";
+#else
+    // (Linux' own X4 is "X4"; Windows' one there runs through Steam's Proton)
+    const char *program = std::filesystem::exists(game / "X4", ec) ? "X4" : "X4.exe", *launcher = "steam.sh";
+#endif
+    if (!std::filesystem::exists(game / program, ec)) throw MessageError({L("There is no X4 program in %1."), {utf8_text(game)}});
     GameStart s;
     // (an own log, the scripts' messages with the errors, and no intro: one starts the game often while testing)
     s.arguments = {"-debug", "scripts", "-logfile", kTestLog, "-skipintro"};
-    const auto exe = (steam.empty() ? find_steam_folder() : steam) / "steam.exe";
+    const auto exe = (steam.empty() ? find_steam_folder() : steam) / launcher;
     if (std::filesystem::exists(game.parent_path().parent_path() / (std::string("appmanifest_") + kSteamApp + ".acf"), ec) && std::filesystem::exists(exe, ec)) {
         s.steam = true;
         s.program = exe;
         s.arguments.insert(s.arguments.begin(), {"-applaunch", kSteamApp});
-    } else s.program = game / "X4.exe";
+    } else s.program = game / program;
+#ifndef _WIN32
+    if (!s.steam && s.program.extension() == ".exe") throw MessageError({L("X4 for Windows starts on Linux only through Steam, and Steam does not know the one in %1."), {utf8_text(game)}});
+#endif
     return s;
 }
 
@@ -148,8 +162,48 @@ bool game_running() {
     return found;
 }
 #else
-void start_game(const GameStart&) { throw Error("the game can only be started on Windows"); }
-bool game_running() { return false; }
+void start_game(const GameStart& s) {
+    std::vector<std::string> words{s.program.string()};
+    words.insert(words.end(), s.arguments.begin(), s.arguments.end());
+    std::vector<char*> argv;
+    for (auto& w : words) argv.push_back(w.data());
+    argv.push_back(nullptr);
+    const auto folder = s.program.parent_path().string();
+    int said[2];  // closed by a program that starts; holds the error of one that does not
+    if (pipe2(said, O_CLOEXEC) != 0) throw MessageError({L("%1 could not be started."), {utf8_text(s.program)}});
+    const pid_t first = fork();
+    if (first == 0) {  // (twice, so that the game is nobody's child here: it outlives X4Kit and leaves no zombie)
+        if (fork() != 0) _exit(0);
+        setsid();
+        // X4Kit's own libraries (an AppImage's) are not the game's
+        for (auto name : {"LD_LIBRARY_PATH", "LD_PRELOAD", "ELECTRON_RUN_AS_NODE"}) unsetenv(name);
+        if (const int nothing = open("/dev/null", O_RDWR); nothing >= 0) dup2(nothing, 0), dup2(nothing, 1), dup2(nothing, 2);
+        if (chdir(folder.c_str()) == 0) execv(argv[0], argv.data());
+        const int code = errno;
+        (void)!write(said[1], &code, sizeof code);
+        _exit(1);
+    }
+    close(said[1]);
+    int code = first < 0 ? errno : 0;
+    if (first > 0) {
+        waitpid(first, nullptr, 0);
+        if (read(said[0], &code, sizeof code) != sizeof code) code = 0;
+    }
+    close(said[0]);
+    if (code) throw MessageError({L("%1 could not be started."), {utf8_text(s.program)}});
+}
+
+bool game_running() {
+    std::error_code ec;
+    for (auto it = std::filesystem::directory_iterator("/proc", ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
+        const auto pid = it->path().filename().string();
+        if (pid.find_first_not_of("0123456789") != pid.npos) continue;
+        std::string name;
+        std::getline(std::ifstream(it->path() / "comm"), name);
+        if (name == "X4" || name == "X4.exe") return true;
+    }
+    return false;
+}
 #endif
 
 GameLog parse_ui_log(std::string_view uidata, long long since) {

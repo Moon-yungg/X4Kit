@@ -1,4 +1,5 @@
 #include "x4/entity.h"
+#include "x4/files.h"
 
 #include <algorithm>
 #include <atomic>
@@ -78,7 +79,7 @@ std::optional<std::pair<std::size_t, std::size_t>> patch_op_span(std::string_vie
 ProjectPatch project_patch(const GameFs& base, const std::filesystem::path& project, const std::string& path,
                            const pugi::xml_document& edited) {
     const auto options = project_diff_options(path);
-    const auto dest = project / safe_relative(path);
+    const auto dest = in_folder(project, safe_relative(path));
     std::error_code ec;
     const bool there = std::filesystem::is_regular_file(dest, ec);
     auto merged = base.merge_xml(path).doc;
@@ -252,13 +253,13 @@ std::vector<WrittenPatch> write_project_files(const GameFs& base, const std::fil
     auto& put = more ? *more : set;
     for (auto& [path, doc] : files) {
         if (!path.starts_with(own)) continue;
-        const auto dest = project / safe_relative(path.substr(own.size()));
+        const auto dest = in_folder(project, safe_relative(path.substr(own.size())));
         if (doc) put.write(dest, to_string(*doc));
         else put.remove(dest);
         out.push_back({path, doc ? std::size_t(1) : 0});
     }
     for (auto& [path, p] : patches) {
-        const auto dest = project / safe_relative(path);
+        const auto dest = in_folder(project, safe_relative(path));
         if (p.text.empty()) put.remove(dest);
         else if (p.added || p.whole || !p.taken.empty()) put.write(dest, p.text);  // (else it is there as it should be)
         out.push_back({path, p.ops});
@@ -645,7 +646,7 @@ std::filesystem::path EntityStore::project_folder() const {
 std::vector<std::string> EntityStore::patch_lines(const EntityKind& kind, std::string_view id, const std::string& path) const {
     const auto folder = project_folder();
     if (folder.empty() || own_file(path)) return {};
-    std::ifstream in(folder / utf8_path(path), std::ios::binary);
+    std::ifstream in(in_folder(folder, utf8_path(path)), std::ios::binary);
     if (!in) return {};
     std::string text((std::istreambuf_iterator<char>(in)), {});
     XmlDoc mine;

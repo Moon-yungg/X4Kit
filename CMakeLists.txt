@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.26)
-project(X4Kit VERSION 0.9.3 LANGUAGES C CXX)
+project(X4Kit VERSION 0.9.4 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,14 +9,26 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
 option(X4K_BUILD_TESTS "Build the unit tests" ON)
-option(X4K_BUILD_EDITOR "Build the editor X4Kit.exe (host/ + frontend/)" ON)
+option(X4K_BUILD_EDITOR "Build the editor (host/ + frontend/)" ON)
 
 if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
     set(X4K_WARNINGS /W4 /permissive- /utf-8 /Zc:__cplusplus /EHsc)
 else()
-    set(X4K_WARNINGS -Wall -Wextra)
+    set(X4K_WARNINGS -Wall -Wextra -Wno-missing-field-initializers -Wno-parentheses)
+    # the loops here are written for C++23, where `for (auto& x : f().rows)` keeps what f() gave until the loop ends
+    # (P2718, as MSVC does): an older compiler would build them without a word and read freed memory
+    include(CheckCXXSourceCompiles)
+    set(CMAKE_REQUIRED_FLAGS "-std=c++23")
+    check_cxx_source_compiles("#if __cpp_range_based_for < 202211L\n#error\n#endif\nint main() {}" X4K_HAS_P2718)
+    if(NOT X4K_HAS_P2718)
+        message(FATAL_ERROR "this compiler is too old for X4Kit: GCC 15 or Clang 19 is needed")
+    endif()
+endif()
+
+if(NOT WIN32)  # (newer than what the systems X4Kit runs on have)
+    add_link_options(-static-libstdc++ -static-libgcc)
 endif()
 
 if(NOT EXISTS ${CMAKE_SOURCE_DIR}/third_party/pugixml/src/pugixml.cpp)
@@ -75,10 +87,12 @@ target_include_directories(jolt SYSTEM PUBLIC third_party/jolt)
 target_compile_definitions(jolt PUBLIC JPH_USE_STD_VECTOR)
 if(MSVC)
     target_compile_options(jolt PRIVATE /EHsc /fp:fast)
+else()
+    target_compile_options(jolt PRIVATE -ffast-math -w)
 endif()
 
 add_subdirectory(core)
-if(X4K_BUILD_EDITOR AND WIN32)
+if(X4K_BUILD_EDITOR)
     add_subdirectory(host)  # first: x4kit-cli's MCP server stands on its x4_backend
 endif()
 add_subdirectory(apps/x4kit)

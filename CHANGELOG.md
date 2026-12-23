@@ -3,6 +3,14 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.4]
+
+- X4Kit runs on Linux now: one file, X4Kit.Linux.AppImage. Allow it to run as a program and start it. It is the same editor as
+  on Windows. It is the first Linux version and new to most desktops: if something is off, write to me (daebak91s on Discord).
+- Linux: X4 is found in Steam (also as Flatpak or Snap), GOG and Heroic, the Linux version as well as the Windows version
+  under Proton. "Test in the game" starts it.
+- The downloads are named after their system: X4Kit (Windows) and X4Kit (Linux).
+
 ## [0.9.3]
 
 - Ships: "What fits here" says which weapons, turrets, shields or engines a new place takes: one kind, or everything of its

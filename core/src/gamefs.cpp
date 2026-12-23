@@ -64,8 +64,43 @@ std::vector<std::filesystem::path> other_places() {
     return out;
 }
 #else
-std::filesystem::path steam_path() { return {}; }
-std::vector<std::filesystem::path> other_places() { return {}; }
+std::filesystem::path home() {
+    const char* h = std::getenv("HOME");
+    return h && *h ? std::filesystem::path(h) : std::filesystem::path();
+}
+
+// (~/.steam/steam is a link to the one in use; Flatpak and Snap keep a home of their own)
+std::vector<std::filesystem::path> steam_folders() {
+    std::vector<std::filesystem::path> out;
+    std::set<std::filesystem::path> seen;
+    if (home().empty()) return out;
+    for (auto below : {".steam/steam", ".steam/root", ".local/share/Steam", ".steam/debian-installation", ".var/app/com.valvesoftware.Steam/.local/share/Steam",
+                       ".var/app/com.valvesoftware.Steam/data/Steam", "snap/steam/common/.local/share/Steam"}) {
+        std::error_code ec;
+        const auto at = std::filesystem::canonical(home() / below, ec);
+        if (!ec && std::filesystem::is_directory(at / "steamapps", ec) && seen.insert(at).second) out.push_back(at);
+    }
+    return out;
+}
+
+std::filesystem::path steam_path() {
+    const auto all = steam_folders();
+    return all.empty() ? std::filesystem::path() : all.front();
+}
+
+std::vector<std::filesystem::path> steam_libraries(const std::filesystem::path& steam);
+
+// the other Steams, GOG's installer ("<name>/game") and Heroic
+std::vector<std::filesystem::path> other_places() {
+    std::vector<std::filesystem::path> out;
+    for (auto& lib : steam_library_folders()) out.push_back(lib / "steamapps" / "common" / kSteamFolder);
+    if (home().empty()) return out;
+    for (auto below : {"GOG Games", "Games/Heroic", "Games"}) {
+        out.push_back(home() / below / kSteamFolder / "game");
+        out.push_back(home() / below / kSteamFolder);
+    }
+    return out;
+}
 #endif
 
 bool skip_loose(const std::string& key) {
@@ -104,6 +139,20 @@ bool is_game_folder(const std::filesystem::path& p) {
 }
 
 std::filesystem::path find_steam_folder() { return steam_path(); }
+
+#ifndef _WIN32
+std::vector<std::filesystem::path> steam_library_folders() {
+    std::vector<std::filesystem::path> out;
+    std::set<std::filesystem::path> seen;
+    for (auto& steam : steam_folders())
+        for (auto& lib : steam_libraries(steam)) {
+            std::error_code ec;
+            const auto at = std::filesystem::canonical(lib, ec);
+            if (!ec && seen.insert(at).second) out.push_back(at);
+        }
+    return out;
+}
+#endif
 
 std::filesystem::path find_game_folder() {
     if (const char* env = std::getenv("X4KIT_GAME"); env && *env) return std::filesystem::path(env);

@@ -4,7 +4,9 @@
 
 #include "check.h"
 #include "update_feed.h"
+#ifdef _WIN32
 #include "update_install.h"
+#endif
 #include "x4/error.h"
 #include "x4/gamefs.h"
 
@@ -73,6 +75,7 @@ TEST(update_feed_is_checked) {
     CHECK(refused(feed(std::string(kReleases) + "x.zip", std::string(64, 'a'), "10", "0")));
 }
 
+#ifdef _WIN32  // (on Linux X4Kit is one file, which linux/updates.cjs replaces)
 TEST(update_install_and_undo) {
     Folder f;
     const auto staged = f.root / "staged", app = f.root / "app";
@@ -103,6 +106,7 @@ TEST(update_install_and_undo) {
     CHECK(!fs::exists(app / ".x4kit-replaced-1") && !fs::exists(app / ".x4kit-replaced-2"));
     CHECK(!install_update(f.root / "missing", app).empty());
 }
+#endif
 
 TEST(game_folder_a_player_means) {
     Folder f;

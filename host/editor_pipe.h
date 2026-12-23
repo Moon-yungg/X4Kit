@@ -1,5 +1,6 @@
 #pragma once
-// The open editor's door for x4kit-cli's MCP server: a named pipe only this Windows user can open, one JSON object a line.
+// The open editor's door for x4kit-cli's MCP server: a named pipe only this Windows user can open (Linux: a socket,
+// linux/editor_socket.cpp), one JSON object a line.
 //   client -> editor: {"id":n,"method":"...","params":{...}}     editor -> client: {"id":n,"result":...} | {"id":n,"message":"..."}
 // An AI program thus works in the mod the user sees, and the page follows (the game is read again after each change).
 #include <atomic>

@@ -15,7 +15,7 @@
 
 #include "backend.h"
 #include "editor_pipe.h"
-#include "capture.h"
+#include "camera_guard.h"
 #include "updater.h"
 
 namespace x4host {

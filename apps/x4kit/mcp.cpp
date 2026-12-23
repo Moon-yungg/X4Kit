@@ -3,9 +3,11 @@
 #include <iostream>
 #include <mutex>
 
+#ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
 #include <objbase.h>
+#endif
 
 #include "backend.h"
 #include "commands.h"
@@ -45,7 +47,9 @@ private:
 }  // namespace
 
 int cmd_mcp(const CommandLine& a, const x4::GameFsOptions& options) {
+#ifdef _WIN32
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+#endif
     if (a.has("data")) x4host::set_data_folder(x4::utf8_path(a.get("data")));
     x4host::keep_settings();
     if (a.has("tools")) {
@@ -53,8 +57,10 @@ int cmd_mcp(const CommandLine& a, const x4::GameFsOptions& options) {
         return 0;
     }
     // stdout belongs to the protocol: a line of UTF-8 per message, "\n" alone at its end
+#ifdef _WIN32
     _setmode(_fileno(stdout), _O_BINARY);
     _setmode(_fileno(stdin), _O_BINARY);
+#endif
     const bool own_project = !options.extension_folders.empty();  // --project: this mod, not the one in the window
     x4host::McpServer server([&](const std::string& to) -> std::unique_ptr<x4host::McpLink> {
         if (to != "alone" && !(to.empty() && (own_project || a.has("alone")))) {

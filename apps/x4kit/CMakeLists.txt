@@ -1,4 +1,4 @@
-add_executable(x4kit-cli main.cpp character.cpp mission.cpp motion.cpp script.cpp ship.cpp voice.cpp ui.cpp x4kit-cli.manifest)
+add_executable(x4kit-cli main.cpp character.cpp mission.cpp motion.cpp script.cpp ship.cpp voice.cpp ui.cpp $<$<BOOL:${WIN32}>:x4kit-cli.manifest>)
 target_link_libraries(x4kit-cli PRIVATE x4_core)
 if(TARGET x4_backend)  # the MCP server stands on the editor's requests
     target_sources(x4kit-cli PRIVATE mcp.cpp)

@@ -1,8 +1,10 @@
 #include "x4/gamelog.h"
 
 #include <charconv>
+#include <cstdlib>
 #include <regex>
 
+#include "x4/gamefs.h"
 #include "x4/xml.h"
 
 #ifdef _WIN32
@@ -14,15 +16,28 @@ namespace x4 {
 
 namespace {
 
-std::filesystem::path documents_folder() {
+// where a game keeps <id>/ of each player
+std::vector<std::filesystem::path> player_folders() {
 #ifdef _WIN32
     PWSTR p = nullptr;
     std::filesystem::path out;
     if (SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &p) == S_OK) out = p;  // follows OneDrive redirection
     CoTaskMemFree(p);
-    return out;
+    return {out / "Egosoft" / "X4"};
 #else
-    return {};
+    std::vector<std::filesystem::path> out;
+    const char *config = std::getenv("XDG_CONFIG_HOME"), *home = std::getenv("HOME");
+    if (config && *config) out.push_back(std::filesystem::path(config) / "EgoSoft" / "X4");
+    if (home && *home) {
+        out.push_back(std::filesystem::path(home) / ".config" / "EgoSoft" / "X4");
+        out.push_back(std::filesystem::path(home) / ".var/app/com.valvesoftware.Steam/.config/EgoSoft/X4");
+    }
+    // Windows' X4 under Proton: the folder is in the prefix Steam made for the game
+    for (auto& lib : steam_library_folders()) {
+        const auto user = lib / "steamapps/compatdata/392160/pfx/drive_c/users/steamuser";
+        for (auto documents : {"Documents", "My Documents"}) out.push_back(user / documents / "Egosoft" / "X4");
+    }
+    return out;
 #endif
 }
 
@@ -35,10 +50,10 @@ std::string trim(std::string_view s) {
 }  // namespace
 
 std::filesystem::path find_user_folder() {
-    auto base = documents_folder() / "Egosoft" / "X4";
     std::filesystem::path best;
     std::filesystem::file_time_type best_time{};
     std::error_code ec;
+    for (auto& base : player_folders())
     for (auto& de : std::filesystem::directory_iterator(base, ec)) {
         auto name = de.path().filename().string();
         if (!de.is_directory() || name.empty() || name.find_first_not_of("0123456789") != std::string::npos) continue;

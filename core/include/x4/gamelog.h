@@ -9,7 +9,8 @@
 
 namespace x4 {
 
-// Documents\Egosoft\X4\<id> with the newest activity (several ids when several accounts played); empty if none
+// Documents\Egosoft\X4\<id> with the newest activity (several ids when several accounts played); empty if none.
+// On Linux ~/.config/EgoSoft/X4/<id>, and the same folder of Windows' X4 inside its Proton prefix
 std::filesystem::path find_user_folder();
 
 // <extension id="..." enabled="true|false"/> of the user folder's content.xml: the player's choices in the game's

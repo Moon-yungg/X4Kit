@@ -4,10 +4,19 @@
 #include <atomic>
 #include <string>
 
+#ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <chrono>
+#include <thread>
+#endif
 
 #include "x4/catalog.h"
 #include "x4/entity.h"
@@ -21,13 +30,26 @@ std::string utf8_of(const std::filesystem::path& p) {
     return {s.begin(), s.end()};
 }
 
+#ifndef _WIN32
+// the few calls of Windows this file is written with, as Linux does them (the codes are errno's)
+using DWORD = unsigned long;
+constexpr DWORD ERROR_SHARING_VIOLATION = EBUSY, ERROR_LOCK_VIOLATION = ETXTBSY, ERROR_USER_MAPPED_FILE = ETXTBSY;
+DWORD GetLastError() { return static_cast<DWORD>(errno); }
+void Sleep(DWORD ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+#endif
+
 std::string reason(DWORD code) {
     auto text = std::system_category().message(static_cast<int>(code));
     while (!text.empty() && (text.back() == '\n' || text.back() == '\r' || text.back() == ' ' || text.back() == '.')) text.pop_back();
     return text;
 }
 
-bool in_use(DWORD code) { return code == ERROR_SHARING_VIOLATION || code == ERROR_LOCK_VIOLATION || code == ERROR_ACCESS_DENIED || code == ERROR_USER_MAPPED_FILE; }
+bool in_use(DWORD code) {
+#ifdef _WIN32
+    if (code == ERROR_ACCESS_DENIED) return true;  // (a scanner's hold looks like this; on Linux it is a matter of rights and stays)
+#endif
+    return code == ERROR_SHARING_VIOLATION || code == ERROR_LOCK_VIOLATION || code == ERROR_USER_MAPPED_FILE;
+}
 
 // what holds a file for a moment (a virus scanner, a search index) lets go of it again: tried for about a second
 template <class F>
@@ -50,6 +72,14 @@ DWORD patiently(F&& f) {
 
 // a file that is there and could not be replaced: found out before anything is changed
 void check_replaceable(const std::filesystem::path& file) {
+#ifndef _WIN32
+    struct stat s{};
+    if (stat(file.c_str(), &s) != 0) return;
+    if (S_ISDIR(s.st_mode)) throw Error("cannot write " + utf8_of(file) + ": a folder of that name is there");
+    // (replacing asks only for rights to the folder: a file somebody protected would go all the same)
+    if (!(s.st_mode & (S_IWUSR | S_IWGRP | S_IWOTH)) || access(file.c_str(), W_OK) != 0)
+        throw MessageError({L("%1 is write-protected: X4Kit does not change it."), {utf8_of(file)}});
+#else
     const DWORD attributes = GetFileAttributesW(file.c_str());
     if (attributes == INVALID_FILE_ATTRIBUTES) return;
     if (attributes & FILE_ATTRIBUTE_DIRECTORY) throw Error("cannot write " + utf8_of(file) + ": a folder of that name is there");
@@ -62,7 +92,53 @@ void check_replaceable(const std::filesystem::path& file) {
         return true;
     });
     if (code) refuse(file, code);
+#endif
 }
+
+#ifdef _WIN32
+// the bytes into a new file, on the disk when it returns; 0 or the error
+DWORD write_new(const std::filesystem::path& beside, const std::filesystem::path&, std::string_view bytes) {
+    HANDLE h = CreateFileW(beside.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return GetLastError();
+    DWORD code = 0;
+    while (!bytes.empty() && !code) {
+        DWORD wrote = 0;
+        const auto part = static_cast<DWORD>(std::min<std::size_t>(bytes.size(), 1u << 26));
+        if (!WriteFile(h, bytes.data(), part, &wrote, nullptr)) code = GetLastError();
+        else if (!wrote) code = ERROR_DISK_FULL;
+        bytes.remove_prefix(wrote);
+    }
+    if (!code && !FlushFileBuffers(h)) code = GetLastError();
+    if (!CloseHandle(h) && !code) code = GetLastError();
+    return code;
+}
+bool put_in_place(const std::filesystem::path& from, const std::filesystem::path& to) { return MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0; }
+bool move_folder(const std::filesystem::path& from, const std::filesystem::path& to) { return MoveFileExW(from.c_str(), to.c_str(), 0) != 0; }
+bool delete_file(const std::filesystem::path& file) { return DeleteFileW(file.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND; }
+unsigned long process_id() { return GetCurrentProcessId(); }
+#else
+DWORD write_new(const std::filesystem::path& beside, const std::filesystem::path& instead_of, std::string_view bytes) {
+    struct stat s{};
+    const bool there = stat(instead_of.c_str(), &s) == 0;
+    const int f = open(beside.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+    if (f < 0) return GetLastError();
+    DWORD code = 0;
+    if (there) (void)!fchmod(f, s.st_mode & 07777);  // (the rights of the file it takes the place of)
+    while (!bytes.empty() && !code) {
+        const auto wrote = write(f, bytes.data(), std::min<std::size_t>(bytes.size(), 1u << 26));
+        if (wrote > 0) bytes.remove_prefix(static_cast<std::size_t>(wrote));
+        else if (wrote == 0) code = ENOSPC;
+        else if (errno != EINTR) code = GetLastError();
+    }
+    if (!code && fsync(f) != 0) code = GetLastError();
+    if (close(f) != 0 && !code) code = GetLastError();
+    return code;
+}
+bool put_in_place(const std::filesystem::path& from, const std::filesystem::path& to) { return rename(from.c_str(), to.c_str()) == 0; }
+bool move_folder(const std::filesystem::path& from, const std::filesystem::path& to) { return rename(from.c_str(), to.c_str()) == 0; }
+bool delete_file(const std::filesystem::path& file) { return unlink(file.c_str()) == 0 || errno == ENOENT || errno == ENOTDIR; }
+unsigned long process_id() { return static_cast<unsigned long>(getpid()); }
+#endif
 
 // a link is written through, not replaced by a file
 std::filesystem::path target_of(const std::filesystem::path& file) {
@@ -78,7 +154,7 @@ std::string_view as_text(std::span<const std::uint8_t> b) { return {reinterpret_
 
 std::filesystem::path name_beside(const std::filesystem::path& path) {
     static std::atomic<unsigned> count = 0;
-    return path.parent_path() / (".x4kit-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(++count));
+    return path.parent_path() / (".x4kit-" + std::to_string(process_id()) + "-" + std::to_string(++count));
 }
 
 FileSet::~FileSet() {
@@ -101,19 +177,7 @@ void FileSet::write(const std::filesystem::path& to, std::string_view bytes) {
     check_replaceable(file);
     changes_.push_back({file, name_beside(file)});
     const auto& beside = changes_.back().beside;
-    HANDLE h = CreateFileW(beside.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE) refuse(file, GetLastError());
-    DWORD code = 0;
-    while (!bytes.empty() && !code) {
-        DWORD wrote = 0;
-        const auto part = static_cast<DWORD>(std::min<std::size_t>(bytes.size(), 1u << 26));
-        if (!WriteFile(h, bytes.data(), part, &wrote, nullptr)) code = GetLastError();
-        else if (!wrote) code = ERROR_DISK_FULL;
-        bytes.remove_prefix(wrote);
-    }
-    if (!code && !FlushFileBuffers(h)) code = GetLastError();
-    if (!CloseHandle(h) && !code) code = GetLastError();
-    if (code) refuse(file, code);
+    if (const DWORD code = write_new(beside, file, bytes)) refuse(file, code);
 }
 
 void FileSet::write(const std::filesystem::path& file, std::span<const std::uint8_t> bytes) { write(file, as_text(bytes)); }
@@ -126,11 +190,11 @@ void FileSet::remove(const std::filesystem::path& file) {
 void FileSet::commit() {
     for (auto& c : changes_) {
         if (c.beside.empty()) {
-            const DWORD code = patiently([&] { return DeleteFileW(c.file.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND; });
+            const DWORD code = patiently([&] { return delete_file(c.file); });
             if (code) refuse(c.file, code);
             continue;
         }
-        if (const DWORD code = patiently([&] { return MoveFileExW(c.beside.c_str(), c.file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0; })) refuse(c.file, code);
+        if (const DWORD code = patiently([&] { return put_in_place(c.beside, c.file); })) refuse(c.file, code);
         c.beside.clear();
     }
     changes_.clear();
@@ -178,6 +242,34 @@ std::filesystem::path safe_relative(std::string_view text) {
     return out;
 }
 
+std::filesystem::path in_folder(const std::filesystem::path& folder, const std::filesystem::path& rel) {
+#ifdef _WIN32
+    return folder / rel;
+#else
+    std::error_code ec;
+    if (std::filesystem::exists(folder / rel, ec)) return folder / rel;
+    auto low = [](std::string s) {
+        for (auto& c : s)
+            if (c >= 'A' && c <= 'Z') c += 32;
+        return s;
+    };
+    auto at = folder;
+    for (auto part = rel.begin(); part != rel.end(); ++part) {
+        auto next = at / *part;
+        if (!std::filesystem::exists(next, ec)) {
+            const auto want = low(part->native());
+            for (auto it = std::filesystem::directory_iterator(at, ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec))
+                if (low(it->path().filename().native()) == want) {
+                    next = it->path();
+                    break;
+                }
+        }
+        at = std::move(next);
+    }
+    return at;
+#endif
+}
+
 bool is_folder_name(std::string_view s) {
     return s.size() <= 100 && plain_part(s) && s.find_first_of("<>\"|?*") == s.npos && s.back() != '.' && s.back() != ' ' && s.front() != ' ';
 }
@@ -185,20 +277,24 @@ bool is_folder_name(std::string_view s) {
 bool is_inside(const std::filesystem::path& inner, const std::filesystem::path& outer) {
     std::error_code ec;
     const auto o = std::filesystem::weakly_canonical(std::filesystem::absolute(outer, ec), ec);
+#ifdef _WIN32
     auto low = [](std::wstring s) {
         CharLowerBuffW(s.data(), static_cast<DWORD>(s.size()));
         return s;
     };
-    const auto want = low((o.has_filename() ? o : o.parent_path()).wstring());
+#else
+    auto low = [](const std::string& s) { return s; };  // ("Mod" and "mod" are two folders)
+#endif
+    const auto want = low((o.has_filename() ? o : o.parent_path()).native());
     for (auto p = std::filesystem::weakly_canonical(std::filesystem::absolute(inner, ec), ec);; p = p.parent_path()) {
-        if (low(p.wstring()) == want) return true;
+        if (low(p.native()) == want) return true;
         if (p == p.parent_path()) return false;
     }
 }
 
 void replace_folder(const std::filesystem::path& made, const std::filesystem::path& dest) {
     auto move = [](const std::filesystem::path& from, const std::filesystem::path& to) {
-        return patiently([&] { return MoveFileExW(from.c_str(), to.c_str(), 0) != 0; });
+        return patiently([&] { return move_folder(from, to); });
     };
     std::error_code ec;
     const bool there = std::filesystem::exists(dest, ec);

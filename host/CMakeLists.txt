@@ -1,6 +1,9 @@
-# X4Kit editor: native Win32 host with a WebView2 UI (../frontend, React + TypeScript), as CDKit's.
+# X4Kit editor. Windows: native Win32 host with a WebView2 UI (../frontend, React + TypeScript), as CDKit's.
 # The UI is built by npm into bin/web; without npm the host still builds and shows an empty page.
 
+# Linux: x4kit-host behind a window of Electron's (linux/, docs/EDITOR.md "Linux").
+
+if(WIN32)
 include(FetchContent)
 # WebView2 SDK (headers + static loader): its NuGet package, pinned and hashed (the same version as CDKit)
 FetchContent_Declare(webview2
@@ -10,6 +13,7 @@ FetchContent_Declare(webview2
 )
 FetchContent_MakeAvailable(webview2)
 set(WEBVIEW2_DIR ${webview2_SOURCE_DIR}/build/native)
+endif()
 
 if(NOT EXISTS ${CMAKE_SOURCE_DIR}/third_party/json/single_include/nlohmann/json.hpp)
     message(FATAL_ERROR "third_party/json is missing: run python scripts/setup_deps.py")
@@ -21,16 +25,18 @@ set(X4KIT_UPDATER updater.cpp)
 if(NOT X4KIT_UPDATES)
     set(X4KIT_UPDATER updater_none.cpp)
 endif()
+if(WIN32)
+    set(X4KIT_SYSTEM editor_pipe.cpp update_install.cpp icons.cpp ${X4KIT_UPDATER})
+else()
+    set(X4KIT_SYSTEM linux/editor_socket.cpp linux/icons.cpp)
+endif()
 add_library(x4_backend STATIC
     backend.cpp
-    editor_pipe.cpp
+    ${X4KIT_SYSTEM}
     mcp.cpp
     mcp_methods.cpp
     settings.cpp
     update_feed.cpp
-    update_install.cpp
-    ${X4KIT_UPDATER}
-    icons.cpp
     entities.cpp
     interface.cpp
     gametest.cpp
@@ -44,22 +50,26 @@ add_library(x4_backend STATIC
     map.cpp
     gameicons.cpp
 )
-target_include_directories(x4_backend PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${WEBVIEW2_DIR}/include)
+target_include_directories(x4_backend PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(x4_backend SYSTEM PUBLIC ${CMAKE_SOURCE_DIR}/third_party/json/single_include)
 target_compile_options(x4_backend PRIVATE ${X4K_WARNINGS})
 target_compile_definitions(x4_backend PRIVATE X4KIT_VERSION="${PROJECT_VERSION}")
-target_link_libraries(x4_backend PUBLIC x4_core shlwapi shell32 ole32 user32 gdi32 advapi32 bcrypt)
-if(X4KIT_UPDATES)
-    target_link_libraries(x4_backend PUBLIC winhttp)
+target_link_libraries(x4_backend PUBLIC x4_core)
+if(WIN32)
+    target_link_libraries(x4_backend PUBLIC shlwapi shell32 ole32 user32 gdi32 advapi32 bcrypt)
+    if(X4KIT_UPDATES)
+        target_link_libraries(x4_backend PUBLIC winhttp)
+    endif()
 endif()
 # the running number of a release, given by scripts/deploy.py; 0: a build of one's own, which never updates itself
 set(X4KIT_BUILD_NUMBER 0 CACHE STRING "number of the release (docs/RELEASING.md)")
 set_source_files_properties(updater.cpp PROPERTIES COMPILE_DEFINITIONS X4KIT_BUILD_NUMBER=${X4KIT_BUILD_NUMBER})
 
+if(WIN32)
 # rc.exe is called directly: CMake's dependency scanner around it (cmcldeps) is not in every CMake; the icon is named instead
 set(CMAKE_NINJA_CMCLDEPS_RC 0)
 set_source_files_properties(x4kit.rc PROPERTIES OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/x4kit.ico)
-add_executable(x4kit_editor WIN32 main.cpp host_window.cpp app.manifest x4kit.rc)
+add_executable(x4kit_editor WIN32 main.cpp host_window.cpp camera_guard.cpp app.manifest x4kit.rc)
 set_target_properties(x4kit_editor PROPERTIES OUTPUT_NAME "X4Kit")
 target_include_directories(x4kit_editor PRIVATE ${WEBVIEW2_DIR}/include)
 target_include_directories(x4kit_editor SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_party/json/single_include)
@@ -67,9 +77,20 @@ target_compile_options(x4kit_editor PRIVATE ${X4K_WARNINGS})
 target_compile_definitions(x4kit_editor PRIVATE X4KIT_VERSION="${PROJECT_VERSION}")
 target_link_libraries(x4kit_editor PRIVATE x4_backend ${WEBVIEW2_DIR}/x64/WebView2LoaderStatic.lib shlwapi crypt32
     shell32 ole32 user32 gdi32 advapi32 dwmapi version)
+else()
+add_executable(x4kit_editor linux/host_main.cpp)
+set_target_properties(x4kit_editor PROPERTIES OUTPUT_NAME "x4kit-host")
+target_compile_options(x4kit_editor PRIVATE ${X4K_WARNINGS})
+target_link_libraries(x4kit_editor PRIVATE x4_backend)
+endif()
 
 # the UI: npm build into bin/web, plus the translation catalogs the page loads beside it
 set(WEB_OUT ${CMAKE_BINARY_DIR}/bin/web)
+if(WIN32)
+    set(WEB_WINDOW X4KIT_WEBVIEW2=${webview2_SOURCE_DIR})
+else()
+    set(WEB_WINDOW X4KIT_ELECTRON=${CMAKE_SOURCE_DIR}/linux/node_modules/electron)  # (npm ci in linux/ first: scripts/build_linux.sh)
+endif()
 find_program(NPM_EXECUTABLE NAMES npm.cmd npm)
 if(NPM_EXECUTABLE)
     file(GLOB_RECURSE WEB_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/frontend/src/*)
@@ -86,8 +107,8 @@ if(NPM_EXECUTABLE)
         VERBATIM)
     set(WEB_STAMP ${CMAKE_CURRENT_BINARY_DIR}/frontend.stamp)
     add_custom_command(OUTPUT ${WEB_STAMP}
-        # (X4KIT_WEBVIEW2: frontend/licenses.ts puts every component's licence into bin/web/licenses.json)
-        COMMAND ${CMAKE_COMMAND} -E env X4KIT_WEBVIEW2=${webview2_SOURCE_DIR} ${NPM_EXECUTABLE} run build -- --outDir ${WEB_OUT} --emptyOutDir
+        # (WEB_WINDOW: frontend/licenses.ts puts every component's licence into bin/web/licenses.json)
+        COMMAND ${CMAKE_COMMAND} -E env ${WEB_WINDOW} ${NPM_EXECUTABLE} run build -- --outDir ${WEB_OUT} --emptyOutDir
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/i18n/locales ${WEB_OUT}/locales
         COMMAND ${CMAKE_COMMAND} -E touch ${WEB_STAMP}
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/frontend

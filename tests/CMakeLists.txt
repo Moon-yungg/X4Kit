@@ -27,7 +27,7 @@ add_executable(x4kit-tests
 target_link_libraries(x4kit-tests PRIVATE x4_core)
 target_compile_options(x4kit-tests PRIVATE ${X4K_WARNINGS})
 if(TARGET x4_backend)
-    target_sources(x4kit-tests PRIVATE test_mcp.cpp test_update.cpp)
+    target_sources(x4kit-tests PRIVATE test_mcp.cpp test_update.cpp)  # (on Linux without the part that replaces files)
     target_link_libraries(x4kit-tests PRIVATE x4_backend)
 endif()
 add_test(NAME unit COMMAND x4kit-tests)

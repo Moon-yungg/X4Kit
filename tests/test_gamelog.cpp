@@ -102,11 +102,21 @@ TEST(gametest_starts_steams_copy_through_steam) {
     const auto game = dir / "steamapps" / "common" / "X4 Foundations";
     std::filesystem::create_directories(game);
     CHECK_THROWS(x4::game_start(game, dir));
+#ifdef _WIN32
+    const char* launcher = "steam.exe";
     std::ofstream(game / "X4.exe") << "x";
-    std::ofstream(dir / "steam.exe") << "x";
+    std::ofstream(dir / launcher) << "x";
     CHECK(!x4::game_start(game, dir).steam && x4::game_start(game, dir).program == game / "X4.exe");
+#else
+    const char* launcher = "steam.sh";
+    std::ofstream(game / "X4.exe") << "x";
+    std::ofstream(dir / launcher) << "x";
+    CHECK_THROWS(x4::game_start(game, dir));  // (Windows' X4 needs Steam's Proton; Linux' own starts by itself)
+    std::ofstream(game / "X4") << "x";
+    CHECK(!x4::game_start(game, dir).steam && x4::game_start(game, dir).program == game / "X4");
+#endif
     std::ofstream(dir / "steamapps" / "appmanifest_392160.acf") << "x";
     const auto s = x4::game_start(game, dir);
-    CHECK(s.steam && s.program == dir / "steam.exe" && s.arguments[0] == "-applaunch" && s.arguments[1] == "392160");
+    CHECK(s.steam && s.program == dir / launcher && s.arguments[0] == "-applaunch" && s.arguments[1] == "392160");
     std::filesystem::remove_all(dir);
 }

@@ -13,8 +13,10 @@
 #include "models.h"
 #include "settings.h"
 
+#ifdef _WIN32
 #include <windows.h>
 #include <objbase.h>
+#endif
 
 #include <algorithm>
 
@@ -120,7 +122,7 @@ std::filesystem::path new_file_place(const x4::Extension& project, std::string v
             throw x4::Error("not a path for a new file: " + vpath);
         at = end + 1;
     }
-    const auto file = project.folder / x4::utf8_path(vpath);
+    const auto file = x4::in_folder(project.folder, x4::utf8_path(vpath));
     // (a junction in the mod may lead out of it)
     const auto root = std::filesystem::weakly_canonical(project.folder), real = std::filesystem::weakly_canonical(file);
     if (std::mismatch(root.begin(), root.end(), real.begin(), real.end()).first != root.end()) throw x4::Error("not a path inside the mod: " + vpath);
@@ -137,7 +139,9 @@ Backend::Backend(std::function<void(std::string)> send, x4::GameFsOptions option
 }
 
 void Backend::work(Jobs& jobs) {
+#ifdef _WIN32
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);  // the shell icon calls need COM
+#endif
     for (;;) {
         std::function<void()> job;
         {
@@ -153,7 +157,9 @@ void Backend::work(Jobs& jobs) {
         } catch (...) {  // (not even the answer could be made: out of memory)
         }
     }
+#ifdef _WIN32
     CoUninitialize();
+#endif
 }
 
 Backend::~Backend() {
@@ -863,7 +869,7 @@ json Backend::handle(const std::string& method, const json& params) {
         // The mod's patch may be somebody's own work, and it can change under an open editor. A text made from another
         // state would take out what came since: the caller says what it was made from (`was`), and a patch file that came
         // or went since the game was read counts as changed too
-        const auto dest = project->folder / x4::safe_relative(vpath);
+        const auto dest = x4::in_folder(project->folder, x4::safe_relative(vpath));
         if (!preview) {
             const auto seen = v.game->find(vpath);
             const bool known = seen && std::any_of(seen->patches.begin(), seen->patches.end(), [&](auto& p) { return p.owner == project->id && p.source == x4::Source::Loose; });

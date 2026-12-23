@@ -1,0 +1,12 @@
+#!/bin/sh
+# X4Kit.AppImage                     the editor
+# X4Kit.AppImage cli <arguments>     x4kit-cli (docs/CLI.md)
+# X4Kit.AppImage mcp                 X4Kit for AI programs (docs/MCP.md)
+here="$(dirname "$(readlink -f "$0")")"
+case "$1" in
+  cli) shift; exec "$here/bin/x4kit-cli" "$@" ;;
+  mcp) exec "$here/bin/x4kit-cli" "$@" ;;
+esac
+# Chromium's sandbox needs user namespaces, which some systems keep from programs (Ubuntu 24.04 does). It guards against
+# foreign pages; X4Kit's window shows its own files only and loads nothing from the network, so it starts without it there
+if unshare -Ur true 2>/dev/null; then exec "$here/x4kit" "$@"; else exec "$here/x4kit" --no-sandbox "$@"; fi

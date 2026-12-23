@@ -1,7 +1,7 @@
 # Releases and updates
 
-How a release is made and how X4Kit updates itself. After CDKit's (its docs/RELEASING.md), smaller: one zip, no DLLs of
-its own, no runtime.
+How a release is made and how X4Kit updates itself. After CDKit's (its docs/RELEASING.md), smaller: one zip for Windows, one
+AppImage for Linux (docs/LINUX.md).
 
 ## Making a release
 
@@ -11,10 +11,13 @@ its own, no runtime.
 4. `python scripts/deploy.py --dry-run`, look at `build/deploy/vX.Y.Z/`, then without `--dry-run`.
 
 The script checks the UI, builds into its own folder (`build/deploy/build`), runs the tests and `verify --roundtrip` against
-the installed game, packs `X4Kit.exe`, `x4kit-cli.exe`, `web/` and the changelog into `X4Kit.zip`, refuses a package with a
+the installed game, packs `X4Kit.exe`, `x4kit-cli.exe`, `web/` and the changelog into `X4Kit.Windows.zip`, refuses a package with a
 path of the computer's user in it, and publishes in `Moon-yungg/X4Kit-Releases`. The release is a draft until every
 file is up with the SHA-256 it has here; then it is published. A broken upload is continued by running it again: what the
 same commit built is not built anew.
+
+Meanwhile `scripts/linux_in_wsl.sh` builds and tests `X4Kit.Linux.AppImage` in WSL. GitHub makes dots of spaces and brackets in
+file names, so the page's "X4Kit X.Y.Z (Windows)" and "(Linux)" are labels.
 
 The release's number (`X4KIT_BUILD_NUMBER`) is one more than the newest release's; editor and feed must carry the same one.
 A build of one's own has 0: it can look, but never offers an update to itself.
@@ -24,10 +27,10 @@ A build of one's own has 0: it can look, but never offers an update to itself.
 Nexus takes no program that updates itself ("auto update" does not count as crucial, File Submission Guidelines, read 23 Dec
 2026). `python scripts/deploy.py --nexus` builds without it (`-DX4KIT_UPDATES=OFF`: `host/updater_none.cpp` in place of
 `updater.cpp`, no WinHTTP, no update section in the settings), checks that nothing of it is left, and writes
-`build/deploy/nexus/X4Kit-X.Y.Z.zip` (it empties that folder first). The page has to carry the tag "AI-Generated Content".
+`build/deploy/nexus/X4Kit X.Y.Z (Windows).zip` and `(Linux).zip` (it empties that folder first). The page has to carry the tag "AI-Generated Content".
 
-`python scripts/nexus_upload.py --key-file <file> --mod 2699` says what is on the page; with `--send` it uploads the package as the
-new main file, archives the one before and adds the version's section of the changelog. The key is the page owner's personal one,
+`python scripts/nexus_upload.py --key-file <file> --mod 2699` says what is on the page; with `--send` it uploads both packages as the
+new main files, archives the ones before and adds the version's section of the changelog. The key is the page owner's personal one,
 in a file outside the repository; no program prints it.
 
 ## How X4Kit updates
@@ -51,3 +54,7 @@ AI programs cannot reach any of it (`update.*` is not in `host/mcp_methods.cpp`)
 Test without the network: `X4KIT_UPDATE_FEED=file:///C:/.../latest.json` with a `url` of `file:///...`; a build with number 0
 then counts as number 1. Tried that way on a copy of the editor (23 Dec 2026): question, notice, wrong checksum refused,
 download, restart, old files gone. The way through GitHub itself is untried until there is a second release.
+
+On Linux `linux/updates.cjs` does the same with the feed's `"linux"` part: the AppImage is loaded beside the running one, checked,
+put in its place once the window has closed, and started. `X4KIT_UPDATE_FEED=http://127.0.0.1:<port>/latest.json` tries it
+locally; done 23 Dec 2026. A release without a `"linux"` part is no update for Linux.

@@ -25,6 +25,7 @@
 //   ["pick", path or null]              what the next folder or file dialog answers (none opens in an automated run: without
 //                                       this it counts as cancelled); several wait in their order
 //   ["sleep", ms]
+// On Linux --exe is the AppImage; without a screen run it under xvfb-run.
 // Prints one line per step; exits 1 on the first failing step.
 import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
@@ -75,6 +76,8 @@ await new Promise((r, j) => {
   ws.onopen = r;
   ws.onerror = () => j(new Error("websocket failed"));
 });
+// (WebView2's channel, or that of the Linux window)
+const kPost = "((m) => window.x4kitWindow ? window.x4kitWindow.send(JSON.stringify(m)) : window.chrome.webview.postMessage(m))";
 let nextId = 1;
 const pending = new Map();
 ws.onmessage = (e) => {
@@ -187,7 +190,7 @@ try {
       await send("Emulation.setDeviceMetricsOverride", { width: a[0], height: a[1], deviceScaleFactor: a[2] ?? 1, mobile: false });
       console.log(`viewport ${a[0]} x ${a[1]}: ok`);
     } else if (cmd === "pick") {
-      await evalPage(`window.chrome.webview.postMessage({ type: "automationPick", path: ${JSON.stringify(a[0] ?? null)} }), true`);
+      await evalPage(`${kPost}({ type: "automationPick", path: ${JSON.stringify(a[0] ?? null)} }), true`);
       console.log(`pick ${a[0] ?? "nothing"}: ok`);
     } else if (cmd === "sleep") {
       await sleep(a[0]);
@@ -200,7 +203,7 @@ try {
 if (child && !opt.keep) {
   // closed in order first: what it is writing gets finished, and the open mod does not count as one X4Kit crashed with
   const gone = new Promise((r) => child.once("exit", r));
-  await evalPage(`window.chrome.webview.postMessage({ type: "command", name: "close" }), true`).catch(() => {});
+  await evalPage(`${kPost}({ type: "command", name: "close" }), true`).catch(() => {});
   if (child.exitCode === null) await Promise.race([gone, sleep(8000)]);
   if (child.exitCode === null) child.kill();
 }

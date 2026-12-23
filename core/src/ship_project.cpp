@@ -16,6 +16,7 @@
 #include "shell.h"
 #include "weapon_parts.h"
 #include "x4/catalog.h"
+#include "x4/files.h"
 #include "x4/collision.h"
 #include "x4/entity.h"
 #include "x4/error.h"
@@ -924,7 +925,7 @@ std::vector<std::string> write_ship(const GameFs& base, const std::filesystem::p
     FileSet set;
     std::vector<std::string> written;
     for (auto& [path, bytes] : files.files) {
-        set.write(project / safe_relative(path), bytes);
+        set.write(in_folder(project, safe_relative(path)), bytes);
         written.push_back(path);
     }
     auto note = notes;
@@ -938,8 +939,8 @@ std::vector<std::string> write_ship(const GameFs& base, const std::filesystem::p
     // what an earlier import of this ship wrote, and this one does not
     std::set<std::string> now;
     for (auto& [path, bytes] : files.files) now.insert(path);
-    if (const auto ani = data_folder(files.folder, files.ware) + ".ani"; !now.contains(ani)) std::filesystem::remove(project / utf8_path(ani), ec);
-    for (const auto& folder : {project / utf8_path(data_folder(files.folder, files.ware)), project / utf8_path(texture_folder(files.ware))})
+    if (const auto ani = data_folder(files.folder, files.ware) + ".ani"; !now.contains(ani)) std::filesystem::remove(in_folder(project, utf8_path(ani)), ec);
+    for (const auto& folder : {in_folder(project, utf8_path(data_folder(files.folder, files.ware))), in_folder(project, utf8_path(texture_folder(files.ware)))})
         for (auto& e : std::filesystem::directory_iterator(folder, ec)) {
             const auto rel = e.path().lexically_relative(project).generic_u8string();
             if (!now.contains(std::string(rel.begin(), rel.end()))) std::filesystem::remove(e.path(), ec);
@@ -1002,18 +1003,18 @@ void remove_ship(const EntityStore& store, const GameFs& base, const std::filesy
     }
     std::error_code ec;
     const auto picture = picture_file(of, ware);
-    std::filesystem::remove(project / utf8_path(picture + ".gz"), ec);
+    std::filesystem::remove(in_folder(project, utf8_path(picture + ".gz")), ec);
     for (auto p : {picture.substr(0, picture.rfind('/')), std::string("assets/textures/ui")}) std::filesystem::remove(project / p, ec);
     files[own + folder + "/" + ware + ".xml"] = nullptr;
     for (auto& [path, doc] : store.unused_texts(files)) files[path] = std::move(doc);
     write_project_files(base, project, files);
-    for (auto& f : {data_folder(folder, ware), texture_folder(ware)}) std::filesystem::remove_all(project / utf8_path(f), ec);
-    std::filesystem::remove(project / utf8_path(data_folder(folder, ware) + ".ani"), ec);
+    for (auto& f : {data_folder(folder, ware), texture_folder(ware)}) std::filesystem::remove_all(in_folder(project, utf8_path(f)), ec);
+    std::filesystem::remove(in_folder(project, utf8_path(data_folder(folder, ware) + ".ani")), ec);
     std::filesystem::remove(notes_folder(project, of) / utf8_path(id + ".json"), ec);
     // (the folders above, only when empty)
     std::filesystem::remove(project / "assets/textures", ec);
-    std::filesystem::remove(project / utf8_path(folder + "/macros"), ec);
-    for (std::string p = folder; !p.empty(); p = p.substr(0, p.find('/') == p.npos ? 0 : p.rfind('/'))) std::filesystem::remove(project / utf8_path(p), ec);
+    std::filesystem::remove(in_folder(project, utf8_path(folder + "/macros")), ec);
+    for (std::string p = folder; !p.empty(); p = p.substr(0, p.find('/') == p.npos ? 0 : p.rfind('/'))) std::filesystem::remove(in_folder(project, utf8_path(p)), ec);
     std::filesystem::remove(notes_folder(project, of), ec);
     std::filesystem::remove(project / ".x4kit", ec);
 }

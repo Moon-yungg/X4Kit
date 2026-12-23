@@ -4,14 +4,16 @@
     python scripts/deploy.py               also publishes it in Moon-yungg/X4Kit-Releases
       [--no-verify]                        without checking the installed game
     python scripts/deploy.py --nexus       the package for Nexus Mods, which takes no program that updates itself:
-                                           build/deploy/nexus/X4Kit-X.Y.Z.zip, to be uploaded by hand
+                                           build/deploy/nexus/, two zips for scripts/nexus_upload.py
 
+Windows is built here, Linux in WSL (scripts/linux_in_wsl.sh; X4KIT_WSL names the distribution, Ubuntu-24.04 without it).
 After CDKit's scripts/deploy.py. A release has a folder of its own for the build, so the X4Kit one works with stays.
 """
 import argparse
 import datetime
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -26,6 +28,8 @@ PAGE = f"https://github.com/{REPO}/releases"
 VCVARS = r"C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
 BUILD = ROOT / "build" / "deploy" / "build"
 PROGRAMS = ["X4Kit.exe", "x4kit-cli.exe"]  # and web/: nothing else of bin/ belongs to a release
+WINDOWS, LINUX = "X4Kit.Windows.zip", "X4Kit.Linux.AppImage"  # (GitHub makes dots of spaces and brackets in a name)
+LABELS = {WINDOWS: "X4Kit {} (Windows)", LINUX: "X4Kit {} (Linux)"}  # what its page shows instead
 DLCS = "ego_dlc_boron,ego_dlc_mini_01,ego_dlc_pirate,ego_dlc_split,ego_dlc_terran,ego_dlc_timelines,ego_dlc_ventures"
 
 
@@ -67,12 +71,13 @@ def number_of_next(there):
 
 def kept(out, tag, number, commit):
     """the package of an upload that broke off, if it is this very commit's: published as it is, not built again"""
-    archive, feed, notes, made = (out / n for n in ("X4Kit.zip", "latest.json", "notes.md", "made.json"))
-    if not all(p.exists() for p in (archive, feed, notes, made)):
+    archive, image, feed, notes, made = (out / n for n in (WINDOWS, LINUX, "latest.json", "notes.md", "made.json"))
+    if not all(p.exists() for p in (archive, image, feed, notes, made)):
         return None
     said = json.loads(feed.read_text(encoding="utf-8"))
     same = json.loads(made.read_text(encoding="utf-8")) == {"tag": tag, "build": number, "commit": commit}
-    return (archive, feed, notes) if same and said["build"] == number and said["sha256"] == sha256(archive) else None
+    whole = said["build"] == number and said["sha256"] == sha256(archive) and said["linux"]["sha256"] == sha256(image)
+    return (archive, image, feed, notes) if same and whole else None
 
 
 def identity(dry):
@@ -113,7 +118,26 @@ def build(number, out, updates=True):
             sys.exit(f"the build or its tests failed: {log}\n" + log.read_text(encoding="utf-8", errors="replace")[-3000:])
 
 
-def pack(out, name="X4Kit.zip"):
+def wsl_path(path):
+    return f"/mnt/{path.drive[0].lower()}{path.as_posix()[2:]}"
+
+
+def build_linux(number, out, updates=True):
+    """starts it in WSL; the other half of the build runs meanwhile (`linux_done`)"""
+    log = (out / "linux.log").open("wb")
+    return subprocess.Popen(["wsl.exe", "-d", os.environ.get("X4KIT_WSL", "Ubuntu-24.04"), "-u", "root", "--", "bash", wsl_path(ROOT / "scripts/linux_in_wsl.sh"),
+                             wsl_path(out), "--number", str(number), *([] if updates else ["--no-updates"])], cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+
+
+def linux_done(running, out, name):
+    code, made = running.wait(), out / "X4Kit-x86_64.AppImage"
+    if code or not made.exists():
+        sys.exit(f"the Linux build or its tests failed: {out / 'linux.log'}\n" + (out / "linux.log").read_text(encoding="utf-8", errors="replace")[-3000:])
+    print(f"  {name}: {made.stat().st_size / 1048576:.1f} MB")
+    return made.rename(out / name)
+
+
+def pack(out, name=WINDOWS):
     where = BUILD / "bin"
     files = [where / p for p in PROGRAMS] + sorted(f for f in (where / "web").rglob("*") if f.is_file())
     for needed in PROGRAMS + ["web/index.html", "web/licenses.json", "web/locales/de.json"]:
@@ -152,7 +176,7 @@ def publish(tag, version, files, notes):
                 break
             if attempt > 1:
                 time.sleep(10 * (attempt - 1))
-            subprocess.run(["gh", "release", "upload", tag, str(f), "-R", REPO, "--clobber"], cwd=ROOT)
+            subprocess.run(["gh", "release", "upload", tag, f"{f}#{LABELS[f.name].format(version)}" if f.name in LABELS else str(f), "-R", REPO, "--clobber"], cwd=ROOT)
         else:
             if not is_up(release_of(tag), f):
                 sys.exit(f"{f.name} did not go up: run this again, what is there stays")
@@ -175,13 +199,22 @@ def nexus():
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     step("build and tests, without the updater")
+    linux = build_linux(0, out, updates=False)
     build(0, out, updates=False)
     for p in PROGRAMS:
         data = (BUILD / "bin" / p).read_bytes().lower()
         if b"winhttp" in data or b"latest.json" in data:
             sys.exit(f"{p} still holds the updater")
     step("package")
-    pack(out, f"X4Kit-{version}.zip")
+    pack(out, f"X4Kit {version} (Windows).zip")
+    # Nexus takes archives only; the AppImage is packed already, and stays a program for unpackers that keep rights
+    image = linux_done(linux, out, "X4Kit.AppImage")
+    with zipfile.ZipFile(out / f"X4Kit {version} (Linux).zip", "w", zipfile.ZIP_STORED) as z:
+        about = zipfile.ZipInfo(image.name, time.localtime()[:6])
+        about.create_system, about.external_attr = 3, 0o100755 << 16
+        with image.open("rb") as f, z.open(about, "w", force_zip64=True) as to:
+            shutil.copyfileobj(f, to, 1 << 20)
+    image.unlink()
     print(f"  {out}")
 
 
@@ -200,10 +233,11 @@ def main():
     commit = out_of("git", "rev-parse", "HEAD")
     if not args.dry_run and (again := kept(out, tag, number, commit)):
         step("publish (what this commit's last run has built)")
-        return publish(tag, version, list(again[:2]), again[2])
+        return publish(tag, version, list(again[:3]), again[3])
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     step("build and tests")
+    linux = build_linux(number, out)
     build(number, out)
     if not args.no_verify:
         step("the installed game")
@@ -212,21 +246,22 @@ def main():
         if not last.startswith("all good"):
             sys.exit("verify is not all good")
     step("package")
-    archive = pack(out)
+    archive, image = pack(out), linux_done(linux, out, LINUX)
     notes_file = out / "notes.md"
     notes_file.write_text(notes + "\n", encoding="utf-8", newline="\n")
     feed = out / "latest.json"
     feed.write_text(json.dumps({
         "version": version, "build": number, "published": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "url": f"{PAGE}/download/{tag}/X4Kit.zip", "page": f"{PAGE}/tag/{tag}", "sha256": sha256(archive),
-        "size": archive.stat().st_size, "notes": notes}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+        "url": f"{PAGE}/download/{tag}/{WINDOWS}", "page": f"{PAGE}/tag/{tag}", "sha256": sha256(archive),
+        "size": archive.stat().st_size, "notes": notes,
+        "linux": {"url": f"{PAGE}/download/{tag}/{LINUX}", "sha256": sha256(image), "size": image.stat().st_size}}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
     if not args.dry_run and not args.no_verify:  # (only what went through every check is taken up again)
         (out / "made.json").write_text(json.dumps({"tag": tag, "build": number, "commit": commit}), encoding="utf-8")
     if args.dry_run:
         step(f"not published (--dry-run): {out}")
     else:
         step("publish")
-        publish(tag, version, [archive, feed], notes_file)
+        publish(tag, version, [archive, image, feed], notes_file)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=X4Kit
+Comment=Make mods for X4: Foundations
+Comment[de]=Mods für X4: Foundations bauen
+Exec=AppRun %U
+Icon=x4kit
+Terminal=false
+StartupWMClass=X4Kit
+Categories=Development;

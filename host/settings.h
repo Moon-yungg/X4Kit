@@ -11,7 +11,7 @@
 
 namespace x4host {
 
-// where X4Kit keeps its own files: %LOCALAPPDATA%\X4Kit, or the folder of --data (tests leave the user's alone)
+// where X4Kit keeps its own files: %LOCALAPPDATA%\X4Kit (Linux: ~/.config/x4kit), or the folder of --data (tests leave the user's alone)
 std::filesystem::path data_folder();
 void set_data_folder(std::filesystem::path folder);  // before the window opens; not thread-safe
 

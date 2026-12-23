@@ -17,7 +17,7 @@ import { UpdateSection } from "./updates";
 const languageNames: Record<(typeof languages)[number], string> = { en: "English", de: "Deutsch" };  // each in itself
 
 function refusal(what: Refused): string {
-  if (what === "game") return t("This is not the X4 folder: it holds neither 01.cat nor version.dat. Choose the folder \u201CX4 Foundations\u201D, where X4.exe is.");
+  if (what === "game") return t("This is not the X4 folder: it holds neither 01.cat nor version.dat. Choose the folder \u201CX4 Foundations\u201D, where the game itself is.");
   if (what === "user") return t("This is not your X4 folder: it holds no config.xml. It is the folder with a number as its name in Documents\\Egosoft\\X4.");
   return t("This folder does not exist.");
 }
@@ -120,11 +120,11 @@ export function SettingsPage() {
         <Section title={t("Language and appearance")}>
           <Row label={t("Language")}>
             <SelectField ariaLabel={t("Language")} value={languageSetting()} onChange={(v) => void setLanguage(v as LanguageSetting).catch(fail)}
-              options={[{ value: "system", label: t("Like Windows") }, ...languages.map((l) => ({ value: l, label: languageNames[l] }))]} />
+              options={[{ value: "system", label: t("Like the system") }, ...languages.map((l) => ({ value: l, label: languageNames[l] }))]} />
           </Row>
           <Row label={t("Colours")}>
             <SelectField ariaLabel={t("Colours")} value={theme.mode} onChange={(v) => setThemeMode(v as ThemeMode)}
-              options={[{ value: "system", label: t("Like Windows") }, { value: "dark", label: t("Dark") }, { value: "light", label: t("Light") }]} />
+              options={[{ value: "system", label: t("Like the system") }, { value: "dark", label: t("Dark") }, { value: "light", label: t("Light") }]} />
           </Row>
           <Row label={t("Accent colour")}><AccentColorField ariaLabel={t("Accent colour")} onChange={setAccentColor} /></Row>
           <Row label={t("Density")}>

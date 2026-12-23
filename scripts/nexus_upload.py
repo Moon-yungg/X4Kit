@@ -1,4 +1,4 @@
-"""Uploads the package of `deploy.py --nexus` to X4Kit's page on Nexus Mods (docs/RELEASING.md).
+"""Uploads the two packages (Windows, Linux) of `deploy.py --nexus` to X4Kit's page on Nexus Mods (docs/RELEASING.md).
 
     python scripts/nexus_upload.py --key-file <file> --mod <number>           what is there, and what would go up
     python scripts/nexus_upload.py --key-file <file> --mod <number> --send    uploads it, with its section of the changelog
@@ -23,7 +23,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 API = "https://api.nexusmods.com/v3"
 GAME = "x4foundations"
-ABOUT = "Unpack it into a folder of its own and start X4Kit.exe. For Windows 10 and 11, X4 8.00 and 9.00."  # (255 characters at most)
+SYSTEMS = {  # its file on the page -> its text there (255 characters at most)
+    "Windows": "Unpack it into a folder of its own and start X4Kit.exe. For Windows 10 and 11, X4 8.00 and 9.00.",
+    "Linux": "Unpack it and start X4Kit.AppImage (if it does not start: allow it to run as a program, chmod +x). For 64-bit Linux with glibc 2.35 or newer (Ubuntu 22.04, SteamOS 3.5, Fedora 36 ...), X4 8.00 and 9.00, also under Proton.",
+}
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -122,12 +125,13 @@ def main():
         ap.error("--key-file and --mod are needed")
 
     version = re.search(r"project\(X4Kit VERSION ([\d.]+)", (ROOT / "CMakeLists.txt").read_text(encoding="utf-8"))[1]
-    archive = ROOT / "build" / "deploy" / "nexus" / f"X4Kit-{version}.zip"
-    if not archive.exists():
-        sys.exit(f"{archive} is not there: python scripts/deploy.py --nexus")
-    with zipfile.ZipFile(archive) as z:
-        if z.testzip() or "X4Kit.exe" not in z.namelist():
-            sys.exit(f"{archive} is damaged")
+    archives = {s: ROOT / "build" / "deploy" / "nexus" / f"X4Kit {version} ({s}).zip" for s in SYSTEMS}
+    for system, archive in archives.items():
+        if not archive.exists():
+            sys.exit(f"{archive} is not there: python scripts/deploy.py --nexus")
+        with zipfile.ZipFile(archive) as z:
+            if z.testzip() or {"Windows": "X4Kit.exe", "Linux": "X4Kit.AppImage"}[system] not in z.namelist():
+                sys.exit(f"{archive} is damaged")
     notes = notes_of(version)
 
     mod = api("GET", f"/games/{GAME}/mods/{args.mod}")
@@ -138,29 +142,36 @@ def main():
     versions = {f["id"]: api("GET", f"/mod-files/{f['id']}/versions")["versions"] for f in files}
     for f in files:
         print(f"file: {f['name']}: " + ", ".join(f"{v['version']} ({v['category']}, scan {v['security_scan_status']})" for v in versions[f["id"]]))
-    there = any(v["version"] == version for vs in versions.values() for v in vs)
-    main_files = [f for f in files if any(v["category"] == "main" for v in versions[f["id"]])]
-    if len(main_files) > 1:
-        sys.exit("more than one main file: which one is the new version of?")
-    print(f"here: {archive.name}, {archive.stat().st_size / 1048576:.1f} MB\n\n{notes}\n")
+    # each system has a main file of its own on the page. The one from before there were two is Windows'
+    system_of = lambda f: "Linux" if any("(Linux)" in n for n in [f["name"], *(v.get("name") or "" for v in versions[f["id"]])]) else "Windows"
+    mains = {s: [f for f in files if system_of(f) == s and any(v["category"] == "main" for v in versions[f["id"]])] for s in SYSTEMS}
+    there = {s: any(v["version"] == version for f in files if system_of(f) == s for v in versions[f["id"]]) for s in SYSTEMS}
+    for system, archive in archives.items():
+        if len(mains[system]) > 1:
+            sys.exit(f"more than one main file for {system}: which one is the new version of?")
+        print(f"here: {archive.name}, {archive.stat().st_size / 1048576:.1f} MB: " + (f"{version} is there already" if there[system] else f"a new version of {mains[system][0]['name']}" if mains[system] else "a new file"))
+    print(f"\n{notes}\n")
     if not args.send:
-        print("nothing sent (--send)" + (f"; {version} is there already" if there else ""))
+        print("nothing sent (--send)")
         return
 
-    if there:
-        print(f"{version} is there already")
-    else:
+    for system, archive in archives.items():
+        if there[system]:
+            continue
+        old = mains[system][0] if mains[system] else None
         # (whether mod managers may load it stays as it was set on the page)
-        managers = bool(main_files) and any(v["category"] == "main" and v["supports_mod_managers"] for v in versions[main_files[0]["id"]])
-        about = {"upload_id": upload(api, archive), "name": f"X4Kit {version}", "version": version, "description": ABOUT, "file_category": "main",
+        managers = bool(old) and any(v["category"] == "main" and v["supports_mod_managers"] for v in versions[old["id"]])
+        about = {"upload_id": upload(api, archive), "name": f"X4Kit {version} ({system})", "version": version, "description": SYSTEMS[system], "file_category": "main",
                  "update_mod_version": True, "primary_mod_manager_download": False, "allow_mod_manager_download": managers, "show_requirements_pop_up": False}
-        if main_files:
-            api("POST", f"/mod-files/{main_files[0]['id']}/versions", {**about, "archive_existing_file": True})
+        if old:
+            api("POST", f"/mod-files/{old['id']}/versions", {**about, "archive_existing_file": True})
         else:
             api("POST", "/mod-files", {**about, "mod_id": mod["id"]})
-        print(f"published: X4Kit {version}")
-        api("POST", f"/mods/{mod['id']}/changelogs", {"version": version, "changelog": notes})  # (adds, never replaces: once only)
-        print("changelog added")
+        print(f"published: X4Kit {version} ({system})", flush=True)
+        if not any(there.values()):  # (adds, never replaces: with the first file only)
+            api("POST", f"/mods/{mod['id']}/changelogs", {"version": version, "changelog": notes})
+            there[system] = True
+            print("changelog added")
     if args.page:
         api("PATCH", f"/mods/{mod['id']}", {"description": Path(args.page).read_text(encoding="utf-8")})
         print("page text replaced")
