@@ -1,5 +1,5 @@
 /* The mission page: names and texts on top, then the course as a list of steps; colours and sizes are the kit's tokens */
-:root { --mission-new-height: min(66vh, 720px); --mission-indent: 18px; --mission-names-width: 240px; --mission-names-height: 330px; --mission-width: 1240px; --mission-search-width: 230px; }
+:root { --mission-new-height: min(66vh, 720px); --mission-indent: 18px; --mission-names-width: 240px; --mission-names-height: 330px; --mission-width: 1240px; --mission-search-width: 230px; --mission-pick-width: 420px; }
 .mission-search { padding-top: var(--space-8); }
 .nav-row > .mission-count { margin-left: auto; font-variant-numeric: tabular-nums; }
 .nav-row > .mission-count + .nav-mark { margin-left: 0; }
@@ -21,6 +21,33 @@
 .mission-name-active, .mission-name-active:hover { background: var(--accent-soft); color: var(--text); }
 .mission-form { min-width: 0; }
 
+.mission-tabs { flex: none; padding: 0 var(--space-16); }
+.mission-overview { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-16); align-items: start; max-width: var(--mission-width); box-sizing: border-box; padding: var(--space-8) var(--space-24) var(--space-24); }
+.mission-overview-column { display: flex; flex-direction: column; gap: var(--space-16); min-width: 0; }
+.mission-overview .ui-section { margin: 0; }
+@container (max-width: 860px) {
+  .mission-overview { grid-template-columns: minmax(0, 1fr); }
+}
+.mission-pick > * { flex: 1; max-width: var(--mission-pick-width); }
+.mission-setting + .mission-setting { margin-top: var(--space-8); padding-top: var(--space-8); border-top: 1px solid var(--border); }
+.mission-setting-head { display: flex; align-items: baseline; gap: var(--space-8); width: 100%; padding: var(--space-4) 0; border: 0; background: none; color: var(--text-dim); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.mission-setting-head:hover { color: var(--text); }
+.mission-setting-head > .ui-glyph { flex: none; }
+.mission-flow { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(240px, 2fr) minmax(0, 3fr); }
+.mission-flow-list { overflow: auto; padding: var(--space-8); border-right: 1px solid var(--border); outline-offset: -2px; }
+.mission-flow-step, .mission-flow-gap { position: absolute; top: 0; left: 0; right: 0; box-sizing: border-box; cursor: pointer; }
+.mission-flow-step { display: flex; align-items: center; gap: var(--space-8); min-height: 48px; padding: var(--space-4) var(--space-8); border-radius: var(--radius-card); }
+.mission-flow-step:hover, .mission-flow-gap:hover { background: var(--hover); }
+.mission-flow-active, .mission-flow-active:hover { background: var(--accent-soft); }
+.mission-flow-words { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.mission-flow-words > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mission-flow-name, .mission-flow-quiet .mission-flow-words { color: var(--text-dim); }
+.mission-flow-name { font-size: var(--font-11); }
+.mission-flow-gap { height: 28px; padding: 0 0 0 40px; border: 0; border-radius: var(--radius-field); background: none; color: var(--text-disabled); text-align: left; }
+.mission-flow-detail { overflow: auto; padding: var(--space-16) var(--space-24) var(--space-24); }
+.mission-flow-head { gap: var(--space-12); display: flex; align-items: center; margin-bottom: var(--space-12); }
+.mission-flow-head h2 { margin: 0; font-size: var(--font-16, 16px); font-weight: normal; color: var(--text); }
+.mission-flow-head .mission-actions { opacity: 1; }
 .mission-bar { flex: none; display: flex; white-space: nowrap; overflow: hidden; align-items: center; gap: var(--space-4) var(--space-16); padding: var(--space-4) var(--space-16) var(--space-4) var(--space-24); border-bottom: 1px solid var(--border); }
 .mission-bar > .mission-steps { color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .mission-bar > :nth-child(2) { flex: 0 1 var(--mission-search-width); min-width: 110px; }
@@ -58,8 +85,8 @@
 .mission-entries > .hint { margin-bottom: var(--space-8); }
 .mission-computed input { font-family: var(--font-mono); font-size: var(--font-12); color: var(--text-dim); }
 
-/* what may be done with a step: out of the way until the step is pointed at */
-.mission-actions { flex: none; display: inline-flex; margin-left: auto; opacity: 0; }
+/* what may be done with a step: always there, or nobody finds it; full strength where the pointer is */
+.mission-actions { flex: none; display: inline-flex; margin-left: auto; opacity: 0.55; }
 .mission-step-head:hover .mission-actions, .mission-cue-line:hover .mission-actions, .mission-actions:focus-within { opacity: 1; }
 .mission-cue-line { display: flex; align-items: center; }
 .mission-cue-line > .mission-cue-head { flex: 1; min-width: 0; }
@@ -67,6 +94,11 @@
 .mission-split-dialog { min-height: 300px; }
 .mission-split-dialog .mission-names { max-height: none; }
 .mission-name > .ui-glyph { flex: none; overflow: visible; }
+.mission-templates { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: var(--space-8); }
+.mission-template { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-12); border: 0; border-radius: var(--radius-card); background: var(--card); box-shadow: var(--edge-shadow); color: var(--text); text-align: left; cursor: pointer; }
+.mission-template:hover { background: var(--hover); }
+.mission-template .mission-caption { white-space: normal; }
+.mission-template-glyphs { display: flex; gap: var(--space-8); min-height: 20px; color: var(--text-dim); }
 .mission-new-title { margin: var(--space-12) 0 var(--space-4); }
 .mission-new-step { border-radius: var(--radius-card); background: var(--card); box-shadow: var(--edge-shadow); margin-bottom: var(--space-4); }
 .mission-new-head { display: flex; align-items: center; padding-right: var(--space-8); }

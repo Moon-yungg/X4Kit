@@ -6,7 +6,8 @@ import type * as Monaco from "monaco-editor";
 import { request } from "./bridge";
 import { t } from "./i18n";
 
-type MonacoApi = typeof Monaco;
+export type MonacoApi = typeof Monaco;
+export type CodeInstance = Monaco.editor.IStandaloneCodeEditor;
 
 // the editable editor that UI automation (scripts/ui/drive.mjs: ["fill", "monaco", text]) fills and reads
 declare global {
@@ -183,12 +184,14 @@ function baseOptions(): Monaco.editor.IEditorOptions {
   } as Monaco.editor.IEditorOptions;
 }
 
-export function CodeEditor({ value, onChange, readOnly = false, language = "xml", label }: {
+// `onReady`: the editor for a page that adds to it (marks, suggestions); what it returns runs when the editor goes
+export function CodeEditor({ value, onChange, readOnly = false, language = "xml", label, onReady }: {
   value: string;
   onChange?: (text: string) => void;
   readOnly?: boolean;
   language?: string;
   label: string;
+  onReady?: (editor: CodeInstance, monaco: MonacoApi) => () => void;
 }) {
   const monaco = useMonaco();
   const host = useRef<HTMLDivElement>(null);
@@ -233,7 +236,9 @@ export function CodeEditor({ value, onChange, readOnly = false, language = "xml"
       },
     };
     if (!readOnly) window.__x4kitEditor = hook;
+    const gone = onReady?.(ed, monaco);
     return () => {
+      gone?.();
       if (window.__x4kitEditor === hook) delete window.__x4kitEditor;
       sub.dispose();
       ed.dispose();

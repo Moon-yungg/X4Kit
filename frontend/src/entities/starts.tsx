@@ -15,7 +15,7 @@ import { EntityIcon } from "./EntityIcon";
 import { EntityPicker } from "./EntityPicker";
 import { FieldRow, numberText, showNumber } from "./fields";
 import { basicEquipment, equip, equipGroups, fromPoints, itemsByMacro, loadoutKeys, mergeRows, namedLoadout, shipSize, slotKeys, strayRows, toPoints, unitMacro, units, viewChoices, type EquipGroup, type Unit, type Values } from "./loadout";
-import { pageOf, sameValue, textValue, useSummary, type Entity, type Field, type Row, type Value } from "./model";
+import { pageOf, plainEntity, sameValue, textValue, useSummary, type Entity, type Field, type Row, type Value } from "./model";
 import { PropertyShips, PropertyStations } from "./property";
 import { PlainFields, RowsWidget, standing, type WidgetProps } from "./widgets";
 import "../EquipmentPanel.css";
@@ -28,7 +28,7 @@ const fieldOf = (p: WidgetProps, key: string) => p.section.fields.find((f) => f.
 
 // one plain field of a special section
 function Plain({ p, field, set }: { p: WidgetProps; field: string; set?: (v: Value) => void }) {
-  return <FieldRow field={fieldOf(p, field)} value={p.value(field)} game={p.game(field)} dirty={p.dirty(field)} onChange={set ?? ((v) => p.onChange(field, v))} />;
+  return <FieldRow own field={fieldOf(p, field)} value={p.value(field)} game={p.game(field)} dirty={p.dirty(field)} onChange={set ?? ((v) => p.onChange(field, v))} />;
 }
 
 // a referenced thing by name: a link where it has a page
@@ -53,7 +53,7 @@ function PlayerWidget(p: WidgetProps) {
     const named = p.value("player_name"), own = !named.text || named.display === character?.name;
     if (v.text === p.game("character")?.text)
       return p.onChanges({ character: v, female: p.game("female") ?? empty, ...(own ? { player_name: p.game("player_name") ?? empty } : {}) });
-    request<Entity | null>("entity.get", { kind: "playercharacter", id: v.text, lang: gameLanguage() }).then((e) => {
+    request<Entity | null>("entity.get", { kind: "playercharacter", id: v.text, lang: gameLanguage() }).then(plainEntity).then((e) => {
       const female = e?.values.female?.text === "true";
       const name = e?.values.name;
       p.onChanges({
@@ -127,7 +127,7 @@ function PlaceWidget(p: WidgetProps) {
   // player still aboard it. The station is named by its entry in god.xml, as pirate2's prison is
   const dockAt = (id: string) => {
     setPicking("");
-    request<Entity | null>("entity.get", { kind: "dockstation", id, lang: gameLanguage() }).then((e) => {
+    request<Entity | null>("entity.get", { kind: "dockstation", id, lang: gameLanguage() }).then(plainEntity).then((e) => {
       const where = e?.values.location_macro;
       if (!where) return;
       onChanges({
@@ -209,7 +209,7 @@ function useLoadout(id: string): Values | null {
   useEffect(() => {
     if (!id) return;
     let live = true;
-    request<Entity | null>("entity.get", { kind: "loadout", id, lang: gameLanguage() }).then((e) => live && setState({ id, values: e?.values ?? null }), fail);
+    request<Entity | null>("entity.get", { kind: "loadout", id, lang: gameLanguage() }).then(plainEntity).then((e) => live && setState({ id, values: e?.values ?? null }), fail);
     return () => {
       live = false;
     };
@@ -224,7 +224,7 @@ const copyOf = (values: Values, keys: readonly string[]): Values =>
 export async function equipmentFor(ship: string, now: (key: string) => Value): Promise<Values> {
   const data = plainSlots(await request<Slots>("model.slots", { name: ship, lang: gameLanguage() }));
   const id = namedLoadout(data.loadout);
-  const own = id ? await request<Entity | null>("entity.get", { kind: "loadout", id, lang: gameLanguage() }) : null;
+  const own = id ? await request<Entity | null>("entity.get", { kind: "loadout", id, lang: gameLanguage() }).then(plainEntity) : null;
   const size = shipSize(ship);
   const values: Values = own
     ? { ...copyOf(own.values, [...slotKeys, "thruster", "drones"]), supplies: mergeRows(now("supplies"), own.values.supplies, "macro"), software: mergeRows(now("software"), own.values.software, "ware") }

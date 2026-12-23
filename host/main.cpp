@@ -7,6 +7,7 @@
 //                          drive and capture the page without mouse, keyboard or focus); off unless given
 //   --fake-camera <file>   only with --automation: this clip (.y4m, .mjpeg) stands in for the camera. Without it an automated
 //                          run gets no camera at all, so no test ever switches the user's on
+//   --wait-for <pid>       first wait until that X4Kit is gone: it has just installed an update (updater.h)
 //   --no-activate          show the window without taking the focus from the user's window
 //   --minimized            start minimized without activation (the page works but does not paint: no screenshots)
 //   --offscreen            a window outside every monitor, no taskbar button, never activated: automated runs
@@ -16,9 +17,11 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "host_window.h"
 #include "settings.h"
+#include "updater.h"
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);  // WebView2 needs an STA on the window thread
@@ -26,10 +29,24 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     int automation_port = 0;
     bool offscreen = false;
     std::wstring fake_camera;
+    std::vector<std::wstring> arguments;  // for the X4Kit an update starts
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     for (int i = 1; i < argc; ++i) {
+        if (std::wstring_view(argv[i]) == L"--wait-for") ++i;
+        else arguments.push_back(argv[i]);
+    }
+    for (int i = 1; i < argc; ++i) {
         std::wstring a = argv[i];
+        if (a == L"--wait-for") {
+            if (i + 1 < argc)
+                if (HANDLE before = OpenProcess(SYNCHRONIZE, FALSE, wcstoul(argv[++i], nullptr, 10))) {
+                    WaitForSingleObject(before, 60000);
+                    CloseHandle(before);
+                    Sleep(800);  // its WebView2 processes let go of the profile a moment later
+                }
+            continue;
+        }
         if (a == L"--no-activate") show = SW_SHOWNOACTIVATE;
         else if (a == L"--minimized") show = SW_SHOWMINNOACTIVE;  // on the taskbar only; the page does not paint
         else if (a == L"--offscreen") offscreen = true;
@@ -58,6 +75,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         if (automation_port > 0 && fake_camera.empty()) window.keep_camera_off();
         if (window.create(show, offscreen)) code = window.run();
     }
+    x4host::UpdateService::install_prepared(arguments);
     CoUninitialize();
     return code;
 }

@@ -5,6 +5,7 @@ export const Glyph = {
   CheckMark: 0xf294,
   ShieldTask: 0xead7,
   Search: 0xf68f,
+  Download: 0xf150,
   ChevronRight: 0xf2af,
   ChevronDown: 0xf2a2,
   ChevronUp: 0xf2b5,
@@ -137,6 +138,8 @@ export const Glyph = {
   ArrowSwap: 0xf18d,
   SelectAll: 0xea86,
   Place: 0xe77e,
+  FullScreen: 0xe684,  // full_screen_maximize
+  FullScreenEnd: 0xe687,
   SnapGround: 0xe0cf,
   AlignNormal: 0xf01b6,
   Move: 0xf8e5,

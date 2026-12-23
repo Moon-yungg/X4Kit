@@ -61,6 +61,7 @@ export function AboutPage() {
   return (
     <div className="start about">
       <div className="start-inner">
+        <img className="about-icon" src="/icon.png" alt="" draggable={false} />
         <h1>X4Kit</h1>
         {version && <p className="about-version">{t("Version %1", version)}</p>}
         <p className="start-lead">{t("X4Kit is an editor for mods of X4: Foundations: change wares, ships, stations and factions in forms, and it writes the mod files.")}</p>

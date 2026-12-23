@@ -10,23 +10,25 @@ import { SearchField, Tree, type TreeNode } from "./ui";
 export type { FileEntry } from "./fileNodes";
 
 // what is open stays open while another area shows
-let kept: ReadonlySet<string> = new Set();
+const kept = new Map<boolean, ReadonlySet<string>>();
 
-export function FileTree({ selected, generation, onSelect }: {
+// `mine`: only what the open mod adds or changes
+export function FileTree({ selected, generation, mine, onSelect }: {
   selected: string;
   generation: number;
+  mine: boolean;
   onSelect: (f: FileEntry) => void;
 }) {
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<{ total: number; results: FileEntry[] } | null>(null);
   const [listings, setListings] = useState<ReadonlyMap<string, Listing | string>>(new Map());
-  const [open, setOpen] = useState(kept);
+  const [open, setOpen] = useState<ReadonlySet<string>>(kept.get(mine) ?? new Set());
   const [cursor, setCursor] = useState(selected);
   const tree = useRef<HTMLDivElement>(null);
   useEffect(() => setCursor(selected), [selected]);
 
   const read = (path: string) =>
-    request<Listing>("files.list", { path }).then((l) => l as Listing | string, (e: Error) => e.message)
+    request<Listing>("files.list", { path, mine }).then((l) => l as Listing | string, (e: Error) => e.message)
       .then((l) => setListings((all) => new Map(all).set(path, l)));
   // after a reload the open folders are read again; the old rows stay until the new ones come
   useEffect(() => {
@@ -37,7 +39,7 @@ export function FileTree({ selected, generation, onSelect }: {
     const next = new Set(open);
     if (on) next.add(id);
     else next.delete(id);
-    kept = next;
+    kept.set(mine, next);
     setOpen(next);
     if (on) void read(id.slice(0, -1));
   };
@@ -48,11 +50,11 @@ export function FileTree({ selected, generation, onSelect }: {
     setResult(null);
     if (!words) return;
     let live = true;
-    request<{ total: number; results: FileEntry[] }>("files.search", { query: words }).then((r) => live && setResult(r), () => {});
+    request<{ total: number; results: FileEntry[] }>("files.search", { query: words, mine }).then((r) => live && setResult(r), () => {});
     return () => {
       live = false;
     };
-  }, [words, generation]);
+  }, [words, generation, mine]);
 
   const files = useMemo(() => {
     const all = new Map<string, FileEntry>();

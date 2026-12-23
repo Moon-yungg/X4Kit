@@ -13,6 +13,11 @@ void add_job_kinds(std::vector<EntityKind>& kinds);
 void add_ship_kinds(std::vector<EntityKind>& kinds);
 void add_faction_kinds(std::vector<EntityKind>& kinds);
 void add_gamestart_kinds(std::vector<EntityKind>& kinds);
+void add_lookup_kinds(std::vector<EntityKind>& kinds);
+void add_masterdata_kinds(std::vector<EntityKind>& kinds);
+std::string colour_text(const pugi::xml_node& c);         // a <color>'s r, g, b as "#0055a0"
+std::string mapped_colour(const pugi::xml_node& mapping);  // what a <mapping> of colors.xml ends at
+void add_interface_kinds(std::vector<EntityKind>& kinds);
 
 // start_scripts.cpp: the mission scripts' conditions on game start `from` also take `to`; and back (`game`: the script
 // without the project). True when something changed.

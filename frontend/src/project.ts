@@ -24,7 +24,7 @@ export interface CheckResult {
   ownFiles: number;
   files: { path: string; kind: string; applied: number; errors: number; messages: CheckMessage[]; others: string[] }[];
   overlaps: { kind: string; target: string; earlier: string; later: string; earlierSel: string; laterSel: string }[];
-  problems: { path: string; problem: "missingBase" | "notXml" }[];
+  problems: { path: string; problem: "missingBase" | "notXml" | "oldResources" }[];
 }
 
 export const pickFolder = (title: string) => request<string | null>("dialog.pickFolder", { title });

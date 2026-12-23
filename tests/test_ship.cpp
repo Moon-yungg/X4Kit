@@ -234,6 +234,12 @@ TEST(ship_fit_to_template) {
     CHECK(std::abs((fit.bounds.max[2] - fit.bounds.min[2]) - 20) < 1e-3f);
     CHECK(std::abs(fit.bounds.max[0] - 5) < 1e-3f);  // 2 m wide, times 5
     CHECK(fit.checks.empty());
+    // the file has no normals: the made ones point out of the box, those of a corner lie between its faces
+    for (std::size_t v = 0; v < fit.hull.positions.size(); v += 3) {
+        const auto* p = &fit.hull.positions[v];
+        const auto* n = &fit.hull.normals[v];
+        CHECK(p[0] * n[0] + p[1] * n[1] + p[2] * n[2] > 0);
+    }
     // the engine at the back left of the template's box, at the back left of the new one, on its skin
     const auto& e = fit.points[0];
     CHECK(e.kind == x4::ShipPointKind::Engine);

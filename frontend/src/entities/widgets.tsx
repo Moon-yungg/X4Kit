@@ -1,6 +1,6 @@
 // The special editors of a section: prices, recipes, who sells it, how factions stand to each other. Each gets the
 // section's fields with their values and hands back whole new values; EntityDocument keeps drafts and undo.
-import { Fragment, useState, type ComponentType } from "react";
+import { Fragment, useEffect, useRef, useState, type ComponentType } from "react";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { openDocument } from "../shell/workbench";
@@ -8,8 +8,11 @@ import { Button, cx, EntityLink, IconButton, NumberField, ValueButton } from "..
 import { entityDoc } from "./drafts";
 import { EntityIcon } from "./EntityIcon";
 import { EntityPicker } from "./EntityPicker";
-import { FieldControl, FieldRow, NumberInput, numberText, showNumber } from "./fields";
-import { sameValue, textValue, twinsLeft, type Field, type Row, type Section, type Value } from "./model";
+import { FieldControl, FieldRow, numberText, showNumber } from "./fields";
+import { shareText } from "../ui/numbers";
+import { fromPoints, toPoints } from "./loadout";
+import { channels, freeColour, namedColour, ownColour } from "./colour";
+import { sameValue, textValue, twinsLeft, useSummary, type Field, type Row, type Section, type Value } from "./model";
 import { TaskSettings } from "./tasks";
 
 export interface WidgetProps {
@@ -31,12 +34,92 @@ export function PlainFields(props: WidgetProps) {
     <>
       {section.fields.map((f) => (
         <Fragment key={f.key}>
-          <FieldRow field={f} value={value(f.key)} game={game(f.key)} dirty={dirty(f.key)} onChange={(v) => onChange(f.key, v)} />
+          <FieldRow own field={f} value={value(f.key)} game={game(f.key)} dirty={dirty(f.key)} onChange={(v) => onChange(f.key, v)} />
           {f.twins && <Twins field={f} {...props} />}
         </Fragment>
       ))}
     </>
   );
+}
+
+// a colour of the game's list: red, green and blue as one
+function ColourFields(p: WidgetProps) {
+  const keys = ["r", "g", "b"];
+  const hex = (value: (k: string) => Value | undefined) => ownColour((k) => value(k.slice(-1)));
+  const now = hex(p.value) ?? "#000000", was = hex(p.game);
+  const changed = was !== null && was !== now;
+  return (
+    <>
+      <div className={cx("form-row", changed && "form-row-changed", keys.some(p.dirty) && "form-row-dirty")} data-field="rgb">
+        <span className="form-label">{t("Colour")}</span>
+        <div className="form-control form-control-field">
+          <div className="form-box">
+            <ColourInput value={now} label={t("Choose any colour")} onCommit={(to) => {
+              const free = freeColour(to);
+              if (to !== now) p.onChanges(Object.fromEntries(keys.map((k) => [k, free[`color_${k}`]])));
+            }} />
+            <span>{now}</span>
+          </div>
+          <div className="form-slot" />
+          {changed && (
+            <div className="form-changed">
+              <span className="form-was">{t("In the game: %1", was)}</span>
+              <span className="entity-swatch" style={{ width: 14, height: 14, background: was }} />
+              <IconButton icon={Glyph.Reset} label={t("Back to the game's value: %1", was)} onClick={() => p.onChanges(Object.fromEntries(keys.map((k) => [k, p.game(k)!])))} />
+            </div>
+          )}
+        </div>
+      </div>
+      <PlainFields {...{ ...p, section: { ...p.section, fields: p.section.fields.filter((f) => !keys.includes(f.key)) } }} />
+      <p className="form-note">{t("Everything that uses this colour changes with it. To give one faction another colour, change it at the faction or duplicate this one.")}</p>
+    </>
+  );
+}
+
+// the colour as a name of the game's list, or any colour of one's own
+function FactionLook(p: WidgetProps) {
+  const [picking, setPicking] = useState(false);
+  const field = p.section.fields.find((f) => f.key === "color")!;
+  const now = p.value("color"), before = p.game("color"), own = ownColour(p.value), named = useSummary("factioncolor", now.text)?.icon, was = useSummary("factioncolor", before?.text)?.icon;
+  const shown = own ?? named ?? "#000000";
+  const changed = before !== undefined && ["color", ...channels].some((k) => p.value(k).text !== (p.game(k)?.text ?? ""));
+  const rest = { ...p, section: { ...p.section, fields: p.section.fields.filter((f) => f.key !== "color" && !(channels as readonly string[]).includes(f.key)) } };
+  const gameName = ownColour(p.game) ?? (before?.display || before?.text || "");
+  return (
+    <>
+      <PlainFields {...rest} />
+      <div className={cx("form-row", changed && "form-row-changed", ["color", ...channels].some(p.dirty) && "form-row-dirty")} data-field="color">
+        <span className="form-label">{t(field.label)}</span>
+        <div className="form-control form-control-field">
+          <div className="form-box">
+            <ColourInput value={shown} label={t("Choose any colour")} onCommit={(hex) => hex !== shown && p.onChanges(freeColour(hex))} />
+            <ValueButton className="ref-value" onClick={() => setPicking(true)}><span>{own ? t("Own colour %1", own) : now.display || now.text || t("none")}</span></ValueButton>
+          </div>
+          <div className="form-slot" />
+          {changed && (
+            <div className="form-changed">
+              <span className="form-was">{t("In the game: %1", gameName)}</span>
+              <span className="entity-swatch" style={{ width: 14, height: 14, background: ownColour(p.game) ?? was }} />
+              <IconButton icon={Glyph.Reset} label={t("Back to the game's value: %1", gameName)} onClick={() => p.onChanges(Object.fromEntries(["color", ...channels].map((k) => [k, p.game(k) ?? textValue("")])))} />
+            </div>
+          )}
+        </div>
+      </div>
+      {picking && <EntityPicker kind="factioncolor" current={now.text} size={220} onCancel={() => setPicking(false)} onPick={(id, name) => (setPicking(false), p.onChanges(namedColour(id, name)))} />}
+    </>
+  );
+}
+// the system's colour dialog reports every move of the mouse; what counts is the colour it is closed with
+function ColourInput({ value, label, onCommit }: { value: string; label: string; onCommit: (hex: string) => void }) {
+  const input = useRef<HTMLInputElement>(null), commit = useRef(onCommit);
+  commit.current = onCommit;
+  useEffect(() => {
+    const el = input.current!, done = () => commit.current(el.value);
+    el.addEventListener("change", done);
+    return () => el.removeEventListener("change", done);
+  }, []);
+  useEffect(() => void (input.current!.value = value), [value]);
+  return <input ref={input} type="color" className="ui-color" defaultValue={value} aria-label={label} title={label} />;
 }
 
 // a job's faction is usually also whose ships fly and who owns them: what still holds the old value may follow
@@ -88,15 +171,6 @@ function PriceWidget(props: WidgetProps) {
 }
 
 // a numeric cell of a row, with its unit
-function Cell({ field, row, onChange }: { field: Field; row: Row; onChange: (v: Value) => void }) {
-  return (
-    <label className="cell">
-      <span>{t(field.label)}</span>
-      <NumberInput field={field} value={row[field.key] ?? { text: "" }} onChange={onChange} />
-      {field.unit && <span className="form-unit">{t(field.unit)}</span>}
-    </label>
-  );
-}
 
 const methods: Record<string, string> = { default: "Standard", recycling: "Recycling", teladi: "Teladi", terran: "Terran", closedloop: "Closed loop", research: "Research" };
 
@@ -130,23 +204,34 @@ function RecipesWidget({ section, value, onChange }: WidgetProps) {
               {time > 0 && <span className="recipe-rate">{t("%1 per hour", showNumber(Math.round((out * 3600) / time)))}</span>}
               <IconButton icon={Glyph.Delete} label={t("Remove this recipe")} onClick={() => onChange(field.key, { text: "", rows: recipes.filter((_, x) => x !== i) })} />
             </div>
+            {/* what goes in, what comes out: two halves on the edges of the cards above, with the page's own field rows */}
             <div className="recipe-flow">
-              <div className="ingredients" role="list">
-                {parts.map((p, n) => (
-                  <div key={p.ware.text} className="ingredient" role="listitem">
-                    <EntityIcon kind="ware" id={p.ware.text} />
-                    <EntityLink onClick={() => openDocument(entityDoc("ware", p.ware.text))}>{p.ware.display || p.ware.text}</EntityLink>
-                    <NumberField value={num(p.amount)} min={amount?.min} digits={0} step={1} ariaLabel={t("Amount of %1", p.ware.display || p.ware.text)}
-                      onCommit={(v) => setParts(parts.map((x, k) => (k === n ? { ...x, amount: textValue(numberText(v)) } : x)))} />
-                    <IconButton icon={Glyph.Cancel} label={t("Remove %1", p.ware.display || p.ware.text)} onClick={() => setParts(parts.filter((_, k) => k !== n))} />
-                  </div>
-                ))}
+              <div role="list" aria-label={t("Ingredients")}>
+                {parts.map((p, n) => {
+                  const name = p.ware.display || p.ware.text;
+                  return (
+                    <div key={p.ware.text} className="form-row" role="listitem">
+                      <span className="form-label recipe-ware">
+                        <EntityIcon kind="ware" id={p.ware.text} />
+                        <EntityLink onClick={() => openDocument(entityDoc("ware", p.ware.text))}>{name}</EntityLink>
+                      </span>
+                      <div className="form-control form-control-field">
+                        <div className="form-box">
+                          <NumberField value={num(p.amount)} min={amount?.min} digits={0} step={1} ariaLabel={t("Amount of %1", name)}
+                            onCommit={(v) => setParts(parts.map((x, k) => (k === n ? { ...x, amount: textValue(numberText(v)) } : x)))} />
+                        </div>
+                        <div className="form-slot">
+                          <IconButton icon={Glyph.Cancel} label={t("Remove %1", name)} onClick={() => setParts(parts.filter((_, k) => k !== n))} />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
                 <Button variant="quiet" icon={Glyph.Add} onClick={() => setAdding(i)}>{t("Add ingredient")}</Button>
               </div>
-              <span className="ui-glyph recipe-arrow" aria-hidden="true">{glyph(Glyph.Forward)}</span>
-              <div className="recipe-out">
-                {columns.amount && <Cell field={columns.amount} row={r} onChange={(v) => update(i, { amount: v })} />}
-                {columns.time && <Cell field={columns.time} row={r} onChange={(v) => update(i, { time: v })} />}
+              <div>
+                {columns.amount && <FieldRow field={columns.amount} value={r.amount ?? { text: "" }} dirty={false} onChange={(v) => update(i, { amount: v })} />}
+                {columns.time && <FieldRow field={columns.time} value={r.time ?? { text: "" }} dirty={false} onChange={(v) => update(i, { time: v })} />}
               </div>
             </div>
             {adding === i && (
@@ -203,16 +288,16 @@ function RelationsWidget({ section, value, game, onChange }: WidgetProps) {
   return (
     <div className="relations">
       {sorted.map((r) => {
-        const v = num(r.relation), name = r.faction.display || r.faction.text;
-        const change = (n: number) => set(rows.map((x) => (x === r ? { ...x, relation: textValue(numberText(Math.round(n * 1000) / 1000)) } : x)));
+        const v = num(r.relation), n = toPoints(v), name = r.faction.display || r.faction.text;
+        const change = (to: number) => set(rows.map((x) => (x === r ? { ...x, relation: textValue(fromPoints(to)) } : x)));
         const old = before.get(r.faction.text);
         return (
           <div key={r.faction.text} className={cx("relation", (!old || !sameValue(old.relation, r.relation)) && "relation-changed")}>
             <EntityIcon kind="faction" id={r.faction.text} />
             <EntityLink title={r.faction.text} onClick={() => openDocument(entityDoc("faction", r.faction.text))}>{name}</EntityLink>
-            <input type="range" min={-1} max={1} step={0.01} value={v} aria-label={t("Relation to %1", name)} className={v < -0.01 ? "relation-bad" : v > 0.01 ? "relation-good" : undefined}
+            <input type="range" min={-30} max={30} step={1} value={n} aria-label={t("Relation to %1", name)} className={n < 0 ? "relation-bad" : n > 0 ? "relation-good" : undefined}
               onChange={(e) => change(Number(e.target.value))} />
-            <NumberField value={v} min={-1} max={1} step={0.01} ariaLabel={t("Relation to %1", name)} onCommit={change} />
+            <NumberField value={n} min={-30} max={30} digits={0} step={1} ariaLabel={t("Relation to %1", name)} onCommit={change} />
             <span className="relation-word">{t(standing(v))}</span>
             <IconButton icon={Glyph.Cancel} label={t("Remove %1", name)} onClick={() => set(rows.filter((x) => x !== r))} />
           </div>
@@ -251,7 +336,10 @@ function RowsGrid({ field, rows, onChange }: { field: Field; rows: Row[]; onChan
   const columns = field.columns ?? [];
   const first = columns[0];
   const lists = first?.type === "tags";
-  const add = (v: Value) => onChange([...rows, { [first.key]: v }]);
+  const weight = (r: Row, key: string) => Number(r[key]?.text || 1);  // (a row without one counts once)
+  // (a key that may repeat gets its row filled in: rows of one ware differ in the rest)
+  const usual = field.repeats ? Object.fromEntries(columns.filter((c) => c.fallback).map((c) => [c.key, textValue(c.fallback!)])) : {};
+  const add = (v: Value) => onChange([...rows, { ...usual, [first.key]: v }]);
   return (
     <div className="rows">
       {rows.length > 0 && (
@@ -273,6 +361,7 @@ function RowsGrid({ field, rows, onChange }: { field: Field; rows: Row[]; onChan
                             : <span title={c.choices && v.text}>{t(c.choices?.find((x) => x.value === v.text)?.label ?? "") || v.display || v.text || "\u2013"}</span>
                           : <FieldControl field={c} value={v} onChange={(x) => onChange(rows.map((y, k) => (k === i ? { ...y, [c.key]: x } : y)))} />}
                         {n > 0 && c.unit && <span className="form-unit">{t(c.unit)}</span>}
+                        {c.share && <span className="rows-share" title={t("Its share of all entries of this list")}>{shareText(weight(r, c.key), rows.reduce((sum, x) => sum + weight(x, c.key), 0))}</span>}
                       </div>
                     </td>
                   );
@@ -287,7 +376,7 @@ function RowsGrid({ field, rows, onChange }: { field: Field; rows: Row[]; onChan
         ? <Button variant="quiet" icon={Glyph.Add} onClick={() => setPicking(true)}>{lists ? t("Add row") : t("Add")}</Button>
         : first?.type === "text" && <div className="rows-add"><AddWord label={t(first.label)} onAdd={(word) => add(textValue(word))} /></div>}
       {picking && first.ref && (
-        <EntityPicker kind={first.ref} exclude={lists ? [] : rows.map((r) => r[first.key]?.text ?? "")} onCancel={() => setPicking(false)}
+        <EntityPicker kind={first.ref} exclude={lists || field.repeats ? [] : rows.map((r) => r[first.key]?.text ?? "")} onCancel={() => setPicking(false)}
           onPick={(id, name) => {
             setPicking(false);
             add(lists ? textValue(id) : textValue(id, name));
@@ -365,4 +454,6 @@ export const widgets: Record<string, ComponentType<WidgetProps>> = {
   place: PlaceWidget,
   taskparams: TaskSettings,
   stats: PlainFields,
+  factionlook: FactionLook,
+  colour: ColourFields,
 };

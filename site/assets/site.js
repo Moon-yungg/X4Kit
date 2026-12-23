@@ -9,9 +9,9 @@
     'nav.features': 'Funktionen', 'nav.showcase': 'Einblicke', 'nav.how': "So geht's", 'nav.faq': 'Fragen', 'nav.download': 'Download',
     'hero.free': 'KOSTENLOS', 'hero.badge': 'Das Modding-Werkzeug für X4: Foundations',
     'hero.title': 'Bau dir das X4, <span class="grad-text">das du immer wolltest</span>',
-    'hero.lead': 'Waren, Schiffe, Stationen, Jobs, NPCs und Missionen in Formularen und in 3D ändern – ohne XML von Hand. X4Kit schreibt die kleinstmöglichen Diff-Patches in deine Erweiterung, prüft jeden gegen das Spiel und baut die Kataloge.',
+    'hero.lead': 'Waren, Schiffe, Stationen, Forschung, Jobs, NPCs, Missionen und Skripte in Formularen und in 3D ändern – ohne XML von Hand. X4Kit schreibt die kleinstmöglichen Diff-Patches in deine Erweiterung, prüft jeden gegen das Spiel und baut die Kataloge.',
     'hero.download': 'Für Windows herunterladen', 'hero.tour': 'In Aktion sehen',
-    'hero.portable': 'X4: Foundations 8.00', 'hero.readonly': 'Spielordner bleibt unberührt',
+    'hero.portable': 'X4: Foundations 8.00 und 9.00', 'hero.readonly': 'Spielordner bleibt unberührt',
     'stats.files': 'Spieldateien geändert – alles landet in deiner Mod', 'stats.kinds': 'Arten von Spieldaten als Formulare',
     'stats.langs': 'Spielsprachen, direkt übersetzt', 'stats.dlc': 'DLC-Patches in 3 Sekunden neu geprüft',
     'features.eyebrow': 'Alles an einem Ort', 'features.title': 'Ein Werkzeug. <span class="grad-text">Das ganze Universum.</span>',
@@ -19,14 +19,19 @@
     'f.forms.title': 'Formulare statt XML',
     'f.forms.text': 'Jede Ware, jedes Schiff, jede Waffe, jeder Schild, jedes Triebwerk, Stationsmodul, jede Fraktion, jeder Job und Spielstart ist eine Seite mit lesbaren Feldern. Der Wert des Spiels steht neben deinem, ein Klick holt ihn zurück; eine Vergleichstabelle ändert eine ganze Art auf einmal.',
     'f.ships.title': 'Schiffe in 3D', 'f.ships.text': 'Jedes Schiff und Modul mit Materialien, Lackierung und Lichtern des Spiels. Plätze mit Triebwerken, Waffen, Türmen und Schilden füllen und sofort sehen.',
-    'f.import.title': 'Eigene Schiffe', 'f.import.text': 'Ein Modell aus GLB, glTF, FBX oder OBJ hereinholen. X4Kit macht daraus die Modelldateien des Spiels, Kollision, Ausrüstungsplätze und die Ware.',
+    'f.import.title': 'Eigene 3D-Modelle', 'f.import.text': 'Schiffe, Stationsmodule, Waffen und Geschütze aus GLB, glTF, FBX oder OBJ. X4Kit macht daraus die Modelldateien des Spiels, Kollision, Plätze und die Ware.',
     'f.stations.title': 'Ganze Stationen', 'f.stations.text': 'Baupläne als die Station, die sie bauen, jedes Modul an seinem Platz. Module, Baukosten und die Stationen jeder Fraktion als Formulare.',
     'f.map.title': 'Die Galaxie als Karte', 'f.map.text': 'Cluster auf ihrem Hexraster, gefärbt nach Besitzer, Sonnenlicht, Wirtschaft oder Rohstoffen. Cluster, Sektoren, Tore und Rohstoffregionen hinzufügen.',
     'f.jobs.title': 'Jobs', 'f.jobs.text': 'Wie viele Schiffe jede Fraktion fliegen lässt, welche und was sie tun – mit den Schiffen, die jeder Job schicken kann, und ihrem Anteil.',
     'f.npcs.title': 'NPCs und dein eigenes Gesicht', 'f.npcs.text': '3D-Figuren importieren, NPCs neu einkleiden und Mimik und Lippenbewegung mit der Webcam aufnehmen. Die Bilder verlassen deinen PC nie.',
     'f.anim.title': 'Animationen', 'f.anim.text': 'Körperanimationen aus Mixamo und anderen als GLB, glTF oder FBX, auf die Skelette des Spiels übertragen und im Bewegungsformat des Spiels geschrieben.',
     'f.texts.title': 'Jede Sprache', 'f.texts.text': 'Jeder Name und jede Beschreibung klappt in alle Sprachen des Spiels auf. Ändere eine; die anderen behalten ihren Wortlaut.',
-    'f.missions.title': 'Missionen', 'f.missions.text': 'Texte, Belohnungen, Schwierigkeit und Zeiten der Missionen des Spiels, und neue als Kette von Schritten, geprüft gegen das Skript-Schema.',
+    'f.scripts.title': 'Skripte', 'f.scripts.text': 'Was im Spiel passiert: Auslöser, Bedingungen und Aktionen als lesbare Schritte oder als Quelltext. Jedes Skript verlinkt die Schiffe, Waren und Fraktionen, die es nennt, und jede davon zeigt, welche Skripte sie verwenden.',
+    'f.research.title': 'Forschung', 'f.research.text': 'Das ganze Forschungsmenü als Baum: was setzt was voraus. Zieh eine Linie, um eine Forschung zur Voraussetzung einer anderen zu machen, und lege eigene mit Dauer und Kosten an.',
+    'f.ui.title': 'Die Oberfläche des Spiels', 'f.ui.text': 'Farben einzelner Stellen, eigene Bilder und eigene Menüs mit Werten und Knöpfen, dargestellt wie im Spiel.',
+    'f.ai.title': 'Arbeitet mit KI-Assistenten', 'f.ai.text': 'X4Kit ist ein MCP-Server: Claude, Cursor und andere können im Spiel nachschlagen und deine Mod mit den Werkzeugen von X4Kit ändern. Du siehst im Fenster dabei zu.',
+    'f.missions.title': 'Missionen', 'f.missions.text': 'Die Missionen des Spiels als lesbarer Ablauf, dessen Schritte du hinzufügen, ändern und entfernen kannst – und neue aus Bausteinen: liefern, begleiten, zerstören, sprechen, belohnen.',
+    'f.changes.title': 'Alle Änderungen im Blick', 'f.changes.text': 'Deine Mod als Liste: geändert, neu, entfernt – mit dem Wert des Spiels neben deinem. Nimm einzelne Änderungen zurück, oder nimm Dinge aus dem Spiel und hol sie später wieder.',
     'f.packed.title': 'Mods anderer', 'f.packed.text': 'Gepackte Mods öffnen, zum Bearbeiten entpacken und ihre Patches ergänzen statt neu schreiben – Kommentare und Ordnung des Autors bleiben.',
     'f.cli.title': 'Spieldateien und Kommandozeile', 'f.cli.text': 'Jede Datei des Spiels und seiner DLCs, zusammengeführt wie das Spiel sie sieht. Und alles, was der Editor kann, gibt es zuerst in x4kit-cli.',
     'show.eyebrow': 'Ein Blick hinein', 'show.title': 'Gemacht für Modder, <span class="grad-text">nicht für Dateiformate</span>',
@@ -44,10 +49,11 @@
     'faq.eyebrow': 'Fragen', 'faq.title': 'Gut zu <span class="grad-text">wissen</span>',
     'faq.1.q': 'Ist X4Kit kostenlos?', 'faq.1.a': 'Ja. Herunterladen, entpacken und X4Kit.exe starten – kein Konto, kein Installer.',
     'faq.2.q': 'Verändert es mein Spiel?', 'faq.2.a': 'Nein. X4Kit liest den Spielordner nur. Deine Arbeit landet im Ordner deiner Mod; erst wenn du auf Installieren drückst, kommt eine gebaute Erweiterung in den extensions-Ordner von X4, und genauso entfernst du sie wieder.',
-    'faq.3.q': 'Was brauche ich?', 'faq.3.a': 'Windows 10 oder 11 (64 Bit), X4: Foundations 8.00 und die Microsoft-Edge-WebView2-Laufzeit, die jedes aktuelle Windows hat. Die DLCs sind optional: X4Kit liest die, die du besitzt.',
+    'faq.3.q': 'Was brauche ich?', 'faq.3.a': 'Windows 10 oder 11 (64 Bit), X4: Foundations 8.00 und 9.00 und die Microsoft-Edge-WebView2-Laufzeit, die jedes aktuelle Windows hat. Die DLCs sind optional: X4Kit liest die, die du besitzt.',
     'faq.4.q': 'Muss ich XML können?', 'faq.4.a': 'Nein. Du änderst Formulare, die Karte und 3D-Ansichten; X4Kit schreibt das XML. Wenn du willst, zeigt jede Seite genau, was sie schreibt.',
     'faq.5.q': 'Kann ich die Mod eines anderen bearbeiten?', 'faq.5.a': 'Ja, sofern der Autor einverstanden ist. Gepackte Mods werden einmal in einen Arbeitsordner entpackt; X4Kit ergänzt ihre Patches, statt sie neu zu schreiben, so bleiben Kommentare und Ordnung erhalten.',
     'faq.6.q': 'Geht es mit Steam-Workshop-Mods?', 'faq.6.a': 'Ja. X4Kit liest die Workshop-Inhalte und deine Auswahl an Erweiterungen aus dem Spiel, und du kannst jede davon nur für X4Kit abschalten.',
+    'faq.8.q': 'Kann mein KI-Assistent es benutzen?', 'faq.8.a': 'Ja. X4Kit spricht das Model Context Protocol; die Einstellungen zeigen die eine Zeile, die es bei Claude Code, Cursor und anderen einträgt. Es arbeitet im offenen Fenster oder ohne, und du kannst das abschalten. Über X4Kit verlässt nichts deinen PC; was dein Assistent an seinen Hersteller schickt, liegt an diesem Assistenten.',
     'faq.7.q': 'Ist es von Egosoft?', 'faq.7.a': 'Nein. X4Kit ist ein Fan-Projekt und gehört nicht zu Egosoft.',
     'cta.title': 'Dein Universum wartet.', 'cta.text': 'X4Kit herunterladen, eine Mod öffnen oder anlegen und in wenigen Minuten die erste Änderung machen.',
     'cta.download': 'X4Kit herunterladen', 'cta.soon': 'Die erste Version ist unterwegs – der Download erscheint hier, sobald sie fertig ist.',
@@ -62,7 +68,12 @@
       { id: 'jobs', label: 'Jobs', img: 'jobs', head: 'Who flies what', text: 'Every job of every faction as a form – and the ships it can spawn, through the game’s ship lists.', list: ['Quotas per galaxy, cluster and sector', 'Ship selection by faction, kind and size', 'Orders and their settings', 'The share of every ship'] },
       { id: 'faces', label: 'Face recorder', img: 'face', head: 'Your face on an NPC', text: 'A webcam, a video or a phone’s face capture moves an NPC’s face – for a spoken line or an animation of its own.', list: ['Tracked on your PC, nothing sent anywhere', 'Lip sync for the game’s spoken lines', 'Curves you can fine-tune afterwards', 'Export as glTF or CSV'] },
       { id: 'texts', label: 'Translations', img: 'translate', head: 'Every language, where the text is', text: 'Open any name or description into all languages of the game and change one of them.', list: ['16 game languages side by side', 'The other languages keep their wording', 'Written into your mod’s text files', 'Missing wording marked'] },
-      { id: 'missions', label: 'Missions', img: 'mission', head: 'Missions, step by step', text: 'The game’s missions and rewards as forms, and new missions as a chain of steps.', list: ['Names, texts and rewards', 'Difficulty and waiting times', 'Checked against the script schema', 'Your own missions in your mod'] },
+      { id: 'missions', label: 'Missions', img: 'mission', head: 'Missions, step by step', text: 'The course of every mission as steps you can read, change, add and remove, and new missions from building blocks.', list: ['Names, texts, rewards and difficulty', 'Tells you when a step is needed elsewhere', 'Checked against the script schema', 'Your own missions in your mod'] },
+      { id: 'scripts', label: 'Scripts', img: 'script', head: 'What happens, and when', text: 'Triggers, conditions and actions as readable steps, with the names of what they touch as links.', list: ['On an event, regularly or at the start', 'Steps and source, one draft', 'Every ship, ware and faction shows who uses it', 'Checked against the game’s own schema'] },
+      { id: 'research', label: 'Research tree', img: 'tree', head: 'What needs what', text: 'All research as a tree. Click one to see its whole way, drag from one to another to connect them.', list: ['Lines drawn and removed with the mouse', 'Circles are refused, with the reason', 'Time of one and of everything before it', 'Research of your own, with costs in any ware'] },
+      { id: 'changes', label: 'My mod', img: 'mymod', head: 'Everything your mod does', text: 'Changed, new and removed in one list, with the game’s value struck through beside yours.', list: ['One click takes a single change back', 'Take wares, jobs or ships out of the game', 'Bring removed ones back any time', 'Install, build and check from the same place'] },
+      { id: 'ui', label: 'Interface', img: 'ui', head: 'Menus inside the game', text: 'Put a menu together from texts, values and buttons and see it laid out as the game shows it.', list: ['Values such as money, sector and standing', 'Buttons that cost, reward or open a page', 'Colours of single places', 'Your own pictures and symbols'] },
+      { id: 'ai', label: 'AI assistants', img: 'ai', head: 'Your assistant, at the same desk', text: 'X4Kit is an MCP server. Ask Claude or Cursor to rebalance prices or build a mission, and see every change in the window.', list: ['Nearly everything the editor can do', 'In your open window or without it', 'Shows a patch before it writes it', 'Switched off with one click'] },
       { id: 'forms', label: 'Forms', img: 'ware', head: 'Forms instead of XML', text: 'Every value a page of its own, with the game’s value beside yours.', list: ['Prices on a slider', 'Recipes as rows, references as links', 'A compare table for a whole kind', 'A preview of exactly what gets written'] },
     ],
     de: [
@@ -72,7 +83,12 @@
       { id: 'jobs', label: 'Jobs', img: 'jobs', head: 'Wer fliegt was', text: 'Jeder Job jeder Fraktion als Formular – und die Schiffe, die er schicken kann, über die Schiffslisten des Spiels.', list: ['Quoten je Galaxie, Cluster und Sektor', 'Schiffsauswahl nach Fraktion, Art und Größe', 'Befehle und ihre Einstellungen', 'Der Anteil jedes Schiffs'] },
       { id: 'faces', label: 'Gesichtsaufnahme', img: 'face', head: 'Dein Gesicht auf einem NPC', text: 'Webcam, Video oder die Gesichtsaufnahme eines Handys bewegen das Gesicht eines NPCs – für einen gesprochenen Satz oder eine eigene Animation.', list: ['Verfolgt auf deinem PC, nichts wird verschickt', 'Lippenbewegung für die Sätze des Spiels', 'Kurven, die du danach feinschleifen kannst', 'Export als glTF oder CSV'] },
       { id: 'texts', label: 'Übersetzungen', img: 'translate', head: 'Jede Sprache, wo der Text steht', text: 'Jeden Namen und jede Beschreibung in alle Sprachen des Spiels aufklappen und eine davon ändern.', list: ['16 Spielsprachen nebeneinander', 'Die anderen Sprachen behalten ihren Wortlaut', 'Geschrieben in die Textdateien deiner Mod', 'Fehlende Texte markiert'] },
-      { id: 'missions', label: 'Missionen', img: 'mission', head: 'Missionen, Schritt für Schritt', text: 'Die Missionen und Belohnungen des Spiels als Formulare, und neue Missionen als Kette von Schritten.', list: ['Namen, Texte und Belohnungen', 'Schwierigkeit und Wartezeiten', 'Geprüft gegen das Skript-Schema', 'Eigene Missionen in deiner Mod'] },
+      { id: 'missions', label: 'Missionen', img: 'mission', head: 'Missionen, Schritt für Schritt', text: 'Der Ablauf jeder Mission als Schritte, die du lesen, ändern, hinzufügen und entfernen kannst, und neue Missionen aus Bausteinen.', list: ['Namen, Texte, Belohnungen und Schwierigkeit', 'Sagt dir, wenn ein Schritt anderswo gebraucht wird', 'Geprüft gegen das Skript-Schema', 'Eigene Missionen in deiner Mod'] },
+      { id: 'scripts', label: 'Skripte', img: 'script', head: 'Was passiert, und wann', text: 'Auslöser, Bedingungen und Aktionen als lesbare Schritte, mit Links auf alles, was sie betreffen.', list: ['Bei einem Ereignis, regelmäßig oder zu Beginn', 'Schritte und Quelltext, ein Entwurf', 'Schiffe, Waren und Fraktionen zeigen, wer sie nutzt', 'Geprüft gegen das Schema des Spiels'] },
+      { id: 'research', label: 'Forschungsbaum', img: 'tree', head: 'Was setzt was voraus', text: 'Alle Forschungen als Baum. Ein Klick zeigt den ganzen Weg, ein Ziehen von einer zur anderen verbindet sie.', list: ['Linien mit der Maus ziehen und entfernen', 'Kreise werden abgelehnt, mit Begründung', 'Dauer einer Forschung und von allem davor', 'Eigene Forschungen, Kosten in jeder Ware'] },
+      { id: 'changes', label: 'Meine Mod', img: 'mymod', head: 'Alles, was deine Mod tut', text: 'Geändert, neu und entfernt in einer Liste, der Wert des Spiels durchgestrichen neben deinem.', list: ['Ein Klick nimmt eine einzelne Änderung zurück', 'Waren, Jobs oder Schiffe aus dem Spiel nehmen', 'Entferntes jederzeit wiederherstellen', 'Installieren, bauen und prüfen am selben Ort'] },
+      { id: 'ui', label: 'Oberfläche', img: 'ui', head: 'Menüs im Spiel', text: 'Ein Menü aus Texten, Werten und Knöpfen zusammenstellen und sehen, wie das Spiel es zeigt.', list: ['Werte wie Geld, Sektor und Ansehen', 'Knöpfe, die kosten, belohnen oder eine Seite öffnen', 'Farben einzelner Stellen', 'Eigene Bilder und Symbole'] },
+      { id: 'ai', label: 'KI-Assistenten', img: 'ai', head: 'Dein Assistent am selben Tisch', text: 'X4Kit ist ein MCP-Server. Lass Claude oder Cursor Preise ausgleichen oder eine Mission bauen und sieh jede Änderung im Fenster.', list: ['Fast alles, was der Editor kann', 'Im offenen Fenster oder ohne', 'Zeigt den Patch, bevor er geschrieben wird', 'Mit einem Klick abgeschaltet'] },
       { id: 'forms', label: 'Formulare', img: 'ware', head: 'Formulare statt XML', text: 'Jeder Wert mit eigener Seite, der Wert des Spiels neben deinem.', list: ['Preise auf einem Schieber', 'Rezepte als Zeilen, Verweise als Links', 'Eine Vergleichstabelle für eine ganze Art', 'Eine Vorschau dessen, was geschrieben wird'] },
     ],
   };
@@ -175,7 +191,10 @@
   const lbImg = lb.querySelector('img');
   const lbClose = lb.querySelector('.lightbox-close');
   let returnFocus = null;
+  // fitted to the window first; a click on the picture shows its own size, the next one closes
   const openLb = t => {
+    lb.classList.remove('full');
+    lbImg.style.width = '';
     returnFocus = t;
     lbImg.src = t.currentSrc || t.src;
     lbImg.alt = t.alt || words[lang].shot;
@@ -204,7 +223,15 @@
     const t = e.target.closest('.window img, .card.wide img');
     if (t) openLb(t);
   });
-  lb.addEventListener('click', e => { if (e.target === lb || e.target === lbImg || e.target.closest('.lightbox-close')) closeLb(); });
+  lb.addEventListener('click', e => {
+    if (e.target === lbImg && !lb.classList.contains('full') && lbImg.naturalWidth / devicePixelRatio > lbImg.clientWidth * 1.05) {
+      const box = lbImg.getBoundingClientRect(), x = (e.clientX - box.x) / box.width, y = (e.clientY - box.y) / box.height;
+      lb.classList.add('full');
+      lbImg.style.width = lbImg.naturalWidth / devicePixelRatio + 'px';
+      const scroll = lbImg.parentElement;  // the place clicked stays under the pointer
+      scroll.scrollTo(x * lbImg.clientWidth - e.clientX, y * lbImg.clientHeight - e.clientY);
+    } else closeLb();
+  });
   addEventListener('keydown', e => {
     if (e.key === 'Escape') closeLb();
     if (e.key === 'Tab' && lb.classList.contains('open')) { e.preventDefault(); lbClose.focus(); }
@@ -243,9 +270,11 @@
     document.querySelectorAll('.window img, .card.wide img').forEach(t => t.setAttribute('aria-label', `${words[lang].open} ${t.alt || words[lang].shot}`));
     buildTabs();
     renderRelease();
-    try { localStorage.setItem('x4kit.site.lang', lang); } catch { }
   };
-  document.querySelectorAll('[data-lang]').forEach(b => b.addEventListener('click', () => setLang(b.dataset.lang)));
+  document.querySelectorAll('[data-lang]').forEach(b => b.addEventListener('click', () => {
+    setLang(b.dataset.lang);
+    try { localStorage.setItem('x4kit.site.language', lang); } catch { }  // only a choice of one's own is kept
+  }));
 
   /* ---------- latest release ---------- */
   let release = null;
@@ -269,8 +298,8 @@
     .catch(() => { });
 
   let saved = null;
-  try { saved = localStorage.getItem('x4kit.site.lang'); } catch { }
-  setLang(saved ?? ((navigator.languages || [navigator.language]).some(l => /^de/i.test(l)) ? 'de' : 'en'));
+  try { saved = localStorage.getItem('x4kit.site.language'); } catch { }
+  setLang(saved ?? (/^de\b/i.test(navigator.languages?.[0] ?? navigator.language) ? 'de' : 'en'));  // English, unless the browser prefers German
 
   /* ---------- stars: flying through space ---------- */
   const cv = document.getElementById('stars');

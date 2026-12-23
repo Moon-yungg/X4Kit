@@ -5,6 +5,7 @@
 #include <functional>
 #include <unordered_set>
 
+#include "x4/entity.h"
 #include "x4/error.h"
 #include "x4/gamefs.h"
 
@@ -127,8 +128,15 @@ struct Schema::Check {
     std::unordered_map<std::size_t, Attributes> attributes;
     int depth = 0;
 
-    void problem(const pugi::xml_node& n, std::string message) {
-        if (out.size() < limit) out.push_back({node_path(n), std::move(message)});
+    void problem(const pugi::xml_node& n, std::string key, std::vector<std::string> args = {}) {
+        if (out.size() >= limit) return;
+        std::string message;
+        for (std::size_t i = 0; i < key.size(); ++i) {
+            const bool arg = key[i] == '%' && i + 1 < key.size() && digit(key[i + 1]);
+            if (arg) message += args.at(static_cast<std::size_t>(key[++i] - '1'));
+            else message += key[i];
+        }
+        out.push_back({node_path(n), std::move(message), std::move(key), std::move(args), n.offset_debug()});
     }
 
     pugi::xml_node named(const Names& names, std::string_view name) const {
@@ -195,6 +203,7 @@ struct Schema::Check {
             auto what = local(n);
             if (what == "attribute") {
                 a.known[n.attribute("name").value()] = n;
+                a.order.push_back(n);
                 if (std::string_view(n.attribute("use").value()) == "required") a.required.push_back(n.attribute("name").value());
             } else if (what == "attributeGroup") {
                 if (auto g = named(s.attribute_groups_, n.attribute("ref").value())) collect(g, a, level + 1);
@@ -362,17 +371,110 @@ struct Schema::Check {
         }
     }
 
+    // the global element a declaration refers to, else itself
+    pugi::xml_node declared(const pugi::xml_node& declaration) const {
+        if (declaration.attribute("ref"))
+            if (auto global = named(s.elements_, declaration.attribute("ref").value())) return global;
+        return declaration;
+    }
+    pugi::xml_node type_of(const pugi::xml_node& declaration) const {
+        auto type = declaration.child("xs:complexType");
+        const std::string_view name = declaration.attribute("type").value();
+        return !type && !name.empty() ? named(s.complex_, name) : type;
+    }
+
+    // --- describing
+
+    static std::string help_of(const pugi::xml_node& n) {
+        std::string out;
+        for (char c : std::string_view(n.child("xs:annotation").child("xs:documentation").text().get())) {
+            const bool space = c == ' ' || c == '\t' || c == '\r' || c == '\n';
+            if (!space) out += c;
+            else if (!out.empty() && out.back() != ' ') out += ' ';
+        }
+        if (!out.empty() && out.back() == ' ') out.pop_back();
+        return out;
+    }
+
+    // every element that can stand in a content particle, each name once
+    void inside(const pugi::xml_node& p, std::vector<pugi::xml_node>& list, std::unordered_set<std::string_view>& seen, int level = 0) {
+        if (level > 40) return;
+        const auto what = local(p);
+        if (what == "element") {
+            if (seen.insert(p.attribute("name") ? p.attribute("name").value() : p.attribute("ref").value()).second) list.push_back(p);
+        } else if (what == "group") {
+            if (auto body = group_body(p)) inside(body, list, seen, level + 1);
+        } else {
+            for (auto& c : parts(p)) inside(c, list, seen, level + 1);
+        }
+    }
+    std::vector<pugi::xml_node> children_of(const pugi::xml_node& type) {
+        std::vector<pugi::xml_node> top, list;
+        std::unordered_set<std::string_view> seen;
+        particles(type, top);
+        for (auto& p : top) inside(p, list, seen);
+        return list;
+    }
+
+    void choices(const pugi::xml_node& simple, std::vector<SchemaChoice>& found, int level = 0) {
+        if (!simple || level > 20) return;
+        auto type = [&](std::string_view name) { choices(named(s.simple_, name), found, level + 1); };
+        if (auto u = simple.child("xs:union")) {
+            for (auto m = u.child("xs:simpleType"); m; m = m.next_sibling("xs:simpleType")) choices(m, found, level + 1);
+            for (std::string_view members = u.attribute("memberTypes").value(); !members.empty();) {
+                auto space = std::min(members.find(' '), members.size());
+                type(members.substr(0, space));
+                members.remove_prefix(std::min(space + 1, members.size()));
+            }
+        } else if (auto r = simple.child("xs:restriction")) {
+            const auto before = found.size();
+            for (auto e : r.children("xs:enumeration")) found.push_back({e.attribute("value").value(), help_of(e)});
+            if (found.size() == before) type(r.attribute("base").value());
+        }
+    }
+
+    SchemaElement describe(const pugi::xml_node& declaration) {
+        SchemaElement e;
+        const auto d = declared(declaration), type = type_of(d);
+        e.name = d.attribute("name").value();
+        e.help = help_of(d);
+        if (e.help.empty()) e.help = help_of(type);
+        Attributes a;
+        if (type) collect(type, a);
+        for (auto& n : a.order) {
+            if (a.known[n.attribute("name").value()] != n) continue;  // (a later declaration of the same name counts)
+            SchemaAttribute x;
+            x.name = n.attribute("name").value();
+            x.type = n.attribute("type").value();
+            x.help = help_of(n);
+            const auto simple = n.child("xs:simpleType") ? n.child("xs:simpleType") : named(s.simple_, x.type);
+            if (x.help.empty()) x.help = help_of(simple);
+            x.required = std::string_view(n.attribute("use").value()) == "required";
+            x.expression = simple ? value(simple, "$A.{$B} + 1") : false;
+            choices(simple, x.choices);
+            const bool flag = simple ? !x.expression && value(simple, "true") && !value(simple, "x") : x.type == "xs:boolean";
+            if (x.choices.empty() && flag)
+                x.choices = {{"true", ""}, {"false", ""}};
+            e.attributes.push_back(std::move(x));
+        }
+        if (type)
+            for (auto& c : children_of(type)) {
+                const auto k = declared(c);
+                auto help = help_of(k);
+                e.children.push_back({k.attribute("name").value(), help.empty() ? help_of(type_of(k)) : help});
+            }
+        return e;
+    }
+
     void element(const pugi::xml_node& n, pugi::xml_node declaration) {
         if (out.size() >= limit) return;
-        if (declaration.attribute("ref"))
-            if (auto global = named(s.elements_, declaration.attribute("ref").value())) declaration = global;
+        declaration = declared(declaration);
         const std::string_view type_name = declaration.attribute("type").value();
-        auto type = declaration.child("xs:complexType");
-        if (!type && !type_name.empty()) type = named(s.complex_, type_name);
+        const auto type = type_of(declaration);
         if (!type) {  // a text
             auto simple = declaration.child("xs:simpleType");
             const auto text = direct_text(n);
-            if (simple ? !value(simple, text) : !type_name.empty() && !value_of(type_name, text)) problem(n, "its text has not the form the schema asks for");
+            if (simple ? !value(simple, text) : !type_name.empty() && !value_of(type_name, text)) problem(n, L("its text has not the form the schema asks for"));
             return;
         }
         auto [a, fresh] = attributes.try_emplace(type.hash_value());
@@ -382,15 +484,15 @@ struct Schema::Check {
             if (is_namespace_decl(x) || name.find(':') != std::string_view::npos) continue;
             auto known = a->second.known.find(name);
             if (known == a->second.known.end()) {
-                problem(n, "has no attribute \"" + std::string(name) + "\"");
+                problem(n, L("has no attribute \"%1\""), {std::string(name)});
                 continue;
             }
             auto simple = known->second.child("xs:simpleType");
             if (simple ? !value(simple, x.value()) : !value_of(known->second.attribute("type").value(), x.value()))
-                problem(n, std::string(name) + "=\"" + std::string(x.value()).substr(0, 80) + "\" is not allowed there");
+                problem(n, L("%1=\"%2\" is not allowed there"), {std::string(name), std::string(x.value()).substr(0, 80)});
         }
         for (auto r : a->second.required)
-            if (!n.attribute(std::string(r).c_str())) problem(n, "lacks the attribute \"" + std::string(r) + "\"");
+            if (!n.attribute(std::string(r).c_str())) problem(n, L("lacks the attribute \"%1\""), {std::string(r)});
 
         Content c;
         for (auto k : n.children())
@@ -401,10 +503,12 @@ struct Schema::Check {
         Positions at{0};
         for (auto& p : list) at = particle(p, c, at);
         if (!at.contains(c.children.size())) {
-            if (c.furthest < c.children.size())
-                problem(n, "<" + std::string(c.children[c.furthest].name()) + "> cannot stand there" +
-                               (c.furthest ? " after <" + std::string(c.children[c.furthest - 1].name()) + ">" : ""));
-            else problem(n, "something is missing in it");
+            if (c.furthest < c.children.size() && c.furthest)
+                problem(n, L("<%1> cannot stand there after <%2>"), {c.children[c.furthest].name(), c.children[c.furthest - 1].name()});
+            else if (c.furthest < c.children.size()) problem(n, L("<%1> cannot stand there"), {c.children[0].name()});
+            else problem(n, L("something is missing in it"));
+            // (told where the element stands that does not fit)
+            if (!out.empty() && c.furthest < c.children.size()) out.back().offset = c.children[c.furthest].offset_debug();
         }
         for (std::size_t i = 0; i < c.children.size(); ++i)
             if (c.declared[i]) element(c.children[i], c.declared[i]);
@@ -450,9 +554,27 @@ std::shared_ptr<const Schema> Schema::load(const GameFs& fs, std::string_view pa
 std::vector<SchemaProblem> Schema::validate(const pugi::xml_node& node, std::size_t limit) const {
     Check c{*this, {}, limit, {}, 0, {}};
     auto it = elements_.find(node.name());
-    if (it == elements_.end()) return {{node_path(node), "is no element of this schema"}};
+    if (it == elements_.end()) return {{node_path(node), "is no element of this schema", L("is no element of this schema"), {}, node.offset_debug()}};
     c.element(node, it->second);
     return std::move(c.out);
+}
+
+std::optional<SchemaElement> Schema::describe(const std::vector<std::string>& path) const {
+    if (path.empty()) return std::nullopt;
+    Check c{*this, {}, 0, {}, 0, {}};
+    auto it = elements_.find(path[0]);
+    if (it == elements_.end()) return std::nullopt;
+    auto at = it->second;
+    for (std::size_t i = 1; i < path.size(); ++i) {
+        const auto type = c.type_of(c.declared(at));
+        pugi::xml_node next;
+        if (type)
+            for (auto& k : c.children_of(type))
+                if (path[i] == (k.attribute("name") ? k.attribute("name").value() : k.attribute("ref").value())) next = k;
+        if (!next) return std::nullopt;
+        at = next;
+    }
+    return c.describe(at);
 }
 
 bool Schema::knows_element(std::string_view name) const {

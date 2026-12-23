@@ -33,8 +33,10 @@ function used(): Map<string, string> {
   }
   for (const f of files(join(root, "core", "src", "entities"), [".cpp"]))
     for (const m of readFileSync(f, "utf8").matchAll(/\bL\("((?:[^"\\]|\\.)+)"\)/g)) keys.set(literal(m[1]), f);
-  for (const f of ["core/src/mission.cpp", "core/src/mission_script.h", "core/src/mission_words.cpp", "core/src/mission_blocks.cpp", "core/src/mission_rewards.cpp", "core/src/character.cpp", "core/src/character_rig.cpp", "core/src/character_project.cpp", "core/src/character_parts.cpp", "core/src/character_shapes.cpp", "core/src/summary.cpp", "core/src/gltf.cpp", "host/characters.cpp", "core/src/motion_rig.cpp", "core/src/animation.cpp", "host/animations.cpp", "core/src/scene.cpp", "core/src/ship_fit.cpp", "core/src/ship_project.cpp", "host/ships.cpp"].map((p) => join(root, p)))
+  for (const f of ["core/src/mission.cpp", "core/src/mission_script.h", "core/src/mission_words.cpp", "core/src/mission_blocks.cpp", "core/src/mission_rewards.cpp", "core/src/script.cpp", "core/src/script_text.cpp", "core/src/schema.cpp", "core/src/character.cpp", "core/src/character_rig.cpp", "core/src/character_project.cpp", "core/src/character_parts.cpp", "core/src/character_shapes.cpp", "core/src/summary.cpp", "core/src/gltf.cpp", "host/characters.cpp", "core/src/motion_rig.cpp", "core/src/animation.cpp", "host/animations.cpp", "core/src/scene.cpp", "core/src/ship_fit.cpp", "core/src/ship_project.cpp", "core/src/shell.cpp", "core/src/ui_look.cpp", "core/src/ui_menu.cpp", "host/ships.cpp", "host/updater.cpp"].map((p) => join(root, p)))
     for (const m of readFileSync(f, "utf8").matchAll(/\bL\("((?:[^"\\]|\\.)+)"\)/g)) keys.set(literal(m[1]), f);
+  for (const m of readFileSync(join(root, "frontend", "src", "missions", "templates.ts"), "utf8").matchAll(/\bL\("((?:[^"\\]|\\.)+)"\)/g)) keys.set(literal(m[1]), "templates.ts");
+  for (const m of readFileSync(join(root, "frontend", "src", "scripts", "NewScript.tsx"), "utf8").matchAll(/\bL\("((?:[^"\\]|\\.)+)"\)/g)) keys.set(literal(m[1]), "NewScript.tsx");
   // chosen by a condition, so no literal t("...") names them
   for (const k of ["At war", "Hostile", "Neutral", "Friendly", "Allied", "Standard", "Recycling", "Closed loop", "Research"]) keys.set(k, "widgets.tsx");
   return keys;

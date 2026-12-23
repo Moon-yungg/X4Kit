@@ -1,10 +1,14 @@
 #include "host_window.h"
 
 #include <dwmapi.h>
+#include <shlwapi.h>
 #include <shobjidl.h>
+#include <wincrypt.h>
 
+#include <algorithm>
 #include <charconv>
 #include <filesystem>
+#include <format>
 
 #include "settings.h"
 #include "x4/catalog.h"
@@ -17,6 +21,7 @@ namespace x4host {
 namespace {
 
 constexpr UINT kPostToPage = WM_APP + 1;  // lParam: std::string* with a JSON message, owned by the receiver
+constexpr UINT kWork = WM_APP + 3;  // lParam: std::function<void()>* to call, owned by the receiver
 constexpr UINT kPick = WM_APP + 2;  // lParam: nlohmann::json* with the request for a folder or file, owned by the receiver
 constexpr wchar_t kClass[] = L"X4KitHostWindow";
 constexpr wchar_t kVirtualHost[] = L"x4kit.local";
@@ -57,14 +62,19 @@ void color_caption(HWND hwnd, bool dark, const std::string& color) {
 
 HostWindow::HostWindow(HINSTANCE instance, x4::GameFsOptions options) : instance_(instance), options_(std::move(options)) {}
 
-HostWindow::~HostWindow() { backend_.reset(); }
+HostWindow::~HostWindow() {
+    pipe_.reset();
+    updater_.reset();
+    backend_.reset();
+}
 
 bool HostWindow::create(int show, bool offscreen) {
     WNDCLASSEXW wc{sizeof wc};
     wc.lpfnWndProc = proc;
     wc.hInstance = instance_;
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    wc.hbrBackground = CreateSolidBrush(RGB(32, 32, 32));
+    wc.hbrBackground = CreateSolidBrush(RGB(1, 6, 15));  // the splash picture's edge, until the page paints
+    wc.hIcon = LoadIconW(instance_, MAKEINTRESOURCEW(1));
     wc.lpszClassName = kClass;
     RegisterClassExW(&wc);
     // offscreen: a normal, rendering window left of every monitor, without a taskbar button: Chromium keeps painting
@@ -76,7 +86,16 @@ bool HostWindow::create(int show, bool offscreen) {
     if (!hwnd_) return false;
     ShowWindow(hwnd_, offscreen ? SW_SHOWNOACTIVATE : show);
     backend_ = std::make_unique<Backend>([this](std::string msg) { post_to_page(std::move(msg)); }, options_);
+    backend_->show_film = [this](const std::filesystem::path& file) {
+        std::lock_guard lock(films_mutex_);
+        auto at = std::find(films_.begin(), films_.end(), file) - films_.begin();
+        if (at == static_cast<std::ptrdiff_t>(films_.size())) films_.push_back(file);
+        return std::format("https://{}/{}.mkv", kFilmHost, at);
+    };
     backend_->start();
+    pipe_ = std::make_unique<EditorPipe>([this](const std::string& method, const nlohmann::json& params, std::function<void(nlohmann::json)> reply) { ask(method, params, std::move(reply)); });
+    updater_ = std::make_unique<UpdateService>([this](nlohmann::json state) { post_to_page(nlohmann::json{{"type", "event"}, {"name", "update"}, {"data", std::move(state)}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace)); },
+                                               [this] { return backend_->update_looked(); }, [this](long long when) { backend_->keep_update_looked(when); });
     create_webview();
     return true;
 }
@@ -101,12 +120,15 @@ void HostWindow::create_webview() {
                             L"X4Kit", MB_ICONERROR);
                 return S_OK;
             }
+            environment_ = env;
             env->CreateCoreWebView2Controller(
                 hwnd_, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
                            [this](HRESULT r, ICoreWebView2Controller* controller) {
                                if (FAILED(r) || !controller) return S_OK;
                                controller_ = controller;
                                controller_->get_CoreWebView2(&webview_);
+                               if (ComPtr<ICoreWebView2Controller2> c2; SUCCEEDED(controller_.As(&c2)))
+                                   c2->put_DefaultBackgroundColor({255, 1, 6, 15});  // (white otherwise, before the first paint)
                                resize();
                                ComPtr<ICoreWebView2Settings> settings;
                                webview_->get_Settings(&settings);
@@ -118,6 +140,12 @@ void HostWindow::create_webview() {
                                if (SUCCEEDED(webview_.As(&wv3)))
                                    wv3->SetVirtualHostNameToFolderMapping(kVirtualHost, (exe_folder() / "web").c_str(),
                                                                           COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS);
+                               webview_->AddWebResourceRequestedFilter((L"https://" + widen(kFilmHost) + L"/*").c_str(), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+                               EventRegistrationToken films;
+                               webview_->add_WebResourceRequested(Callback<ICoreWebView2WebResourceRequestedEventHandler>(
+                                                                      [this](ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* args) { return send_film(args); })
+                                                                      .Get(),
+                                                                  &films);
                                camera_.attach(webview_.Get(), std::wstring(L"https://") + kVirtualHost + L"/", no_camera_);
                                EventRegistrationToken token;
                                webview_->add_WebMessageReceived(
@@ -141,6 +169,46 @@ void HostWindow::create_webview() {
                     MB_ICONERROR);
 }
 
+// A film as the player asks for it: from a byte on ("Range: bytes=N-"), read from the file as it plays. Only files that
+// show_film was given; every other address of that host is answered with 404.
+HRESULT HostWindow::send_film(ICoreWebView2WebResourceRequestedEventArgs* args) {
+    ComPtr<ICoreWebView2WebResourceRequest> request;
+    LPWSTR text = nullptr;
+    if (FAILED(args->get_Request(&request)) || FAILED(request->get_Uri(&text))) return S_OK;
+    const std::string uri = narrow(text), start = std::string("https://") + kFilmHost + "/";
+    CoTaskMemFree(text);
+    if (!uri.starts_with(start)) return S_OK;
+    std::filesystem::path file;
+    std::size_t number = 0;
+    if (std::from_chars(uri.data() + start.size(), uri.data() + uri.size(), number).ec == std::errc{}) {
+        std::lock_guard lock(films_mutex_);
+        if (number < films_.size()) file = films_[number];
+    }
+    std::uint64_t from = 0;
+    bool part = false;
+    ComPtr<ICoreWebView2HttpRequestHeaders> headers;
+    BOOL has = FALSE;
+    if (SUCCEEDED(request->get_Headers(&headers)) && SUCCEEDED(headers->Contains(L"Range", &has)) && has && SUCCEEDED(headers->GetHeader(L"Range", &text))) {
+        const std::string range = narrow(text);
+        CoTaskMemFree(text);
+        part = range.starts_with("bytes=") && std::from_chars(range.data() + 6, range.data() + range.size(), from).ec == std::errc{};
+        if (!part) from = 0;
+    }
+    ComPtr<IStream> stream;
+    std::error_code ec;
+    const std::uint64_t size = file.empty() ? 0 : std::filesystem::file_size(file, ec);
+    ComPtr<ICoreWebView2WebResourceResponse> response;
+    LARGE_INTEGER at;
+    at.QuadPart = static_cast<LONGLONG>(from);
+    if (ec || from >= size || FAILED(SHCreateStreamOnFileEx(file.c_str(), STGM_READ | STGM_SHARE_DENY_NONE, 0, FALSE, nullptr, &stream)) || FAILED(stream->Seek(at, STREAM_SEEK_SET, nullptr)))
+        environment_->CreateWebResourceResponse(nullptr, 404, L"Not Found", L"", &response);
+    else
+        environment_->CreateWebResourceResponse(stream.Get(), part ? 206 : 200, part ? L"Partial Content" : L"OK",
+            widen(std::format("Content-Type: video/x-matroska\r\nAccept-Ranges: bytes\r\nContent-Length: {}{}", size - from,
+                              part ? std::format("\r\nContent-Range: bytes {}-{}/{}", from, size - 1, size) : std::string())).c_str(), &response);
+    return args->put_Response(response.Get());
+}
+
 void HostWindow::on_message(const std::string& text) {
     // window thread: parse and hand on, nothing more (data work runs in the backend's workers)
     auto msg = nlohmann::json::parse(text, nullptr, false);
@@ -153,13 +221,78 @@ void HostWindow::on_message(const std::string& text) {
     else if (method == "capture.allow") {  // the page's button "camera on" was pressed (capture.h)
         camera_.allow();
         post_to_page(nlohmann::json{{"type", "response"}, {"id", msg.value("id", nlohmann::json())}, {"result", true}}.dump());
+    } else if (method.starts_with("update.")) {
+        nlohmann::json reply = {{"id", msg.value("id", nlohmann::json())}};
+        try {
+            reply["result"] = updater_->request(method, msg.value("params", nlohmann::json::object()));
+            reply["type"] = "response";
+        } catch (const std::exception& e) {
+            reply["message"] = e.what();
+            reply["type"] = "error";
+        }
+        post_to_page(reply.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
     } else if (type == "request") backend_->submit(msg);
-    else if (type == "theme") color_caption(hwnd_, msg.value("dark", true), msg.value("caption", std::string()));
+    else if (type == "mcpReply") {
+        if (auto asked = page_asked_.extract(msg.value("token", std::uint64_t{0}))) {
+            msg.erase("token");
+            asked.mapped()(std::move(msg));
+        }
+    } else if (type == "theme") color_caption(hwnd_, msg.value("dark", true), msg.value("caption", std::string()));
+    else if (type == "command" && msg.value("name", std::string()) == "closeAsked") close_unanswered_ = false;
+    else if (type == "command" && msg.value("name", std::string()) == "close") PostMessageW(hwnd_, WM_CLOSE, 1, 0);
     else if (type == "command" && msg.value("name", std::string()) == "devtools" && webview_) webview_->OpenDevToolsWindow();
 }
 
 void HostWindow::post_to_page(std::string json) {
     PostMessageW(hwnd_, kPostToPage, 0, reinterpret_cast<LPARAM>(new std::string(std::move(json))));
+}
+
+void HostWindow::on_window(std::function<void()> work) {
+    auto job = std::make_unique<std::function<void()>>(std::move(work));
+    if (PostMessageW(hwnd_, kWork, 0, reinterpret_cast<LPARAM>(job.get()))) job.release();
+}
+
+void HostWindow::ask(const std::string& method, const nlohmann::json& params, std::function<void(nlohmann::json)> reply) {
+    if (!backend_->mcp_allowed()) return reply({{"message", "The user has switched off work by AI programs in X4Kit's settings. x4_connect with to = alone works without the window."}});
+    if (method.starts_with("editor.")) {
+        on_window([this, method, params, reply = std::move(reply)]() mutable {
+            if (!webview_) return reply({{"message", "The X4Kit window is still starting"}});
+            if (method == "editor.screenshot") return screenshot(std::move(reply));
+            const auto token = ++last_asked_;
+            page_asked_[token] = std::move(reply);
+            post_to_page(nlohmann::json{{"type", "event"}, {"name", "mcp"}, {"data", {{"token", token}, {"method", method}, {"params", params}}}}.dump());
+        });
+        return;
+    }
+    const auto& known = mcp_methods();
+    auto m = std::find_if(known.begin(), known.end(), [&](auto& k) { return method == k.name; });
+    if (m == known.end()) return reply({{"message", "no request " + method}});  // (dialogs and the camera belong to the user)
+    post_to_page(nlohmann::json{{"type", "event"}, {"name", "mcp"}, {"data", {{"method", method}, {"writes", m->writes}}}}.dump());
+    backend_->submit({{"method", method}, {"params", params}}, std::move(reply));
+}
+
+void HostWindow::screenshot(std::function<void(nlohmann::json)> reply) {
+    ComPtr<IStream> stream;
+    if (IsIconic(hwnd_)) return reply({{"message", "The X4Kit window is minimized"}});
+    stream.Attach(SHCreateMemStream(nullptr, 0));
+    auto done = std::make_shared<std::function<void(nlohmann::json)>>(std::move(reply));
+    const auto taken = [stream, done](HRESULT r) {
+        STATSTG size{};
+        if (FAILED(r) || FAILED(stream->Stat(&size, STATFLAG_NONAME)) || size.cbSize.QuadPart > 64 * 1024 * 1024) return (*done)({{"message", "no picture of the window"}});
+        std::vector<unsigned char> bytes(static_cast<std::size_t>(size.cbSize.QuadPart));
+        stream->Seek({}, STREAM_SEEK_SET, nullptr);
+        ULONG n = 0;
+        stream->Read(bytes.data(), static_cast<ULONG>(bytes.size()), &n);
+        DWORD length = 0;
+        CryptBinaryToStringA(bytes.data(), n, CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, nullptr, &length);
+        std::string text(length, 0);
+        CryptBinaryToStringA(bytes.data(), n, CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, text.data(), &length);
+        text.resize(length);
+        (*done)({{"result", {{"png", text}}}});
+    };
+    if (FAILED(webview_->CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, stream.Get(),
+                                        Callback<ICoreWebView2CapturePreviewCompletedHandler>([taken](HRESULT r) { return taken(r), S_OK; }).Get())))
+        taken(E_FAIL);
 }
 
 void HostWindow::resize() {
@@ -184,6 +317,11 @@ LRESULT HostWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
         case kPostToPage: {
             std::unique_ptr<std::string> json(reinterpret_cast<std::string*>(lp));
             if (webview_) webview_->PostWebMessageAsJson(widen(*json).c_str());
+            return 0;
+        }
+        case kWork: {
+            std::unique_ptr<std::function<void()>> work(reinterpret_cast<std::function<void()>*>(lp));
+            (*work)();
             return 0;
         }
         case kPick: {
@@ -219,10 +357,21 @@ LRESULT HostWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_SIZE:
             resize();
             return 0;
+        case WM_CLOSE:
+            // the page asks first, it knows what is not saved (wParam 1: it has asked). A page that never came up or does
+            // not answer must not keep the window open: the second try closes
+            if (wp == 1 || !webview_ || close_unanswered_) break;
+            close_unanswered_ = true;
+            post_to_page(nlohmann::json{{"type", "event"}, {"name", "window.close"}, {"data", nullptr}}.dump());
+            return 0;
         case WM_DESTROY:
+            pipe_.reset();
+            page_asked_.clear();
+            updater_.reset();
             backend_.reset();  // join the workers before the window goes (their last posts are dropped)
             controller_.Reset();
             webview_.Reset();
+            environment_.Reset();
             PostQuitMessage(0);
             return 0;
     }

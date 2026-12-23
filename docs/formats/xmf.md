@@ -226,7 +226,8 @@ Left open by the data: 79 attachments on L/XL ships name a connection their comp
   `p1_terminal_displays_01`, `fx_p2_lightcones_01`, `masstraffic_lights_fx` ...), once a pool's water. Glass is not
   touched: canopies and windows are `ALPHA8...`; the only additive glass shader (`XU_tinted_glass.fx`) wears the flight
   mode trim inside cockpits, and no component loses its only glass.
-- **Never drawn**: the connection is tagged `collisiononly` (3294 parts, `part_main_collision_box` ...), or the part is a
+- **Never drawn**: the connection is tagged `collisiononly` (3294 parts, `part_main_collision_box` ...) or
+  `geometryinvisible` (127 parts: `bounding_box`, dummies, triggers), or the part is a
   trigger volume named `triggerpart_*` (an 80 x 35 x 90 m box on the Argon destroyer's docks) or `damagearea*` (behind
   engines), or a box against stray light named `*shadow_box*`, `*shadowcaster*`, `*shadowcatcher*` (18 of the 20 looked
   at are tinted pure magenta, 255 0 255, one nearly: nobody is meant to see them).
@@ -329,5 +330,5 @@ other way: mirrored texture islands that share corners, research). The shader re
 ## Open
 
 - What `culling_cw`, "optimization" and the descriptor's unknown floats mean to the renderer.
-- Whether the game reads anything but LOD 0..3, `-collision` and the `.jcs` shapes (formats/jcs.md) from a geometry folder (`.ani`).
+- Whether the game reads anything but LOD 0..3, `-collision` and the `.jcs` shapes (formats/jcs.md) from a geometry folder (`.ani`: formats/ani.md).
 - Whether the game draws X4Kit's own hull files right: written like its own, not yet seen in the game (SHIPS.md).

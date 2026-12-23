@@ -8,9 +8,10 @@ import { Glyph } from "../icons";
 import { openProject, pickFolder } from "../project";
 import { changeSettings, useSettings, type Place, type Refused, type SettingValues } from "../settings";
 import { setAccentColor, setThemeMode, useTheme, type ThemeMode } from "../theme";
-import { AccentColorField, Banner, Button, EntityLink, Field, Section, SelectField, Skeleton, Spinner, Switch, TextField } from "../ui";
+import { AccentColorField, Banner, Button, EntityLink, Field, IconButton, Section, SelectField, Skeleton, Spinner, Switch, TextField, toast } from "../ui";
 import { allCommands, shortcutText } from "./commands";
 import { fail } from "./documents";
+import { UpdateSection } from "./updates";
 
 const languageNames: Record<(typeof languages)[number], string> = { en: "English", de: "Deutsch" };  // each in itself
 
@@ -21,6 +22,18 @@ function refusal(what: Refused): string {
 }
 
 // a folder with where it comes from, a way to choose another and one back to the found one
+// a text to be copied into another program's settings
+function CopyRow({ label, text }: { label: string; text: string }) {
+  return (
+    <Row label={label}>
+      <span className="settings-copy">
+        <code>{text}</code>
+        <IconButton icon={Glyph.Copy} label={t("Copy")} onClick={() => void navigator.clipboard.writeText(text).then(() => toast(t("Copied"), { severity: "success" }))} />
+      </span>
+    </Row>
+  );
+}
+
 function Folder({ label, hint, place, option, setting, title, busy, onSet }: {
   label: string;
   hint: string;
@@ -129,6 +142,15 @@ export function SettingsPage() {
               </Row>
             </Section>
             <Extensions own={settings.extensions ?? {}} busy={busy} onSet={set} />
+            <Section title={t("AI programs")} hint={t("X4Kit is an MCP server: Claude, Cursor and others can read the game and work in your mod with it.")}>
+              <Row label={t("This window")}>
+                <Switch label={t("AI programs may work in this window")} checked={settings.mcp} disabled={busy} onChange={(on) => void set({ mcp: on }).catch(fail)} />
+              </Row>
+              <p className="settings-hint">{t("You see each change here at once. Switched off, they work without the window, in a mod folder you name to them.")}</p>
+              <CopyRow label="Claude Code" text={`claude mcp add x4kit -- "${settings.cli}" mcp`} />
+              <CopyRow label={t("Other programs")} text={`{ "mcpServers": { "x4kit": {\n  "command": ${JSON.stringify(settings.cli)},\n  "args": ["mcp"]\n} } }`} />
+            </Section>
+            <UpdateSection settings={settings} busy={busy} />
             <Section title={t("New mods")} hint={t("Filled in when you make a new mod.")}>
               <Row label={t("Author")}>
                 <TextField ariaLabel={t("Author")} value={settings.author ?? ""} onCommit={(v) => void set({ author: v.trim() || null }).catch(fail)} />

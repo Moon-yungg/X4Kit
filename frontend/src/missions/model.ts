@@ -29,6 +29,7 @@ export interface MissionValue {
   unit?: string;
   via?: string;  // set in another step
   ref?: string;  // the entity kind of a "ref"
+  standing?: boolean;  // a relation, shown in points
   spoken?: boolean;  // a voice recording says it
   min?: number;
   max?: number;
@@ -91,7 +92,7 @@ const stepGlyphs: Record<string, number> = {
 const blockGlyphs: Record<string, number> = {
   wait: Glyph.Timer, pause: Glyph.Timer, notify: Glyph.Letter, hint: Glyph.Info, logbook: Glyph.Notes, objective: Glyph.Target, money: Glyph.Money,
   item: Glyph.Boxes, relation: Glyph.Handshake, ships: Glyph.Ship, visit: Glyph.Location, station: Glyph.Factory, deliver: Glyph.Boxes,
-  destroy: Glyph.Target, talk: Glyph.Chat,
+  destroy: Glyph.Target, escort: Glyph.Ship, talk: Glyph.Chat,
 };
 export const blockGlyph = (id: string) => blockGlyphs[id] ?? Glyph.Options;
 export const stepGlyph = (kind: string) => stepGlyphs[kind] ?? Glyph.Options;
@@ -228,9 +229,71 @@ export function shownCues(m: Mission, options: { technical: boolean; words: stri
   return out;
 }
 
+// What the overview offers: every thing, number and choice of the script once, by the step (or condition) it stands in;
+// what it pays apart from that. `computed`: the game works a payment out
+export interface SettingGroup { cue: string; step?: MissionStep; words?: Word[]; values: MissionValue[] }
+const setting = (v: MissionValue) => !["expression", "text", "gametext", "string"].includes(v.type);
+const rewards = new Set(["reward", "money", "relation"]);
+export function settingsOf(m: Mission): { groups: SettingGroup[]; reward: MissionValue[]; computed: boolean } {
+  const seen = new Set<string>();
+  const once = (values: MissionValue[]) => values.filter((v) => setting(v) && !seen.has(v.key) && seen.add(v.key));
+  const groups: SettingGroup[] = [], reward: MissionValue[] = [];
+  let computed = false;
+  for (const cue of m.cues) {
+    if (cue.technical) continue;
+    for (const k of cue.conditions) {
+      const values = once(k.values);
+      if (values.length) groups.push({ cue: cue.name, words: k.words, values });
+    }
+    for (const step of cue.steps) {
+      if (step.technical) continue;
+      const values = once(step.values);
+      if (rewards.has(step.kind)) {
+        reward.push(...values);
+        computed ||= step.values.some((v) => v.type === "expression");
+      } else {
+        computed ||= step.values.some((v) => v.type === "expression" && v.label === "Reward");
+        reward.push(...values.filter((v) => v.label === "Reward"));
+        const rest = values.filter((v) => v.label !== "Reward");
+        if (rest.length) groups.push({ cue: cue.name, step, values: rest });
+      }
+    }
+  }
+  return { groups, reward, computed };
+}
+// the objectives a player reads, once each; a long story's stand in its course
+export function objectivesOf(m: Mission, most = 12): MissionValue[] {
+  const seen = new Set<string>();
+  const out = m.cues.filter((c) => !c.technical).flatMap((c) => c.steps).filter((s) => !s.technical)
+    .flatMap((s) => (s.kind === "objective" ? s.values : s.kind === "task" ? s.values.filter((v) => v.label === "Task") : []))
+    .filter((v) => v.type === "text" && !seen.has(textId(v.text)) && seen.add(textId(v.text)));
+  return out.length > most ? [] : out;
+}
+
+// the course's rows: steps with something to set, and between them how many have nothing (`opened`: those shown after all)
+export type CourseRow = { key: string; shown: ShownCue; quiet: boolean } | { key: string; count: number };
+export function courseRuns(cues: ShownCue[], all: boolean, opened: ReadonlySet<string>, chosen: string): CourseRow[] {
+  const busy = (c: ShownCue) => !!c.cue.step || c.cue.conditions.some((k) => k.values.length > 0) || c.steps.some((s) => s.values.some((v) => v.type !== "expression"));
+  const out: CourseRow[] = [];
+  for (let i = 0; i < cues.length;) {
+    if (busy(cues[i])) {
+      out.push({ key: cues[i].cue.name, shown: cues[i], quiet: false });
+      i++;
+      continue;
+    }
+    let end = i;
+    while (end < cues.length && !busy(cues[end])) end++;
+    const run = cues.slice(i, end), key = "gap:" + run[0].cue.name;
+    if (all || opened.has(key) || run.some((c) => c.cue.name === chosen)) out.push(...run.map((shown) => ({ key: shown.cue.name, shown, quiet: true })));
+    else out.push({ key, count: run.length });
+    i = end;
+  }
+  return out;
+}
+
 // what a closed step is about: the first thing a player would read there
 export function headline(steps: MissionStep[]): string {
-  for (const kinds of [["objective"], ["offer", "mission", "message", "speech", "choice"], ["value", "text", "call", "briefing"]])
+  for (const kinds of [["objective", "task"], ["offer", "mission", "message", "speech", "choice"], ["value", "text", "call", "briefing"]])
     for (const s of steps) {
       if (!kinds.includes(s.kind)) continue;
       const text = s.values.find((v) => v.type === "text" || v.type === "string" || v.type === "gametext");

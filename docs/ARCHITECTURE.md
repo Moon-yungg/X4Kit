@@ -3,7 +3,9 @@
 ## Layers
 
 ```
-apps/x4kit (CLI)          later: host/ (X4Kit.exe, Win32 + WebView2) + frontend/ (React)
+AI programs --stdio--> x4kit-cli mcp --named pipe--> X4Kit.exe (host/, Win32 + WebView2) + frontend/ (React)
+                            |                            |
+apps/x4kit (CLI)            +------ x4_backend ----------+     host/: every request of the page (docs/EDITOR.md, MCP.md)
         |                              |
         +------------- core (x4_core) -+
                  gamefs      virtual file system: base catalogs, extensions in load order, merge_xml

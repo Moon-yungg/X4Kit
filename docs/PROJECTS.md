@@ -18,6 +18,7 @@ my_mod/
   extensions/ego_dlc_boron/md/story_boron.xml   a patch of a DLC's own file
   subst/assets/fx/x.dds       replaces the game file assets/fx/x.dds (subst_01.cat)
   ui.xml, ui/*.lua            UI add-on, stays loose
+  .x4kit/menus/*.json         own menus as edited; X4Kit makes ui/x4kit_menus.lua and md/x4kit_menus.xml from them
   .git/, .anything            ignored
 ```
 

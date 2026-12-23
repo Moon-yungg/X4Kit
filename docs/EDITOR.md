@@ -30,7 +30,9 @@ As CDKit: `host/` is the native side, `frontend/` the page (React + TypeScript, 
 | `host/host_window.*` | the Win32 window, WebView2 setup, message pump; parses page messages and hands requests on |
 | `host/backend.*` | requests on two worker threads; the game opens on a loader thread (`game` event when done). Two views: the game with the open project, and without it (what the project's patches are written against; reopened only when the project changes) |
 | (backend) | the resolved texts of a language are built once per game view (all ~71 000, English as fallback) and kept for search and name display |
+| `host/mcp.*`, `mcp_methods.cpp`, `editor_pipe.*`, `frontend/src/shell/mcp.ts` | AI programs working in this window ([MCP.md](MCP.md)); with the backend in the library `x4_backend`, which `x4kit-cli mcp` shares |
 | `host/models.*` | `model.*`: meshes and facts for the 3D view |
+| `host/x4kit.rc`, `x4kit.ico` | the program's icon (id 1: window, taskbar, Explorer); `frontend/public/icon.png` and `splash.webp` are the page's |
 | `host/icons.cpp` | `files.icon`: the shell icon of a name's extension as RGBA |
 | `frontend/src/bridge.ts` | `request(method, params)` promises, `on(event)`, `command(name)` |
 | `frontend/src/i18n.ts` | UI text from `i18n/locales/<language>.json` (en, de) |
@@ -53,6 +55,7 @@ open mod asks for one. Raw files are the "Game files" area.
 | `host/entities.*` | the entity requests over `x4::EntityStore` (ENTITIES.md) |
 | `frontend/src/characters/`, `host/characters.*` | the NPCs area: list, pages, parts, import with preview, over `x4/character.h` (CHARACTERS.md) |
 | `frontend/src/capture/`, `host/capture.*` | the face recorder: webcam, video and recordings of other programs onto an NPC's face, for spoken lines and animations ([ANIMATIONS.md](ANIMATIONS.md) "Webcam"); `window.__x4kitRecorder` for UI automation |
+| `frontend/src/scripts/`, `host/scripts.*` | the scripts area: list, steps, source, own texts, "Used in scripts", over `x4::ScriptStore` (SCRIPTS.md) |
 | `frontend/src/missions/`, `host/missions.*` | the missions area: list, page and requests over `x4::MissionStore` (MISSIONS.md) |
 
 `i18n.ts` knows two kinds of keys: dotted ids with `{name}` placeholders, in every catalog, and English sentences with
@@ -82,7 +85,11 @@ A tab: the gear, Ctrl+comma, the palette. Every change applies at once.
 | Setting | Kept in |
 | --- | --- |
 | language, colours, accent, density | the page's storage (`services/viewState.ts`, `theme.ts`), in the WebView2 profile |
-| `gameFolder`, `userFolder`, `workshop`, `author`, `modFolder`, `recentProjects` | `%LOCALAPPDATA%\X4Kit\settings.json` |
+| `gameFolder`, `userFolder`, `workshop`, `author`, `modFolder`, `mcp`, `updates` (RELEASING.md), `recentProjects` | `%LOCALAPPDATA%\X4Kit\settings.json` |
+
+Without a setting the game is looked for in Steam's libraries, GOG's registry keys and the usual folders of the built-in
+drives (`find_game_folder`); a chosen folder that is gone falls back to that. Nothing found: the start page asks, and takes
+any folder in or just above the game's (`game_folder_near`).
 
 `--game` wins over `gameFolder` for that run (the page says so and locks the field), `gameFolder` over `X4KIT_GAME` and
 Steam. A folder without `01.cat` and `version.dat` is refused, and so is a player's folder without `config.xml`,
@@ -101,7 +108,7 @@ host -> page  {type:"response", id, result} | {type:"error", id, message} | {typ
 | --- | --- | --- |
 | `app.info` | | `{version}` |
 | `game.state` | | `{state: loading|ready|error, folder, version, extensions[], warnings[], error}` |
-| `files.list` | `{path}` | `{dirs:[{name,path}], files:[{name,path,size,source,owner,patches[]}]}` (one folder level) |
+| `files.list` | `{path, mine?}` (`mine`: only what the open mod adds or changes; `files.search` too) | `{dirs:[{name,path}], files:[{name,path,size,source,owner,patches[]}]}` (one folder level) |
 | `files.raw` | `{path}` | `{text, source}` (the base file; up to 16 MiB) |
 | `files.merged` | `{path, overlaps?}` | `{text, steps:[{owner,origin,kind,applied,skipped,errors,messages[]}], overlaps[]}` |
 | `patch.preview` | `{path, text, short?}` | `{ops, diff}`: the patch from the game **without** the open project to `text` |
@@ -114,7 +121,7 @@ host -> page  {type:"response", id, result} | {type:"error", id, message} | {typ
 | `project.check` | | `{loadPosition, loadCount, applied, errors, ownFiles, files[], overlaps[], problems[]}` (as `x4kit-cli check`) |
 | `project.pack` | `{out}` | `{folder, ext, subst, loose}` (as `x4kit-cli pack`) |
 | `files.icon` | `{name, directory}` | `{width,height,rgba}` (base64) or null |
-| `files.search` | `{query, limit?}` | `{total, results[]}`: virtual paths containing the text, name hits and short paths first; at most 10 000 (the page scrolls them virtually) |
+| `files.search` | `{query, limit?, mine?}` | `{total, results[]}`: virtual paths containing the text, name hits and short paths first; at most 10 000 (the page scrolls them virtually) |
 | `hover.info` | `{word, lang}` | the code editor's hover: `{kind:"text", ref, text}` for `{page,id}`, `{kind:"macro", name, path, exists, owner, class, component, display}` or `{kind:"component", ...}` via the merged macro/component index (built once per game view), or null |
 | `text.languages` | | the language ids the game has texts for |
 | `text.resolve` | `{values[], lang}` | each `{page,id}` value as the player reads it (English fallback), null for non-references |
@@ -124,14 +131,26 @@ host -> page  {type:"response", id, result} | {type:"error", id, message} | {typ
 | `settings.systemAccent` | | `"#rrggbb"` or null (event `systemAccent` when Windows changes it) |
 | `project.install` | `{to}` | `{folder, files}`: packs into `%LOCALAPPDATA%\X4Kit\builds`, then installs into the picked extensions folder (replacing only a folder X4Kit installed) |
 | `entity.kinds` | | the kinds with their sections and fields |
+| `entity.removed` | `{kind, lang}` | `[{id, name, icon}]`: the game's that the mod took out; `entity.revert` puts one back |
 | `entity.list` | `{kind, lang}` | `[{id, name, group, groupName, icon, modified, added}]` |
 | `entity.get` | `{kind, id, lang}` | `{summary, description, macro, macroPath, path, values, game}` or null |
 | `entity.save`, `entity.preview` | `{kind, id, changes, lang}` | written patches `[{path, ops}]`; the patches as text, unwritten |
 | `entity.saveMany` | `{items:[{kind, id, changes}], lang}` | as `entity.save`, each file once; an error names the entity and nothing is written |
 | `entity.table` | `{kind, fields[], lang}` | `{fields, rows:[{summary, values[], game?}]}`: a cell is null, the text, or `{text, display}`; `game` holds what differs, by column number |
+| `entity.research` | `{lang}` | `[{summary, time, place, mission, hidden, needs, cost:[{id, name, amount}], unlocks:[{kind, id, name}]}]`: the research tree |
 | `entity.duplicate`, `entity.remove`, `entity.revert` | `{kind, id, newId?, name?, without?, field?, lang}` | written patches |
 | `entity.orders` | `{lang}` | the tasks ships can have, by id: `{name, settings:[{name, type, text, comment, fallback, min, max}]}` |
 | `project.changes` | `{lang}` | every change of the project in entity terms; a mission's as kind `mission` with `where` (the step) |
+| `script.list` | `{lang}` | `[{id, name, file, group, groupName?, own?, modified?, mission?, ai?}]`: every script, `id` the path (SCRIPTS.md) |
+| `script.get` | `{id, lang}` | `{summary, text, version}`: the merged script as text; `version` goes back with a save |
+| `script.analyze` | `{id, text, lang}` | `{readable, problems:[{line, column, length, element, message, args[], known}], marks:[[line, column, length, key, cue]], things:{key: {kind, id, name}}}`; any text, however broken; columns in UTF-16 units |
+| `script.outline` | `{id, text, lang}` | the elements in document order: `[{depth, line, at?, name?, attributes?:[{name, value, pieces?}], words?, comment?}]` |
+| `script.apply` | `{text, op}` | one change of a text: `{text, at, refused?}`; `op`: `{kind: set\|insert\|remove\|move\|duplicate\|rename, at, into?, name?, values?, by?}` |
+| `script.describe`, `script.counts` | `{path[], ai?}`; none | what the schema offers in an element: attributes and children with their help; how often the scripts use each element |
+| `script.uses` | `{kind, id, lang}` | `{scripts:[{script, cues, keys, count}], class, byClass[], seconds}`, or `{pending}` while another worker reads the scripts: ask again |
+| `script.save`, `script.preview` | `{id, changes: {source: {text, was}}, force?}` | as `entity.save`; refused with new problems unless `force`, always when the text is broken or another version than `was` stands there |
+| `script.create` | `{file, start, event?, values}` | `{id}`; `script.remove {id}` takes an own one away, `script.revert {id}` a patch |
+| `script.texts` | | the mod's own texts: `[{key, wording: {lang: text}, used}]`; `script.addText {text, lang}`, `script.setText {key, text, lang}`, `script.removeText {key}` |
 | `mission.list` | `{lang}` | `[{id, name, script, group, missions[], source?, modified?, own?}]`: scripts with missions, `id` the path (MISSIONS.md) |
 | `mission.get` | `{id, lang, changes?}` | `{summary, variants:[{name, values[]}], cues:[{name, title, depth, conditions:[{kind, depth, words[], values[]}], triggers[], can?, step?, frame?, steps:[{kind, label, caption?, condition?, words?, technical?, place?, can?, values[]}]}]}` or null; a value is `{key, label, type, text, display?, unit?, via?, ref?, spoken?, min?, max?, game?}`; `words`: texts, and `{key}` to translate. With `changes` the script as they leave it |
 | `mission.blocks` | | `{blocks:[{id, label, help?, where, fields[]}], mission: fields[]}` (MISSIONS.md, "Steps") |
@@ -161,6 +180,9 @@ host -> page  {type:"response", id, result} | {type:"error", id, message} | {typ
 | `voice.languages` | | the language ids with spoken lines (`voice-lNNN`) |
 | `voice.search` | `{query, lang, page?, mine?}` | `{total, rows:[{key, page, id, text, mine?}] (at most 2000), voices:[{page, title, lines}]}`: every word in the text, the voice's title or the number |
 | `voice.line` | `{key}` | `{key, page, id, text, title, sound (the .ogg as base64, or null), game, mine}`: curves `[{sound, shape, times, weights}]` of the game without the mod, and of the mod |
+| `sound.tracks` | `{id, kind?, lang?}` | the recordings of a sound of `sound_library.xml`: `[{path ("": missing), title, weight}]`; with kind `voicesequence` the lines it speaks, one after the other (English where the language has no recording) |
+| `film.open` | `{id}` | `{url}`: a film of the New Game menu for `<video>`. The window streams the file by byte range from `https://films.x4kit.local/<number>.mkv`, only files opened this way |
+| `sound.file` | `{path}` | `{type, sound (base64)}`: one .ogg or .wav of the game (at most 64 MB) |
 | `voice.save`, `voice.remove` | `{key, curves}` / `{key}` | the mod's lip sync for the line (`subst/voice-lNNN/<page>/lipsync/<id>.xpm`); the game is read again |
 | `model.search` | `{query}` | `{total, results:[{kind,name,path,owner}]}`: macros, then components, whose name contains the text and whose file exists; at most 1 000 |
 
@@ -323,6 +345,40 @@ changed, a pen to change the import. Requests `ship.templates`, `ship.template`,
 `ship.reimport`, `ship.list`, `ship.remove`, `ship.export` (host/ships.cpp); removing the ship from its page or from
 My mod takes all its files out (backend). SHIPS.md.
 
+**Station modules and weapons** use the same page (`ShipImport` with `kind`, documents `newmodule:` and `newweapon:`, the
+requests with `kind`): "Import a station module" in the stations area, "Import a weapon" in the ships area, both on the
+Start page and as commands. A module adds the tick for the factions that build it, an arrow at each connection point and,
+for the chosen one, the way the next module joins; a weapon adds the shots of another weapon and "Moving parts", a part
+for each piece of the model. "Change the import" imports them again with what the page shows, and a piece moved in the
+3D program is followed on reading again. MODELS.md.
+
+**Docks, shipyards, bridges, cockpits and rooms**: docks and yards are templates of the module page; "Import a cockpit, bridge
+or room" (ships area, Start page, command, document `newcockpit:`) is the same page with kind `cockpit`, which is no entity
+kind: its row in My mod opens the import. For these templates `ship.template` also answers `around`, `shell` (parts with what
+they are and their fate, how many always work, zones) and, for a small ship, `ships` (who may get the cockpit); its `glb` is
+then the template with nodes `part:<name>` and `kept`. `seat: true` asks for what a small ship keeps with its cockpit. The
+view shows what stays together with the model, and the zones as boxes (`--ship-zone-*` tokens). "Save as a 3D model" writes
+the template (`ship.export`).
+
+A field with `Field::if_there` (JSON `ifThere`) is left out for an entity whose file has no place for it: a small ship has no
+Bridge. `Field::with_value` sets what belongs to a value beside it, here the bridge's own connection.
+
+## Interface area
+
+`frontend/src/interface/`, `host/interface.*` over `x4/ui.h`; what can be changed at all: [formats/ui.md](formats/ui.md).
+
+- **Colours** (`uicolours`): three samples (menu, cockpit, map) in the game's colours; a click on a part, or on one of the
+  741 places in the list, opens its colour: picker, numbers, opacity, glow, another palette colour, "A colour of its own".
+  The edits are drafts of the entities `colour` and `uiplace` with a table's undo.
+- **Pictures** (`uipictures`): a virtual grid of all pictures; one's own in the place of one, a new one, back to the
+  game's. Saved at once, taken back here or in "My mod".
+- **Own menus** (`uimenu:<id>`): rows added, moved and edited beside a preview in the game's colours. The whole menu is
+  one draft value; `registerSaver` in `drafts.ts` is how such a document brings its own way to save.
+
+Requests: `ui.pictures`, `ui.menus` `{lang}`; with an open project `ui.placeColour` `{place, r, g, b, a, glow}`,
+`ui.setPicture` `{name, path}`, `ui.resetPicture` `{name}`, `ui.saveMenu` `{menu, lang}`, `ui.removeMenu` `{id}`. A refusal
+the user can act on comes as `{error: {text, args}}` and is translated by the page (`uiRequest`).
+
 ## Animations
 
 Status: **working** (2026-12-21, background driver, offscreen): the player with the game's motions on the game's NPCs,
@@ -400,8 +456,9 @@ it; `--no-activate` shows it without taking the focus; `--minimized` works too b
 camera at all, so no test switches the user's on (ANIMATIONS.md "Webcam").
 
 `node scripts/ui/drive.mjs [--args "--project <dir>"] [--visible] <steps.json>` starts the editor that way, runs the
-steps and closes it: `wait`, `click`, `drag`, `fill`, `press`, `text`, `eval`, `screenshot`, `sleep`; selectors are CSS or
-`text=<exact text>`. In a page with the code editor, `["eval", "window.__x4kitEditor.hoverAt('text')"]` puts the
+steps and closes it: `wait`, `click`, `drag`, `fill`, `press`, `focus`, `type`, `text`, `eval`, `screenshot`, `sleep`; selectors are CSS or
+`text=<exact text>`. `focus` lets the page believe it has the focus, which popups such as the suggestions of the code
+editor need; `type` then presses keys in it. In a page with the code editor, `["eval", "window.__x4kitEditor.hoverAt('text')"]` puts the
 cursor into the first occurrence of the text and opens its hover; read it with `["text", ".monaco-hover-content"]`. Example (2026-12-21, offscreen, the user's screen untouched): open `libraries/baskets.xml`, read
 the steps, capture the page.
 
@@ -409,8 +466,28 @@ Two editors share one WebView2 profile, and the second one's DevTools port then 
 editor, give yours its own `--port` and `--args "--data <scratch folder>"`: profile, settings.json and builds then stay
 apart from the user's (`WEBVIEW2_USER_DATA_FOLDER` moves the profile alone).
 
+## Research tree
+
+`research/ResearchTree.tsx` (tab `researchtree`, opened from the research list) draws what must be researched before what:
+`research/tree.ts` places the cards in columns, blocks in the order of the game's menu. A line pulled from one card to another
+or a requirement picked in the side bar edits the `needs` of the research's own form, so both share drafts, undo and saving.
+A connection that would make two researches wait for each other is refused.
+
+## Open tabs
+
+`shell/session.ts` keeps the open tabs, their arrangement and the active one in the page's local storage (`x4kit.tabs`) and
+brings them back once at the first start, when the same mod is open. Forms for something new and the camera pages are left
+out, since what was typed there is not kept.
+
 ## Building and running
 
 `build.bat` builds it with everything else when npm is on the PATH (`npm ci` runs only when `package-lock.json`
 changes). `build\release\bin\X4Kit.exe [--game <folder>] [--project <dir>] [--data <folder>]`. UI work alone: `cd frontend && npm run
 typecheck && npm run test`.
+
+## Closing
+
+The window's X does not close at once: the host sends the event `window.close`, the page answers with the command
+`closeAsked`, shows its question (`shell/QuitDialog.tsx`: save, discard or cancel; without unsaved changes only whether to
+close) and sends the command `close`. A page that is not up, or did not answer the first time, is closed without a
+question, so a hanging page never keeps the window open.

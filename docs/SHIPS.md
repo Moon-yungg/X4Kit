@@ -1,5 +1,7 @@
 # Ships: own 3D models as new ships
 
+Station modules and weapons go the same way: what they add is in [MODELS.md](MODELS.md).
+
 ## Status
 
 Game 8.00 (version.dat 800), the 7 Egosoft DLCs active, 2026-12-21, Blender 5.3. Test model: "Kestrel"
@@ -147,10 +149,9 @@ Argon Nova, see the report of 2026-12-21):
 
 ## Open
 
-- Station modules and weapons: the same path (template component, one hull part) would fit modules without inner rooms; not
-  built. Next step.
 - Animated parts (landing gear, canopy) and own lights: dropped with the template's parts.
 - Paint: masks are 0, so faction paint does not touch an imported hull.
-- Cockpit interiors: S/M cockpits stay the template's virtual one; the chair and airlock parts are dropped (as in the
-  known-working Star Wars hulls).
+- Cockpit interiors: without `--keep-cockpit` (page: "Keep the template's cockpit") an S/M ship has the template's virtual
+  cockpit only, its chair and airlock parts are dropped (as in the known-working Star Wars hulls); with it they stay
+  (MODELS.md, "Bridges, cockpits, rooms"). Not tried in the game.
 - Hull subdivision into several parts with damage, wreck parts (`wreck=`): not written.

@@ -1,0 +1,4 @@
+/* a 3D view over the whole window (LargeView.tsx); below dialogs, which its equipment column opens */
+:root { --large-view-layer: 400; }
+.view-large.view-large.view-large { position: fixed; inset: 0; z-index: var(--large-view-layer); width: auto; height: auto; margin: 0; border-radius: 0; background: var(--pane); }
+.view-size { position: absolute; top: var(--space-8); right: var(--space-8); z-index: 1; border-radius: var(--radius-field); background: var(--card); }

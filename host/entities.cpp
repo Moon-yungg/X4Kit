@@ -27,7 +27,7 @@ const char* type_name(x4::FieldType t) {
     }
 }
 
-json field_json(const x4::Field& f) {
+json field_json(const x4::Field& f, int game) {
     json j = {{"key", f.key}, {"label", f.label}, {"type", type_name(f.type)}};
     if (!f.unit.empty()) j["unit"] = f.unit;
     if (!f.ref.empty()) j["ref"] = f.ref;
@@ -35,23 +35,31 @@ json field_json(const x4::Field& f) {
     if (!f.twins.empty()) j["twins"] = f.twins;
     if (!f.help.empty()) j["help"] = f.help;
     if (f.readonly) j["readonly"] = true;
+    if (f.standing) j["standing"] = true;
+    if (f.ungrouped) j["ungrouped"] = true;
     if (f.optional) j["optional"] = true;
+    if (f.share) j["share"] = true;
+    if (f.if_there || (f.until && game > f.until)) j["ifThere"] = true;
+    if (f.repeats) j["repeats"] = true;
+    if (f.quoted) j["quoted"] = true;
     if (!f.fallback.empty()) j["fallback"] = f.fallback;
     if (f.bracketed) j["bracketed"] = true;
     if (std::isfinite(f.min)) j["min"] = f.min;
     if (std::isfinite(f.max)) j["max"] = f.max;
     // where the value is, for the "game field" line of the tooltip
-    j["path"] = f.path;
+    j["path"] = f.path.substr(0, f.path.find('#'));
     for (auto& c : f.choices) j["choices"].push_back({{"value", c.value}, {"label", c.label}});
-    for (auto& c : f.columns) j["columns"].push_back(field_json(c));
+    for (auto& c : f.columns) j["columns"].push_back(field_json(c, game));
     return j;
 }
 
-json kind_json(const x4::EntityKind& k) {
+json kind_json(const x4::EntityKind& k, int game) {
     json sections = json::array();
     for (auto& s : k.sections) {
+        if (game && s.since > game) continue;
         json fields = json::array();
-        for (auto& f : s.fields) fields.push_back(field_json(f));
+        for (auto& f : s.fields)
+            if (!game || f.since <= game) fields.push_back(field_json(f, game));
         sections.push_back({{"id", s.id}, {"label", s.label}, {"widget", s.widget}, {"fields", fields}});
     }
     json j = {{"id", k.id}, {"label", k.label}, {"plural", k.plural}, {"area", k.area}, {"glyph", k.glyph},
@@ -135,7 +143,10 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
     const int lang = params.value("lang", x4::kEnglish);
     if (method == "entity.kinds") {
         json out = json::array();
-        for (auto& k : x4::entity_kinds()) out.push_back(kind_json(k));
+        // what this version of the game has; 0: unknown, everything
+        const int game = std::atoi(store.game().game_version().c_str());
+        for (auto& k : x4::entity_kinds())
+            if (!game || (k.since <= game && (!k.until || game <= k.until))) out.push_back(kind_json(k, game));
         return out;
     }
     if (method == "entity.jobShips") {
@@ -184,6 +195,39 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
         }
         return edits.empty() ? json::array() : write(store.edit(edits, lang));
     }
+    if (method == "entity.research") {
+        // the research tree in one answer: what each needs, costs and opens (the wares whose blueprint asks for it)
+        auto& research = *x4::find_entity_kind("research");
+        std::map<std::string, json> unlocks;
+        for (auto id : {"module", "ware"}) {
+            auto& other = *x4::find_entity_kind(id);
+            const auto doc = store.document(other.file);
+            std::map<std::string_view, std::vector<std::string>> asks;
+            for (auto n : doc->select_nodes("/wares/ware/research/research/ware"))
+                asks[n.node().parent().parent().parent().attribute("id").value()].push_back(n.node().attribute("ware").value());
+            for (auto& s : store.list(other, lang))
+                if (auto it = asks.find(s.id); it != asks.end())
+                    for (auto& need : it->second) unlocks[need].push_back({{"kind", id}, {"id", s.id}, {"name", s.name}});
+        }
+        json out = json::array();
+        for (auto& s : store.list(research, lang)) {
+            auto d = store.read(research, s.id, lang);
+            if (!d) continue;
+            auto text = [&](const char* key) { return d->values[key].text; };
+            json cost = json::array();
+            for (auto& row : d->values["cost"].rows) {
+                auto& ware = row["ware"];
+                cost.push_back({{"id", ware.text}, {"name", ware.display.empty() ? ware.text : ware.display}, {"amount", std::atoi(row["amount"].text.c_str())}});
+            }
+            const auto tags = " " + text("tags") + " ";
+            out.push_back({{"summary", summary_json(s)}, {"time", std::atof(text("time").c_str())},
+                           {"place", text("place").empty() ? json() : json(std::atoi(text("place").c_str()))},
+                           {"mission", tags.find(" missiononly ") != tags.npos}, {"hidden", tags.find(" hidden ") != tags.npos},
+                           {"needs", value_json(d->values["needs"])}, {"cost", cost},
+                           {"unlocks", unlocks.contains(s.id) ? unlocks[s.id] : json::array()}});
+        }
+        return out;
+    }
     auto& kind = kind_of(params);
     if (method == "entity.table") {
         const auto t = store.table(kind, params.value("fields", std::vector<std::string>()), lang);
@@ -220,6 +264,11 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
     if (method == "entity.list") {
         json out = json::array();
         for (auto& s : store.list(kind, lang)) out.push_back(summary_json(s));
+        return out;
+    }
+    if (method == "entity.removed") {
+        json out = json::array();
+        for (auto& s : store.removed(kind, lang)) out.push_back(summary_json(s));
         return out;
     }
     if (method == "entity.get") {

@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "x4/ani.h"
 #include "x4/catalog.h"
 #include "x4/character.h"
 #include "x4/error.h"
@@ -24,9 +25,11 @@
 #include "x4/gltf.h"
 #include "x4/image.h"
 #include "x4/inflate.h"
+#include "x4/script.h"
 #include "x4/text.h"
 #include "x4/material.h"
 #include "x4/texture.h"
+#include "x4/ui.h"
 #include "x4/motion.h"
 #include "x4/voice.h"
 #include "x4/xac.h"
@@ -154,6 +157,7 @@ void synthetic_seeds(std::vector<Target>& t) {
     add("xml", to_bytes(diff));
     add("patch", to_bytes(diff));
     add("diffgen", to_bytes(base));
+    add("script", to_bytes("<mdscript name='A'><cues><cue name=\"S\"><!-- c --><x a=\"[ware.a, {1,2}, macro.b, md.Setup.Start.$x, 'q\\'']\"/></cue></cues></mdscript>"));
     add("texts", to_bytes("<language id=\"44\"><page id=\"1\"><t id=\"2\">Hi (note) \\(x\\) {1,3}</t><t id=\"3\">{1,2}\\n\\033</t></page></language>"));
     add("log", to_bytes("Logfile started, time Sun Dec 20 22:36:53 2026\n[=ERROR=] 0.00 A():\nmore\n[General] 1.5 =====\n"));
     for (const char* cc : {"DXT1", "DXT5", "ATI1", "DX10", ""}) {  // 8x8 with two mip levels; "": 32-bit BGRA
@@ -231,6 +235,12 @@ void synthetic_seeds(std::vector<Target>& t) {
         add("xmf", x4::write_xmf(f));
     }
     {
+        // part animations: one track that moves and turns, one without keys
+        auto gun = x4::ani_track("part_gun", "gun_firing", 0.5f);
+        gun.keys[0].resize(3), gun.keys[1].resize(1);
+        add("ani", x4::write_ani({gun, x4::ani_track("part_socket", "gun_firing", 0.5f)}));
+    }
+    {
         // a TGA picture (as FBX and OBJ models bring them): 2 x 2, 32 bits, run-length encoded
         add("image", {0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 32, 8, 0x81, 1, 2, 3, 255, 0x81, 4, 5, 6, 128});
     }
@@ -267,11 +277,12 @@ void game_seeds(std::vector<Target>& t, const x4::GameFs& fs, std::mt19937_64& r
     auto target = [&](const char* name) -> Target& {
         return *std::find_if(t.begin(), t.end(), [&](auto& x) { return std::string_view(x.name) == name; });
     };
-    std::vector<const x4::VirtualFile*> xmf, xac, xml, diffs, textures, motions, faces;
+    std::vector<const x4::VirtualFile*> xmf, xac, xml, diffs, textures, motions, faces, parts;
     for (auto& [path, vf] : fs.files()) {
         if (!vf.base || vf.base->size == 0) continue;
         if (path.ends_with(".xmf") && vf.base->size < 200'000) xmf.push_back(&vf);
         else if (path.ends_with(".xac") && vf.base->size < 2'000'000) xac.push_back(&vf);
+        else if (path.ends_with(".ani") && vf.base->size < 100'000) parts.push_back(&vf);
         else if (path.ends_with(".xsm") && vf.base->size < 300'000) motions.push_back(&vf);
         else if (path.ends_with(".xpm") && vf.base->size < 300'000) faces.push_back(&vf);  // (lip sync: 72 000 of them)
         else if (path.ends_with(".xml") && vf.base->size < 60'000) xml.push_back(&vf);
@@ -284,6 +295,7 @@ void game_seeds(std::vector<Target>& t, const x4::GameFs& fs, std::mt19937_64& r
         for (std::size_t i = 0; i < v.size() && i < n; ++i) take(*v[i]);
     };
     sample(xmf, 60, [&](auto& vf) { target("xmf").seeds.push_back(fs.read(*vf.base)); });
+    sample(parts, 30, [&](auto& vf) { target("ani").seeds.push_back(fs.read(*vf.base)); });
     sample(motions, 40, [&](auto& vf) {
         auto b = fs.read(*vf.base);
         try {
@@ -318,6 +330,7 @@ void game_seeds(std::vector<Target>& t, const x4::GameFs& fs, std::mt19937_64& r
     sample(xml, 60, [&](auto& vf) {
         auto b = fs.read(*vf.base);
         target("xml").seeds.push_back(b);
+        target("script").seeds.push_back(b);
         if (b.size() < 20'000) target("diffgen").seeds.push_back(b);
     });
     sample(diffs, 60, [&](auto& vf) {
@@ -360,6 +373,13 @@ int main(int argc, char** argv) {
                            auto d = x4::parse_xml(as_text(b), "fuzz");
                            if (x4::to_string(*d).size() > 64 * b.size() + 1000) throw std::runtime_error("output blow-up");
                        }});
+    // the page of a script reads a text somebody is typing: tags and names in anything (the rest goes through "xml")
+    targets.push_back({"script", {}, [](const Bytes& b) {
+        x4::scan_tags(as_text(b), [](const x4::ScriptTag& t) {
+            for (auto& a : t.attributes) x4::script_literals(a.value);
+        });
+        x4::script_literals(as_text(b).substr(0, 20'000));
+    }});
     targets.push_back({"patch", {}, [&](const Bytes& b) {
                            auto d = x4::parse_xml(as_text(b), "fuzz");
                            auto doc = x4::clone(*patch_base);
@@ -405,6 +425,11 @@ int main(int argc, char** argv) {
                            if (f.data_end == b.size() && f.notes.empty() && x4::write_xmf(f) != b && x4::read_xmf(x4::write_xmf(f)).buffers.size() != f.buffers.size())
                                throw std::runtime_error("written again, it reads otherwise");
                        }});
+    targets.push_back({"ani", {}, [](const Bytes& b) {
+                           const auto t = x4::read_ani(b);
+                           for (auto& x : t) x4::ani_pose(x);
+                           if (x4::write_ani(t) != b) throw std::runtime_error("written again, it differs");
+                       }});
     targets.push_back({"fbx", {}, [](const Bytes& b) { x4::read_scene(b, x4::SceneFormat::Fbx); }});
     targets.push_back({"obj", {}, [](const Bytes& b) { x4::read_scene(b, x4::SceneFormat::Obj); }});
     targets.push_back({"xac", {}, [](const Bytes& b) {
@@ -449,6 +474,17 @@ int main(int argc, char** argv) {
                            if (!r.clip.bones.empty()) x4::write_motion(x4::skeletal_motion(r.clip, fuzz_skeleton));
                        }});
     targets.push_back({"image", {}, [](const Bytes& b) { x4::decode_image(b); }});
+
+    // a mod's own menu: what reads gives a script that parses, whatever its texts hold
+    const std::string menu_seed = R"({"id":"m","title":"Shop","picture":"p","width":600,"bar":true,"rows":[{"id":"r1","type":"heading","text":"{1001,2}"},)"
+        R"({"id":"r2","type":"button","text":"\u0007Buy","action":"effects","cost":500,"once":true,"effects":[{"type":"item","target":"w","amount":2},{"type":"message","text":"{1,2}"}]},)"
+        R"({"id":"r3","type":"value","text":"x","value":"relation","faction":"argon"},{"id":"r4","type":"space","size":9}]})";
+    targets.push_back({"menu", {Bytes(menu_seed.begin(), menu_seed.end())}, [](const Bytes& b) {
+                           const auto m = x4::read_ui_menu({reinterpret_cast<const char*>(b.data()), b.size()});
+                           if (x4::write_ui_menu(x4::read_ui_menu(x4::write_ui_menu(m))) != x4::write_ui_menu(m)) throw std::runtime_error("the written menu differs");
+                           x4::menus_lua("fuzz", {m});
+                           if (const auto s = x4::menus_script("fuzz", {m}); !s.empty()) x4::parse_xml(std::string_view(s), "menu");
+                       }});
 
     synthetic_seeds(targets);
     if (!synthetic) {

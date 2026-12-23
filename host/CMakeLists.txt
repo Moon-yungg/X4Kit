@@ -15,29 +15,48 @@ if(NOT EXISTS ${CMAKE_SOURCE_DIR}/third_party/json/single_include/nlohmann/json.
     message(FATAL_ERROR "third_party/json is missing: run python scripts/setup_deps.py")
 endif()
 
-add_executable(x4kit_editor WIN32
-    main.cpp
-    host_window.cpp
+# every request of the editor and the MCP server over them: the editor and x4kit-cli share it
+add_library(x4_backend STATIC
     backend.cpp
+    editor_pipe.cpp
+    mcp.cpp
+    mcp_methods.cpp
     settings.cpp
+    update_feed.cpp
+    update_install.cpp
+    updater.cpp
     icons.cpp
     entities.cpp
+    interface.cpp
     models.cpp
     missions.cpp
+    scripts.cpp
     characters.cpp
     ships.cpp
     animations.cpp
     capture.cpp
     map.cpp
     gameicons.cpp
-    app.manifest
 )
+target_include_directories(x4_backend PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${WEBVIEW2_DIR}/include)
+target_include_directories(x4_backend SYSTEM PUBLIC ${CMAKE_SOURCE_DIR}/third_party/json/single_include)
+target_compile_options(x4_backend PRIVATE ${X4K_WARNINGS})
+target_compile_definitions(x4_backend PRIVATE X4KIT_VERSION="${PROJECT_VERSION}")
+target_link_libraries(x4_backend PUBLIC x4_core shlwapi shell32 ole32 user32 gdi32 advapi32 winhttp bcrypt)
+# the running number of a release, given by scripts/deploy.py; 0: a build of one's own, which never updates itself
+set(X4KIT_BUILD_NUMBER 0 CACHE STRING "number of the release (docs/RELEASING.md)")
+set_source_files_properties(updater.cpp PROPERTIES COMPILE_DEFINITIONS X4KIT_BUILD_NUMBER=${X4KIT_BUILD_NUMBER})
+
+# rc.exe is called directly: CMake's dependency scanner around it (cmcldeps) is not in every CMake; the icon is named instead
+set(CMAKE_NINJA_CMCLDEPS_RC 0)
+set_source_files_properties(x4kit.rc PROPERTIES OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/x4kit.ico)
+add_executable(x4kit_editor WIN32 main.cpp host_window.cpp app.manifest x4kit.rc)
 set_target_properties(x4kit_editor PROPERTIES OUTPUT_NAME "X4Kit")
 target_include_directories(x4kit_editor PRIVATE ${WEBVIEW2_DIR}/include)
 target_include_directories(x4kit_editor SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_party/json/single_include)
 target_compile_options(x4kit_editor PRIVATE ${X4K_WARNINGS})
 target_compile_definitions(x4kit_editor PRIVATE X4KIT_VERSION="${PROJECT_VERSION}")
-target_link_libraries(x4kit_editor PRIVATE x4_core ${WEBVIEW2_DIR}/x64/WebView2LoaderStatic.lib
+target_link_libraries(x4kit_editor PRIVATE x4_backend ${WEBVIEW2_DIR}/x64/WebView2LoaderStatic.lib shlwapi crypt32
     shell32 ole32 user32 gdi32 advapi32 dwmapi version)
 
 # the UI: npm build into bin/web, plus the translation catalogs the page loads beside it
@@ -46,6 +65,7 @@ find_program(NPM_EXECUTABLE NAMES npm.cmd npm)
 if(NPM_EXECUTABLE)
     file(GLOB_RECURSE WEB_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/frontend/src/*)
     file(GLOB WEB_LOCALES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/i18n/locales/*.json)
+    file(GLOB WEB_PUBLIC CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/frontend/public/*)
     # (npm ci only when the dependencies change: it takes far longer than the build)
     set(WEB_DEPS_STAMP ${CMAKE_CURRENT_BINARY_DIR}/frontend-deps.stamp)
     add_custom_command(OUTPUT ${WEB_DEPS_STAMP}
@@ -62,7 +82,7 @@ if(NPM_EXECUTABLE)
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/i18n/locales ${WEB_OUT}/locales
         COMMAND ${CMAKE_COMMAND} -E touch ${WEB_STAMP}
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/frontend
-        DEPENDS ${WEB_DEPS_STAMP} ${WEB_SOURCES} ${WEB_LOCALES} ${CMAKE_SOURCE_DIR}/frontend/index.html
+        DEPENDS ${WEB_DEPS_STAMP} ${WEB_SOURCES} ${WEB_LOCALES} ${WEB_PUBLIC} ${CMAKE_SOURCE_DIR}/frontend/index.html
                 ${CMAKE_SOURCE_DIR}/frontend/vite.config.ts ${CMAKE_SOURCE_DIR}/frontend/tsconfig.json
                 ${CMAKE_SOURCE_DIR}/third_party/mediapipe/VERSION ${CMAKE_SOURCE_DIR}/frontend/licenses.ts ${CMAKE_SOURCE_DIR}/scripts/setup_deps.py
         COMMENT "Building the editor UI (npm)"

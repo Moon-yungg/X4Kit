@@ -24,6 +24,16 @@ Section ware_price_section() {
     return s;
 }
 
+static bool has_word(std::string_view list, std::string_view word) {
+    for (std::size_t p = 0; p < list.size();) {
+        auto end = list.find(' ', p);
+        if (end == std::string_view::npos) end = list.size();
+        if (list.substr(p, end - p) == word) return true;
+        p = end + 1;
+    }
+    return false;
+}
+
 Section ware_recipes_section() {
     Section s{"recipes", L("Production"), "recipes", {}};
     Field f{.key = "production", .label = L("Recipes"), .type = FieldType::Rows, .path = "production"};
@@ -88,6 +98,45 @@ void add_economy_kinds(std::vector<EntityKind>& kinds) {
     std::erase_if(item.sections[0].fields, [](auto& f) { return f.key == "transport"; });
     item.compare = {"volume", "price_min", "price_average", "price_max"};
     kinds.push_back(item);
+
+    // what the player researches at their headquarters. The research menu makes its rows of these alone: one without a
+    // predecessor begins a row, the others stand right of theirs, rows sorted by the place in the menu, a gap between
+    // hundreds (menu_research.lua)
+    EntityKind research = ware;
+    research.id = "research";
+    research.label = L("Research");
+    research.plural = L("Research");
+    research.glyph = "Lightbulb";
+    research.group = "";
+    research.accept = [](const pugi::xml_node& w) { return ware_is(w, {"research"}); };
+    research.group_of = [](const pugi::xml_node& w) {
+        const std::string_view tags = w.attribute("tags").value();
+        if (has_word(tags, "missiononly")) return L("Set by missions");
+        if (has_word(tags, "hidden")) return L("Not in the menu");
+        return L("In the research menu");
+    };
+    research.sections = {
+        {"general", L("General"), "", {
+            {.key = "name", .label = L("Name"), .type = FieldType::Name, .path = "@name"},
+            {.key = "description", .label = L("Description"), .type = FieldType::Name, .path = "@description"},
+            {.key = "time", .label = L("Research time"), .type = FieldType::Number, .path = "research/@time", .unit = L("s"), .min = 0},
+            {.key = "place", .label = L("Place in the menu"), .type = FieldType::Integer, .path = "@sortorder",
+             .help = L("Rows are sorted by this number. Research that needs another stands behind it; each hundred is a block of its own."), .min = 0},
+            {.key = "tags", .label = L("Tags"), .type = FieldType::Tags, .path = "@tags",
+             .help = L("hidden: not in the menu. missiononly: only a mission or script grants it. nocustomgamestart: not offered in custom game starts.")},
+        }},
+        {"needs", L("What must be researched first"), "warechips", {
+            {.key = "needs", .label = L("What must be researched first"), .type = FieldType::Rows, .path = "research/research/ware",
+             .columns = {{.key = "ware", .label = L("Research"), .type = FieldType::Ref, .path = "@ware", .ref = "research"}}},
+        }},
+        {"cost", L("What it costs"), "rows", {
+            {.key = "cost", .label = L("Wares"), .type = FieldType::Rows, .path = "research/primary/ware",
+             .columns = {{.key = "ware", .label = L("Ware"), .type = FieldType::Ref, .path = "@ware", .ref = "ware"},
+                         {.key = "amount", .label = L("Amount"), .type = FieldType::Integer, .path = "@amount", .min = 0}}},
+        }},
+    };
+    research.compare = {"time", "place"};
+    kinds.push_back(research);
 
     EntityKind group;
     group.id = "waregroup";

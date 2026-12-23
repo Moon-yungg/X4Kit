@@ -11,7 +11,7 @@ import type { Point } from "./hex";
 export interface Sector {
   own: boolean;  // the open mod added it
   macro: string; name: string; x: number; z: number; sunlight: number; economy: number; security: number;
-  owner: string; stations: { id: string; owner: string; type: string }[]; resources: { ware: string; yield: string; region: string; connection: string }[];
+  owner: string; stations: { id: string; owner: string; type: string }[]; resources: { ware: string; yield: string; region: string; connection: string; speed: string; amount: number }[];
 }
 export interface Cluster { own: boolean; connection: string; macro: string; name: string; x: number; z: number; sectors: Sector[] }
 export interface Galaxy {
@@ -20,6 +20,7 @@ export interface Galaxy {
   factions: { id: string; name: string; color: [number, number, number] }[];
   galaxy: string;  // the one shown: chosen, else the one most game starts use
   galaxies: { macro: string; starts: number }[];
+  regions: boolean;  // resources come from regions placed in the sector (until 8.00), else from the sector itself
   editable: boolean;  // adding clusters and gates goes into the game's own galaxy only
 }
 export interface Placed { sector: Sector; cluster: Cluster; at: Point; radius: number }
@@ -51,7 +52,14 @@ export function SectorSide({ placed, galaxy, find, owner, wareName, yieldName, o
     .filter((n) => n.to);
   const open = (kind: string, id: string) => openDocument(entityDoc(kind, id));
   // the same region can lie in a sector several times
-  const resources = [...new Map(s.resources.map((r) => [`${r.ware}/${r.region}/${r.connection}`, r])).values()].sort((a, b) => wareName(a.ware).localeCompare(wareName(b.ware)));
+  const byName = (a: { ware: string }, b: { ware: string }) => wareName(a.ware).localeCompare(wareName(b.ware));
+  const resources = [...new Map(s.resources.filter((r) => r.region).map((r) => [`${r.ware}/${r.region}/${r.connection}`, r])).values()].sort(byName);
+  // the sector's own areas, those of a ware and yield as one
+  const areas = new Map<string, { ware: string; yield: string; amount: number }>();
+  for (const r of s.resources.filter((x) => !x.region)) {
+    const key = `${r.ware}/${r.yield}`;
+    areas.set(key, { ware: r.ware, yield: r.yield, amount: (areas.get(key)?.amount ?? 0) + r.amount });
+  }
   const facts: [string, string][] = [
     [t("Sunlight"), showNumber(s.sunlight)],
     [t("Economy"), showNumber(s.economy)],
@@ -74,7 +82,7 @@ export function SectorSide({ placed, galaxy, find, owner, wareName, yieldName, o
         <div key={label} className="map-row"><span className="map-label">{label}</span><span className="map-count">{value}</span></div>
       ))}
       <div className="section-title">{t("Resources")}</div>
-      {!resources.length && <p className="map-note">{t("Nothing to mine here.")}</p>}
+      {!s.resources.length && <p className="map-note">{t("Nothing to mine here.")}</p>}
       {resources.map((r) => (
         <div key={r.ware + r.region + r.connection} className="map-row">
           <EntityIcon kind="ware" id={r.ware} />
@@ -84,7 +92,16 @@ export function SectorSide({ placed, galaxy, find, owner, wareName, yieldName, o
           {r.connection && <IconButton icon={Glyph.Cancel} label={t("Take these resources out of the sector")} onClick={() => onNoRegion(r.connection)} />}
         </div>
       ))}
-      <Button variant="quiet" icon={Glyph.Add} className="map-add" onClick={onRegion}>{t("Add resources")}</Button>
+      {[...areas].sort(([, a], [, b]) => byName(a, b)).map(([key, r]) => (
+        <div key={key} className="map-row">
+          <EntityIcon kind="ware" id={r.ware} />
+          <EntityLink onClick={() => open("sector", s.macro)}>{wareName(r.ware)}</EntityLink>
+          <span className="map-count" title={t("%1 areas", r.amount)}>{yieldName(r.yield)}{" \u00d7 "}{r.amount}</span>
+        </div>
+      ))}
+      {galaxy.regions
+        ? <Button variant="quiet" icon={Glyph.Add} className="map-add" onClick={onRegion}>{t("Add resources")}</Button>
+        : <Button variant="quiet" icon={Glyph.Edit} className="map-add" onClick={() => open("sector", s.macro)}>{t("Change the resources")}</Button>}
       <div className="section-title">{t("Stations at the start")}</div>
       {!s.stations.length && <p className="map-note">{t("The game starts without a fixed station here.")}</p>}
       {s.stations.map((p, i) => (

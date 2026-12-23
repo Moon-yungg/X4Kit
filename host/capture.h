@@ -45,6 +45,9 @@ struct VoiceContext {
     std::function<void()> reload;
 };
 
+// a recording of the game for the page to play: {type, sound (base64)}
+nlohmann::json sound_file(const x4::GameFs& fs, const std::string& path);
+
 // "voice.*" and "capture.*"; locks itself
 class Voices {
 public:

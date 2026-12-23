@@ -18,6 +18,9 @@
 //   ["eval", "js expression"]           prints the JSON result
 //   ["text", selector]                  prints the element's innerText
 //   ["screenshot", "file.png"]          the page as PNG
+//   ["viewport", width, height, scale?] the page laid out for a window of that size (pictures larger than the window)
+//   ["focus", selector?]                the page behaves as if its window had the focus (Monaco's suggestions need it)
+//   ["type", text]                      key presses into the page's focused element, after "focus"
 //   ["sleep", ms]
 // Prints one line per step; exits 1 on the first failing step.
 import { spawn } from "node:child_process";
@@ -152,6 +155,21 @@ try {
       if (a[1] || a[2]) for (let i = 1; i <= 8; i++) await mouse("mouseMoved", x + (a[1] * i) / 8, y + (a[2] * i) / 8, 1);
       await mouse("mouseReleased", x + (a[1] ?? 0), y + (a[2] ?? 0), 0);
       console.log(`drag ${a[0]}: ok`);
+    } else if (cmd === "focus") {
+      // the page believes its window has the focus (popups such as Monaco's suggestions need it); the real focus stays where it is
+      await send("Emulation.setFocusEmulationEnabled", { enabled: true });
+      if (a[0]) await onEl(a[0], "el.focus(); return true;");
+      console.log(`focus ${a[0] ?? ""}: ok`);
+    } else if (cmd === "type") {
+      // key presses into the page's focused element (after "focus"), through the DevTools protocol like "drag"
+      for (const text of a[0]) {
+        await send("Input.dispatchKeyEvent", { type: "keyDown", text, key: text, unmodifiedText: text });
+        await send("Input.dispatchKeyEvent", { type: "keyUp", key: text });
+      }
+      console.log(`type ${a[0]}: ok`);
+    } else if (cmd === "viewport") {
+      await send("Emulation.setDeviceMetricsOverride", { width: a[0], height: a[1], deviceScaleFactor: a[2] ?? 1, mobile: false });
+      console.log(`viewport ${a[0]} x ${a[1]}: ok`);
     } else if (cmd === "sleep") {
       await sleep(a[0]);
     } else throw new Error(`unknown step ${cmd}`);

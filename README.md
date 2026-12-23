@@ -52,6 +52,7 @@ x4kit-cli new my_mod --id my_mod                 start a project (docs/PROJECTS.
 x4kit-cli author my_mod libraries/wares.xml w.xml   write the project's patch from an edited file
 x4kit-cli check my_mod                           apply it on top of the game, report errors and overlaps
 x4kit-cli pack my_mod out\                       build out\my_mod\ (ext_01.cat/.dat ...)
+x4kit-cli mcp                                    MCP server: Claude, Cursor ... work with X4Kit (docs/MCP.md)
 ```
 
 Full synopsis: [docs/CLI.md](docs/CLI.md). Nothing here writes into the game folder.

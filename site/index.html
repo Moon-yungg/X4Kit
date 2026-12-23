@@ -5,14 +5,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>X4Kit – The modding toolkit for X4: Foundations</title>
-  <meta name="description" content="Edit wares, ships, stations, jobs, NPCs and missions of X4: Foundations in forms and 3D. X4Kit writes the XML diff patches, checks them against the game and builds your extension. Free.">
+  <meta name="description" content="Edit wares, ships, stations, research, jobs, NPCs, missions and scripts of X4: Foundations in forms and 3D, by hand or with an AI assistant. X4Kit writes the XML diff patches, checks them against the game and builds your extension. Free.">
   <meta name="theme-color" content="#060a10">
   <meta property="og:title" content="X4Kit – The modding toolkit for X4: Foundations">
   <meta property="og:description" content="Forms instead of XML: ships in 3D, the galaxy as a map, jobs, NPCs, missions and translations – written as clean diff patches.">
-  <meta property="og:image" content="assets/shots/ship.webp">
+  <meta property="og:image" content="https://moon-yungg.github.io/X4Kit-Releases/assets/hero.webp">
   <meta property="og:type" content="website">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+  <link rel="icon" href="assets/logo.png" type="image/png">
   <link rel="stylesheet" href="assets/site.css">
 </head>
 
@@ -34,6 +34,11 @@
     <symbol id="i-translate" viewBox="0 0 24 24"><path d="M3 5h10M8 3v2c0 4-2 7-5 8 M5 8c1 2 3 4 6 5 M13 21l4-10 4 10 M14.5 17h5"/></symbol>
     <symbol id="i-quest" viewBox="0 0 24 24"><path d="M6 3h12v18H6z M9 8l1.5 1.5L13 7 M9 14l1.5 1.5L13 13 M15 8h1M15 14h1"/></symbol>
     <symbol id="i-box" viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z M4 7.5l8 4.5 8-4.5 M12 12v9"/></symbol>
+    <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 17c0-2-3-4-3-8a6 6 0 0 1 12 0c0 4-3 6-3 8z M9.5 20.5h5"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="M8 6l-5 6 5 6 M16 6l5 6-5 6 M13.5 4l-3 16"/></symbol>
+    <symbol id="i-window" viewBox="0 0 24 24"><path d="M3 5h18v14H3z M3 9h18 M7 13h6 M7 16h4"/></symbol>
+    <symbol id="i-ai" viewBox="0 0 24 24"><path d="M11 4l2 6 6 2-6 2-2 6-2-6-6-2 6-2z M19 3v4M17 5h4"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 5L4 10l5 5 M4 10h10a6 6 0 0 1 0 12h-3"/></symbol>
     <symbol id="i-files" viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v12H3z"/></symbol>
     <symbol id="i-cli" viewBox="0 0 24 24"><path d="M3 5h18v14H3z M7 10l3 2-3 2 M12 15h5"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z M8.5 12l2.5 2.5 4.5-5"/></symbol>
@@ -43,7 +48,7 @@
 
   <header class="nav" id="nav">
     <div class="wrap">
-      <a href="#top" class="brand"><img src="assets/logo.svg" alt="">X4Kit</a>
+      <a href="#top" class="brand"><img src="assets/logo.png" alt="">X4Kit</a>
       <nav class="nav-links" id="navLinks">
         <a href="#features" data-i18n="nav.features">Features</a>
         <a href="#showcase" data-i18n="nav.showcase">Showcase</a>
@@ -68,13 +73,14 @@
     <!-- ================= HERO ================= -->
     <section class="hero">
       <div class="hero-bg">
+        <img class="hero-art" src="assets/hero.webp" alt="" width="1672" height="941" fetchpriority="high">
         <canvas id="stars" aria-hidden="true"></canvas>
       </div>
       <div class="wrap hero-grid">
-        <div>
+        <div class="hero-text">
           <span class="badge"><b data-i18n="hero.free">FREE</b><span class="dot"></span><span id="heroBadge" data-i18n="hero.badge">The modding toolkit for X4: Foundations</span></span>
           <h1 class="serif" data-i18n-html="hero.title">Build the X4 <span class="grad-text">you always wanted</span></h1>
-          <p class="lead" data-i18n="hero.lead">Change wares, ships, stations, jobs, NPCs and missions in forms and in 3D – no XML by hand. X4Kit writes the smallest possible diff patches into your extension, checks every one against the game and builds the catalogs.</p>
+          <p class="lead" data-i18n="hero.lead">Change wares, ships, stations, research, jobs, NPCs, missions and scripts in forms and in 3D – no XML by hand. X4Kit writes the smallest possible diff patches into your extension, checks every one against the game and builds the catalogs.</p>
           <div class="hero-ctas">
             <a class="btn btn-lg btn-primary" id="downloadBtn" data-release href="#get">
               <span class="fluent-icon" aria-hidden="true"><svg><use href="#i-download"/></svg></span>
@@ -85,18 +91,18 @@
               <span data-i18n="hero.tour">See it in action</span>
             </a>
           </div>
-          <div class="release-line" id="releaseLine"><span>Windows 10 / 11</span><span data-i18n="hero.portable">X4: Foundations 8.00</span><span data-i18n="hero.readonly">Game folder stays untouched</span></div>
+          <div class="release-line" id="releaseLine"><span>Windows 10 / 11</span><span data-i18n="hero.portable">X4: Foundations 8.00 and 9.00</span><span data-i18n="hero.readonly">Game folder stays untouched</span></div>
         </div>
         <div class="hero-shot" id="heroShot">
           <div class="window">
-            <img src="assets/shots/ship.webp" alt="A Behemoth with its equipment in X4Kit's 3D view" width="1483" height="904" fetchpriority="high">
+            <img src="assets/shots/ship.webp" alt="A Behemoth with its equipment in X4Kit's 3D view" width="2560" height="1440">
           </div>
         </div>
       </div>
       <div class="wrap">
         <div class="stats reveal">
           <div class="stat"><strong class="grad-text">0</strong><span data-i18n="stats.files">game files changed – everything goes into your mod</span></div>
-          <div class="stat"><strong class="grad-text" data-count="40">40</strong><span data-i18n="stats.kinds">kinds of game data as forms</span></div>
+          <div class="stat"><strong class="grad-text" data-count="60">60</strong><span data-i18n="stats.kinds">kinds of game data as forms</span></div>
           <div class="stat"><strong class="grad-text" data-count="16">16</strong><span data-i18n="stats.langs">game languages, translated in place</span></div>
           <div class="stat"><strong class="grad-text" data-count="106">106</strong><span data-i18n="stats.dlc">DLC patches re-checked in 3 seconds</span></div>
         </div>
@@ -118,7 +124,7 @@
               <h3 data-i18n="f.forms.title">Forms instead of XML</h3>
               <p data-i18n="f.forms.text">Every ware, ship, weapon, shield, engine, station module, faction, job and game start is a page with readable fields. The game's own value stays beside yours and one click puts it back; a compare table edits a whole kind at once.</p>
             </div>
-            <img src="assets/shots/ware.webp" alt="A ware as a form" loading="lazy" width="1483" height="904">
+            <img src="assets/shots/ware.webp" alt="A ware as a form" loading="lazy" width="2560" height="1440">
           </article>
           <article class="card reveal">
             <div class="icon"><span class="fluent-icon" aria-hidden="true"><svg><use href="#i-ship"/></svg></span></div>
@@ -127,8 +133,8 @@
           </article>
           <article class="card reveal">
             <div class="icon"><span class="fluent-icon" aria-hidden="true"><svg><use href="#i-import"/></svg></span></div>
-            <h3 data-i18n="f.import.title">Your own ships</h3>
-            <p data-i18n="f.import.text">Bring in a model from GLB, glTF, FBX or OBJ. X4Kit makes the game's model files, collision, equipment slots and the ware for you.</p>
+            <h3 data-i18n="f.import.title">Your own 3D models</h3>
+            <p data-i18n="f.import.text">Ships, station modules, weapons and turrets from GLB, glTF, FBX or OBJ. X4Kit makes the game's model files, collision, slots and the ware for you.</p>
           </article>
           <article class="card reveal">
             <div class="icon"><span class="fluent-icon" aria-hidden="true"><svg><use href="#i-station"/></svg></span></div>
@@ -163,7 +169,32 @@
           <article class="card reveal">
             <div class="icon"><span class="fluent-icon" aria-hidden="true"><svg><use href="#i-quest"/></svg></span></div>
             <h3 data-i18n="f.missions.title">Missions</h3>
-            <p data-i18n="f.missions.text">Texts, rewards, difficulty and timing of the game's missions, and new ones as a chain of steps, checked against the script schema.</p>
+            <p data-i18n="f.missions.text">The game's missions as a readable course of steps, with steps to add, change and remove – and new missions from building blocks: deliver, escort, destroy, talk, reward.</p>
+          </article>
+          <article class="card reveal">
+            <div class="icon"><span class="fluent-icon" aria-hidden="true"><svg><use href="#i-code"/></svg></span></div>
+            <h3 data-i18n="f.scripts.title">Scripts</h3>
+            <p data-i18n="f.scripts.text">What happens in the game: triggers, conditions and actions as readable steps or as source. Each script links the ships, wares and factions it names, and each of those shows which scripts use it.</p>
+          </article>
+          <article class="card reveal">
+            <div class="icon"><span class="fluent-icon" aria-hidden="true"><svg><use href="#i-bulb"/></svg></span></div>
+            <h3 data-i18n="f.research.title">Research</h3>
+            <p data-i18n="f.research.text">The whole research menu as a tree of what needs what. Drag a line to make one the requirement of another, and add research of your own with time and costs.</p>
+          </article>
+          <article class="card reveal">
+            <div class="icon"><span class="fluent-icon" aria-hidden="true"><svg><use href="#i-window"/></svg></span></div>
+            <h3 data-i18n="f.ui.title">The game’s interface</h3>
+            <p data-i18n="f.ui.text">Colours of single places, your own pictures, and menus of your own with values and buttons, laid out as the game shows them.</p>
+          </article>
+          <article class="card reveal">
+            <div class="icon"><span class="fluent-icon" aria-hidden="true"><svg><use href="#i-ai"/></svg></span></div>
+            <h3 data-i18n="f.ai.title">Works with AI assistants</h3>
+            <p data-i18n="f.ai.text">X4Kit is an MCP server: Claude, Cursor and others can look things up in the game and change your mod with X4Kit’s tools. You watch it happen in the window.</p>
+          </article>
+          <article class="card reveal">
+            <div class="icon"><span class="fluent-icon" aria-hidden="true"><svg><use href="#i-undo"/></svg></span></div>
+            <h3 data-i18n="f.changes.title">Every change in view</h3>
+            <p data-i18n="f.changes.text">Your mod as a list of what is changed, new and removed, with the game’s value beside yours. Take single changes back, or take things out of the game and bring them back later.</p>
           </article>
           <article class="card reveal">
             <div class="icon"><span class="fluent-icon" aria-hidden="true"><svg><use href="#i-box"/></svg></span></div>
@@ -191,7 +222,7 @@
           <div class="tabs" role="tablist" id="tabs" aria-label="Showcase"></div>
           <div class="stage" id="showcasePanel" role="tabpanel">
             <div class="window">
-              <img id="stageImg" src="assets/shots/ship.webp" alt="" width="1483" height="904">
+              <img id="stageImg" src="assets/shots/ship.webp" alt="" width="2560" height="1440">
             </div>
             <div class="stage-text">
               <h3 id="stageHead"></h3>
@@ -261,7 +292,7 @@
         </div>
         <div class="reveal">
           <div class="window">
-            <img src="assets/shots/start.webp" alt="The X4Kit start page" loading="lazy" width="1483" height="904">
+            <img src="assets/shots/start.webp" alt="The X4Kit start page" loading="lazy" width="2560" height="1440">
           </div>
         </div>
       </div>
@@ -277,10 +308,11 @@
         <div class="faq reveal">
           <details><summary data-i18n="faq.1.q">Is X4Kit free?</summary><p data-i18n="faq.1.a">Yes. Download it, unpack it and start X4Kit.exe – no account, no installer.</p></details>
           <details><summary data-i18n="faq.2.q">Will it change my game?</summary><p data-i18n="faq.2.a">No. X4Kit only reads the game folder. Your work goes into your mod's folder; only when you press Install does a built extension go into X4's extensions folder, and you can remove it the same way.</p></details>
-          <details><summary data-i18n="faq.3.q">What do I need?</summary><p data-i18n="faq.3.a">Windows 10 or 11 (64-bit), X4: Foundations 8.00 and the Microsoft Edge WebView2 Runtime, which every up-to-date Windows has. The DLCs are optional: X4Kit reads whichever you own.</p></details>
+          <details><summary data-i18n="faq.3.q">What do I need?</summary><p data-i18n="faq.3.a">Windows 10 or 11 (64-bit), X4: Foundations 8.00 and 9.00 and the Microsoft Edge WebView2 Runtime, which every up-to-date Windows has. The DLCs are optional: X4Kit reads whichever you own.</p></details>
           <details><summary data-i18n="faq.4.q">Do I need to know XML?</summary><p data-i18n="faq.4.a">No. You edit forms, the map and 3D views; X4Kit writes the XML. If you want to, every page shows exactly what it writes.</p></details>
           <details><summary data-i18n="faq.5.q">Can I edit someone else's mod?</summary><p data-i18n="faq.5.a">Yes, as long as the author agrees. Packed mods are unpacked once into a working folder; X4Kit adds to their patches instead of rewriting them, so their comments and order stay.</p></details>
           <details><summary data-i18n="faq.6.q">Does it work with Steam Workshop mods?</summary><p data-i18n="faq.6.a">Yes. X4Kit reads the Workshop items and your choice of extensions from the game, and you can switch any of them off for X4Kit alone.</p></details>
+          <details><summary data-i18n="faq.8.q">Can my AI assistant use it?</summary><p data-i18n="faq.8.a">Yes. X4Kit speaks the Model Context Protocol; the settings show the one line that adds it to Claude Code, Cursor and others. It works in the window you have open, or without it, and you can switch that off. Nothing leaves your PC through X4Kit; what your assistant sends to its maker is up to that assistant.</p></details>
           <details><summary data-i18n="faq.7.q">Is it made by Egosoft?</summary><p data-i18n="faq.7.a">No. X4Kit is a fan project and not affiliated with Egosoft.</p></details>
         </div>
       </div>
@@ -308,7 +340,7 @@
   <footer>
     <div class="wrap">
       <div class="foot">
-        <a href="#top" class="brand"><img src="assets/logo.svg" alt="">X4Kit</a>
+        <a href="#top" class="brand"><img src="assets/logo.png" alt="">X4Kit</a>
         <nav>
           <a data-release href="#get" data-i18n="foot.releases">Releases</a>
         </nav>
@@ -319,7 +351,7 @@
 
   <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Screenshot viewer" aria-hidden="true">
     <button class="lightbox-close" type="button" aria-label="Close screenshot"><span class="fluent-icon" aria-hidden="true"><svg><use href="#i-close"/></svg></span></button>
-    <img alt="">
+    <div class="lightbox-scroll"><img alt=""></div>
   </div>
   <script src="assets/site.js" defer></script>
 </body>

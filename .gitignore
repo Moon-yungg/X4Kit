@@ -7,3 +7,4 @@ scratch/
 .vs/
 .vscode/
 node_modules/
+.claude/worktrees/

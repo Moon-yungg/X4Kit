@@ -9,6 +9,7 @@ add_executable(x4kit-tests
     test_gamestart.cpp
     test_mission.cpp
     test_schema.cpp
+    test_script.cpp
     test_project.cpp
     test_gamefs.cpp
     test_gamelog.cpp
@@ -17,11 +18,17 @@ add_executable(x4kit-tests
     test_mesh.cpp
     test_texture.cpp
     test_ship.cpp
+    test_models.cpp
     test_motion.cpp
     test_voice.cpp
+    test_ui.cpp
 )
 target_link_libraries(x4kit-tests PRIVATE x4_core)
 target_compile_options(x4kit-tests PRIVATE ${X4K_WARNINGS})
+if(TARGET x4_backend)
+    target_sources(x4kit-tests PRIVATE test_mcp.cpp test_update.cpp)
+    target_link_libraries(x4kit-tests PRIVATE x4_backend)
+endif()
 add_test(NAME unit COMMAND x4kit-tests)
 
 # mutation fuzzing of every parser that reads game or mod files (tests/fuzz.cpp); ctest runs a short synthetic smoke

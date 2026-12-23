@@ -4,6 +4,7 @@ import { lookOf } from "../characters/parts";
 import { useSyncExternalStore } from "react";
 import { request } from "../bridge";
 import { gameLanguage } from "../game";
+import { t } from "../i18n";
 import { sameValue, type Entity, type Value } from "./model";
 
 type Changes = Record<string, Value>;
@@ -39,8 +40,14 @@ export const dirtyDocs = () => [...drafts.keys()].filter(changed);
 // discarding it means all of them
 export const tableDoc = (kind: string) => `table:${kind}`;
 export const parseTableDoc = (doc: string) => (doc.startsWith("table:") ? doc.slice(6) : null);
+// the interface's colours: one page over two kinds (interface/ColoursPage.tsx), with a table's undo
+export const kUiColours = "uicolours";
+export const kResearchTree = "researchtree";  // likewise one page over all research (research/ResearchTree.tsx)
+const isTable = (doc: string) => parseTableDoc(doc) !== null || doc === kUiColours || doc === kResearchTree;
 export const draftsOf = (doc: string): string[] => {
   const kind = parseTableDoc(doc);
+  if (doc === kUiColours) return dirtyDocs().filter((d) => d.startsWith("entity:uiplace:") || d.startsWith("entity:colour:"));
+  if (doc === kResearchTree) return dirtyDocs().filter((d) => d.startsWith("entity:research:"));
   return kind === null ? [doc].filter(changed) : dirtyDocs().filter((d) => d.startsWith(`entity:${kind}:`));
 };
 export const isDirty = (doc: string) => draftsOf(doc).length > 0;
@@ -109,14 +116,14 @@ export function endStep(doc: string) {
   if (d) d.lastKey = "";
 }
 export function undo(doc: string) {
-  if (parseTableDoc(doc) !== null) return tableStep(doc, "past");
+  if (isTable(doc)) return tableStep(doc, "past");
   const d = drafts.get(doc);
   if (!d?.past.length) return;
   drafts.set(doc, { changes: d.past[d.past.length - 1], past: d.past.slice(0, -1), future: [d.changes, ...d.future], lastKey: "" });
   notify();
 }
 export function redo(doc: string) {
-  if (parseTableDoc(doc) !== null) return tableStep(doc, "future");
+  if (isTable(doc)) return tableStep(doc, "future");
   const d = drafts.get(doc);
   if (!d?.future.length) return;
   drafts.set(doc, { changes: d.future[0], past: [...d.past, d.changes], future: d.future.slice(1), lastKey: "" });
@@ -135,6 +142,23 @@ export function parseEntityDoc(doc: string): { kind: string; id: string } | null
 export const missionDoc = (id: string) => `mission:${id}`;
 export const parseMissionDoc = (doc: string) => (doc.startsWith("mission:") ? doc.slice(8) : null);
 
+export const scriptDoc = (id: string) => `script:${id}`;
+const parseScriptDoc = (doc: string) => (doc.startsWith("script:") ? doc.slice(7) : null);
+// a script whose text has new problems: its page asks whether to save it as it is
+const asking = new Map<string, (problems: unknown[]) => Promise<boolean>>();
+export function forceScript(doc: string, ask: (problems: unknown[]) => Promise<boolean>) {
+  asking.set(doc, ask);
+  return () => void (asking.get(doc) === ask && asking.delete(doc));
+}
+async function saveScript(doc: string, id: string): Promise<void> {
+  const changes = draftOf(doc).changes;
+  const { readable, problems } = await request<{ readable: boolean; problems: { known: boolean }[] }>("script.analyze", { id, text: changes.source?.text, lang: gameLanguage() });
+  if (!readable) throw new Error(t("Not saved: the source is broken. The game could not read this script."));
+  const fresh = problems.filter((p) => !p.known);
+  if (fresh.length && !(await asking.get(doc)?.(fresh))) throw new Error(t("Not saved: the script has problems the game's rules for scripts do not allow."));
+  await request("script.save", { id, changes, force: fresh.length > 0 });
+}
+
 export const characterDoc = (id: string) => `character:${id}`;      // of the game
 export const myCharacterDoc = (id: string) => `mycharacter:${id}`;  // imported
 // what the host is asked for a character's page: lists of ids, a name, a switch
@@ -152,9 +176,13 @@ function saveCharacter(doc: string): Promise<unknown> | null {
   return request("character.update", { id, changes: next, lang: gameLanguage() });
 }
 
+// documents that save in a way of their own, by the word before the ":" (an own menu: interface/menuState.ts)
+const savers = new Map<string, (doc: string, changes: Changes) => Promise<unknown>>();
+export const registerSaver = (kind: string, save: (doc: string, changes: Changes) => Promise<unknown>) => void savers.set(kind, save);
+
 export async function saveDraft(doc: string): Promise<void> {
   if (!isDirty(doc)) return;
-  const character = saveCharacter(doc);
+  const character = savers.get(doc.slice(0, doc.indexOf(":")))?.(doc, draftOf(doc).changes) ?? saveCharacter(doc);
   if (character) {
     await character;
     saved.set(doc, draftOf(doc).changes);
@@ -162,9 +190,10 @@ export async function saveDraft(doc: string): Promise<void> {
     notify();
     return;
   }
-  const at = parseEntityDoc(doc), mission = parseMissionDoc(doc);
-  if ((!at && !mission) || !isDirty(doc)) return;
-  await request(at ? "entity.save" : "mission.save", { ...(at ?? { id: mission }), changes: draftOf(doc).changes, lang: gameLanguage() });
+  const at = parseEntityDoc(doc), mission = parseMissionDoc(doc), script = parseScriptDoc(doc);
+  if ((!at && !mission && !script) || !isDirty(doc)) return;
+  if (script) await saveScript(doc, script);
+  else await request(at ? "entity.save" : "mission.save", { ...(at ?? { id: mission }), changes: draftOf(doc).changes, lang: gameLanguage() });
   saved.set(doc, draftOf(doc).changes);
   drafts.delete(doc);
   notify();

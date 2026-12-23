@@ -1,0 +1,2 @@
+// The application icon (id 1: the window class, the taskbar and Explorer use it)
+1 ICON "x4kit.ico"

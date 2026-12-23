@@ -78,6 +78,20 @@ are stock phrases: shown, not offered. Changing one changes the subtitle; the re
 distance to Station is less than 5 km". What has no words there is printed as the script writes it. The things and measured
 numbers in it are fields (address `~n`: the n-th literal); a bare 0 or 1 is the script's own state and is not.
 
+## The page
+
+A mission opens in one of three views (`frontend/src/missions/views.tsx`; the last one chosen is kept):
+
+- **Overview**: "What the player reads" (the texts of one variant or mission, picked by name, and the objectives when the
+  script has one mission and at most twelve of them), "What you can set" (`settingsOf`: every thing, number and choice
+  once, under the step or condition it stands in; at most 40, the rest is a link to the course) and "Reward" (what the
+  script pays outright, else a link to "What missions pay").
+- **Course**: the steps in the script's order, those without anything to set folded into "N steps without settings"
+  (`courseRuns`), and the chosen step's fields beside them.
+- **Advanced**: every step with every value, the inner workings on request.
+
+All three edit the same draft: undo, saving and "in the game" values work alike.
+
 ## How an edit becomes a patch
 
 A value's address is `Cue:actions[1]/do_if[2]/reward_player[1]@money`: the cue by name, then a path that counts only
@@ -100,7 +114,9 @@ An unchanged save leaves no patch, going back to the last changed value removes 
 ## Steps
 
 `mission_blocks()` in `core/src/mission_blocks.cpp`: each building block is a passage of XML with its fields. A block goes
-behind a step or to the end of a cue. In the game's scripts only what nothing else waits for or reads may be removed,
+behind a step or to the end of a cue. In the game's scripts an action (or a whole condition with all in it) may be removed
+when nothing else in this or another script reads what it sets and it starts, ends or answers nothing (cues, missions,
+offers, conversations); a whole cue when besides nobody names it and nothing hangs below it. Only these may be
 moved or doubled: messages, hints, logbook entries, rewards, waits, and what X4Kit put there (marked
 `comment="x4kit:..."`). In the mod's own scripts anything may go whose variables nobody else reads.
 
@@ -126,7 +142,9 @@ exist), new conditions, new branches of a conversation, stations.
 ## Missions of one's own
 
 "New mission" (+ beside the search) asks for name, description, difficulty, the faction that offers it at one of its
-stations (anywhere or in one sector), who gets it, the reward, and the steps one after the other. It writes
+stations (anywhere or in one sector), who gets it, the reward, and the steps one after the other. It begins with a
+template (`templates.ts`: delivery, bounty, escort, clear a sector, reconnaissance, messenger, short story) or empty; a template
+only fills in steps, name and description. It writes
 `md/<name>.xml` into the mod. One step or a chain of them: a story is a longer chain.
 
 | Part | After |
@@ -141,6 +159,7 @@ stations (anywhere or in one sector), who gets it, the reward, and the steps one
 | Fly to a sector / a station | `gm_escort.xml`, `FlyTo_Ref` (`md.RML_FlyTo.FlyTo`) | the game's block says so |
 | Deliver wares | `story_diplomacy_intro.xml`, `Pt1_Trade_Run_Start` and `Pt1_Deliver_Wares_Ref` (`md.RML_Deliver_Wares.DeliverWares`) | the player's ships have sold them to the station |
 | Destroy ships | `gm_destroy_objects.xml`, `DestroyComponentsRef` (`md.RML_Destroy_Components.DestroyComponents`) | all are destroyed, captured or abandoned |
+| Escort a ship | `gm_escort.xml`: the ship waits (`Wait`) until the player is within 5 km (`FlyTo_Ref`), then `Escort_Ref` (`md.RML_Escort.Escort`); at the end `MoveDie` as in `CleanUp` | it has docked at the station, or is within 10 km where no dock fits; failed when the ship or the station is lost |
 | Talk to a station manager | `gmc_improve_station_defences.xml`, `Report_Conman_Manager_Commhander` and `..._Nextsection` | the player has chosen the answer |
 | Let time pass | `scenario_advanced.xml`, `objective.wait` | the time is over |
 
@@ -148,6 +167,9 @@ The game's own building blocks (`rml_*`) set objective and guidance and report t
 logic of its own beyond the chain. Each step signals the next; adding, moving or removing one sets the signals, the
 briefing and the numbers anew (`relink_mission`). A step fails when the game's block reports a failure (the station is
 gone), and with it the mission.
+
+The escort's attackers are not created: the game's block takes over armed ships of the enemy faction found in the
+destination's sector and next to it, so where there are none nobody attacks. It looks for docks of size M and L only.
 
 What to look at first when one is tried in the game: whether the offer appears at the station's mission board, whether
 `missioncue="Start"` lets the trade offer end with the mission, and whether the manager shows the new answer.

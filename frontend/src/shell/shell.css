@@ -9,7 +9,9 @@ h1 { margin: 0; font-size: var(--font-20); }
 
 .shell { display: flex; flex-direction: column; height: 100%; }
 .shell-title { display: flex; align-items: center; justify-content: center; height: 38px; flex: none; position: relative; }
-.shell-name { position: absolute; left: var(--space-16); color: var(--text-dim); font-size: var(--font-14); }
+.shell-name img { width: 20px; height: 20px; }
+.about-icon { width: 96px; height: 96px; }
+.shell-name { display: flex; align-items: center; gap: var(--space-8); position: absolute; left: var(--space-16); color: var(--text-dim); font-size: var(--font-14); }
 .shell-search { display: flex; align-items: center; gap: var(--space-8); width: min(520px, 50%); height: 26px; padding: 0 var(--space-12); border: 0; border-radius: var(--radius-card); background: var(--pane); box-shadow: var(--edge-shadow); color: var(--text-dim); cursor: pointer; }
 .shell-search:hover { background: var(--raised); box-shadow: var(--edge-shadow-hover); }
 .shell-search kbd { margin-left: auto; font: inherit; font-size: var(--font-11); color: var(--text-disabled); }
@@ -19,9 +21,13 @@ h1 { margin: 0; font-size: var(--font-20); }
 .shell-navigator { background: var(--pane); box-shadow: var(--edge-shadow); min-height: 0; display: flex; flex-direction: column; position: relative; flex: none; }
 
 /* the areas move closer in a low window and scroll in a very low one; the gear stays in sight */
-.activity { width: 84px; flex: none; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-4); overflow: hidden auto; scrollbar-width: none; }
-.activity-item { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-4); flex: 0 1 58px; min-height: 50px; padding: var(--space-4) var(--space-2); border: 0; border-radius: var(--radius-card); background: none; color: var(--text-dim); font-size: var(--font-11); line-height: 1.15; text-align: center; cursor: pointer; }
+.activity { width: 84px; flex: none; display: flex; flex-direction: column; gap: 1px; padding: var(--space-4); overflow: hidden auto; scrollbar-width: none; }
+.activity-item { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-4); flex: 0 1 58px; min-height: 46px; padding: var(--space-2); border: 0; border-radius: var(--radius-card); background: none; color: var(--text-dim); font-size: var(--font-11); line-height: 1.15; text-align: center; cursor: pointer; }
 .activity-item .ui-glyph { font-size: 22px; }
+@media (max-height: 760px) {  /* a small window: all areas stay in sight */
+  .activity-item { gap: 1px; min-height: auto; }
+  .activity-item .ui-glyph { font-size: 18px; }
+}
 .activity-item:hover { background: var(--hover); color: var(--text); }
 .activity-active { background: var(--accent-soft); color: var(--text); }
 .activity-active::before { content: ''; position: absolute; left: 0; top: 14px; bottom: 14px; width: var(--tab-line); border-radius: var(--radius-full); background: var(--accent); }
@@ -82,7 +88,14 @@ button.status-item:hover { background: var(--hover); color: var(--text); }
 .mod-name { font-size: var(--font-16); margin-bottom: var(--space-8); }
 .mod-actions { display: flex; gap: var(--space-4); }
 .changes { flex: 1; min-height: 0; overflow: auto; padding: 0 var(--space-8) var(--space-12); }
-.change-group { padding: var(--space-8); margin-bottom: var(--space-8); border-radius: var(--radius-card); background: var(--card); }
+.change-item { position: absolute; left: 0; right: 0; top: 0; padding-bottom: var(--space-8); }
+.change-section { display: flex; align-items: center; gap: var(--space-8); width: 100%; padding: var(--space-4) 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.change-count { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.change-name { flex: 0 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
+.change-name > * { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.change-folder { color: var(--text-dim); font-size: var(--font-11); }
+.change-head > .badge { flex: none; }
+.change-group { padding: var(--space-8); border-radius: var(--radius-card); background: var(--card); }
 .change-head { display: flex; align-items: center; gap: var(--space-8); }
 .change-head > :last-child:not(:nth-child(2)) { margin-left: auto; }
 .change-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px 0 2px var(--space-24); font-variant-numeric: tabular-nums; }
@@ -120,10 +133,13 @@ button.status-item:hover { background: var(--hover); color: var(--text); }
 .settings h1, .check h1 { margin-bottom: 0; }
 .settings { --label-width: 150px; }
 .settings .start-lead { margin-bottom: var(--space-16); }
-.settings .ui-combo-trigger, .settings .ui-combo { max-width: 320px; }
+.settings .ui-combo-trigger, .settings .ui-combo, .settings .ui-input { max-width: 320px; }
 .settings .ui-banner { margin-bottom: var(--space-8); }
 .settings-row { display: flex; align-items: center; gap: var(--space-8); min-height: var(--height-field); }
 .settings-folder { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: text; }
+.settings-copy { display: flex; align-items: flex-start; gap: var(--space-8); }
+.settings-copy > code { flex: 1; min-width: 0; padding: var(--space-8); border-radius: var(--radius-field); background: var(--raised); color: var(--text); font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.settings-hint { margin: 0 0 var(--space-8); color: var(--text-dim); }
 .settings-busy { display: flex; align-items: center; gap: var(--space-8); color: var(--text-dim); }
 .settings-recent { padding: 2px 0; }
 .settings-recent > button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -154,3 +170,9 @@ button.status-item:hover { background: var(--hover); color: var(--text); }
 /* the extensions X4Kit reads, each with its switch */
 .settings-extension { display: flex; align-items: center; justify-content: space-between; gap: var(--space-16); padding: var(--space-4) 0; }
 .settings-extension-facts { color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.start-update { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-8); margin: 0 0 var(--space-24); padding: var(--space-12) var(--space-16); border: var(--hairline) solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--radius-field); background: var(--raised); }
+.start-update .settings-hint { margin: 0; }
+.start-update-title { font-size: var(--font-16); }
+.update-progress { display: flex; align-items: center; gap: var(--space-8); color: var(--text-dim); }
+.update-notes { max-height: 300px; width: 100%; margin: 0; overflow: auto; white-space: pre-wrap; font: inherit; color: var(--text-dim); }

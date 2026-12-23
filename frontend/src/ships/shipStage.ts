@@ -2,8 +2,8 @@
 // connection points, one of which can be dragged with a gizmo. Space is glTF's as the host sends it: the game's x
 // mirrored (host ship.preview / ship.template), so points arrive and leave in game space and are mirrored here.
 import {
-  Box3, Color, DirectionalLight, GridHelper, Group, HemisphereLight, Mesh, MeshBasicMaterial, MeshStandardMaterial, NeutralToneMapping, PerspectiveCamera,
-  PMREMGenerator, Scene, SphereGeometry, Texture, Vector3, WebGLRenderer, type Object3D,
+  Box3, BoxGeometry, Color, ConeGeometry, DirectionalLight, EdgesGeometry, GridHelper, Group, HemisphereLight, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, MeshStandardMaterial, NeutralToneMapping, PerspectiveCamera,
+  PMREMGenerator, Quaternion, Scene, SphereGeometry, Texture, Vector3, WebGLRenderer, type Object3D,
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { wheelZoomsAlways } from "../orbitWheel";
@@ -14,11 +14,20 @@ import { bytes } from "../gameMaterials";
 
 export interface ShipPoint {
   name: string;
-  kind: string;  // engine, weapon, turret, shield, dock, cockpit, camera, exhaust, storage, other
+  kind: string;  // engine, weapon, turret, shield, dock, cockpit, camera, exhaust, storage, snap, muzzle, joint, other
   tags: string;
   partner: string;
   position: [number, number, number];  // game space
   rotation: [number, number, number, number];
+}
+
+// room a template needs free: a landing place, the way to it, a building place, someone's place, the pilot's eye
+export interface ShipZone {
+  kind: "pad" | "approach" | "bay" | "person" | "eye";
+  name: string;
+  position: [number, number, number];  // game space
+  rotation: [number, number, number, number];
+  bounds: { min: [number, number, number]; max: [number, number, number] };
 }
 
 const token = (name: string, fallback = "gray") => new Color(getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback);
@@ -54,10 +63,15 @@ export class ShipStage {
   private model: Object3D | null = null;
   private template: Object3D | null = null;
   private floor: GridHelper | null = null;
+  private kept: Object3D | null = null;  // what stays of the template, where it stands in the game
+  private ownKept = false;  // its shapes are its own, not the template's
+  private keeps: (part: string) => boolean = () => true;
+  private zones = new Group();
   private markers = new Group();
   private byName = new Map<string, Mesh>();
   private selected = "";
   private beside = true;
+  private stay = false;  // the points belong to the template and are not dragged
   onMove: ((name: string, position: [number, number, number]) => void) | null = null;
   onSelect: ((name: string) => void) | null = null;
 
@@ -74,7 +88,8 @@ export class ShipStage {
     const key = new DirectionalLight(token("--model-light", "white"), 1.8);
     key.position.set(-0.9, 1.1, 0.7);
     this.camera.add(key, key.target);
-    this.scene.add(this.camera, this.markers);
+    this.zones.scale.x = -1;  // (made in game space)
+    this.scene.add(this.camera, this.markers, this.zones);
     host.appendChild(this.renderer.domElement);
     this.orbit = new OrbitControls(this.camera, this.renderer.domElement);
     wheelZoomsAlways(this.orbit);
@@ -180,6 +195,7 @@ export class ShipStage {
     this.place();
   }
   async showTemplate(glb: string | null) {
+    this.dropKept();
     if (this.template) {
       this.scene.remove(this.template);
       free(this.template);
@@ -198,11 +214,73 @@ export class ShipStage {
     this.place();
   }
 
+  private dropKept() {
+    if (!this.kept) return;
+    this.scene.remove(this.kept);
+    if (this.ownKept) free(this.kept);
+    else this.kept.traverse((o) => (o as Mesh).isMesh && [(o as Mesh).material].flat().forEach((m) => m.dispose()));
+    this.kept = null;
+  }
+  // what stays of the template, shown with the model: of the template's own scene, or a scene of its own
+  async showKept(glb: string | null, ofTemplate = false) {
+    this.dropKept();
+    if (ofTemplate && this.template) {
+      this.kept = this.template.clone();
+      this.kept.position.set(0, 0, 0);
+      this.kept.traverse((o) => {
+        const mesh = o as Mesh;
+        if (mesh.isMesh) mesh.material = Array.isArray(mesh.material) ? mesh.material.map((m) => m.clone()) : mesh.material.clone();
+      });
+    } else if (glb) this.kept = await load(glb);
+    this.ownKept = !ofTemplate;
+    if (this.kept) this.scene.add(this.kept);
+    this.setKeeps(this.keeps);
+  }
+  setKeeps(keeps: (part: string) => boolean) {
+    this.keeps = keeps;
+    // (three.js takes the colon out of a node's name; userData has it as written)
+    this.kept?.traverse((o) => {
+      const name = String(o.userData.name ?? "");
+      if (name.startsWith("part:")) o.visible = keeps(name.slice(5));
+    });
+    this.draw();
+  }
+  setZones(zones: ShipZone[], on: boolean) {
+    for (const z of [...this.zones.children]) {
+      this.zones.remove(z);
+      z.traverse((o) => {
+        const m = o as Mesh;
+        if (m.geometry) m.geometry.dispose(), (m.material as MeshBasicMaterial).dispose();
+      });
+    }
+    for (const z of on ? zones : []) {
+      const colour = token(`--ship-zone-${z.kind}`), at = new Group();
+      at.position.set(...z.position);
+      at.quaternion.set(...z.rotation);
+      if (z.kind === "eye") {
+        const cone = new Mesh(new ConeGeometry(0.12, 0.4, 16), new MeshBasicMaterial({ color: colour, depthTest: false, transparent: true }));
+        cone.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), new Vector3(0, 0, 1));
+        cone.renderOrder = 10;
+        at.add(cone);
+      } else {
+        const { min, max } = z.bounds, box = new BoxGeometry(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
+        box.translate((min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2);
+        const fill = new Mesh(box, new MeshBasicMaterial({ color: colour, transparent: true, opacity: 0.12, depthWrite: false }));
+        fill.renderOrder = 5;
+        at.add(fill, new LineSegments(new EdgesGeometry(box), new LineBasicMaterial({ color: colour })));
+      }
+      this.zones.add(at);
+    }
+    this.draw();
+  }
+
   // the points as markers; sizes by the ship's length
-  setPoints(points: ShipPoint[], length: number) {
+  setPoints(points: ShipPoint[], length: number, stay = false) {
+    this.stay = stay;
     this.gizmo.detach();
     for (const m of this.byName.values()) {
       this.markers.remove(m);
+      for (const c of m.children) (c as Mesh).geometry.dispose();
       m.geometry.dispose();
       (m.material as MeshBasicMaterial).dispose();
     }
@@ -213,6 +291,15 @@ export class ShipStage {
       m.renderOrder = 10;
       m.position.set(-p.position[0], p.position[1], p.position[2]);
       m.userData.kind = p.kind;
+      if (p.kind === "snap") {  // which way the next module joins: the point's own +z, mirrored like all else
+        const size = Math.max(0.16, length * 0.024), way = new Vector3(0, 0, 1).applyQuaternion(new Quaternion(...p.rotation));
+        way.x = -way.x;
+        const arrow = new Mesh(new ConeGeometry(size * 0.45, size * 1.6, 12), m.material);
+        arrow.renderOrder = 10;
+        arrow.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), way);
+        arrow.position.copy(way).multiplyScalar(size * 1.2);
+        m.add(arrow);
+      }
       this.markers.add(m);
       this.byName.set(p.name, m);
     }
@@ -227,7 +314,7 @@ export class ShipStage {
       m.scale.setScalar(n === name ? 1.6 : 1);
     }
     const m = this.byName.get(name);
-    if (m) this.gizmo.attach(m);
+    if (m && !this.stay) this.gizmo.attach(m);
     else this.gizmo.detach();
     this.draw();
   }
@@ -235,12 +322,14 @@ export class ShipStage {
   // the ship alone from the front left above, for the menus' picture: PNG as base64
   picture(size = 256): string {
     const keep = { bg: this.scene.background, w: this.renderer.domElement.width, h: this.renderer.domElement.height, aspect: this.camera.aspect };
-    const hidden = [this.template, this.floor, this.markers, this.gizmo.getHelper()].filter(Boolean) as Object3D[];
+    const hidden = [this.template, this.floor, this.markers, this.zones, this.gizmo.getHelper()].filter(Boolean) as Object3D[];
     const was = hidden.map((o) => o.visible);
     hidden.forEach((o) => (o.visible = false));
     const pos = this.camera.position.clone(), target = this.orbit.target.clone();
     if (this.model) {
-      const box = new Box3().setFromObject(this.model), s = box.getSize(new Vector3()), c = box.getCenter(new Vector3());
+      const box = new Box3().setFromObject(this.model);
+      if (this.kept) box.union(new Box3().setFromObject(this.kept));
+      const s = box.getSize(new Vector3()), c = box.getCenter(new Vector3());
       const away = Math.max(s.x, s.y, s.z) * 1.9;
       this.camera.position.set(c.x + away * 0.55, c.y + away * 0.35, c.z + away * 0.75);
       this.camera.lookAt(c);
@@ -265,6 +354,8 @@ export class ShipStage {
   dispose() {
     this.gizmo.detach();
     this.gizmo.dispose();
+    this.dropKept();
+    this.setZones([], false);
     if (this.model) free(this.model);
     if (this.template) free(this.template);
     cancelAnimationFrame(this.frame);

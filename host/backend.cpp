@@ -5,6 +5,7 @@
 #include "x4/gamelog.h"
 #include "entities.h"
 #include "gameicons.h"
+#include "interface.h"
 #include "map.h"
 #include "models.h"
 #include "settings.h"
@@ -16,7 +17,9 @@
 
 #include "x4/catalog.h"
 #include "x4/error.h"
+#include "x4/film.h"
 #include "x4/project.h"
+#include "x4/sound.h"
 #include "x4/summary.h"
 #include "x4/xml.h"
 #include "x4/xml_diff.h"
@@ -307,7 +310,7 @@ std::shared_ptr<const x4::MissionStore> Backend::missions(const Views& v, const 
     });
 }
 
-json Backend::write_files(const Views& v, const x4::Extension& project, const x4::EditedFiles& files) {
+json Backend::write_files(const Views& v, const x4::Extension& project, const x4::EditedFiles& files, bool keep_texts) {
     // A packed mod keeps its patches in catalogs: a loose patch beside them would hold all of the mod's changes a
     // second time. Until X4Kit edits packed mods (as an add-on or unpacked), it writes nothing into one.
     std::error_code ec;
@@ -315,7 +318,8 @@ json Backend::write_files(const Views& v, const x4::Extension& project, const x4
         if (auto n = e.path().filename().string(); n.ends_with(".cat") && (n.starts_with("ext_") || n.starts_with("subst_")))
             throw x4::Error("This mod is packed (" + n + "): unpack it in \"My mod\" to change it.");
     json out = json::array();
-    const auto left_over = entities(v, project.id)->unused_texts(files);  // (asked before the files change)
+    // (asked before the files change; a text somebody made for scripts stays until they remove it)
+    const auto left_over = keep_texts ? x4::EditedFiles{} : entities(v, project.id)->unused_texts(files);
     for (auto* set : {&files, &left_over})
         for (auto& w : x4::write_project_files(*v.base, project.folder, *set)) out.push_back({{"path", w.path}, {"ops", w.ops}});
     reload(false);
@@ -334,20 +338,43 @@ json Backend::open_project(const std::filesystem::path& folder) {
     return {{"id", ext.id}, {"name", ext.name}, {"folder", utf8(folder)}, {"packed", x4::is_packed_extension(folder)}};
 }
 
+bool Backend::mcp_allowed() {
+    std::lock_guard lock(settings_mutex_);
+    return x4host::mcp_allowed(read_settings());
+}
+
+long long Backend::update_looked() {
+    std::lock_guard lock(settings_mutex_);
+    const auto s = read_settings();
+    auto it = s.find("updateLooked");
+    return it != s.end() && it->is_number_integer() ? it->get<long long>() : 0;
+}
+
+void Backend::keep_update_looked(long long when) {
+    std::lock_guard lock(settings_mutex_);
+    auto s = read_settings();
+    s["updateLooked"] = when;
+    write_settings(s);
+}
+
 void Backend::submit(const json& msg) {
+    submit(msg, [this](json reply) { send_(reply.dump(-1, ' ', false, json::error_handler_t::replace)); });
+}
+
+void Backend::submit(const json& msg, std::function<void(json)> answer) {
     auto id = msg.value("id", json());
     auto method = msg.value("method", std::string());
     auto params = msg.value("params", json::object());
     std::lock_guard lock(mutex_);
     if (stopping_) return;
-    jobs_.emplace_back([this, id, method, params] {
+    jobs_.emplace_back([this, id, method, params, answer = std::move(answer)] {
         json reply;
         try {
             reply = {{"type", "response"}, {"id", id}, {"result", handle(method, params)}};
         } catch (const std::exception& e) {
             reply = {{"type", "error"}, {"id", id}, {"message", e.what()}};
         }
-        send_(reply.dump(-1, ' ', false, json::error_handler_t::replace));
+        answer(std::move(reply));
     });
     cv_.notify_one();
 }
@@ -414,6 +441,27 @@ json Backend::handle(const std::string& method, const json& params) {
                                   return std::shared_ptr<const std::vector<std::pair<x4::TextKey, std::string>>>(t, &t->resolved);
                               }, [this] { reload(false); }};
     if (method.starts_with("voice.") || method.starts_with("capture.")) return voices_.handle(spoken, method, params);
+    if (method == "sound.tracks") {
+        json out = json::array();
+        if (params.value("kind", std::string()) == "voicesequence") {
+            const int lang = params.value("lang", x4::kEnglish);
+            const auto words = texts(v.game, lang), english = texts(v.game, x4::kEnglish);
+            for (auto& s : x4::voice_tracks(*v.game, *entities(v, project ? project->id : std::string())->document("libraries/voicesequences.xml"), params.value("id", std::string()), lang))
+                out.push_back({{"path", s.path}, {"title", x4::resolve_text(words->db, s.title, 0, {.fallback = &english->db})}, {"weight", 1}});
+            return out;
+        }
+        for (auto& s : x4::sound_tracks(*v.game, *entities(v, project ? project->id : std::string())->document("libraries/sound_library.xml"), params.value("id", std::string())))
+            out.push_back({{"path", s.path}, {"title", s.title}, {"weight", s.weight}});
+        return out;
+    }
+    if (method == "film.open") {
+        const auto films = entities(v, project ? project->id : std::string())->document(std::string(x4::kFilmLibrary));
+        const auto film = films->document_element().find_child_by_attribute("film", "id", params.value("id", std::string()).c_str());
+        const auto file = film ? x4::film_file(*v.game, film.attribute("video").value()) : std::filesystem::path();
+        if (file.empty() || !show_film) throw x4::Error("no video file for this film");
+        return {{"url", show_film(file)}};
+    }
+    if (method == "sound.file") return sound_file(*v.game, params.value("path", std::string()));
     if (method.starts_with("icon.")) return handle_icon(v.game, method, params);
     if (method.starts_with("map."))
         return handle_map(*entities(v, project ? project->id : std::string()), *asset_index(v.game), [&](const x4::EditedFiles& files) {
@@ -425,12 +473,11 @@ json Backend::handle(const std::string& method, const json& params) {
         return changes_json(x4::with_voice_changes(project->folder, x4::with_animation_changes(*entities(v, project->id), project->folder, project->dir, x4::project_summary(*entities(v, project->id), *missions(v, project->id), project->folder, project->dir,
                                                 params.value("lang", x4::kEnglish))), [&](const x4::VoiceLine& l) { return Voices::words(spoken, l); }));
     }
-    // an imported ship taken out of the mod goes with its meshes, textures and component (host/ships.cpp)
-    if ((method == "entity.remove" || method == "entity.revert") && project && params.value("kind", std::string()) == "ship" &&
-        params.value("field", std::string()).empty())
-        for (auto& s : x4::project_ships(project->folder))
-            if (s.ware == params.value("id", std::string())) {
-                x4::remove_ship(*entities(v, project->id), *v.base, project->folder, s.id);
+    // an imported ship, module or weapon taken out of the mod goes with its meshes, textures and component (host/ships.cpp)
+    if ((method == "entity.remove" || method == "entity.revert") && project && params.value("field", std::string()).empty())
+        for (auto& s : x4::project_models(project->folder))
+            if (x4::to_string(s.kind) == params.value("kind", std::string()) && s.ware == params.value("id", std::string())) {
+                x4::remove_ship(*entities(v, project->id), *v.base, project->folder, s.id, s.kind);
                 reload(false);
                 return json::array();
             }
@@ -461,11 +508,23 @@ json Backend::handle(const std::string& method, const json& params) {
                               [this](const json& p) { send_(json{{"type", "event"}, {"name", "ship"}, {"data", p}}.dump()); }},
                              method, params);
     }
+    if (method.starts_with("ui."))
+        return handle_interface({v.base, entities(v, project ? project->id : std::string()), project, [this] { reload(false); }}, method, params);
     if (method.starts_with("mission."))
         return handle_mission(*missions(v, project ? project->id : std::string()), [&](const x4::EditedFiles& files) {
             if (!project) throw x4::Error("no project is open");
             return write_files(v, *project, files);
         }, method, params);
+    if (method.starts_with("script.")) {
+        const auto scripts = missions(v, project ? project->id : std::string());
+        return handle_script(*scripts_.store(scripts, v.game, v.base, project ? project->id : std::string(), [this, game = v.game](int lang) {
+            auto t = texts(game, lang);
+            return std::shared_ptr<const x4::TextDb>(t, &t->db);
+        }, [this, game = v.game] { return asset_index(game); }), *scripts, [&](const x4::EditedFiles& files) {
+            if (!project) throw x4::Error("no project is open");
+            return write_files(v, *project, files, true);
+        }, method, params);
+    }
     if (method.starts_with("model.")) {
         // the 3D view's requests live in host/models.cpp
         const int lang = params.value("lang", x4::kEnglish);
@@ -474,10 +533,15 @@ json Backend::handle(const std::string& method, const json& params) {
         ModelContext ctx{v.game, asset_index(v.game), [store, lang](const std::string& s) -> std::string { return store->readable(s, lang); }};
         return handle_model(ctx, method, params);
     }
+    auto of_project = [&](const x4::VirtualFile& f) {
+        if (!project) return false;
+        return (f.base && f.base->owner == project->id) || std::any_of(f.patches.begin(), f.patches.end(), [&](auto& p) { return p.owner == project->id; });
+    };
     if (method == "files.list") {
         // the immediate children of a folder of the virtual tree; the sorted map lets a sub-folder be skipped whole
         std::string folder = x4::normalize_path(params.value("path", ""));
         std::string prefix = folder.empty() ? "" : folder + "/";
+        const bool mine = params.value("mine", false);  // only what the open mod adds or changes
         json dirs = json::array(), files = json::array();
         auto& all = fs.files();
         for (auto it = all.lower_bound(prefix); it != all.end() && it->first.starts_with(prefix);) {
@@ -485,11 +549,20 @@ json Backend::handle(const std::string& method, const json& params) {
             auto slash = rest.find('/');
             if (slash != std::string::npos) {
                 std::string name = rest.substr(0, slash);
+                const auto end = all.lower_bound(prefix + name + char('/' + 1));  // past everything under it
+                if (mine && std::none_of(it, end, [&](auto& f) { return of_project(f.second); })) {
+                    it = end;
+                    continue;
+                }
                 dirs.push_back({{"name", name}, {"path", prefix + name}});
-                it = all.lower_bound(prefix + name + char('/' + 1));  // past everything under it
+                it = end;
                 continue;
             }
             auto& vf = it->second;
+            if (mine && !of_project(vf)) {
+                ++it;
+                continue;
+            }
             json patches = json::array();
             for (auto& p : vf.patches) patches.push_back(p.owner);
             files.push_back({{"name", rest},
@@ -508,9 +581,10 @@ json Backend::handle(const std::string& method, const json& params) {
         std::string q = x4::normalize_path(params.value("query", ""));
         std::size_t limit = std::min<std::size_t>(params.value("limit", 10000), 10000);
         if (q.empty()) return {{"total", 0}, {"results", json::array()}};
+        const bool mine = params.value("mine", false);
         std::vector<const std::string*> hits;
         for (auto& [path, vf] : fs.files())
-            if (vf.base && path.find(q) != std::string::npos) hits.push_back(&path);
+            if (vf.base && path.find(q) != std::string::npos && (!mine || of_project(vf))) hits.push_back(&path);
         auto score = [&](const std::string* p) {
             auto slash = p->rfind('/');
             bool in_name = p->find(q, slash == std::string::npos ? 0 : slash + 1) != std::string::npos;
@@ -660,6 +734,17 @@ json Backend::handle(const std::string& method, const json& params) {
                 problems.push_back({{"path", path}, {"problem", "missingBase"}});
                 continue;
             }
+            // since 9.00 the game takes no resources from regions: such a mod loads without an error and does nothing
+            if (path == "libraries/region_definitions.xml" && std::atoi(fs.game_version().c_str()) >= 900)
+                for (auto& p : vf.patches) {
+                    if (p.owner != project->id) continue;
+                    auto bytes = fs.read(p);
+                    std::string_view text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+                    if (text.find("<resource") != text.npos || text.find("/resource") != text.npos) {
+                        problems.push_back({{"path", path}, {"problem", "oldResources"}});
+                        break;
+                    }
+                }
             if (!path.ends_with(".xml")) {
                 if (vf.base->owner == project->id) continue;  // (its subst catalog replaces it as well)
                 problems.push_back({{"path", path}, {"problem", "notXml"}});

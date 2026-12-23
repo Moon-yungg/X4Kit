@@ -131,6 +131,7 @@ export interface NumberFieldProps {
   digits?: number;  // shown with this many decimals; a change below their rounding is no change
   outOfRange?: 'clamp' | 'reject';  // reject: a value outside min / max keeps the old one
   step?: number;  // ArrowUp / ArrowDown add or subtract it
+  ungrouped?: boolean;  // no thousands separators: a year, an id
   live?: boolean;  // also commit every valid keystroke (a local preview value, not a host edit)
   disabled?: boolean;
   placeholder?: string;
@@ -144,14 +145,15 @@ export interface NumberFieldProps {
 // A decimal typed as text: "0.5", "0,5" (a decimal comma, as German / French users type it) and "50 %" all read; the
 // value is taken on blur or Enter, never per keystroke (a controlled type="number" input with `Number(v) || 1` turned
 // "0." into 1 before the 5 could be typed), and input that is no finite number keeps the old value.
-export function NumberField({ value, onCommit, min, max, digits, outOfRange = 'clamp', step, live, disabled, placeholder, title, ariaLabel, id, className, style }: NumberFieldProps) {
+export function NumberField({ value, onCommit, min, max, digits, outOfRange = 'clamp', step, ungrouped, live, disabled, placeholder, title, ariaLabel, id, className, style }: NumberFieldProps) {
   const [draft, setDraft] = useState<string | null>(null);  // (null: not being typed in, the value shown)
   const focused = useRef(false);
+  const [editing, setEditing] = useState(false);  // plain digits while the caret is in it, separators otherwise
   // (a new value from outside replaces the draft; a live field keeps what is being typed: "0." must not become "0")
   useEffect(() => {
     if (!live || !focused.current) setDraft(null);
   }, [value, live]);
-  const format = (n: number) => formatDecimal(n, digits);
+  const format = (n: number) => formatDecimal(n, digits, undefined, !editing && !ungrouped);
   const accept = (n: number): number | null => {
     const low = min ?? -Infinity, high = max ?? Infinity;
     if (n < low || n > high) return outOfRange === 'reject' ? null : Math.min(high, Math.max(low, n));
@@ -183,7 +185,10 @@ export function NumberField({ value, onCommit, min, max, digits, outOfRange = 'c
       disabled={disabled}
       spellCheck={false}
       value={draft ?? format(value)}
-      onFocus={() => (focused.current = true)}
+      onFocus={() => {
+        focused.current = true;
+        setEditing(true);
+      }}
       onChange={(e) => {
         setDraft(e.target.value);
         if (!live) return;
@@ -193,6 +198,7 @@ export function NumberField({ value, onCommit, min, max, digits, outOfRange = 'c
       }}
       onBlur={() => {
         focused.current = false;
+        setEditing(false);
         commit();
       }}
       onKeyDown={(e) => {

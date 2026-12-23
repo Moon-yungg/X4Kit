@@ -100,14 +100,43 @@ x4::ShipImportOptions options_from(const json& j) {
     o.name = j.value("name", std::string());
     o.description = j.value("description", std::string());
     o.allow_outside = j.value("allowOutside", false);
+    o.pieces = j.value("pieces", o.pieces);
+    o.bullet = j.value("bullet", std::string());
+    o.factions = j.value("factions", true);
+    for (auto& [part, fate] : j.value("shell", json::object()).items()) o.shell[part] = x4::parse_shell_fate(fate.get<std::string>());
+    o.cockpit = j.value("cockpit", false);
+    o.ships = j.value("ships", o.ships);
     return o;
 }
 
 json options_json(const x4::ShipImportOptions& o) {
     json points = json::object();
     for (auto& [name, t] : o.points) points[name] = {t.pos[0], t.pos[1], t.pos[2], t.rot[0], t.rot[1], t.rot[2], t.rot[3]};
-    return {{"id", o.id}, {"like", o.like}, {"forward", x4::to_string(o.forward)}, {"up", x4::to_string(o.up)}, {"fit", o.fit}, {"scale", o.scale},
-            {"centre", o.centre}, {"offset", o.offset}, {"points", points}, {"name", o.name}, {"description", o.description}};
+    json shell = json::object();
+    for (auto& [part, fate] : o.shell) shell[part] = x4::to_string(fate);
+    return {{"shell", shell}, {"cockpit", o.cockpit}, {"ships", o.ships}, {"id", o.id}, {"like", o.like}, {"forward", x4::to_string(o.forward)}, {"up", x4::to_string(o.up)}, {"fit", o.fit}, {"scale", o.scale},
+            {"centre", o.centre}, {"offset", o.offset}, {"points", points}, {"name", o.name}, {"description", o.description},
+            {"pieces", o.pieces}, {"bullet", o.bullet}, {"factions", o.factions}};
+}
+
+json parts_json(const std::vector<x4::WeaponPart>& parts) {
+    json out = json::array();
+    for (auto& p : parts) out.push_back({{"name", p.name}, {"role", x4::to_string(p.role)}, {"parent", p.parent}});
+    return out;
+}
+
+// of a template that keeps its working parts: what may be chosen, and how many always stay
+json shell_json(const x4::ShipTemplate& t) {
+    json parts = json::array();
+    std::size_t works = 0;
+    for (auto& p : t.shell) {
+        if (p.what == x4::ShellPart::What::Works) ++works;
+        else parts.push_back({{"name", p.name}, {"what", x4::to_string(p.what)}, {"fate", x4::to_string(p.fate)}, {"collides", p.collides}, {"triangles", p.triangles}});
+    }
+    json zones = json::array();
+    for (auto& z : t.zones)
+        zones.push_back({{"kind", x4::to_string(z.kind)}, {"name", z.name}, {"position", z.place.pos}, {"rotation", z.place.rot}, {"bounds", bounds_json(z.box)}});
+    return {{"parts", parts}, {"works", works}, {"zones", zones}};
 }
 
 // the fitted hull as glTF for the 3D view, in glTF's space (the game's x mirrored, as x4::export_ship), with the model's
@@ -167,6 +196,9 @@ x4::GltfFile preview_glb(const x4::ShipFit& fit, const x4::GltfFile& model) {
     return g;
 }
 
+// (a ship whose cockpit this mod replaced is still a template with the one the game gave it)
+std::map<std::string, std::string> made_from(const ShipContext& ctx) { return ctx.project ? x4::own_cockpits(ctx.project->folder) : std::map<std::string, std::string>(); }
+
 }  // namespace
 
 std::shared_ptr<const x4::GltfFile> Ships::model(const std::string& path, bool allow_outside) {
@@ -185,67 +217,95 @@ std::shared_ptr<const x4::GltfFile> Ships::model(const std::string& path, bool a
     return g;
 }
 
-std::shared_ptr<const x4::ShipTemplate> Ships::like(const ShipContext& ctx, const std::string& ware) {
+std::shared_ptr<const x4::ShipTemplate> Ships::like(const ShipContext& ctx, const std::string& ware, x4::OwnKind kind) {
+    const std::string key = std::string(x4::to_string(kind)) + "|" + ware;
     {
         std::lock_guard lock(mutex_);
-        if (templates_of_ != ctx.game) templates_of_ = ctx.game, templates_.clear(), template_glb_.clear();
-        if (auto it = templates_.find(ware); it != templates_.end()) return it->second;
+        if (templates_of_ != ctx.game) templates_of_ = ctx.game, templates_.clear(), template_glb_.clear(), choices_.clear();
+        if (auto it = templates_.find(key); it != templates_.end()) return it->second;
     }
-    auto t = std::make_shared<const x4::ShipTemplate>(x4::read_ship_template(*ctx.game, *ctx.index, ware));
+    auto t = std::make_shared<const x4::ShipTemplate>(x4::read_ship_template(*ctx.game, *ctx.index, ware, kind, made_from(ctx)));
     std::lock_guard lock(mutex_);
-    templates_[ware] = t;
+    templates_[key] = t;
     return t;
 }
 
 json Ships::handle(const ShipContext& ctx, const std::string& method, const json& params) {
+    const auto kind = x4::parse_own_kind(params.value("kind", std::string("ship")));
     if (method == "ship.templates") {
+        std::vector<x4::ShipChoice> choices;
+        {
+            std::lock_guard lock(mutex_);
+            if (templates_of_ != ctx.game) templates_of_ = ctx.game, templates_.clear(), template_glb_.clear(), choices_.clear();
+            if (auto it = choices_.find(kind); it != choices_.end()) choices = it->second;
+        }
+        if (choices.empty()) {
+            choices = x4::ship_templates(*ctx.game, *ctx.index, kind);
+            if (kind == x4::OwnKind::Cockpit)  // the bridges, the rooms, then the many small ships
+                std::stable_sort(choices.begin(), choices.end(), [](auto& a, auto& b) {
+                    auto rank = [](auto& c) { return c.cls == "cockpit" ? 0 : c.cls == "room" ? 1 : 2; };
+                    return rank(a) < rank(b);
+                });
+            std::lock_guard lock(mutex_);
+            if (templates_of_ == ctx.game) choices_[kind] = choices;
+        }
+        // (the game calls every bridge "Bridge"; the ship page's list knows them apart)
+        std::map<std::string, std::string> bridges;
+        if (kind == x4::OwnKind::Cockpit)
+            for (auto& b : ctx.store->list(*x4::find_entity_kind("bridge"), params.value("lang", x4::kEnglish))) bridges[b.id] = b.name;
         json out = json::array();
-        for (auto& c : x4::ship_templates(*ctx.game, *ctx.index)) {
-            if (c.ware.starts_with("ship_own_")) continue;  // (imported ones are no templates)
-            out.push_back({{"ware", c.ware}, {"macro", c.macro}, {"size", c.size}, {"name", ctx.readable(c.name)}});
+        for (auto& c : choices) {
+            if (x4::is_own_ware(c.ware)) continue;  // (imported ones are no templates)
+            out.push_back({{"ware", c.ware}, {"macro", c.macro}, {"size", c.size}, {"name", bridges.contains(c.ware) ? bridges.at(c.ware) : ctx.readable(c.name)}, {"class", c.cls}});
         }
         return out;
     }
     if (method == "ship.template") {  // the template in 3D with its points
         const std::string ware = params.value("ware", std::string());
-        const auto t = like(ctx, ware);
-        json out = {{"ware", t->ware}, {"macro", t->macro}, {"size", t->size}, {"points", points_json(t->points)}, {"bounds", bounds_json(t->bounds)},
+        const auto t = like(ctx, ware, kind);
+        const bool seat = params.value("seat", false);  // of a small ship only what it keeps with its cockpit
+        const std::string key = std::string(x4::to_string(kind)) + "|" + ware + (seat ? "|seat" : "");
+        json out = {{"around", t->around}, {"hasCockpit", t->has_cockpit}, {"ware", t->ware}, {"parts", parts_json(t->parts)}, {"class", t->cls}, {"pointsStay", t->points_stay}, {"macro", t->macro}, {"size", t->size}, {"points", points_json(t->points)}, {"bounds", bounds_json(t->bounds)},
                     {"triangles", t->hull.indices.size() / 3}};
+        if (t->around || seat) out["shell"] = shell_json(*t);
+        if (kind == x4::OwnKind::Cockpit && t->cls.starts_with("ship_")) {
+            json ships = json::array();  // which may get the cockpit: those with the same hull
+            const auto wares = ctx.game->merge_xml("libraries/wares.xml");
+            for (auto& macro : x4::ships_like(*ctx.store, t->component, made_from(ctx))) {
+                const auto w = wares.doc->document_element().find_child([&](pugi::xml_node n) { return macro == n.child("component").attribute("ref").value(); });
+                ships.push_back({{"macro", macro}, {"name", w ? ctx.readable(w.attribute("name").value()) : macro}});
+            }
+            out["ships"] = ships;
+        }
         if (params.value("glb", true)) {
             std::string glb;
             {
                 std::lock_guard lock(mutex_);
-                if (auto it = template_glb_.find(ware); it != template_glb_.end()) glb = it->second;
+                if (auto it = template_glb_.find(key); it != template_glb_.end()) glb = it->second;
             }
             if (glb.empty()) {
-                const auto bytes = x4::write_glb(x4::export_ship(*ctx.game, *ctx.index, ware));
+                const auto bytes = x4::write_glb(t->around || seat ? x4::shell_view(*ctx.game, *ctx.index, *t) : x4::export_ship(*ctx.game, *ctx.index, ware, kind, made_from(ctx)));
                 if (bytes.size() <= kMaxPreview) glb = base64(bytes);
                 std::lock_guard lock(mutex_);
-                template_glb_[ware] = glb;
+                template_glb_[key] = glb;
             }
             out["glb"] = glb;
         }
         return out;
     }
     if (method == "ship.preview") {  // what an import would make, without writing; what the user can mend is an answer
-        const auto o = options_from(params.value("options", json::object()));
+        auto o = options_from(params.value("options", json::object()));
         json out = json::object();
         try {
             const auto g = model(params.value("path", std::string()), o.allow_outside);
-            const auto t = like(ctx, o.like);
-            auto fit = x4::fit_ship(*g, *t, o);
-            // named empties (as `ship export` writes them) place their points exactly, unless moved by hand here
-            std::set<std::string> names;
-            for (auto& p : t->points) names.insert(p.name);
-            const auto global = x4::gltf_global(*g);
-            json placed = json::array();
-            auto exact = o;
-            for (std::size_t n = 0; n < g->nodes.size(); ++n)
-                if (g->nodes[n].mesh < 0 && names.contains(g->nodes[n].name) && !o.points.contains(g->nodes[n].name)) {
-                    exact.points[g->nodes[n].name] = x4::ship_point_from_model({global[n][12], global[n][13], global[n][14]}, fit, o);
-                    placed.push_back(g->nodes[n].name);
-                }
-            if (!placed.empty()) fit = x4::fit_ship(*g, *t, exact);
+            const auto t = like(ctx, o.like, kind);
+            // named empties and pieces (as `ship export` writes them) place their points exactly, unless moved by hand here
+            const json placed = x4::place_named_points(*g, *t, o);
+            const auto fit = x4::fit_ship(*g, *t, o);
+            json pieces = json::array();
+            for (auto& p : fit.pieces) pieces.push_back({{"name", p.name}, {"part", p.part}, {"triangles", p.triangles}});
+            out["pieces"] = pieces;
+            out["parts"] = parts_json(fit.parts);
             out["points"] = points_json(fit.points);
             out["fromModel"] = placed;
             out["checks"] = messages_json(fit.checks);
@@ -265,7 +325,7 @@ json Ships::handle(const ShipContext& ctx, const std::string& method, const json
     if (method == "ship.list") {
         json out = json::array();
         if (!ctx.project) return out;
-        for (auto& s : x4::project_ships(ctx.project->folder)) {
+        for (auto& s : x4::project_ships(ctx.project->folder, kind)) {
             std::string state = "missing";
             if (const auto [size, time] = file_stamp(x4::utf8_path(s.source)); size) state = size == s.source_size && time == s.source_time ? "same" : "changed";
             out.push_back({{"id", s.id}, {"ware", s.ware}, {"like", s.like}, {"source", s.source}, {"state", state}, {"triangles", s.triangles},
@@ -275,7 +335,7 @@ json Ships::handle(const ShipContext& ctx, const std::string& method, const json
     }
     if (method == "ship.export") {  // a ship of the game as .glb for modellers, beside other files in a chosen folder
         const std::string ware = params.value("ware", std::string());
-        const auto g = x4::export_ship(*ctx.game, *ctx.index, ware);
+        const auto g = x4::export_ship(*ctx.game, *ctx.index, ware, kind, made_from(ctx));
         const auto bytes = x4::write_glb(g);
         const auto folder = x4::utf8_path(params.value("folder", std::string()));
         auto file = folder / x4::utf8_path(ware + ".glb");
@@ -300,35 +360,36 @@ json Ships::handle(const ShipContext& ctx, const std::string& method, const json
         if (method == "ship.import") {
             o = options_from(params.value("options", json::object()));
             source = params.value("path", std::string());
-            if (!params.value("again", false))
-                for (auto& s : x4::project_ships(project.folder))
-                    if (s.id == o.id) throw x4::MessageError({x4::L("Your mod already has a ship with the id %1."), {o.id}});
+            if (params.value("again", false)) {  // "Change the import": what the page does not show stays
+                for (auto& s : x4::project_ships(project.folder, kind))
+                    if (s.id == o.id) o.max_texture = s.options.max_texture, o.lods = s.options.lods;
+            } else
+                for (auto& s : x4::project_ships(project.folder, kind))
+                    if (s.id == o.id)
+                        throw x4::MessageError({kind == x4::OwnKind::Ship ? x4::L("Your mod already has a ship with the id %1.")
+                                                : kind == x4::OwnKind::Module ? x4::L("Your mod already has a module with the id %1.")
+                                                : kind == x4::OwnKind::Weapon ? x4::L("Your mod already has a weapon with the id %1.")
+                                                                              : x4::L("Your mod already has a cockpit with the id %1."), {o.id}});
             if (params.contains("picture")) o.picture = unbase64(params.at("picture").get<std::string>());
         } else {
-            for (auto& s : x4::project_ships(project.folder))
+            for (auto& s : x4::project_ships(project.folder, kind))
                 if (s.id == params.value("id", std::string())) o = s.options, source = s.source;
-            if (source.empty()) throw x4::Error("no such ship");
+            if (source.empty()) throw x4::Error("no such import");
         }
         tell("read");
         const auto stamp = file_stamp(x4::utf8_path(source));
         const auto g = model(source, o.allow_outside);
-        const auto t = like(ctx, o.like);
-        // named empties, as in the preview
-        {
-            std::set<std::string> names;
-            for (auto& p : t->points) names.insert(p.name);
-            const auto global = x4::gltf_global(*g);
-            const auto rough = x4::fit_ship(*g, *t, o);
-            for (std::size_t n = 0; n < g->nodes.size(); ++n)
-                if (g->nodes[n].mesh < 0 && names.contains(g->nodes[n].name) && !o.points.contains(g->nodes[n].name))
-                    o.points[g->nodes[n].name] = x4::ship_point_from_model({global[n][12], global[n][13], global[n][14]}, rough, o);
-        }
+        const auto t = like(ctx, o.like, kind);
+        const auto asked = o;
+        x4::place_named_points(*g, *t, o);  // (as in the preview)
         tell("fit");
         auto files = x4::import_ship(*ctx.store, *ctx.game, project.dir, *g, *t, o, [&](std::size_t d, std::size_t a) { tell("pictures", d, a); });
         x4::ProjectShip notes;
         notes.id = o.id, notes.ware = files.ware, notes.like = t->ware, notes.source = source, notes.triangles = x4::fit_ship(*g, *t, o).triangles;
         o.picture.clear();  // (written; the notes keep no pictures)
-        notes.options = o;
+        // only what was chosen by hand, so that an empty moved in the 3D program is followed on reading again
+        notes.options = asked;
+        notes.options.picture.clear();
         std::tie(notes.source_size, notes.source_time) = stamp;
         tell("write");
         x4::write_ship(*ctx.base, project.folder, files, notes);
@@ -336,7 +397,7 @@ json Ships::handle(const ShipContext& ctx, const std::string& method, const json
         return {{"id", o.id}, {"ware", files.ware}, {"notes", messages_json(files.notes)}};
     }
     if (method == "ship.remove") {
-        x4::remove_ship(*ctx.store, *ctx.base, project.folder, params.value("id", std::string()));
+        x4::remove_ship(*ctx.store, *ctx.base, project.folder, params.value("id", std::string()), kind);
         ctx.reload();
         return true;
     }

@@ -35,7 +35,7 @@ struct ModelPart {
     std::string file;        // the virtual path of the chosen LOD file, empty when none
     Transform local, world;  // the connection's offset; its placement in the component
     bool has_lods = false;   // the part lists <lods>; without, LOD files are looked for by name
-    bool invisible = false;  // the game never draws it: tagged "collisiononly", a trigger volume ("triggerpart_...", "damagearea"),
+    bool invisible = false;  // the game never draws it: tagged "collisiononly" or "geometryinvisible", a trigger volume ("triggerpart_...", "damagearea"),
                              // or a box that only keeps light out ("part_shadow_box", "shadowcaster", "part_shadowcatcher")
     std::vector<UvAnimation> uv_animations;  // of its loop; other animations (doors, weapons) stand still
     std::size_t vertices = 0, triangles = 0;

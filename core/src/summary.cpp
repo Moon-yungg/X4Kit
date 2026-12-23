@@ -1,4 +1,5 @@
 #include "x4/summary.h"
+#include "x4/ui.h"
 
 #include <algorithm>
 #include <map>
@@ -49,6 +50,17 @@ std::vector<ProjectChange> with_mission_changes(const MissionStore& store, std::
         p.after = c.after;
         p.where = c.where;
         changes.push_back(std::move(p));
+    }
+    // the other scripts: one line each, their own page shows the rest
+    for (auto& c : changes) {
+        const bool script = c.kind.empty() && c.path.ends_with(".xml") && (c.path.starts_with("md/") || c.path.find("/md/") != std::string::npos);
+        if (!script) continue;
+        const bool own = store.own(c.path);
+        const auto file = c.path.substr(c.path.rfind('/') + 1), name = own ? std::string() : store.script_name(c.path);
+        c.kind = "script";
+        c.id = c.path;
+        c.name = readable_name(name.empty() ? file.substr(0, file.rfind('.')) : name);
+        c.action = own ? "added" : "changed";
     }
     return changes;
 }
@@ -196,7 +208,7 @@ std::vector<ProjectChange> with_character_changes(const EntityStore& store, cons
 
 std::vector<ProjectChange> project_summary(const EntityStore& store, const MissionStore& missions, const std::filesystem::path& project,
                                            const std::string& mod, int lang) {
-    return with_ship_changes(project, mod, with_character_changes(store, project, mod, with_mission_changes(missions, store.project_changes(lang), lang)));
+    return with_ui_changes(store, project, with_ship_changes(project, mod, with_character_changes(store, project, mod, with_mission_changes(missions, store.project_changes(lang), lang))), lang);
 }
 
 }  // namespace x4

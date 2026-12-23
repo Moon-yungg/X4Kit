@@ -1,0 +1,45 @@
+#pragma once
+// Templates that keep their working parts: docks, shipyards, bridges, cockpits, rooms (x4/ship.h, ShellPart; docs/MODELS.md,
+// "Docks, shipyards and interiors"). Which part is skin and which works, what has to stay free, and the component of a
+// new hull round the old parts
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+#include <pugixml.hpp>
+
+#include "x4/model.h"
+#include "x4/ship.h"
+
+namespace x4 {
+
+class GameFs;
+class AssetIndex;
+
+// every own part of a component, told apart by its connection's tags, animations and materials. `cls`: the macro's
+// class; `moved`: parts the .ani has keys for (an <animation> without any names a state of a part that never moves)
+std::vector<ShellPart> shell_parts(const pugi::xml_node& component, const Model& model, const std::set<std::string>& effects, const std::string& cls,
+                                   const std::set<std::string>& moved);
+// the parts a small ship's seat needs: cockpit, glass, chair, way in, and what those hang on. false: only as something to hang on
+std::map<std::string, bool> cockpit_parts(const pugi::xml_node& component);
+// landing places, build bays, people's places and the pilot's eye, each as large as the template leaves free (never larger
+// than the largest ship of its size)
+std::vector<ShellZone> shell_zones(const GameFs& fs, const AssetIndex& index, const pugi::xml_node& component, const std::string& macro, const ShipTemplate& like);
+// in words: what of it the new hull covers
+std::vector<Message> shell_checks(const ShipFit& fit, const ShipTemplate& like, const ShipImportOptions& options);
+
+// the connection a bridge hangs on its ship by ("con_cockpit"): what the ship's macro names beside the bridge; empty: it is none
+std::string bridge_connection(const GameFs& fs, const AssetIndex& index, std::string_view macro);
+
+ShellFate shell_fate(const ShellPart& part, const ShipImportOptions& options);
+
+// the template's component with the parts that go taken out or made unseen, and the new hull as another component's part.
+// Its <source geometry> stays the template's: that is where the parts that stay have their meshes and animations
+void build_shell(pugi::xml_node component, const ShipTemplate& like, const ShipImportOptions& options, const std::string& name, const std::string& hull);
+// a small ship's component with a new hull but the template's cockpit
+void build_with_cockpit(pugi::xml_node component, const ShipTemplate& like, const ShipFit& fit, const std::string& name, const std::string& hull);
+// the component the hull lies in, which others may take parts of ("referenceable"); returns its part to be filled
+pugi::xml_node hull_component(pugi::xml_node components, const std::string& name, const std::string& geometry);
+
+}  // namespace x4

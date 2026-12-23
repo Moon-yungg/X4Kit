@@ -5,10 +5,9 @@ import { request } from "./bridge";
 import { changedSlots, plainSlots, type Choices, type Slots } from "./equipment";
 import { EquipmentPanel } from "./EquipmentPanel";
 import { t } from "./i18n";
-import { kBackdrops } from "./useEscape";
+import { useLargeView } from "./LargeView";
 import { loadTextures, type Paint } from "./gameMaterials";
 import { boundsOf, hasLight, ModelScene, readParts, startsHidden, type LightSetting, type MeshData, type ShownPart } from "./modelScene";
-import { Button } from "./ui";
 import { VirtualList } from "./VirtualList";
 import "./ModelView.css";
 
@@ -83,7 +82,7 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
   const [light, setLight] = useState<LightSetting>("neutral");
   const [owners, setOwners] = useState<Owner[]>([]);
   const [owner, setOwner] = useState({ id: "", paint: 0 });  // "": the maker; the paint: one of the owner's
-  const [large, setLarge] = useState(false);  // over the whole window
+  const [large, sizeButton] = useLargeView();
   const canvas = useRef<HTMLDivElement>(null);
   const scene = useRef<ModelScene | null>(null);
 
@@ -91,16 +90,6 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
   unticked.current = (p) => startsHidden(p) && !(effects && p.light && !p.hidden);
 
   useEffect(() => setPicked(""), [name, path]);
-  useEffect(() => {
-    if (!large) return;
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector(kBackdrops)) return;  // (a dialog answers first)
-      e.preventDefault();
-      setLarge(false);
-    };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, [large]);
   const target = useMemo(() => ({ name: picked || name || "", path: path ?? "", plan: plan ?? "" }), [picked, name, path, plan]);
   const view = JSON.stringify([target, generation]);
   const data = model?.view === view ? model : null;
@@ -270,7 +259,7 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
   }, [data]);
 
   return (
-    <section className={large ? "model-view model-view-large" : "model-view"}>
+    <section className={large ? "model-view view-large" : "model-view"}>
       <div className="model-main">
         <div className="model-tools">
           <button className="action" disabled={!triangles} onClick={() => scene.current?.fit(true)}>{t("model.fit")}</button>
@@ -328,7 +317,6 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
               {info.names.map((n) => <option key={n} value={n}>{n}</option>)}
             </select>
           )}
-          <Button aria-pressed={large} disabled={!data} onClick={() => setLarge(!large)}>{large ? t("Normal size") : t("Large view")}</Button>
         </div>
         {error && <p className="error">{error}</p>}
         {!error && !data && <p className="note">{t("model.loading")}</p>}
@@ -339,7 +327,7 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
         {connected && equipment && !equipment.loadout && !Object.keys(equip).length && (
           <p className="note">{t("The game picks the equipment at run time, so the slots are empty here.")}</p>
         )}
-        <div className="model-canvas" ref={canvas} />
+        <div className="model-canvas" ref={canvas}>{sizeButton}</div>
       </div>
       {/* the equipment column, always beside a model that has slots, unless the page around it chooses */}
       {equipment && !given && (

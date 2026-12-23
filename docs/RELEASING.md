@@ -1,0 +1,40 @@
+# Releases and updates
+
+How a release is made and how X4Kit updates itself. After CDKit's (its docs/RELEASING.md), smaller: one zip, no DLLs of
+its own, no runtime.
+
+## Making a release
+
+1. Raise `project(X4Kit VERSION X.Y.Z)` in `CMakeLists.txt`.
+2. Write what is new for modders in `CHANGELOG.md` under `## [X.Y.Z]`: it becomes the release's text and what X4Kit shows.
+3. Commit and push to `main`: only a clean `origin/main` is released.
+4. `python scripts/deploy.py --dry-run`, look at `build/deploy/vX.Y.Z/`, then without `--dry-run`.
+
+The script checks the UI, builds into its own folder (`build/deploy/build`), runs the tests and `verify --roundtrip` against
+the installed game, packs `X4Kit.exe`, `x4kit-cli.exe`, `web/` and the changelog into `X4Kit.zip`, refuses a package with a
+path of the computer's user in it, and publishes in `Moon-yungg/X4Kit-Releases`. `latest.json` goes up last. A broken upload is
+continued by running it again.
+
+The release's number (`X4KIT_BUILD_NUMBER`) is one more than the newest release's; editor and feed must carry the same one.
+A build of one's own has 0: it can look, but never offers an update to itself.
+
+## How X4Kit updates
+
+`host/updater.*` (WinHTTP, a worker thread), `host/update_feed.*` (what is accepted), `host/update_install.*` (the files);
+page: `frontend/src/shell/updates.tsx`.
+
+- Looks on its own unless switched off (setting `updates`, in the settings), every six hours at most, at the
+  start. It sends the program's name and nothing else. A failed look of its own stays silent.
+- The feed is `releases/latest/download/latest.json`. Accepted are only addresses of X4Kit's own releases, a size below
+  1 GB and a SHA-256; the zip must match both.
+- Windows' `tar.exe` unpacks it into `%TEMP%\X4Kit-update\<process>`. "Restart and install" asks about unsaved work, closes
+  the window, moves each replaced file to `.x4kit-replaced-N` beside the exe (a running file can be renamed, not
+  overwritten), puts the new ones in and starts X4Kit again with the same arguments. On a failure everything goes back and
+  the next start says why. The replaced files go at the next start; those an AI program's `x4kit-cli mcp` still runs from, later.
+- It refuses while another window of the same X4Kit is open, and in a folder it may not write to.
+
+AI programs cannot reach any of it (`update.*` is not in `host/mcp_methods.cpp`).
+
+Test without the network: `X4KIT_UPDATE_FEED=file:///C:/.../latest.json` with a `url` of `file:///...`; a build with number 0
+then counts as number 1. Tried that way on a copy of the editor (23 Dec 2026): question, notice, wrong checksum refused,
+download, restart, old files gone. The way through GitHub itself is untried until there is a second release.

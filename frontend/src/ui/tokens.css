@@ -5,6 +5,9 @@
 :root {
   /* Dark surfaces retain the mainline palette; shared edges are drawn by the soft shadows below. */
   --bg: #141518;
+  --splash: #01060f;               /* the splash picture's edge; the same in every theme, as the picture */
+  --splash-ring: rgba(255, 255, 255, 0.16);
+  --splash-ring-lit: #19c3ff;
   --pane: #1f2024;
   --raised: #2b2d32;
   --overlay: rgba(31, 32, 36, 0.97);

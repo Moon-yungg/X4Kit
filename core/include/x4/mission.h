@@ -47,6 +47,7 @@ struct MissionValue {
     std::string game_text, game_display;
     std::string via;           // the value is a variable's: the cue that sets it
     std::string ref;           // Ref: the entity kind ("ware", "faction", "sector", "ship" ...)
+    bool standing = false;     // a relation, -1 to 1 in the script: shown in the menu's points (Field::standing)
     bool spoken = false;       // GameText: a voice recording says it, which stays as it is
     double min = -std::numeric_limits<double>::infinity();
     double max = std::numeric_limits<double>::infinity();
@@ -229,6 +230,8 @@ public:
     bool own(const std::string& path) const;  // a file of the project, not of the game
 
     std::shared_ptr<const pugi::xml_document> document(const std::string& path, bool with_project = true) const;
+    std::string script_name(const std::string& path) const { return scan(path).script; }  // mdscript/@name
+    std::string project_dir() const;  // Extension::dir of the project: its own files are extensions/<dir>/
 
 private:
     const MissionScan& scan(const std::string& path) const;
@@ -238,7 +241,6 @@ private:
     void restructure(EditedFiles& files, const std::string& path, const MissionOp& op, int lang) const;
     void check(const pugi::xml_document& before, const pugi::xml_document& after) const;  // throws for new problems
     bool touched(const std::string& path) const;  // the project has a file at this path
-    std::string project_dir() const;  // Extension::dir of the project: its own files are extensions/<dir>/
     const std::set<TextKey>& changed_texts() const;  // game texts the project words differently, in any language
 
     std::shared_ptr<const GameFs> game_, base_;
@@ -250,6 +252,10 @@ private:
     mutable std::map<std::string, MissionScan> own_scans_;  // scripts the project touches
     mutable std::optional<std::set<TextKey>> changed_texts_;
     mutable std::shared_ptr<const Schema> schema_;  // loaded with the first change of steps
+    using ForeignNames = std::map<std::string, std::set<std::string>>;
+    std::shared_ptr<const ForeignNames> foreign_names() const;
+    mutable std::mutex foreign_mutex_;
+    mutable std::shared_ptr<const ForeignNames> foreign_;  // read with the first removal from a script of the game
 };
 
 // a script identifier as words: "$Reward_Ch7_Money" -> "Reward Ch7 Money", "AcceptMission" -> "Accept Mission"

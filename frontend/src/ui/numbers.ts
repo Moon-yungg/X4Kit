@@ -2,9 +2,10 @@
 
 const pageLanguage = () => (typeof document === "undefined" ? "" : document.documentElement.lang) || "en";
 
-// "0,25" to a German; no thousands separators, which are in the way while typing
-export function formatDecimal(n: number, digits?: number, language = pageLanguage()): string {
-  return n.toLocaleString(language, { useGrouping: false, minimumFractionDigits: digits ?? 0, maximumFractionDigits: digits ?? 15 });
+// "0,25" to a German. `group`: with thousands separators, to be looked at; never in a text being edited, where taking a
+// digit out of "216.984" would leave "216.94", another number
+export function formatDecimal(n: number, digits?: number, language = pageLanguage(), group = false): string {
+  return n.toLocaleString(language, { useGrouping: group, minimumFractionDigits: digits ?? 0, maximumFractionDigits: digits ?? 15 });
 }
 
 // The number in a typed text, null when there is none: with the language's thousands separators ("1.500" is 1500 to a
@@ -21,4 +22,12 @@ export function parseDecimal(text: string, language = pageLanguage()): number | 
   if (!/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(plain)) return null;
   const n = Number(plain);
   return Number.isFinite(n) ? n : null;
+}
+
+// a weight's part of all of them, as text: "9 %", "0,4 %"; "" where there is nothing to share
+export function shareText(weight: number, total: number, language = pageLanguage()): string {
+  if (!(total > 0) || !(weight >= 0)) return "";
+  const percent = (weight / total) * 100;
+  const text = (n: number) => new Intl.NumberFormat(language, { style: "percent", maximumFractionDigits: n < 10 ? 1 : 0 }).format(n / 100);
+  return percent > 0 && percent < 0.1 ? `< ${text(0.1)}` : text(percent);
 }

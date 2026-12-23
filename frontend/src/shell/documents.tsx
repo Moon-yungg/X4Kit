@@ -1,7 +1,7 @@
 // The document tabs: which page a tab id shows, its title and "*", saving and closing
 import type { IDockviewPanelHeaderProps, IDockviewPanelProps } from "dockview-react";
 import { useState, type FunctionComponent } from "react";
-import { discard, draftsOf, isDirty, parseEntityDoc, parseMissionDoc, parseTableDoc, saveDrafts, useDraft, useDraftVersion } from "../entities/drafts";
+import { discard, draftsOf, isDirty, kResearchTree, parseEntityDoc, parseMissionDoc, parseTableDoc, saveDrafts, useDraft, useDraftVersion } from "../entities/drafts";
 import { EntityDocument } from "../entities/EntityDocument";
 import { EntityIcon } from "../entities/EntityIcon";
 import { kindById, useEntities, useKinds } from "../entities/model";
@@ -25,9 +25,18 @@ import { FileView } from "../FileView";
 import { gameState, useGame, useGeneration } from "../game";
 import { t, useLanguage } from "../i18n";
 import { Glyph, glyph } from "../icons";
+import { ColoursPage } from "../interface/ColoursPage";
+import { MenuPage } from "../interface/MenuPage";
+import { menuTitle } from "../interface/menuState";
+import { useMenus } from "../interface/model";
+import { PicturesPage } from "../interface/PicturesPage";
 import { MapView, movedClusters } from "../map/MapView";
 import { MissionDocument } from "../missions/MissionDocument";
 import { kRewards, useMissions } from "../missions/model";
+import { useScripts } from "../scripts/model";
+import { ResearchTree } from "../research/ResearchTree";
+import { ScriptDocument } from "../scripts/ScriptDocument";
+import { ScriptTexts } from "../scripts/ScriptTexts";
 import { TextView } from "../TextView";
 import { Button, cx, Dialog, IconButton, toast, Boundary } from "../ui";
 import { AboutPage } from "./AboutPage";
@@ -56,7 +65,7 @@ export async function saveDocuments(docs: string[]): Promise<boolean> {
 
 let ask: ((doc: string) => void) | null = null;
 // what closing a tab would lose: a table's edits that no form of their own holds open
-const lost = (doc: string) => (parseTableDoc(doc) === null ? draftsOf(doc) : draftsOf(doc).filter((d) => !dockApi()?.getPanel(d)));
+const lost = (doc: string) => (parseTableDoc(doc) === null && doc !== kResearchTree ? draftsOf(doc) : draftsOf(doc).filter((d) => !dockApi()?.getPanel(d)));
 export function requestClose(doc: string) {
   if (lost(doc).length && ask) ask(doc);
   else closeDocument(doc);
@@ -122,6 +131,17 @@ function MissionTitle({ doc }: { doc: string }) {
   );
 }
 
+function ScriptTitle({ doc }: { doc: string }) {
+  useDraft(doc);
+  const id = doc.slice(7);
+  return (
+    <>
+      <span className="ui-glyph">{glyph(Glyph.Code)}</span>
+      <span className="tab-name">{useScripts().rows?.find((r) => r.id === id)?.name ?? id.split("/").pop()}{isDirty(doc) && " *"}</span>
+    </>
+  );
+}
+
 function CharacterTitle({ doc }: { doc: string }) {
   const draft = useDraft(doc);
   const id = doc.slice(doc.indexOf(":") + 1);
@@ -157,11 +177,16 @@ function AnimationTitle({ doc }: { doc: string }) {
 const pages: Record<string, { glyph: number; label: string }> = {
   start: { glyph: Glyph.Home, label: "Start" },
   texts: { glyph: Glyph.Translate, label: "Game texts" },
+  scripttexts: { glyph: Glyph.Translate, label: "Texts of your mod for scripts" },
   about: { glyph: Glyph.Info, label: "About X4Kit" },
   settings: { glyph: Glyph.Settings, label: "Settings" },
   check: { glyph: Glyph.CheckMark, label: "Check" },
   facerecorder: { glyph: Glyph.Camera, label: "Face recorder" },
+  uipictures: { glyph: Glyph.Image, label: "Pictures" },
   newship: { glyph: Glyph.Ship, label: "Import a ship" },
+  newmodule: { glyph: Glyph.Factory, label: "Import a station module" },
+  newweapon: { glyph: Glyph.Import, label: "Import a weapon" },
+  newcockpit: { glyph: Glyph.Import, label: "Import a cockpit, bridge or room" },
 };
 
 export function DocumentTab(props: IDockviewPanelHeaderProps) {
@@ -175,6 +200,8 @@ export function DocumentTab(props: IDockviewPanelHeaderProps) {
       onAuxClick={(e) => e.button === 1 && requestClose(id)}>
       {kind === "table" ? <TableTitle doc={id} /> : kind === "map" ? <MapTitle /> : kind === "entity" ? <EntityTitle doc={id} />
         : kind === "mission" ? <MissionTitle doc={id} />
+        : kind === "uicolours" ? <ColoursTab /> : kind === kResearchTree ? <ResearchTab /> : kind === "uimenu" ? <MenuTab doc={id} />
+        : kind === "script" ? <ScriptTitle doc={id} />
         : kind.endsWith("character") ? <CharacterTitle doc={id} />
         : kind.endsWith("animation") ? <AnimationTitle doc={id} />
         : file ? <><FileIcon name={file} directory={false} /><span className="tab-name">{file.split("/").pop()}</span></>
@@ -203,6 +230,18 @@ function MapTitle() {
   useDraftVersion();
   return <><span className="ui-glyph">{glyph(Glyph.Planet)}</span><span className="tab-name">{t("Galaxy map")}{movedClusters().length > 0 && " *"}</span></>;
 }
+function MenuTab({ doc }: { doc: string }) {
+  useDraftVersion();
+  return <><span className="ui-glyph">{glyph(Glyph.Window)}</span><span className="tab-name">{menuTitle(doc.slice(7), useMenus().data?.menus)}{isDirty(doc) && " *"}</span></>;
+}
+function ColoursTab() {
+  useDraftVersion();
+  return <><span className="ui-glyph">{glyph(Glyph.Color)}</span><span className="tab-name">{t("Colours")}{isDirty("uicolours") && " *"}</span></>;
+}
+function ResearchTab() {
+  useDraftVersion();
+  return <><span className="ui-glyph">{glyph(Glyph.Routes)}</span><span className="tab-name">{t("Research tree")}{isDirty(kResearchTree) && " *"}</span></>;
+}
 const TextsPanel = () => <TextView generation={useGeneration()} />;
 
 const panels: Record<string, FunctionComponent<IDockviewPanelProps<any>>> = {
@@ -213,14 +252,23 @@ const panels: Record<string, FunctionComponent<IDockviewPanelProps<any>>> = {
   entity: EntityPanel,
   table: ({ params }) => <CompareView kind={parseTableDoc(params.id) ?? ""} />,
   mission: ({ params }) => <MissionDocument id={parseMissionDoc(params.id) ?? ""} />,
+  script: ({ params }) => <ScriptDocument id={params.id.slice(7)} />,
+  scripttexts: () => <ScriptTexts />,
   character: ({ params }) => <CharacterDocument id={params.id.slice(10)} />,
   mycharacter: ({ params }) => <MyCharacterDocument id={params.id.slice(12)} />,
   newcharacter: ({ params }) => <ImportDocument id={params.id.slice(13)} />,
   newship: ({ params }) => <ShipImport id={params.id.slice(8)} />,
+  newmodule: ({ params }) => <ShipImport kind="module" id={params.id.slice(10)} />,
+  newweapon: ({ params }) => <ShipImport kind="weapon" id={params.id.slice(10)} />,
+  newcockpit: ({ params }) => <ShipImport kind="cockpit" id={params.id.slice(11)} />,
   animation: ({ params }) => <AnimationDocument path={params.id.slice(10)} />,
   myanimation: ({ params }) => <MyAnimationDocument id={params.id.slice(12)} />,
   newanimation: ({ params }) => <NewAnimationDocument page={params.id.slice(13)} />,
   facerecorder: ({ params }) => <PageSuspense fallback={null}><FaceRecorder doc={params.id} /></PageSuspense>,
+  uicolours: () => <ColoursPage />,
+  researchtree: () => <ResearchTree />,
+  uipictures: () => <PicturesPage />,
+  uimenu: ({ params }) => <MenuPage key={params.id} id={params.id.slice(7)} />,
   file: FilePanel,
   texts: TextsPanel,
   map: () => <MapView onSave={() => void saveDocument("map")} />,

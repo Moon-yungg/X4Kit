@@ -277,7 +277,9 @@ struct Loader {
         p.slot = slot;
         p.local = read_offset(con.node);
         p.world = base * con.world;
-        p.invisible = words(tags_of(con)).contains("collisiononly") || normalize_path(p.name).starts_with("triggerpart") ||
+        const auto tags = words(tags_of(con));
+        // ("geometryinvisible": 127 parts of game 8.00, bounding boxes, dummies and triggers)
+        p.invisible = tags.contains("collisiononly") || tags.contains("geometryinvisible") || normalize_path(p.name).starts_with("triggerpart") ||
                       normalize_path(p.name).starts_with("damagearea");
         for (auto shadow : {"shadow_box", "shadowbox", "shadowcaster", "shadow_catcher", "shadowcatcher"})
             if (normalize_path(p.name).find(shadow) != std::string::npos) p.invisible = true;
@@ -493,11 +495,14 @@ EquipmentSlots equipment_slots(const GameFs& fs, const AssetIndex& ix, std::stri
     if (!c) throw Error(mac.found->info.component.empty() ? std::format("{} has no component", name) : error);
     EquipmentSlots out;
     out.macro = mac.found->info.name;
+    // "component" marks an equipment's own side of the joint; the Star Wars mod writes it on its ships' slots too
+    static const std::set<std::string_view> equipment{"weapon", "missilelauncher", "turret", "missileturret", "shieldgenerator", "engine", "bomblauncher"};
+    const bool mounted = equipment.contains(mac.found->info.cls);
     for (auto& con : c->connections) {
         const auto tags = words(tags_of(con));
         EquipmentSlot s;
         s.kind = slot_kind(tags);
-        if (s.kind.empty() || tags.contains("component")) continue;
+        if (s.kind.empty() || (mounted && tags.contains("component"))) continue;
         s.name = con.node.attribute("name").as_string();
         s.tags = tags_of(con);
         for (auto size : {"extrasmall", "small", "medium", "large", "extralarge"})

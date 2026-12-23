@@ -14,8 +14,12 @@
 namespace x4 {
 
 struct MapResource {
-    std::string ware, yield, region;  // region: its definition (libraries/region_definitions.xml)
+    // region: its definition (libraries/region_definitions.xml); empty: an area of the sector itself (mapdefaults.xml), as
+    // the game has them since 9.00
+    std::string ware, yield, region;
     std::string connection;            // where its cluster places it; empty: by its name alone
+    std::string speed;                 // of a sector's area: how fast it is mined
+    int amount = 1;                    // likewise: how many of them
 };
 
 struct MapStation {

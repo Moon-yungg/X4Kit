@@ -16,7 +16,8 @@ moved cluster, nor whether a running save sees one.
 | zones | the sector macros |
 | gates | `galaxy.xml`: connections `ref="destination"`; both paths name cluster and sector connections |
 | names, sunlight, economy, security | `libraries/mapdefaults.xml`, one `dataset` per macro |
-| resources | `libraries/region_definitions.xml`: the regions placed in the cluster, and `globalregion_<sector macro>` |
+| resources, until 8.00 | `libraries/region_definitions.xml`: the regions placed in the cluster, and `globalregion_<sector macro>` |
+| resources, since 9.00 | `libraries/mapdefaults.xml`, the sector's `properties/resourceareas/resourcearea`: `ref` is `<size>_<ware>_<yield>_<speed>`, `amount` how many such areas; `resourcebounds` is the box they lie in. The map links them to the sector's form; `map.addRegion` refuses |
 | stations at the start | `libraries/god.xml` |
 | faction colours | `libraries/factions.xml` through the mappings in `libraries/colors.xml` |
 

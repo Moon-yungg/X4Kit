@@ -11,7 +11,8 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { bytes } from "../gameMaterials";
 import { t } from "../i18n";
-import { Checkbox, SelectField } from "../ui";
+import { useLargeView } from "../LargeView";
+import { Checkbox, cx, SelectField } from "../ui";
 
 const token = (name: string) => new Color(getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "gray");
 
@@ -155,6 +156,7 @@ export class View {
 export default function GlbView({ data, shapeName }: { data: string | string[]; shapeName?: (name: string) => string }) {
   const box = useRef<HTMLDivElement>(null);
   const view = useRef<View | null>(null);
+  const [large, sizeButton] = useLargeView();
   const [bones, setBones] = useState(false);
   const [error, setError] = useState("");
   const [shown, setShown] = useState(0);
@@ -189,7 +191,8 @@ export default function GlbView({ data, shapeName }: { data: string | string[]; 
   useEffect(() => view.current?.skeleton(bones), [bones, shown]);
   useEffect(() => view.current?.shape(shape), [shape, shown]);
   return (
-    <div className="glb-view" data-shown={shown}>
+    <div className={cx("glb-view", large && "view-large")} data-shown={shown}>
+      {sizeButton}
       <div className="glb-canvas" ref={box} />
       {error ? <p className="form-warning">{error}</p> : <Checkbox className="glb-bones" checked={bones} onChange={setBones} label={t("Show the bones")} />}
       {!error && shapeName && shapes.length > 0 && (

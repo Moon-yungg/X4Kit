@@ -375,7 +375,7 @@ struct ShipGame {
         file("a/" + name + "_data/main-lod0.xmf", std::string(q.begin(), q.end()));
     }
     void macro(const std::string& name, const std::string& properties, const std::string& connections) {
-        file("a/" + name + "_macro.xml", "<macros><macro name='" + name + "_macro' class='x'><component ref='" + name +
+        file("a/" + name + "_macro.xml", "<macros><macro name='" + name + "_macro' class='" + (name == "ship" ? "ship_s" : name) + "'><component ref='" + name +
                                              "'/><properties>" + properties + "</properties><connections>" + connections +
                                              "</connections></macro></macros>");
     }
@@ -399,7 +399,7 @@ struct ShipGame {
                             "tags='component engine small'><offset><position z='5'/>" + turn + "</offset></connection>");
         component("turret", "<connection name='c' tags='part'>" + part + "</connection>"
                             "<connection name='joint' tags='turret small component'/>");
-        component("dock", "<connection name='c' tags='part collisiononly '>" + part + "</connection><connection name='in' tags='dock'/>"
+        component("dock", "<connection name='c' tags='part collisiononly '>" + part + "</connection><connection name='b' tags='geometryinvisible part '>" + part + "</connection><connection name='in' tags='dock'/>"
                           "<connection name='ship' tags='component'/>");
         macro("ship", own_loadout, "<connection ref='con_dock'><macro ref='dock_macro' connection='ship'/></connection>"
                                    "<connection ref='con_named'><macro ref='engine_macro' connection='c'/></connection>"
@@ -466,7 +466,7 @@ TEST(model_connected_macros_and_loadout) {
     CHECK(g.at(m, "con_t1") && g.at(m, "con_t2") && !g.at(m, "con_big"));
     // a macro connection the component lacks is reported, a dock inside itself ends
     CHECK(g.at(m, "con_gone") && !g.at(m, "con_gone")->error.empty());
-    CHECK(g.at(m, "con_dock/in") && g.at(m, "con_dock/in")->parts == 1);
+    CHECK(g.at(m, "con_dock/in") && g.at(m, "con_dock/in")->parts == 2);
     CHECK(m.attachments.size() < 20);
     x4::ObjWriter w;
     x4::add_model(w, m);
@@ -516,6 +516,7 @@ TEST(equipment_slots_and_choices) {
     CHECK_EQ(s.slots[0].macro, std::string("engine_macro"));
     CHECK(s.slots[1].kind == "turret" && s.slots[1].group == "g_top" && s.slots[1].macro.empty());
     CHECK_EQ(s.slots[4].macro, std::string("engine_macro"));  // from the macro's own <connections>
+    CHECK(x4::equipment_slots(*g.fs, ix, "engine_macro").slots.empty());  // its own side of the joint is no slot
     CHECK_THROWS(x4::equipment_slots(*g.fs, ix, "nothing_macro"));
     CHECK_THROWS(x4::equipment_slots(*g.fs, ix, "ship_macro", "missing"));
 
@@ -564,7 +565,8 @@ TEST(model_parts_never_drawn) {
     ShipGame g("", "");
     auto ix = x4::AssetIndex::load(*g.fs);
     CHECK(!x4::load_model(*g.fs, ix, "ship").parts[0].invisible);
-    CHECK(x4::load_model(*g.fs, ix, "dock").parts[0].invisible);
+    const auto dock = x4::load_model(*g.fs, ix, "dock");
+    CHECK(dock.parts.size() == 2 && dock.parts[0].invisible && dock.parts[1].invisible);  // collisiononly, geometryinvisible
 }
 
 TEST(xmf_vertex_colors_and_masks) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatDecimal, parseDecimal } from "./numbers";
+import { formatDecimal, parseDecimal, shareText } from "./numbers";
 
 describe("numbers", () => {
   it("are read as the reader's language writes them", () => {
@@ -13,5 +13,16 @@ describe("numbers", () => {
         expect(parseDecimal(formatDecimal(n, undefined, language), language)).toBe(n);
     expect(formatDecimal(-13617.273, undefined, "de")).toBe("-13617,273");
     expect(formatDecimal(2, 2, "de")).toBe("2,00");
+    expect(formatDecimal(216984, undefined, "de", true)).toBe("216.984");
+    expect(formatDecimal(-13617.273, undefined, "en", true)).toBe("-13,617.273");
+    for (const n of [1500, 216984, 13617.273]) expect(parseDecimal(formatDecimal(n, undefined, "de", true), "de")).toBe(n);
+  });
+});
+
+describe("shareText", () => {
+  it("says a weight as its part of all", () => {
+    expect([shareText(7, 71, "en"), shareText(12, 71, "en"), shareText(71, 71, "en"), shareText(0, 5, "en")]).toEqual(["9.9%", "17%", "100%", "0%"]);
+    expect(shareText(1, 100000, "en")).toBe("< 0.1%");
+    expect([shareText(1, 0), shareText(NaN, 5)]).toEqual(["", ""]);
   });
 });

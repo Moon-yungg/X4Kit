@@ -90,7 +90,8 @@ struct LiteralToken {
     std::size_t pos = 0, len = 0;
     std::string prefix;  // "ware", "faction", "macro"; empty: a number
 };
-std::vector<LiteralToken> literal_tokens(std::string_view e);
+inline constexpr std::string_view kThingPrefixes[] = {"ware", "faction", "macro"};
+std::vector<LiteralToken> literal_tokens(std::string_view e, std::span<const std::string_view> prefixes = kThingPrefixes);
 
 struct NumberLiteral {
     std::string number, unit;
@@ -124,7 +125,7 @@ inline std::optional<std::string> string_literal(std::string_view s) {
     }
     return out;
 }
-inline std::vector<LiteralToken> literal_tokens(std::string_view e) {
+inline std::vector<LiteralToken> literal_tokens(std::string_view e, std::span<const std::string_view> prefixes) {
     std::vector<LiteralToken> out;
     for (std::size_t i = 0; i < e.size();) {
         if (e[i] == '\'') {  // a quoted text
@@ -143,7 +144,7 @@ inline std::vector<LiteralToken> literal_tokens(std::string_view e) {
             while (i < e.size() && (is_word(e[i]) || e[i] == '$' || e[i] == '.')) ++i;
             if (start > 0 && e[start - 1] == '.') continue;
             auto chain = e.substr(start, i - start);
-            for (std::string_view p : {"ware", "faction", "macro"})
+            for (std::string_view p : prefixes)
                 if (chain.starts_with(p) && chain.size() > p.size() + 1 && chain[p.size()] == '.') {
                     auto id = chain.substr(p.size() + 1);
                     if (auto dot = id.find('.'); dot != std::string_view::npos) id = id.substr(0, dot);
@@ -276,6 +277,18 @@ inline CueMap cues_of(const pugi::xml_document& doc) {
         }
     } walk(out);
     const_cast<pugi::xml_document&>(doc).traverse(walk);  // (reads only; pugixml has no const traversal)
+    return out;
+}
+
+// every cue the script signals, cancels or waits for by its plain name and does not have, with the first that names it
+inline std::map<std::string, pugi::xml_node> missing_cues(const pugi::xml_document& d) {
+    std::map<std::string, pugi::xml_node> out;
+    const auto cues = cues_of(d);
+    for (auto& x : d.select_nodes("//@cue | //param[@name='EndSignalCue']/@value")) {
+        const std::string v = x.attribute().value();
+        if (v.empty() || !is_upper(v[0]) || !std::all_of(v.begin(), v.end(), is_word) || cues.contains(v)) continue;
+        out.emplace(v, x.parent());
+    }
     return out;
 }
 

@@ -29,8 +29,43 @@ std::filesystem::path steam_path() {
         return {};
     return std::filesystem::path(buf);
 }
+
+std::vector<std::filesystem::path> steam_libraries(const std::filesystem::path& steam);
+
+// where the game may be when this user's Steam does not say it
+std::vector<std::filesystem::path> other_places() {
+    std::vector<std::filesystem::path> out;
+    wchar_t buf[1024];
+    DWORD size = sizeof(buf);
+    // Steam's folder as its installer notes it: there also when Steam never ran for this user
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\WOW6432Node\\Valve\\Steam", L"InstallPath", RRF_RT_REG_SZ, nullptr, buf, &size) == ERROR_SUCCESS)
+        for (auto& lib : steam_libraries(buf)) out.push_back(lib / "steamapps" / "common" / kSteamFolder);
+    // GOG: one key per game, by number
+    const std::wstring gog = L"SOFTWARE\\WOW6432Node\\GOG.com\\Games";
+    HKEY games = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, gog.c_str(), 0, KEY_ENUMERATE_SUB_KEYS, &games) == ERROR_SUCCESS) {
+        wchar_t id[256];
+        DWORD n = 256;
+        for (DWORD i = 0; i < 5000 && RegEnumKeyExW(games, i, id, &n, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS; ++i, n = 256) {
+            size = sizeof(buf);
+            if (RegGetValueW(HKEY_LOCAL_MACHINE, (gog + L"\\" + id).c_str(), L"path", RRF_RT_REG_SZ, nullptr, buf, &size) == ERROR_SUCCESS) out.emplace_back(buf);
+        }
+        RegCloseKey(games);
+    }
+    // a library neither knows any more (Windows set up anew), under the usual names on the built-in drives
+    const DWORD drives = GetLogicalDrives();
+    for (wchar_t d = L'C'; d <= L'Z'; ++d) {
+        const std::wstring root{d, L':', L'\\'};
+        if (!(drives >> (d - L'A') & 1) || GetDriveTypeW(root.c_str()) != DRIVE_FIXED) continue;
+        for (auto lib : {L"SteamLibrary", L"Steam", L"Games\\Steam", L"Games\\SteamLibrary", L"Program Files (x86)\\Steam"})
+            out.push_back(std::filesystem::path(root) / lib / "steamapps" / "common" / kSteamFolder);
+        for (auto own : {L"GOG Games", L"Games", L"GOG Galaxy\\Games", L"Program Files (x86)\\GOG Galaxy\\Games"}) out.push_back(std::filesystem::path(root) / own / kSteamFolder);
+    }
+    return out;
+}
 #else
 std::filesystem::path steam_path() { return {}; }
+std::vector<std::filesystem::path> other_places() { return {}; }
 #endif
 
 bool skip_loose(const std::string& key) {
@@ -74,6 +109,19 @@ std::filesystem::path find_game_folder() {
         auto cand = lib / "steamapps" / "common" / kSteamFolder;
         if (is_game_folder(cand)) return cand;
     }
+    for (auto& cand : other_places())
+        if (is_game_folder(cand)) return cand;
+    return {};
+}
+
+std::filesystem::path game_folder_near(const std::filesystem::path& p) {
+    if (p.empty()) return {};
+    if (is_game_folder(p)) return p;
+    for (auto below : {"", "common", "steamapps/common"})
+        if (auto cand = p / below / kSteamFolder; is_game_folder(cand)) return cand;
+    auto up = p;
+    for (int i = 0; i < 4 && up.has_relative_path(); ++i)
+        if (up = up.parent_path(); is_game_folder(up)) return up;
     return {};
 }
 

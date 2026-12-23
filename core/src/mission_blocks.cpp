@@ -23,6 +23,11 @@ Field number_field(const char* key, const char* label, double min, double max, c
     if (help) f.help = help;
     return f;
 }
+Field relation_field(const char* key, const char* label, double min) {
+    auto f = number_field(key, label, min, 1, nullptr, FieldType::Number, L("In points, counted from a neutral 0; the game's missions give 1 to 12. The better the relation already is, the less the same reward adds."));
+    f.standing = true;
+    return f;
+}
 Field ref_field(const char* key, const char* label, const char* kind, bool optional = false, const char* help = nullptr) {
     Field f{.key = key, .label = label, .type = FieldType::Ref, .ref = kind};
     f.optional = optional;
@@ -195,6 +200,86 @@ const char* passage_of(std::string_view id) {
       <param name="ObjectiveIsGroup" value="true"/>
     </cue>
     %end%
+  </cues>
+</cue>)~";
+    // the ship waits until the player is there (as gm_escort.xml's miner does), then the game's block sends it off, brings
+    // the attackers in and reports the end; it knows the docks of medium and large ships only
+    if (id == "escort")
+        return R"~(<cue name="Step_%n%" namespace="this" comment="x4kit:step:escort">
+  <conditions><event_cue_signalled/></conditions>
+  <actions>
+    <set_value name="$Task" exact="%text%"/>
+    <set_value name="$ShipFaction" exact="%faction%"/>
+    <set_value name="$AttackerFaction" exact="%enemy%"/>
+    <set_value name="$Attackers" exact="%amount%"/>
+    <find_sector name="$Sector" macro="%sector%"/>
+    <find_sector name="$Space" macro="%target%"/>
+    <find_station name="$Station" owner="$ShipFaction" space="$Space"/>
+    <do_if value="$Sector.exists and $Station.exists">
+      <get_safe_pos result="$Pos" sector="$Sector" min="5km" max="40km"/>
+      <create_ship name="$EscortShip" macro="%ship%" sector="$Sector" capturable="false" commandeerable="true">
+        <owner exact="$ShipFaction" overridenpc="true"/>
+        <pilot><select faction="$ShipFaction" tags="tag.aipilot"/></pilot>
+        <loadout><level exact="0.5"/></loadout>
+        <safepos value="$Pos"/>
+      </create_ship>
+      <create_order object="$EscortShip" id="'Wait'" immediate="true"><param name="holdfire" value="true"/></create_order>
+    </do_if>
+    <do_else>
+      <signal_cue cue="Failed"/>
+    </do_else>
+  </actions>
+  <cues>
+    <cue name="Step_%n%_Meet" onfail="cancel">
+      <conditions><check_value value="@$EscortShip.exists"/></conditions>
+      <cues>
+        <cue name="Step_%n%_Fly" ref="md.RML_FlyTo.FlyTo">
+          <param name="EndSignalCue" value="Step_%n%_There"/>
+          <param name="MissionCue" value="Start"/>
+          <param name="StartStep" value="1"/>
+          <param name="Target" value="$EscortShip"/>
+          <param name="Distance" value="5km"/>
+        </cue>
+      </cues>
+    </cue>
+    <cue name="Step_%n%_There">
+      <conditions><event_cue_signalled/></conditions>
+      <actions>
+        <do_if value="Step_%n%_There.$EndFeedbackValue" max="0">
+          <signal_cue cue="Failed"/>
+        </do_if>
+        <do_else>
+          <signal_cue cue="Step_%n%_Go"/>
+        </do_else>
+      </actions>
+    </cue>
+    <cue name="Step_%n%_Go">
+      <conditions><event_cue_signalled/></conditions>
+      <cues>
+        <cue name="Step_%n%_Run" ref="md.RML_Escort.Escort">
+          <param name="EndSignalCue" value="Step_%n%_Done"/>
+          <param name="MissionCue" value="Start"/>
+          <param name="StartStep" value="1"/>
+          <param name="ObjectiveText" value="$Task"/>
+          <param name="DepartureLocation" value="$Sector"/>
+          <param name="TargetLocation" value="$Station"/>
+          <param name="TargetShip" value="$EscortShip"/>
+          <param name="EnemyStrength" value="$Attackers"/>
+          <param name="NoBoost" value="true"/>
+          <param name="Faction" value="$ShipFaction"/>
+          <param name="EnemyFactions" value="$AttackerFaction"/>
+        </cue>
+      </cues>
+    </cue>
+    %end%
+    <cue name="Step_%n%_Ship_Left">
+      <conditions><event_cue_signalled cue="Cleanup"/></conditions>
+      <actions>
+        <do_if value="@$EscortShip.isoperational">
+          <create_order object="$EscortShip" id="'MoveDie'" immediate="true"><param name="mintime" value="120s"/></create_order>
+        </do_if>
+      </actions>
+    </cue>
   </cues>
 </cue>)~";
     if (id == "talk")
@@ -417,7 +502,7 @@ const std::vector<MissionBlock>& mission_blocks() {
                      {ref_field("ware", L("Item"), "item"), number_field("amount", L("Amount"), 1, 10000)}, "md/gm_prisonbreak.xml: add_inventory"});
         b.push_back({"relation", L("Reward: relation"), nullptr, "actions",
                      {ref_field("faction", L("Faction"), "faction"),
-                      number_field("value", L("Change"), -1, 1, nullptr, FieldType::Number, L("The game's missions give 0.001 to 0.02; 1 is the whole scale."))},
+                      relation_field("value", L("Change"), -1)},
                      "md/diplomacy.xml: add_faction_relation"});
         b.push_back({"ships", L("Ships appear"), L("New ships that patrol a sector."), "actions",
                      {ref_field("ship", L("Ship"), "ship"), number_field("amount", L("Amount"), 1, 30), ref_field("faction", L("Faction"), "faction"),
@@ -435,6 +520,13 @@ const std::vector<MissionBlock>& mission_blocks() {
                      {task, ref_field("ship", L("Ship"), "ship"), number_field("amount", L("Amount"), 1, 30), ref_field("faction", L("Faction"), "faction"),
                       ref_field("sector", L("Sector"), "sector")},
                      "md/gm_destroy_objects.xml: DestroyComponentsRef (md.RML_Destroy_Components.DestroyComponents)"});
+        b.push_back({"escort", L("Escort a ship"),
+                     L("The ship waits for the player, then flies to a station of its faction. Take a medium or large one: the game's escort knows no docks for others. The attackers are ships of the enemy faction that are nearby."),
+                     "step",
+                     {task, ref_field("ship", L("Ship"), "ship"), ref_field("faction", L("Faction"), "faction", false, L("Who owns the ship and the station it flies to.")),
+                      ref_field("sector", L("Start"), "sector"), ref_field("target", L("Destination"), "sector", false, L("The game picks one of the faction's stations there.")),
+                      ref_field("enemy", L("Attacked by"), "faction"), number_field("amount", L("Attackers"), 1, 20)},
+                     "md/gm_escort.xml: FlyTo_Ref, Escort_Ref (md.RML_Escort.Escort), CleanUp"});
         b.push_back({"talk", L("Talk to a station manager"), L("Done when the player has chosen your answer in the conversation."), "step",
                      {task, station_of, space, text_field("answer", L("Answer of the player")), text_field("line", L("Reply"), L("Shown as a message: there is no recording for it."))},
                      "md/gmc_improve_station_defences.xml: Report_Conman_Manager_Commhander, ..._Nextsection"});
@@ -456,7 +548,7 @@ const std::vector<Field>& new_mission_fields() {
             ref_field("faction", L("Faction"), "faction", false, L("Who offers it, at one of its stations.")),
             ref_field("sector", L("Sector"), "sector", true, L("Empty: anywhere in the galaxy.")), who,
             number_field("minimum", L("Player needs"), 0, 1e12, "Cr"), number_field("money", L("Reward"), 0, 1e12, "Cr"),
-            number_field("reputation", L("Relation"), 0, 1, nullptr, FieldType::Number, L("The game's missions give 0.001 to 0.02; 1 is the whole scale."))};
+            relation_field("reputation", L("Relation"), 0)};
     }();
     return fields;
 }
@@ -587,7 +679,7 @@ void relink_mission(pugi::xml_document& doc) {
     const char* type = "missiontype.other";
     if (kinds.size() == 1) {
         const auto& k = *kinds.begin();
-        type = k == "deliver" ? "missiontype.deliver" : k == "destroy" ? "missiontype.destroy" : k == "talk" ? "missiontype.talkto"
+        type = k == "deliver" ? "missiontype.deliver" : k == "destroy" ? "missiontype.destroy" : k == "talk" ? "missiontype.talkto" : k == "escort" ? "missiontype.escort"
              : k == "visit" || k == "station" ? "missiontype.explore" : type;
     }
     if (auto a = offer.attribute("type")) a.set_value(type);

@@ -42,6 +42,8 @@ EntityKind place(const char* id, const char* label, const char* plural, const ch
     k.id_attribute = "macro";
     k.name = "properties/identification/@name";
     k.description = "properties/identification/@description";
+    k.order = {{"properties", {"boundaries", "identification", "resources", "resourceareas", "resourcebounds", "sounds", "area", "backgroundcolor", "system", "worlds", "access", "map"}},
+               {"resourcebounds", {"center", "max"}}};
     return k;
 }
 
@@ -53,8 +55,30 @@ void add_universe_kinds(std::vector<EntityKind>& kinds) {
 
     auto sector = place("sector", L("Sector"), L("Sectors"), "Planet");
     sector.accept = [](const pugi::xml_node& d) { return part_of_galaxy(d, true); };
+    // since 9.00 what can be mined belongs to the sector; the id names all four sides of an area (regionyields.xml)
+    const std::vector<FieldChoice> steps = {{"verylow", L("Very low")}, {"low", L("Low")}, {"medium", L("Medium")}, {"high", L("High")}, {"veryhigh", L("Very high")}};
     sector.sections = {
         {"general", L("General"), "", {name, description}},
+        {"resources", L("Resources"), "rows", {
+            {.key = "resourceareas", .label = L("Resources"), .type = FieldType::Rows, .path = "properties/resourceareas/resourcearea",
+             .help = L("The game spreads these areas over the sector. One that is mined empty comes back at another place."), .repeats = true,
+             .columns = {{.key = "ware", .label = L("Ware"), .type = FieldType::Ref, .path = "@ref#1", .ref = "ware"},
+                         {.key = "amount", .label = L("How many areas"), .type = FieldType::Integer, .path = "@amount", .fallback = "1", .min = 1},
+                         {.key = "yield", .label = L("Yield"), .type = FieldType::Choice, .path = "@ref#2", .fallback = "medium", .choices = steps},
+                         {.key = "size", .label = L("Size"), .type = FieldType::Choice, .path = "@ref#0", .fallback = "sphere_small",
+                          .choices = {{"sphere_tiny", L("Tiny")}, {"sphere_small", L("Small")}, {"sphere_medium", L("Medium")}, {"sphere_large", L("Large")}, {"sphere_huge", L("Huge")}}},
+                         {.key = "speed", .label = L("Mining speed"), .type = FieldType::Choice, .path = "@ref#3", .fallback = "average",
+                          .choices = {{"veryslow", L("Very slow")}, {"slow", L("Slow")}, {"average", L("Average")}, {"fast", L("Fast")}, {"veryfast", L("Very fast")}}}}},
+        }, 900},
+        {"bounds", L("Where the resources lie"), "", {
+            {.key = "bounds_x", .label = L("East and west, up to"), .type = FieldType::Number, .path = "properties/resourcebounds/max/@x", .unit = L("m"),
+             .help = L("Half the length of the box the areas may lie in. Empty: the game decides."), .min = 0},
+            {.key = "bounds_y", .label = L("Up and down, up to"), .type = FieldType::Number, .path = "properties/resourcebounds/max/@y", .unit = L("m"), .min = 0},
+            {.key = "bounds_z", .label = L("North and south, up to"), .type = FieldType::Number, .path = "properties/resourcebounds/max/@z", .unit = L("m"), .min = 0},
+            {.key = "centre_x", .label = L("Middle: east"), .type = FieldType::Number, .path = "properties/resourcebounds/center/@x", .unit = L("m")},
+            {.key = "centre_y", .label = L("Middle: height"), .type = FieldType::Number, .path = "properties/resourcebounds/center/@y", .unit = L("m")},
+            {.key = "centre_z", .label = L("Middle: north"), .type = FieldType::Number, .path = "properties/resourcebounds/center/@z", .unit = L("m")},
+        }, 900},
         {"area", L("Conditions"), "", {
             share("sunlight", L("Sunlight"), "properties/area/@sunlight", L("How much energy solar power plants make here; 1 is normal.")),
             share("economy", L("Economy"), "properties/area/@economy", L("How busy the sector is, from 0 to 1.")),
@@ -75,7 +99,7 @@ void add_universe_kinds(std::vector<EntityKind>& kinds) {
     cluster.accept = [](const pugi::xml_node& d) { return part_of_galaxy(d, false); };
     cluster.sections = {
         {"general", L("General"), "", {name, description,
-            {.key = "music", .label = L("Music"), .path = "properties/sounds/music/@ref"},
+            {.key = "music", .label = L("Music"), .type = FieldType::Ref, .path = "properties/sounds/music/@ref", .ref = "music", .optional = true},
         }},
         {"planets", L("Planets"), "rows", {
             {.key = "planets", .label = L("Planets"), .type = FieldType::Rows, .path = "properties/system/planets/planet",
@@ -86,11 +110,24 @@ void add_universe_kinds(std::vector<EntityKind>& kinds) {
     cluster.compare = {"music"};
     kinds.push_back(cluster);
 
+    EntityKind music;
+    music.id = "music";
+    music.label = L("Music");
+    music.plural = L("Music");
+    music.glyph = "Music";
+    music.lookup = true;
+    music.file = "libraries/sound_library.xml";
+    music.rows = "/soundlibrary/sound";
+    music.name = "@description";  // "Music selection for Paranid core sectors": the library's own words, English only
+    music.accept = [](const pugi::xml_node& s) { return std::string_view(s.attribute("id").value()).starts_with("music"); };
+    kinds.push_back(music);
+
     EntityKind region;
     region.id = "region";
     region.label = L("Resource region");
     region.plural = L("Resource regions");
     region.area = "universe";
+    region.until = 899;  // (9.00 has none with resources any more)
     region.glyph = "Boxes";
     region.file = "libraries/region_definitions.xml";
     region.rows = "/regions/region";
@@ -123,6 +160,95 @@ void add_universe_kinds(std::vector<EntityKind>& kinds) {
     };
     region.compare = {"density", "radius"};
     kinds.push_back(region);
+
+    // the same places since 9.00: what one flies through, no longer what is mined there
+    EntityKind field = region;
+    field.id = "asteroidfield";
+    field.label = L("Asteroid field or nebula");
+    field.plural = L("Asteroid fields and nebulae");
+    field.since = 900;
+    field.until = 0;
+    field.accept = [](const pugi::xml_node& r) { return r.child("fields").child("asteroid") || r.child("fields").child("nebula"); };
+    field.name_text = [](const pugi::xml_node& r, const auto& name) {
+        std::string out;
+        auto add = [&](std::string_view ware) {
+            if (ware.empty()) return;
+            auto text = name("ware", ware);
+            if (out.find(text) == std::string::npos) out += (out.empty() ? "" : ", ") + text;
+        };
+        for (auto a : r.child("fields").children("asteroid")) {  // "asteroid_ore_xl"
+            std::string_view group = a.attribute("groupref").value();
+            if (group.starts_with("asteroid_")) add(group.substr(9, group.rfind('_') - 9));
+        }
+        for (auto n : r.child("fields").children("nebula")) add(n.attribute("resources").value());
+        return out;
+    };
+    field.sections = {region.sections[1]};
+    kinds.push_back(field);
+
+    // what "Medium" means for ore: the regions name a step, this list says how much that is
+    EntityKind amounts;
+    amounts.id = "regionyield";
+    amounts.label = L("Resource amounts");
+    amounts.plural = L("Resource amounts");
+    amounts.area = "universe";
+    amounts.until = 899;
+    amounts.glyph = "Boxes";
+    amounts.file = "libraries/regionyields.xml";
+    amounts.rows = "/regionyields/resource";
+    amounts.id_attribute = "ware";
+    amounts.name = "";
+    amounts.name_text = [](const pugi::xml_node& r, const auto& name) { return name("ware", r.attribute("ware").value()); };
+    amounts.sections = {{"yields", L("Yield"), "rows", {
+        {.key = "yields", .label = L("Yield"), .type = FieldType::Rows, .path = "yield",
+         .columns = {{.key = "name", .label = L("Yield"), .type = FieldType::Choice, .path = "@name", .choices = yields},
+                     {.key = "density", .label = L("Density"), .type = FieldType::Number, .path = "@resourcedensity", .min = 0},
+                     {.key = "replenish", .label = L("Time to grow back"), .type = FieldType::Number, .path = "@replenishtime", .min = 0},
+                     {.key = "speed", .label = L("Mining speed"), .type = FieldType::Number, .path = "@gatherspeedfactor", .min = 0}}},
+    }}};
+    kinds.push_back(amounts);
+
+    // the same since 9.00: a step holds an amount per ware, how fast it is mined is a list of its own
+    EntityKind step = amounts;
+    step.id = "resourceyield";
+    step.since = 900;
+    step.until = 0;
+    step.rows = "/regionyields/yields/yield";
+    step.id_attribute = "id";
+    step.name_text = nullptr;
+    step.sections = {{"yields", L("Yield"), "rows", {
+        {.key = "wares", .label = L("Yield"), .type = FieldType::Rows, .path = "ware",
+         .help = L("How much an area of this step holds, and how long after it was mined empty a new one appears."),
+         .columns = {{.key = "ware", .label = L("Ware"), .type = FieldType::Ref, .path = "@id", .ref = "ware"},
+                     {.key = "yield", .label = L("Amount in an area"), .type = FieldType::Integer, .path = "@yield", .min = 1},
+                     {.key = "respawn", .label = L("Comes back after"), .type = FieldType::Number, .path = "@respawndelay", .unit = L("min"), .min = -1}}},
+    }}};
+    kinds.push_back(step);
+
+    EntityKind speed = step;
+    speed.id = "gatherspeed";
+    speed.label = L("Mining speed");
+    speed.plural = L("Mining speeds");
+    speed.glyph = "Timer";
+    speed.rows = "/regionyields/gatherspeeds/gatherspeed";
+    speed.sections = {{"general", L("General"), "", {
+        {.key = "factor", .label = L("Mining speed"), .type = FieldType::Number, .path = "@factor", .help = L("1 is normal, 2 twice as fast."), .min = 0},
+        {.key = "rating", .label = L("Rating"), .type = FieldType::Integer, .path = "@rating", .help = L("The stars the game shows: 3 for each, 15 at most."), .min = 0, .max = 15},
+    }}};
+    speed.compare = {"factor", "rating"};
+    kinds.push_back(speed);
+
+    EntityKind extent = speed;
+    extent.id = "resourcesize";
+    extent.label = L("Resource area size");
+    extent.plural = L("Resource area sizes");
+    extent.glyph = "Boxes";
+    extent.rows = "/regionyields/boundaries/boundary";
+    extent.sections = {{"general", L("General"), "", {
+        {.key = "radius", .label = L("Radius"), .type = FieldType::Number, .path = "size/@r", .unit = L("m"), .min = 0},
+    }}};
+    extent.compare = {"radius"};
+    kinds.push_back(extent);
 
     // the map moves these; no area: the navigator does not list them
     EntityKind at;

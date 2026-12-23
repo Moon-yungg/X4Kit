@@ -16,4 +16,14 @@ loadSystemAccent();
 applyDensity();
 loadLanguage(pickLanguage())
   .catch(() => {})
-  .finally(() => createRoot(document.getElementById("root")!).render(<Boundary><App /></Boundary>));
+  .finally(() => createRoot(document.getElementById("root")!).render(<Boundary><App /></Boundary>))
+  .finally(hideSplash);
+
+// Two frames later the shell is painted; the picture then fades. No waiting for its own sake.
+function hideSplash() {
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const splash = document.getElementById("boot-splash");
+    splash?.classList.add("ready");
+    setTimeout(() => splash?.remove(), 300);
+  }));
+}

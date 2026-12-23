@@ -6,8 +6,13 @@
     <!-- the page talks to nothing but its own files (the face tracker included) -->
     <meta http-equiv="Content-Security-Policy" content="connect-src 'self' data: blob:" />
     <title>X4Kit</title>
+    <link rel="icon" href="/icon.png" />
+    <!-- the splash stands from the first paint until the shell is drawn (main.tsx), so its styles come before the script -->
+    <link rel="stylesheet" href="/src/ui/tokens.css" />
+    <link rel="stylesheet" href="/src/ui/boot.css" />
   </head>
   <body>
+    <div id="boot-splash" role="status" aria-label="X4Kit"><span class="boot-spinner" aria-hidden="true"></span></div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

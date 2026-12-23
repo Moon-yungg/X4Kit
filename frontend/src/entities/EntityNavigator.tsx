@@ -6,16 +6,18 @@ import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { useViewState } from "../services/viewState";
 import { openDocument, pinDocument, useWorkbench } from "../shell/workbench";
-import { Button, cx, EmptyState, ErrorState, GameText, SearchField, Skeleton, useRowHeight } from "../ui";
+import { Button, cx, EmptyState, ErrorState, GameText, IconButton, SearchField, Skeleton, useRowHeight } from "../ui";
 import "../ships/ships.css";
 import { MyShips } from "../ships/MyShips";
 import { columnsOf } from "./columns";
-import { entityDoc, isDirty, tableDoc, useDraftVersion } from "./drafts";
+import { entityDoc, isDirty, kResearchTree, tableDoc, useDraftVersion } from "./drafts";
+import { restore } from "./EntityDocument";
 import { EntityIcon } from "./EntityIcon";
-import { kindGlyph, useEntities, useKinds, type Summary } from "./model";
+import { kindGlyph, useEntities, useKinds, useRemoved, type Summary } from "./model";
 import { useGalaxyMembers } from "../map/galaxyChoice";
 
-type Line = { group: string; count: number; open: boolean } | { row: Summary };
+type Line = { group: string; count: number; open: boolean } | { row: Summary; gone?: boolean };
+const kGone = "\0removed";  // the group of what the mod took out, always the last
 
 export function EntityNavigator({ area }: { area: string }) {
   const kinds = useKinds().filter((k) => k.area === area);
@@ -29,6 +31,7 @@ export function EntityNavigator({ area }: { area: string }) {
     const of = kind.id === "sector" ? members.sectors : members.clusters;
     return of.size ? all.filter((r) => of.has(r.id.toLowerCase())) : all;
   }, [all, members, kind?.id]);
+  const removed = useRemoved(kind?.id);
   const [query, setQuery] = useState("");
   const [onlyMine, setOnlyMine] = useState(false);
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
@@ -51,15 +54,19 @@ export function EntityNavigator({ area }: { area: string }) {
       const g = r.groupName ? t(r.groupName) : "";
       groups.set(g, [...(groups.get(g) ?? []), r]);
     }
-    if (groups.size <= 1) return hits.map((row): Line => ({ row }));
+    const there = new Set(rows?.map((r) => r.id));  // (the two lists come one after the other)
+    const lost = removed.filter((r) => !there.has(r.id) && words.every((w) => `${r.name} ${r.id}`.toLowerCase().includes(w))).sort((a, b) => a.name.localeCompare(b.name));
+    const lostOpen = words.length > 0 || !closed.has(kGone);
+    const last: Line[] = lost.length ? [{ group: kGone, count: lost.length, open: lostOpen }, ...(lostOpen ? lost.map((row): Line => ({ row, gone: true })) : [])] : [];
+    if (groups.size <= 1) return [...hits.map((row): Line => ({ row })), ...last];
     // sizes keep the game's order; names sort; what has no group stands last
     const order = [...groups.keys()].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : sizeRank(a) - sizeRank(b) || a.localeCompare(b)));
-    return order.flatMap((g): Line[] => {
+    return [...order.flatMap((g): Line[] => {
       const list = groups.get(g)!;
       const open = words.length > 0 || !closed.has(g);
       return [{ group: g, count: list.length, open }, ...(open ? list.map((row): Line => ({ row })) : [])];
-    });
-  }, [rows, query, onlyMine, closed]);
+    }), ...last];
+  }, [rows, removed, query, onlyMine, closed]);
 
   const virtual = useVirtualizer({ count: lines.length, getScrollElement: () => box.current, estimateSize: () => height, overscan: 12 });
   const at = lines.findIndex((l) => "row" in l && kind && entityDoc(kind.id, l.row.id) === active);
@@ -80,11 +87,17 @@ export function EntityNavigator({ area }: { area: string }) {
   return (
     <div className="navigator">
       {area === "ships" && (  // (own models as ships: ships/ShipImport.tsx)
-        <div className="ship-new"><Button icon={Glyph.Import} variant="primary" onClick={() => openDocument("newship:new")}>{t("Import a ship")}</Button></div>
+        <div className="ship-new"><Button icon={Glyph.Import} variant="primary" onClick={() => openDocument("newship:new")}>{t("Import a ship")}</Button>
+          <Button icon={Glyph.Import} onClick={() => openDocument("newweapon:new")}>{t("Import a weapon")}</Button>
+          <Button icon={Glyph.Import} onClick={() => openDocument("newcockpit:new")}>{t("Import a cockpit, bridge or room")}</Button></div>
       )}
-      {area === "ships" && (
-        <MyShips />
+      {area === "stations" && (
+        <div className="ship-new"><Button icon={Glyph.Import} variant="primary" onClick={() => openDocument("newmodule:new")}>{t("Import a station module")}</Button></div>
       )}
+      {area === "ships" && <MyShips />}
+      {area === "ships" && <MyShips kind="weapon" />}
+      {area === "ships" && <MyShips kind="cockpit" />}
+      {area === "stations" && <MyShips kind="module" />}
       <div className="nav-kinds" role="tablist" aria-orientation="vertical">
         {kinds.map((k) => (
           <button key={k.id} type="button" role="tab" aria-selected={k === kind} className={cx("nav-kind", k === kind && "nav-kind-active")}
@@ -98,6 +111,7 @@ export function EntityNavigator({ area }: { area: string }) {
           </button>
         ))}
       </div>
+      {kind.id === "research" && <div className="ship-new"><Button icon={Glyph.Routes} onClick={() => openDocument(kResearchTree)}>{t("Research tree")}</Button></div>}
       <div className="nav-search">
         <SearchField value={query} onChange={setQuery} placeholder={t("Search %1", t(kind.plural))} list={box} />
         <button type="button" className={cx("nav-mine", onlyMine && "nav-mine-on")} aria-pressed={onlyMine} title={t("Only what your mod changes")} onClick={() => setOnlyMine(!onlyMine)}>
@@ -134,18 +148,22 @@ export function EntityNavigator({ area }: { area: string }) {
                   return (
                     <div key={"g:" + l.group} className="nav-group" style={style} onClick={() => show(v.index, true)}>
                       <span className="ui-glyph" aria-hidden="true">{glyph(l.open ? Glyph.ChevronDown : Glyph.ChevronRight)}</span>
-                      {l.group || t("Other")}
+                      {l.group === kGone ? t("Removed by your mod") : l.group || t("Other")}
                       <span className="nav-count">{l.count}</span>
                     </div>
                   );
                 const doc = entityDoc(kind.id, l.row.id);
                 return (
-                  <div key={l.row.id} role="option" aria-selected={v.index === at} data-entity={l.row.id} title={l.row.id} style={style}
-                    className={cx("nav-row", v.index === at && "nav-row-active", l.row.modified && "nav-row-changed", l.row.added && "nav-row-added")}
+                  <div key={(l.gone ? "x:" : "") + l.row.id} role="option" aria-selected={v.index === at} data-entity={l.row.id} title={l.row.id} style={style}
+                    className={cx("nav-row", v.index === at && "nav-row-active", l.row.modified && "nav-row-changed", l.row.added && "nav-row-added", l.gone && "nav-row-gone")}
                     onClick={() => show(v.index, true)} onDoubleClick={() => show(v.index, false)}>
                     <EntityIcon kind={kind.id} icon={l.row.icon} />
                     <span className="nav-name">{l.row.marked ? <GameText text={l.row.marked} /> : l.row.name}{isDirty(doc) && " *"}{twice.has(l.row.name) && l.row.name !== l.row.id && <span className="nav-id">{l.row.id}</span>}</span>
                     {(l.row.modified || l.row.added) && <span className="nav-mark" title={l.row.added ? t("New in your mod") : t("Changed by your mod")} />}
+                    {l.gone && <IconButton icon={Glyph.Undo} label={t("Restore %1", l.row.name)} onClick={(e) => {
+                      e.stopPropagation();
+                      void restore(kind.id, l.row.id, l.row.name);
+                    }} />}
                   </div>
                 );
               })}

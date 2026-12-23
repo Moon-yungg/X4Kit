@@ -68,6 +68,10 @@ XML patches
                                      new wares/jobs/factions go in by plain append, not after a neighbour)
   (<base>/<original> may be game:<path>: the merged game file)
 
+AI programs (docs/MCP.md)
+  mcp [--alone] [--tools]            an MCP server over stdin and stdout: everything the editor can do, as tools. Works
+                                     in the open X4Kit window, else (or with --alone, --project) by itself; --tools lists them
+
 texts (t/0001-lNNN.xml merged; default English 44, German 49; ids missing in a language fall back to English)
   text <page> <id> [--lang N] [--raw]  the text as the player reads it: references, comments, escapes resolved
   text --resolve <text> [--lang N]   resolve a value from game data, e.g. "{20101,10101}"
@@ -95,6 +99,15 @@ entities (wares, ships, factions ... as forms, docs/ENTITIES.md; --lang N names 
                                      a copy of its own (ships and modules with their own macro), or take it out
   entity --changes                   what the one --project changes, in plain words
 
+interface (colours, pictures and own menus; docs/formats/ui.md; the palette and its places: entity colour, uiplace)
+  ui colour <place> #rrggbb[aa] [--glow G]
+                                     a colour of its own for one place, e.g. crosshair_crosshair, in the one --project
+  ui pictures [--find <text>]        the interface's pictures: name, size, file; * replaced, + added by the project
+  ui picture <name> <file.png> | --reset    your picture there (or a new name), or the game's again
+  ui menus | menu <id> [--from <file.json> | --remove]
+                                     the project's own menus; --from writes one from its JSON; ui pages: what a button
+                                     can open
+
 missions (Mission Director scripts md/*.xml as a course of steps, docs/MISSIONS.md; --lang N as for entities)
   mission [--find <text>]            every script that offers or starts a mission: path, name, group, its missions
   mission <script> [--all]           its texts and steps with the values one can change (key = value); --all: also
@@ -112,7 +125,22 @@ missions (Mission Director scripts md/*.xml as a course of steps, docs/MISSIONS.
   mission --check                    read-only sweep over every script: saving each value as it is changes nothing,
                                      changing them all changes those attributes only, one alone is a one-op patch
 
+scripts (all Mission Director scripts, whatever they are about, docs/SCRIPTS.md; --lang N as for entities)
+  script [--find <text>] [--mine]    every script: path, name, group; AI scripts too (shown only)
+  script <script> [--source]         its cues, triggers and actions with their places; --source: as XML
+  script <script> --check [--from <file>]  what the game's schema says; of a file with an edited text of it
+  script <script> --from <file> [--force]  save an edited text: a patch of the one --project, or its own file
+  script <script> set <place> <attribute>=<value> ...  |  insert <place> [conditions/|actions/|cues/]<element> <attribute>=<value> ...
+                  remove|duplicate|up|down <place>  |  rename <place> <name>  |  delete  |  --revert
+  script new <file> empty|start|repeat|count|event_... <name>=<value> ...
+                                     a script of the project's own; repeat, count: interval=, begin=, step=
+  script --references <kind>:<id>    the scripts that name a ware, faction, ship, sector ... and where
+  script --describe mdscript/cues/cue/actions/set_value   what the schema offers there
+  script --texts | script text <words>   the project's own texts for scripts; add one
+  script --check                     read-only sweep over every script
+
 spoken lines (their lip sync files; docs/ANIMATIONS.md, "Webcam")
+  music [<id>]                       the pieces of music of the sound library; <id>: its recordings and their share
   voice [--lang N] [--find <text>]   the voices: page, number of lines, whose; --find: lines that contain <text>
   voice <line> [--remove]            what moves the mouth in a line, e.g. l049/10201/1000001; --remove: the one
                                      --project's own lip sync for it
@@ -135,6 +163,7 @@ models (*.xmf geometry, *.xac characters; OBJ is right-handed, y up; docs/format
         [--textures <dir>]           also for `model`: the materials' textures as PNG in <dir>, named by the MTL, and
                                      the vertex tint in the OBJ; without it the MTL names the game's files
   mesh --rewrite [text]              read and write every .xmf: must come out byte for byte (all cores, minutes)
+  mesh --rewrite-ani [text]          the same for every .ani (part animations)
   mesh --check-shapes [text]         build every part's collision shapes (.jcs) from its collision mesh and compare
   mesh --check [text]                parse and triangulate every .xmf/.xac (path containing text): counts,
                                      layouts seen, errors, time
@@ -1353,6 +1382,7 @@ int mesh_check(const std::string& filter) {
 }
 
 int cmd_mesh(const Args& a) {
+    if (a.has("rewrite-ani")) return ani_rewrite(game(), a.pos.size() >= 2 ? x4::normalize_path(a.pos[1]) : std::string());
     if (a.has("rewrite")) return xmf_rewrite(game(), a.pos.size() >= 2 ? x4::normalize_path(a.pos[1]) : std::string());
     if (a.has("check")) {
         int r = mesh_check(a.pos.size() >= 2 ? x4::normalize_path(a.pos[1]) : std::string());
@@ -2077,9 +2107,10 @@ int main(int argc, char** argv) {
             else if (s == "--as" || s == "--title" || s == "--like" || s == "--skeleton" || s == "--slot" || s == "--rigid" || s == "--max-texture")
                 a.opt[s.substr(2)] = value();
             else if (s == "--forward" || s == "--up" || s == "--scale" || s == "--picture") a.opt[s.substr(2)] = value();  // ship import
-            else if (s == "--point") a.opt["point"] += value() + "\n";  // repeatable
-            else if (s == "--clip" || s == "--speed" || s == "--loop" || s == "--way") a.opt[s.substr(2)] = value();
-            else if (s == "--duplicate" || s == "--table" || s == "--sort") a.opt[s.substr(2)] = value();
+            else if (s == "--point" || s == "--piece" || s == "--part" || s == "--for") a.opt[s.substr(2)] += value() + "\n";  // repeatable
+            else if (s == "--bullet" || s == "--kind") a.opt[s.substr(2)] = value();
+            else if (s == "--clip" || s == "--speed" || s == "--loop" || s == "--way" || s == "--glow") a.opt[s.substr(2)] = value();
+            else if (s == "--duplicate" || s == "--table" || s == "--sort" || s == "--references" || s == "--describe" || s == "--from" || s == "--data") a.opt[s.substr(2)] = value();
             else if (s == "--lang" || s == "--resolve" || s == "--find") a.opt[s.substr(2)] = value();
             else if (s == "-o" || s == "--replace-threshold") a.opt[s == "-o" ? "o" : s.substr(2)] = value();
             else if (s == "-h" || s == "--help") { std::cout << kUsage; return 0; }
@@ -2091,6 +2122,16 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
+#ifdef X4KIT_MCP
+    if (!a.pos.empty() && a.pos[0] == "mcp") {  // (its backend finds the folders as the editor does, with the settings)
+        try {
+            return cmd_mcp({a.pos, a.opt, {}, {}}, g_fs_options);
+        } catch (const std::exception& e) {
+            std::cerr << "error: " << e.what() << "\n";
+            return 1;
+        }
+    }
+#endif
     // the player's folder: their extension choices, their extensions folder, their debug log
     if (!g_no_user && g_fs_options.user_folder.empty()) g_fs_options.user_folder = x4::find_user_folder();
     if (g_no_user) g_fs_options.user_folder.clear();
@@ -2127,12 +2168,18 @@ int main(int argc, char** argv) {
         if (c == "text") return cmd_text(a);
         if (c == "entity") return cmd_entity(a);
         if (c == "mission") return cmd_mission({a.pos, a.opt, {}, {}}, g_fs_options);
+        if (c == "script") return cmd_script({a.pos, a.opt, {}, {}}, g_fs_options);
         if (c == "map") return cmd_map(a);
         if (c == "macro") return cmd_macro(a);
         if (c == "mesh") return cmd_mesh(a);
         if (c == "scene") return cmd_scene({a.pos, a.opt, {}, {}});
         if (c == "ship") return cmd_ship({a.pos, a.opt, {}, {}}, g_fs_options);
         if (c == "model") return cmd_model(a);
+        if (c == "music") return cmd_music({a.pos, a.opt, {}, {}}, game());
+        if (c == "ui") {
+            const ProjectStore opened;
+            return cmd_ui({a.pos, a.opt, g_fs_options.extension_folders, {}}, *opened.store, *opened.without);
+        }
         if (c == "voice") return cmd_voice({a.pos, a.opt, g_fs_options.extension_folders, {}}, game());
         if (c == "motion") {
             const auto projects = g_fs_options.extension_folders;

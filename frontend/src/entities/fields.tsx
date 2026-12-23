@@ -10,7 +10,10 @@ import { entityDoc } from "./drafts";
 import { EntityIcon } from "./EntityIcon";
 import { EntityPicker } from "./EntityPicker";
 import { joinTags, splitTags } from "./tags";
-import { kindById, pageOf, refText, sameValue, textValue, useSummary, type Field, type Value } from "./model";
+import { kindById, pageOf, refId, refText, sameValue, textValue, useSummary, type Field, type Value } from "./model";
+import { FilmButton } from "./FilmPlayer";
+import { MusicButton } from "./MusicPlayer";
+import { fromPoints, toPoints } from "./loadout";
 
 const number = (v: Value | undefined): number | null => {
   const n = v?.text ? Number(v.text) : NaN;
@@ -26,6 +29,9 @@ export const showValue = (v: Value | undefined): string => {
 export function NumberInput({ field, value, onChange, label }: { field: Field; value: Value; onChange: (v: Value) => void; label?: string }) {
   const n = number(value);
   const name = label ?? t(field.label);
+  // the file's relation runs over orders of magnitude (0.01 is 10 points, 0.1 is 20): nobody reads it as it stands
+  if (field.standing && n !== null)
+    return <NumberField value={toPoints(n)} min={field.min === 0 ? 0 : -30} max={30} digits={0} step={1} ariaLabel={name} onCommit={(next) => onChange(textValue(fromPoints(next)))} />;
   if (n === null)
     return (
       <TextField
@@ -37,7 +43,7 @@ export function NumberInput({ field, value, onChange, label }: { field: Field; v
           const parsed = parseDecimal(text);
           if (text.trim() === "") return;
           if (parsed === null) return false;
-          onChange(textValue(numberText(parsed)));
+          onChange(textValue(field.standing ? fromPoints(Math.max(-30, Math.min(30, parsed))) : numberText(parsed)));
         }}
       />
     );
@@ -51,16 +57,21 @@ export function NumberInput({ field, value, onChange, label }: { field: Field; v
       step={step}
       ariaLabel={name}
       disabled={field.readonly}
+      ungrouped={field.ungrouped}
       onCommit={(next) => onChange(textValue(numberText(next)))}
     />
   );
 }
 
+// kinds chosen by their looks: the picker shows the highlighted one large
+const pictured = new Set(["startpicture", "playercharacter", "factionicon", "raceicon", "factionbanner", "factioncolor", "colour"]);
+
 export function RefInput({ field, value, onChange }: { field: Field; value: Value; onChange: (v: Value) => void }) {
   const [picking, setPicking] = useState(false);
   const known = field.ref && kindById(field.ref);
-  const row = useSummary(known ? field.ref : undefined, value.text);
-  const page = pageOf(field.ref, row, value.text);
+  const target = refId(field, value.text);
+  const row = useSummary(known ? field.ref : undefined, target);
+  const page = pageOf(field.ref, row, target);
   if (!known) return <TextField value={value.text} ariaLabel={t(field.label)} onCommit={(v) => onChange(textValue(v))} />;
   if (field.readonly)
     return (
@@ -72,18 +83,20 @@ export function RefInput({ field, value, onChange }: { field: Field; value: Valu
   return (
     <>
       <ValueButton className="ref-value" aria-label={t(field.label)} onClick={() => setPicking(true)}>
-        {value.text && <EntityIcon kind={known.id} id={value.text} />}
-        <span>{value.display || value.text || t("none")}</span>
+        {value.text && <EntityIcon kind={known.id} id={target} />}
+        <span title={value.display || value.text}>{value.display || value.text || (field.optional === false ? t("Choose\u2026") : t("none"))}</span>
       </ValueButton>
       {value.text && page && (
         <IconButton icon={Glyph.Open} label={t("Open %1", value.display || value.text)} onClick={() => openDocument(entityDoc(page.kind, page.id))} />
       )}
       {field.optional && value.text && <IconButton icon={Glyph.Cancel} label={t("Remove %1", value.display || value.text)} onClick={() => onChange(textValue(""))} />}
+      {(known.id === "music" || known.id === "voicesequence") && target && <MusicButton kind={known.id} id={target} />}
+      {known.id === "film" && target && <FilmButton id={target} name={value.display || target} />}
       {picking && (
         <EntityPicker
           kind={known.id}
-          current={row?.id ?? value.text}
-          size={known.id === "startpicture" || known.id === "playercharacter" ? 220 : undefined}
+          current={row?.id ?? target}
+          size={pictured.has(known.id) ? 220 : undefined}
           onCancel={() => setPicking(false)}
           onPick={(id, name, picked) => {
             setPicking(false);
@@ -184,12 +197,7 @@ export function FieldControl({ field, value, onChange }: { field: Field; value: 
     case "name": {
       const shown = value.source ?? value.display ?? value.text;
       const long = shown.length > 70 || field.key === "description";
-      return (
-        <div className="name-field">
-          <TextField ariaLabel={label} value={shown} multiline={long} rows={long ? 4 : undefined} onCommit={(v) => v === shown || !v.trim() ? undefined : onChange(textValue(v))} />
-          <Translations field={field.key} multiline={long} />
-        </div>
-      );
+      return <TextField ariaLabel={label} value={shown} multiline={long} rows={long ? 4 : undefined} onCommit={(v) => v === shown || !v.trim() ? undefined : onChange(textValue(v))} />;
     }
     default:
       return <TextField ariaLabel={label} value={value.text} readOnly={field.readonly} onCommit={(v) => onChange(textValue(v))} />;
@@ -208,26 +216,35 @@ export function Delta({ value, game }: { value: Value; game?: Value }) {
   );
 }
 
-export function FieldRow({ field, value, game, dirty, onChange }: {
+// Every control has the same width; right of it stands a slot of fixed width for the unit or the languages, and what
+// differs from the game goes on a line of its own, so that no box moves when a value changes
+export function FieldRow({ field, value, game, dirty, onChange, own = false }: {
   field: Field;
   value: Value;
   game?: Value;
   dirty: boolean;
   onChange: (v: Value) => void;
+  own?: boolean;  // a field of the page's entity itself (not of a row in it): a name can be translated
 }) {
   const changed = game !== undefined && !sameValue(value, game);
+  const was = field.ungrouped ? (game?.text ?? "") : showValue(game);
   return (
     <div className={cx("form-row", changed && "form-row-changed", dirty && "form-row-dirty")} data-field={field.key}>
       <span className="form-label" title={field.help ? t(field.help) : undefined}>
         {t(field.label)}
         {field.help && <span className="ui-glyph form-help" aria-hidden="true">{glyph(Glyph.Info)}</span>}
       </span>
-      <div className="form-control">
-        <FieldControl field={field} value={value} onChange={onChange} />
-        {field.unit && <span className="form-unit">{t(field.unit)}</span>}
-        <Delta value={value} game={game} />
+      <div className="form-control form-control-field">
+        <div className="form-box"><FieldControl field={field} value={value} onChange={onChange} /></div>
+        <div className="form-slot">
+          {field.unit ? <span className="form-unit">{t(field.unit)}</span> : own && field.type === "name" && <Translations field={field.key} label={t(field.label)} multiline={(value.source ?? value.display ?? value.text).length > 70} />}
+        </div>
         {changed && !field.readonly && (
-          <IconButton icon={Glyph.Reset} label={t("Back to the game's value: %1", showValue(game))} onClick={() => onChange(game!)} />
+          <div className="form-changed">
+            <span className="form-was" title={was}>{t("In the game: %1", was)}</span>
+            <Delta value={value} game={game} />
+            <IconButton icon={Glyph.Reset} label={t("Back to the game's value: %1", was)} onClick={() => onChange(game!)} />
+          </div>
         )}
       </div>
     </div>

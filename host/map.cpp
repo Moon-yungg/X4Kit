@@ -86,7 +86,7 @@ json handle_map(const x4::EntityStore& store, const x4::AssetIndex& index, const
         json sectors = json::array();
         for (auto& s : c.sectors) {
             json resources = json::array();
-            for (auto& r : s.resources) resources.push_back({{"ware", r.ware}, {"yield", r.yield}, {"region", r.region}, {"connection", r.connection}});
+            for (auto& r : s.resources) resources.push_back({{"ware", r.ware}, {"yield", r.yield}, {"region", r.region}, {"connection", r.connection}, {"speed", r.speed}, {"amount", r.amount}});
             json stations = json::array();
             for (auto& p : s.stations) stations.push_back({{"id", p.id}, {"owner", p.owner}, {"type", p.type}});
             sectors.push_back({{"own", own(s.macro)}, {"macro", s.macro}, {"name", s.name}, {"x", s.x}, {"z", s.z}, {"sunlight", s.sunlight},
@@ -99,7 +99,8 @@ json handle_map(const x4::EntityStore& store, const x4::AssetIndex& index, const
     for (auto& f : map.factions) factions.push_back({{"id", f.id}, {"name", f.name}, {"color", {f.r, f.g, f.b}}});
     // (adding to the map writes into the game's own galaxy only: map_edit.cpp)
     return {{"clusters", clusters}, {"links", links}, {"factions", factions}, {"notes", map.notes}, {"galaxy", galaxy},
-            {"galaxies", choices}, {"editable", galaxy == x4::kGalaxyMacro}};
+            {"galaxies", choices}, {"editable", galaxy == x4::kGalaxyMacro},
+            {"regions", std::atoi(store.game().game_version().c_str()) < 900}};
 }
 
 }  // namespace x4host

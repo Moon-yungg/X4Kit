@@ -1,4 +1,12 @@
 /* the galaxy map: SVG in map units, strokes and names in screen pixels */
+/* the scale of a value, little to much: blue, teal, green, yellow, orange */
+:root {
+  --map-step-1: #5470d6;
+  --map-step-2: #22a3b8;
+  --map-step-3: #58bf5c;
+  --map-step-4: #e8d13c;
+  --map-step-5: #ff7a33;
+}
 .map-page { display: flex; flex-direction: column; height: 100%; background: var(--pane); }
 .map-page .ui-combo { flex: 0 0 160px; width: 160px; min-width: 160px; }
 .map-search { flex: 0 1 190px; min-width: 110px; display: flex; }
@@ -35,6 +43,10 @@
 .map-row, .map-legend { display: flex; align-items: center; gap: var(--space-8); min-height: 24px; flex: none; }
 .map-legend { border: 0; padding: 0 var(--space-4); border-radius: var(--radius-field); background: none; text-align: left; cursor: pointer; }
 .map-legend:hover { background: var(--hover); }
+.map-legend-on { background: var(--accent-soft); }
+.map-step { width: 14px; height: 14px; border-radius: 3px; flex: none; }
+.map-step-none { border: 1px solid var(--text-dim); }
+.map-scale { flex: none; display: flex; flex-direction: column; gap: var(--space-4); }
 .map-swatch { width: 10px; height: 10px; border-radius: var(--radius-full); flex: none; }
 .map-label { color: var(--text-dim); }
 .map-count { margin-left: auto; color: var(--text-dim); font-variant-numeric: tabular-nums; }

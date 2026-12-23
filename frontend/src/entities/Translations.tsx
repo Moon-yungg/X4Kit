@@ -1,14 +1,16 @@
 // Translating where a text is: under a name or description, every language the game has, each written straight into
 // the mod's text files (t/0001-lNNN.xml). A game text the mod takes over keeps the other languages' wording, so changing
 // one language never blanks the rest (core: EntityStore::set_name).
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { request } from "../bridge";
 import { gameLanguage, useGame, useGeneration } from "../game";
+import { useWorkbench } from "../shell/workbench";
 import { t } from "../i18n";
 import { Glyph } from "../icons";
 import { askForMod } from "../shell/ModDialogs";
 import { fail } from "../shell/documents";
-import { Button, Skeleton, TextField, toast } from "../ui";
+import { cx, IconButton, Popover, Skeleton, TextField, toast } from "../ui";
 
 // the page a field stands on: set by EntityDocument
 export const EntityPlace = createContext<{ kind: string; id: string } | null>(null);
@@ -16,15 +18,19 @@ export const EntityPlace = createContext<{ kind: string; id: string } | null>(nu
 // the game's language ids (t/0001-lNNN.xml), in the player's words
 const languageNames: Record<number, string> = {
   7: "Русский", 33: "Français", 34: "Español", 39: "Italiano", 42: "Čeština", 44: "English", 48: "Polski", 49: "Deutsch",
-  55: "Português (Brasil)", 81: "日本語", 82: "한국어", 86: "简体中文", 88: "繁體中文", 90: "Türkçe",
+  55: "Português (Brasil)", 81: "日本語", 82: "한국어", 86: "简体中文", 88: "繁體中文", 90: "Türkçe", 359: "Български", 380: "Українська",
 };
 export const languageName = (lang: number) => languageNames[lang] ?? t("Language %1", lang);
 
-export function Translations({ field, multiline }: { field: string; multiline: boolean }) {
+export function Translations({ field, label, multiline }: { field: string; label: string; multiline: boolean }) {
   const place = useContext(EntityPlace);
   const project = useGame().project;
   const generation = useGeneration();
-  const [open, setOpen] = useState(false);
+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  const open = anchor !== null;
+  const close = useCallback(() => setAnchor(null), []);
+  const { active } = useWorkbench();
+  useEffect(close, [active, close]);  // (another page in front: this one stays mounted)
   const [texts, setTexts] = useState<{ lang: number; text: string }[] | null>(null);
   const [busy, setBusy] = useState(0);
   useEffect(() => {
@@ -53,15 +59,14 @@ export function Translations({ field, multiline }: { field: string; multiline: b
     setBusy(0);
   };
   return (
-    <div className="translations">
-      <Button variant="quiet" icon={Glyph.Translate} aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open && texts && missing ? t("Languages (%1 without wording)", missing) : t("Languages")}
-      </Button>
-      {open && (!texts ? <Skeleton /> : (
-        <div className="translations-list">
-          {texts.map((x) => (
+    <>
+      <IconButton icon={Glyph.Translate} aria-expanded={open} label={t("Languages")} onClick={(e) => setAnchor(e.currentTarget.getBoundingClientRect())} />
+      {/* (into the body: the page's columns are a size container, which would hold a fixed box) */}
+      {anchor && createPortal(
+        <Popover anchor={anchor} onClose={close} title={missing ? `${label}: ${t("Languages (%1 without wording)", missing)}` : `${label}: ${t("Languages")}`}>
+          {!texts ? <Skeleton /> : texts.map((x) => (
             <label key={x.lang} className="translations-row">
-              <span className={x.text ? "translations-lang" : "translations-lang translations-missing"}>
+              <span className={cx("translations-lang", !x.text && "translations-missing")}>
                 {languageName(x.lang)}{x.lang === gameLanguage() && ` (${t("shown")})`}
               </span>
               <TextField ariaLabel={languageName(x.lang)} value={x.text} multiline={multiline} rows={multiline ? 3 : undefined}
@@ -69,8 +74,9 @@ export function Translations({ field, multiline }: { field: string; multiline: b
                 onCommit={(v) => { if (v.trim() && v !== x.text) void save(x.lang, v); }} />
             </label>
           ))}
-        </div>
-      ))}
-    </div>
+        </Popover>,
+        document.body,
+      )}
+    </>
   );
 }

@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { request } from "./bridge";
 import { t } from "./i18n";
+import { useAskedText } from "./scripts/model";
 import { VirtualList } from "./VirtualList";
 
 interface Hit {
@@ -21,6 +22,7 @@ export function TextView({ generation }: { generation: number }) {
   const [lang, setLang] = useState(navigator.language.toLowerCase().startsWith("de") ? 49 : 44);
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<{ total: number; results: Hit[] } | null>(null);
+  useAskedText(setQuery);  // a text named in a script
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 

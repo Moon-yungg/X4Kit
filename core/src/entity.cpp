@@ -1,6 +1,7 @@
 #include "x4/entity.h"
 
 #include <algorithm>
+#include <array>
 #include <iterator>
 #include <optional>
 #include <fstream>
@@ -12,8 +13,10 @@
 
 #include "entities/entities.h"
 #include "project_text.h"
+#include "x4/film.h"
 #include "x4/icons.h"
 #include "x4/map_edit.h"
+#include "x4/ui.h"
 #include "x4/error.h"
 #include "x4/xml_diff.h"
 #include "x4/xml_patch.h"
@@ -23,7 +26,7 @@ namespace x4 {
 const std::vector<EntityKind>& entity_kinds() {
     static const std::vector<EntityKind> kinds = [] {
         std::vector<EntityKind> all;
-        for (auto* add : {add_economy_kinds, add_ship_kinds, add_station_kinds, add_job_kinds, add_faction_kinds, add_universe_kinds, add_gamestart_kinds}) add(all);
+        for (auto* add : {add_economy_kinds, add_ship_kinds, add_station_kinds, add_job_kinds, add_faction_kinds, add_universe_kinds, add_gamestart_kinds, add_masterdata_kinds, add_lookup_kinds, add_interface_kinds}) add(all);
         return all;
     }();
     return kinds;
@@ -255,9 +258,25 @@ namespace {
 struct Step {
     std::string name;             // element name, or the attribute's
     std::string attr, value;      // [@attr='value']
+    bool holds = false;           // [macro='bridge_']: has a <macro> child whose ref starts with the value
     bool attribute = false;       // "@name"
     bool text = false;            // "text()"
+    int piece = -1;               // "@name#2": one part of the value, see id_pieces
 };
+
+// a resource area's id, "sphere_small_ore_medium_average": size, ware, yield, speed; the size has a "_" itself
+using Pieces = std::array<std::string, 4>;
+Pieces id_pieces(std::string_view id) {
+    Pieces out;
+    for (std::size_t i = 3; i > 0; --i) {
+        const auto at = id.rfind('_');
+        if (at == std::string_view::npos) break;
+        out[i] = id.substr(at + 1);
+        id = id.substr(0, at);
+    }
+    out[0] = id;
+    return out;
+}
 
 // the paths of the descriptions only: a/b[@k='v']/@c; a bad one is a programming error in a description
 std::vector<Step> parse_steps(std::string_view path) {
@@ -277,13 +296,19 @@ std::vector<Step> parse_steps(std::string_view path) {
         else if (part.starts_with("@")) {
             s.attribute = true;
             s.name = part.substr(1);
+            if (auto at = s.name.find('#'); at != std::string::npos) {
+                if (at + 2 != s.name.size() || s.name[at + 1] < '0' || s.name[at + 1] > '3') throw Error("bad path " + std::string(path));
+                s.piece = s.name[at + 1] - '0';
+                s.name.resize(at);
+            }
         } else if (auto open = part.find('['); open != std::string_view::npos) {
             s.name = part.substr(0, open);
             auto eq = part.find("='", open);
             auto close = part.rfind("']");
-            if (part.substr(open, 2) != "[@" || eq == std::string_view::npos || close == std::string_view::npos || close < eq + 2)
+            s.holds = part.substr(open, 2) != "[@" && eq != std::string_view::npos && eq > open + 1;
+            if ((part.substr(open, 2) != "[@" && !s.holds) || eq == std::string_view::npos || close == std::string_view::npos || close < eq + 2)
                 throw Error("bad path " + std::string(path));
-            s.attr = part.substr(open + 2, eq - open - 2);
+            s.attr = s.holds ? part.substr(open + 1, eq - open - 1) : part.substr(open + 2, eq - open - 2);
             s.value = part.substr(eq + 2, close - eq - 2);
         } else {
             s.name = part;
@@ -296,11 +321,17 @@ std::vector<Step> parse_steps(std::string_view path) {
 
 pugi::xml_node child(const pugi::xml_node& n, const Step& s) {
     if (s.attr.empty()) return n.child(s.name.c_str());
+    if (s.holds) {
+        for (auto c : n.children(s.name.c_str()))
+            if (std::string_view(c.child(s.attr.c_str()).attribute("ref").value()).starts_with(s.value)) return c;
+        return {};
+    }
     return n.find_child_by_attribute(s.name.c_str(), s.attr.c_str(), s.value.c_str());
 }
 
 pugi::xml_node make_child(pugi::xml_node n, const Step& s) {
     if (auto c = child(n, s)) return c;
+    if (s.holds) throw Error("there is no " + s.name + " with a " + s.attr + " " + s.value + "...");
     // (the game writes a connection's offset before its macro)
     auto c = s.name == "offset" ? n.prepend_child("offset") : n.append_child(s.name.c_str());
     if (!s.attr.empty()) c.append_attribute(s.attr.c_str()).set_value(s.value.c_str());
@@ -331,6 +362,7 @@ std::optional<std::string> get_path(const pugi::xml_node& element, std::string_v
         if (!n) return std::nullopt;
         if (s.attribute) {
             auto a = n.attribute(s.name.c_str());
+            if (a && s.piece >= 0) return id_pieces(a.value())[static_cast<std::size_t>(s.piece)];
             return a ? std::optional<std::string>(a.value()) : std::nullopt;
         }
         if (s.text) return direct_text(n);
@@ -346,6 +378,15 @@ void set_path(pugi::xml_node element, std::string_view path, std::string_view va
     for (std::size_t i = 0; i < steps.size(); ++i) {
         auto& s = steps[i];
         if (s.attribute) {
+            if (s.piece >= 0) {
+                if (v.empty()) return;  // (an id has all its parts)
+                auto a = n.attribute(s.name.c_str());
+                auto pieces = a ? id_pieces(a.value()) : Pieces{"sphere_small", "ore", "low", "average"};
+                pieces[static_cast<std::size_t>(s.piece)] = v;
+                if (!a) a = n.append_attribute(s.name.c_str());
+                a.set_value((pieces[0] + "_" + pieces[1] + "_" + pieces[2] + "_" + pieces[3]).c_str());
+                return;
+            }
             if (v.empty()) n.remove_attribute(s.name.c_str());
             else if (auto a = n.attribute(s.name.c_str())) a.set_value(v.c_str());
             else n.append_attribute(s.name.c_str()).set_value(v.c_str());
@@ -435,14 +476,29 @@ std::shared_ptr<const pugi::xml_document> EntityStore::document(const std::strin
     }
     if (!with_project && same_without_project(key.first)) return document(path);
     auto& fs = with_project ? *game_ : *base_;
-    auto merged = fs.merge_xml(key.first);
-    std::shared_ptr<const pugi::xml_document> doc = std::move(merged.doc);
+    std::shared_ptr<const pugi::xml_document> doc = key.first == kFilmLibrary ? film_library(fs) : fs.merge_xml(key.first).doc;
     std::lock_guard lock(mutex_);
     return documents_.emplace(key, doc).first->second;
 }
 
+// the rows are plain children of one element ("/wares/ware"), or of several and of any name ("/equipmentmods/*/*")
+static std::vector<pugi::xml_node> rows_of_kind(const pugi::xml_document& doc, const EntityKind& kind) {
+    std::vector<pugi::xml_node> out;
+    if (kind.rows.ends_with("*")) {
+        for (auto& n : doc.select_nodes(kind.rows.c_str())) out.push_back(n.node());
+        return out;
+    }
+    const auto slash = kind.rows.rfind('/');
+    for (auto r : doc.select_node(kind.rows.substr(0, slash).c_str()).node().children(kind.rows.substr(slash + 1).c_str())) out.push_back(r);
+    return out;
+}
+
 pugi::xml_node EntityStore::find_row(const pugi::xml_document& doc, const EntityKind& kind, std::string_view id) const {
-    // the rows are plain children of one element: "/wares/ware"
+    if (kind.rows.ends_with("*")) {
+        for (auto r : rows_of_kind(doc, kind))
+            if (id == r.attribute(kind.id_attribute.c_str()).value()) return r;
+        return {};
+    }
     auto slash = kind.rows.rfind('/');
     auto parent = doc.select_node(kind.rows.substr(0, slash).c_str()).node();
     auto row = parent.find_child_by_attribute(kind.rows.substr(slash + 1).c_str(), kind.id_attribute.c_str(), std::string(id).c_str());
@@ -498,8 +554,8 @@ std::vector<std::string> EntityStore::patch_lines(const EntityKind& kind, std::s
         if (op.type() != pugi::node_element) continue;
         bool hit = false;
         // an add of the row itself
-        for (auto c : op.children(row_name.c_str()))
-            hit = hit || std::string_view(c.attribute(kind.id_attribute.c_str()).value()) == id;
+        for (auto c : op.children())
+            hit = hit || ((row_name == "*" || row_name == c.name()) && std::string_view(c.attribute(kind.id_attribute.c_str()).value()) == id);
         for (auto& [doc, row] : rows) {
             if (hit) break;
             try {
@@ -520,7 +576,9 @@ bool EntityStore::own_file(std::string_view path) const {
 
 // the row a reference names, in the game view: by its id, or by what `ref_by` reads (without case, as macros compare)
 pugi::xml_node EntityStore::referenced(const Field& f, const EntityKind& kind, const std::string& value) const {
+    if (kind.file != kFilmLibrary && !game_->find(kind.file)) return {};  // (an older game may lack the library: the id is shown)
     auto doc = document(kind.file);
+    if (f.quoted && value.size() > 2 && value.front() == '\'' && value.back() == '\'') return find_row(*doc, kind, value.substr(1, value.size() - 2));
     if (f.ref_by.empty()) return find_row(*doc, kind, value);
     const std::pair key(kind.id, f.ref_by);
     std::shared_ptr<const RowsByValue> rows;
@@ -530,8 +588,7 @@ pugi::xml_node EntityStore::referenced(const Field& f, const EntityKind& kind, c
     }
     if (!rows) {
         auto made = std::make_shared<RowsByValue>();
-        const auto slash = kind.rows.rfind('/');
-        for (auto r : doc->select_node(kind.rows.substr(0, slash).c_str()).node().children(kind.rows.substr(slash + 1).c_str()))
+        for (auto r : rows_of_kind(*doc, kind))
             if (auto v = get_path(r, f.ref_by); v && !v->empty()) made->emplace(lower_ascii(*v), r);
         std::lock_guard lock(mutex_);
         rows = by_value_.emplace(key, std::move(made)).first->second;
@@ -648,6 +705,7 @@ std::string EntityStore::name_of(const EntityKind& kind, const pugi::xml_node& r
             auto r = k && game_->find(k->file) ? find_row(*document(k->file), *k, id) : pugi::xml_node();
             return r ? name_of(*k, r, lang) : std::string(id);
         });
+    if (name.starts_with("{") && raw.empty()) name = readable(name, lang);  // (it may name a text)
     if (name.empty() && kind.name_macro)
         try {
             auto macro = kind.name_macro(row, [&](const std::string& p) { return document(p); });
@@ -717,9 +775,6 @@ std::vector<EntitySummary> EntityStore::list(const EntityKind& kind, int lang) c
     const bool project = game_ != base_;
     // ids of the base game's own file: everything else came from an extension
     std::vector<EntitySummary> out;
-    auto slash = kind.rows.rfind('/');
-    const std::string element = kind.rows.substr(slash + 1);
-    auto parent = doc->select_node(kind.rows.substr(0, slash).c_str()).node();
     // a group that is an entity itself (a ware's group, a faction's race) shows that entity's name
     const EntityKind* group_kind = nullptr;
     const Field* group_field = nullptr;
@@ -730,9 +785,9 @@ std::vector<EntitySummary> EntityStore::list(const EntityKind& kind, int lang) c
     std::set<std::string> shown;
     std::map<std::string_view, pugi::xml_node> base_rows;
     if (project)
-        for (auto r : base->select_node(kind.rows.substr(0, slash).c_str()).node().children(element.c_str()))
+        for (auto r : rows_of_kind(*base, kind))
             base_rows.emplace(r.attribute(kind.id_attribute.c_str()).value(), r);
-    for (auto row : parent.children(element.c_str())) {
+    for (auto row : rows_of_kind(*doc, kind)) {
         std::string id = row.attribute(kind.id_attribute.c_str()).value();
         if (id.empty() || (kind.accept && !kind.accept(row))) continue;
         EntitySummary s;
@@ -820,10 +875,9 @@ EntityTable EntityStore::table(const EntityKind& kind, const std::vector<std::st
         if (f->type == FieldType::Rows) throw Error(key + " is a list: it does not fit into a table");
         t.fields.push_back(f);
     }
-    const auto slash = kind.rows.rfind('/');
     auto rows_of = [&](const pugi::xml_document& d) {
         std::map<std::string_view, pugi::xml_node> rows;
-        for (auto r : d.select_node(kind.rows.substr(0, slash).c_str()).node().children(kind.rows.substr(slash + 1).c_str()))
+        for (auto r : rows_of_kind(d, kind))
             rows.emplace(r.attribute(kind.id_attribute.c_str()).value(), r);
         return rows;
     };
@@ -1008,12 +1062,24 @@ static void set_rows(pugi::xml_node element, const Field& f, const EntityValue& 
             bool known = false;
             for (std::size_t i = 0; i < old.size(); ++i) known |= !used[i] && key_of(old[i]) == key;
             if (key.empty() && !known) throw Error(f.key + ": a row needs its " + f.columns[0].key);
-            for (std::size_t i = 0; i < old.size(); ++i)
-                if (!used[i] && key_of(old[i]) == key) {
-                    used[i] = 1;
-                    target = old[i];
-                    break;
-                }
+            // A key may stand twice (factions.xml: a licence of its own and one of the same type granted to it): the row
+            // that is still as it was keeps its element, so that taking out the first does not turn it into the second
+            auto unchanged = [&](std::size_t i, auto& r) {
+                return key_of(old[i]) == key && std::all_of(f.columns.begin(), f.columns.end(), [&](auto& c) {
+                    auto cell = r.find(c.key);
+                    return c.type == FieldType::Rows || cell == r.end() || get_path(old[i], c.path).value_or("") == cell->second.text;
+                });
+            };
+            std::size_t pick = old.size();
+            for (std::size_t i = 0; i < old.size() && pick == old.size(); ++i)
+                if (!used[i] && unchanged(i, row)) pick = i;
+            for (std::size_t i = 0; i < old.size() && pick == old.size(); ++i)  // changed: not one that a later row still is
+                if (!used[i] && key_of(old[i]) == key &&
+                    std::none_of(v.rows.begin() + static_cast<std::ptrdiff_t>(index) + 1, v.rows.end(), [&](auto& later) { return unchanged(i, later); }))
+                    pick = i;
+            for (std::size_t i = 0; i < old.size() && pick == old.size(); ++i)
+                if (!used[i] && key_of(old[i]) == key) pick = i;
+            if (pick < old.size()) used[pick] = 1, target = old[pick];
         }
         if (!target) target = last ? parent.insert_child_after(tag.c_str(), last) : insert_in_order(parent, tag.c_str(), kind);
         if (!target) target = parent.append_child(tag.c_str());
@@ -1231,6 +1297,7 @@ void EntityStore::edit_into(EditedFiles& files, const EntityKind& kind, std::str
             prune_way(element, game_row, *f);
             continue;
         }
+        if (f->with_value) f->with_value(element, change.value.text, *game_, *index_);
         if (!cleared(*f, change.value)) make_way(element, *f, kind);
         if (f->type == FieldType::Rows) {
             set_rows(element, *f, change.value, kind, name);
@@ -1352,15 +1419,23 @@ EditedFiles EntityStore::duplicate(const EntityKind& kind, std::string_view from
 
 namespace {
 
-// every "{page,id}" of one page in a document's attributes and texts
-void texts_named(const pugi::xml_node& n, const std::string& lead, std::set<std::string>& out) {
+// every "{page,id}" of one page in a document's attributes and texts, also as scripts write it: "{page, id}", readtext.{page}.{id}
+void texts_named(const pugi::xml_node& n, const std::string& page, std::set<std::string>& out) {
     auto scan = [&](std::string_view s) {
-        for (auto at = s.find(lead); at != std::string_view::npos; at = s.find(lead, at + 1))
-            if (auto end = s.find('}', at); end != std::string_view::npos) out.emplace(s.substr(at + lead.size(), end - at - lead.size()));
+        for (auto at = s.find('{'); at != std::string_view::npos; at = s.find('{', at + 1)) {
+            auto rest = s.substr(at + 1);
+            auto skip = [&](std::string_view what) {
+                while (rest.starts_with(' ')) rest.remove_prefix(1);
+                return rest.starts_with(what) ? (rest.remove_prefix(what.size()), true) : false;
+            };
+            if (!skip(page) || !(skip(",") || (skip("}") && skip(".") && skip("{")))) continue;
+            skip("");
+            if (const auto end = std::min(rest.find_first_not_of("0123456789"), rest.size())) out.emplace(rest.substr(0, end));
+        }
     };
     for (auto a : n.attributes()) scan(a.value());
     scan(n.value());
-    for (auto c : n.children()) texts_named(c, lead, out);
+    for (auto c : n.children()) texts_named(c, page, out);
 }
 
 }  // namespace
@@ -1374,7 +1449,7 @@ EditedFiles EntityStore::unused_texts(const EditedFiles& files) const {
     for (auto p : document(english)->document_element().children("page"))
         if (std::string_view(p.attribute("title").value()) == project_ && p.attribute("id").as_uint() >= 900000) page = p.attribute("id").as_uint();
     if (!page) return out;
-    const std::string lead = "{" + std::to_string(page) + ",";
+    const std::string lead = std::to_string(page);
     std::set<std::string> gone, kept;
     for (auto& [path, doc] : files) {
         if (path.starts_with("t/")) continue;
@@ -1408,6 +1483,24 @@ EditedFiles EntityStore::unused_texts(const EditedFiles& files) const {
     return out;
 }
 
+std::vector<EntitySummary> EntityStore::removed(const EntityKind& kind, int lang) const {
+    std::vector<EntitySummary> out;
+    if (game_ == base_ || kind.lookup) return out;
+    std::set<std::string, std::less<>> there;
+    const auto now = document(kind.file), base = document(kind.file, false);
+    for (auto row : rows_of_kind(*now, kind)) there.insert(row.attribute(kind.id_attribute.c_str()).value());
+    for (auto row : rows_of_kind(*base, kind)) {
+        const std::string id = row.attribute(kind.id_attribute.c_str()).value();
+        if (id.empty() || (kind.accept && !kind.accept(row)) || !there.insert(id).second) continue;
+        EntitySummary s;
+        s.id = id;
+        s.name = name_of(kind, row, lang);
+        s.icon = icon_of(kind, row);
+        out.push_back(std::move(s));
+    }
+    return out;
+}
+
 EditedFiles EntityStore::put_back(const EntityKind& kind, std::string_view id) const {
     auto base = document(kind.file, false);
     auto old = find_row(*base, kind, id);
@@ -1437,6 +1530,7 @@ EditedFiles EntityStore::remove(const EntityKind& kind, std::string_view id) con
     auto& doc = editable(files, *this, kind.file);
     auto row = find_row(doc, kind, id);
     if (!row) throw Error(kind.id + " " + std::string(id) + " does not exist");
+    if (kind.id == "colour") release_colour(doc, *document(kind.file, false), id);
     // a duplicate's own macro goes with it
     std::string macro;
     if (auto path = macro_path(kind, row, &macro); own_file(path)) {
@@ -1657,8 +1751,7 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
             pugi::xml_document rest;
             rest.reset(*document(path));
             auto now = document(kind.file), before = document(kind.file, false);
-            const auto slash = kind.rows.rfind('/');
-            for (auto n : now->select_node(kind.rows.substr(0, slash).c_str()).node().children(kind.rows.substr(slash + 1).c_str()))
+            for (auto n : rows_of_kind(*now, kind))
                 if (const std::string id = n.attribute(kind.id_attribute.c_str()).value(); !find_row(*before, kind, id))
                     kind.leave_scripts(rest, *document(path, false), id);
             only_companions |= xml_equal(rest.document_element(), document(path, false)->document_element());
@@ -1669,10 +1762,9 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
             if (kind.file != path || kind.lookup) continue;
             known = true;
             auto now = document(path), before = document(path, false);
-            auto slash = kind.rows.rfind('/');
             auto rows = [&](const pugi::xml_document& d) {
                 std::map<std::string, pugi::xml_node> r;
-                for (auto n : d.select_node(kind.rows.substr(0, slash).c_str()).node().children(kind.rows.substr(slash + 1).c_str()))
+                for (auto n : rows_of_kind(d, kind))
                     if (!kind.accept || kind.accept(n)) r.emplace(n.attribute(kind.id_attribute.c_str()).value(), n);
                 return r;
             };

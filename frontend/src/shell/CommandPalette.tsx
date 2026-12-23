@@ -1,11 +1,12 @@
 // Ctrl+P finds anything by its name, across every kind; ">" (or Ctrl+Shift+P) runs a command
 import { useEffect, useMemo, useRef, useState } from "react";
-import { characterDoc, entityDoc, missionDoc, myCharacterDoc } from "../entities/drafts";
+import { characterDoc, entityDoc, missionDoc, myCharacterDoc, scriptDoc } from "../entities/drafts";
 import { EntityIcon } from "../entities/EntityIcon";
 import { listEntities, useKinds, type Summary } from "../entities/model";
 import { useGeneration } from "../game";
 import { characterHint, characterName, listCharacters } from "../characters/model";
 import { listMissions } from "../missions/model";
+import { listScripts } from "../scripts/model";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { cx } from "../ui";
@@ -46,7 +47,9 @@ export function CommandPalette() {
       const people = await listCharacters(generation).catch(() => ({ characters: [], mine: [], groups: [] }));
       const mine = people.mine.map((c): Summary => ({ id: c.id, name: c.title }));
       const game = people.characters.map((c): Summary => ({ id: c.id, name: `${characterName(c)} (${characterHint(c)})` }));
-      if (live) setAll([...x, { kind: "mission", label: "Mission", rows }, { kind: "mycharacter", label: "Your NPC", rows: mine }, { kind: "character", label: "NPC", rows: game }]);
+      // (a mission's script is found as the mission)
+      const scripts = (await listScripts(generation).catch(() => [])).filter((s) => !s.mission).map((s): Summary => ({ id: s.id, name: s.name }));
+      if (live) setAll([...x, { kind: "mission", label: "Mission", rows }, { kind: "script", label: "Script", rows: scripts }, { kind: "mycharacter", label: "Your NPC", rows: mine }, { kind: "character", label: "NPC", rows: game }]);
     });
     return () => {
       live = false;
@@ -81,7 +84,7 @@ export function CommandPalette() {
     if (!h) return;
     setText(null);
     if ("command" in h) h.command.run();
-    else openDocument((h.kind === "mission" ? missionDoc : h.kind === "character" ? characterDoc : h.kind === "mycharacter" ? myCharacterDoc : (id: string) => entityDoc(h.kind, id))(h.row.id));
+    else openDocument((h.kind === "mission" ? missionDoc : h.kind === "script" ? scriptDoc : h.kind === "character" ? characterDoc : h.kind === "mycharacter" ? myCharacterDoc : (id: string) => entityDoc(h.kind, id))(h.row.id));
   };
   return (
     <div className="ui-dialog-backdrop palette-backdrop" onMouseDown={(e) => e.target === e.currentTarget && setText(null)}>
@@ -117,7 +120,7 @@ export function CommandPalette() {
                 </>
               ) : (
                 <>
-                  {h.kind === "mission" ? <span className="ui-glyph">{glyph(Glyph.Quest)}</span> : h.kind.endsWith("character") && h.kind !== "playercharacter" ? <span className="ui-glyph">{glyph(Glyph.People)}</span> : <EntityIcon kind={h.kind} icon={h.row.icon} />}
+                  {h.kind === "mission" || h.kind === "script" ? <span className="ui-glyph">{glyph(h.kind === "script" ? Glyph.Code : Glyph.Quest)}</span> : h.kind.endsWith("character") && h.kind !== "playercharacter" ? <span className="ui-glyph">{glyph(Glyph.People)}</span> : <EntityIcon kind={h.kind} icon={h.row.icon} />}
                   <span>{h.row.name}</span>
                   <span className="palette-hint">{t(h.label)}</span>
                 </>

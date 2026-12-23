@@ -73,6 +73,9 @@ export function CheckPage() {
             <ProblemGroup paths={result.problems.filter((p) => p.problem === "notXml").map((p) => p.path)}
               title={(n) => t("%1 pictures, models or sounds at the game's own paths", n)}
               text={t("Files that are no XML cannot be patched. In an ext catalog they most likely do not replace the game's file; that is what subst catalogs are for. Not tried in the game yet.")} />
+            <ProblemGroup paths={result.problems.filter((p) => p.problem === "oldResources").map((p) => p.path)}
+              title={() => t("Resources in regions no longer have an effect")}
+              text={t("Since X4 9.00 a sector holds its resources itself. Set them in the form of the sector; in 8.00 the regions still count.")} />
             {failed.map((f) => (
               <div key={f.path} className="check-row">
                 <File path={f.path} />

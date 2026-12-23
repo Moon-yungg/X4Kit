@@ -147,7 +147,6 @@ void add_references(std::vector<EntityKind>& kinds) {
     kinds.push_back(some_wares("blueprint", L("Blueprint"), L("Blueprints"), "Build", [](const pugi::xml_node& w) {
         return has_tag(w, {"module", "paintmod", "clothingmod", "equipment", "ship"}) && !has_tag(w, {"noblueprint", "noplayerblueprint"});
     }));
-    kinds.push_back(some_wares("research", L("Research"), L("Research"), "Lightbulb", [](const pugi::xml_node& w) { return ware_is(w, {"research"}); }));
     kinds.push_back(some_wares("software", L("Software"), L("Software"), "Code", [](const pugi::xml_node& w) {
         return std::string_view(w.attribute("id").value()).starts_with("software_") && !ware_is(w, {"inventory"});
     }));
@@ -219,17 +218,6 @@ void add_references(std::vector<EntityKind>& kinds) {
         {.key = "female", .label = L("Female"), .type = FieldType::Bool, .path = "properties/identification/@female", .readonly = true},
     }}};
     kinds.push_back(character);
-
-    EntityKind people;
-    people.id = "people";
-    people.label = L("Crew template");
-    people.plural = L("Crew templates");
-    people.glyph = "People";
-    people.lookup = true;
-    people.file = "libraries/people.xml";
-    people.rows = "/peopledefinitions/people";
-    people.name = "";
-    kinds.push_back(people);
 
     EntityKind group;
     group.id = "startgroup";
@@ -328,6 +316,21 @@ void add_gamestart_kinds(std::vector<EntityKind>& kinds) {
              .help = L("What sort of start it is, e.g. nosave: the player cannot save.")},
             {.key = "debug", .label = L("Only for testing"), .type = FieldType::Bool, .path = "@debug",
              .help = L("A test start for developers."), .fallback = "false"},
+            {.key = "type_name", .label = L("Kind of start"), .type = FieldType::Name, .path = "type/@name"},
+            {.key = "type_description", .label = L("Kind of start, explained"), .type = FieldType::Name, .path = "type/@description"},
+            {.key = "recommendation", .label = L("Recommendation"), .type = FieldType::Integer, .path = "type/@recommendation",
+             .help = L("The higher, the more the game recommends this start.")},
+        }},
+        {"story", L("Date and film"), "", {
+            {.key = "startyear", .label = L("Year"), .type = FieldType::Integer, .path = "info/@startyear", .help = L("When the start takes place, in our calendar."), .ungrouped = true},
+            {.key = "startmonth", .label = L("Month"), .type = FieldType::Integer, .path = "info/@startmonth", .min = 1, .max = 12},
+            {.key = "startday", .label = L("Day"), .type = FieldType::Integer, .path = "info/@startday", .min = 1, .max = 31},
+            {.key = "cutscene", .label = L("Film in the menu"), .type = FieldType::Ref, .path = "cutscene/@ref", .ref = "film"},
+            {.key = "cutscene_voice", .label = L("Voice of that film"), .type = FieldType::Ref, .path = "cutscene/@voice", .ref = "voicesequence", .optional = true},
+            {.key = "intro", .label = L("Film at the beginning"), .type = FieldType::Choice, .path = "intro/@ref",
+             .help = L("Not a video: the camera flies through the menu's scene before the game begins."),
+             .choices = {{"gamestart1", L("Camera flight 1")}, {"gamestart3", L("Camera flight 3")}, {"gamestart4", L("Camera flight 4")}, {"gamestart5", L("Camera flight 5")}}},
+            {.key = "intro_voice", .label = L("Voice at the beginning"), .type = FieldType::Ref, .path = "intro/@voice", .ref = "voicesequence", .optional = true},
         }},
         {"player", L("Player"), "startplayer", {
             ware_ref("character", L("Character"), "playercharacter", "player/@macro"),
@@ -367,6 +370,7 @@ void add_gamestart_kinds(std::vector<EntityKind>& kinds) {
             modification("mod_shield", L("Shield modification"), "player/ship/modification/equipment/shield/@ware", "shieldmod"),
             modification("mod_weapon", L("Weapon modification"), "player/ship/modification/equipment/weapon/@ware", "weaponmod"),
             modification("clothing", L("Clothing of the player"), "player/modification/@clothing", "clothing"),
+            {.key = "paint_theme", .label = L("Paint theme"), .type = FieldType::Ref, .path = "player/theme/@paint", .ref = "painttheme", .help = L("The paint of everything the player owns."), .optional = true},
         }},
         {"pilot", L("Pilot of the ship"), "startmods", {
             {.key = "pilot_race", .label = L("Race"), .type = FieldType::Ref, .path = "player/ship/pilot/@race", .ref = "race",
@@ -398,6 +402,7 @@ void add_gamestart_kinds(std::vector<EntityKind>& kinds) {
                          {.key = "relation", .label = L("Relation"), .type = FieldType::Number, .path = "@relation", .min = -1, .max = 1}}},
         }},
         {"universe", L("Universe"), "", {
+            {.key = "seed", .label = L("Fixed seed"), .path = "universe/@seed", .help = L("The same seed gives the same universe each time. Empty: a new one for every game.")},
             world_switch("jobs", L("NPC ships"), "universe/jobs/@enabled", L("Off: the game creates no ships of its own.")),
             world_switch("god", L("NPC stations"), "universe/god/@enabled", L("Off: the game places no stations of its own.")),
             world_switch("masstraffic", L("Mass traffic"), "universe/masstraffic/@enabled", L("The small civilian ships around stations.")),

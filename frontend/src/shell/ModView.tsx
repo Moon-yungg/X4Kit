@@ -1,11 +1,12 @@
 // "My mod": every change in plain words, by entity, each one click away from its page or from going back; then build
 // and install
-import { useEffect, useMemo, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { on, request } from "../bridge";
 import { characterHint, characterName, groupName, useCharacters, type Characters } from "../characters/model";
 import { partName } from "../characters/parts";
 import { fileStem, gameAnimationName, myAnimationDoc, useAnimations, whoHasIt } from "../animation/model";
-import { characterDoc, entityDoc, missionDoc, myCharacterDoc } from "../entities/drafts";
+import { characterDoc, entityDoc, missionDoc, myCharacterDoc, scriptDoc } from "../entities/drafts";
 import { EntityIcon } from "../entities/EntityIcon";
 import { showNumber } from "../entities/fields";
 import { gameLanguage, useGame, useGeneration } from "../game";
@@ -13,6 +14,8 @@ import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { closeProject, installProject, packProject, pickFolder, unpackProject } from "../project";
 import { Banner, Button, cx, EmptyState, EntityLink, IconButton, Skeleton, toast } from "../ui";
+import { useViewState } from "../services/viewState";
+import { GameText, hasGameMarkup, plainText } from "../ui/GameText";
 import { fail } from "./documents";
 import { newMod, openMod, OpeningNote, useOpening } from "./ModDialogs";
 import { openDocument } from "./workbench";
@@ -20,7 +23,8 @@ import { openDocument } from "./workbench";
 export interface Change {
   kind: string;
   id: string;
-  name: string;
+  name: string;  // plain: the game's colour codes left out
+  marked?: string;  // the name with them, when it has any
   path: string;
   field: string;
   label: string;
@@ -29,6 +33,9 @@ export interface Change {
   after: string;
   where?: string;  // missions: the step the value stands in
 }
+
+const plainChange = (c: Change): Change =>
+  [c.name, c.before, c.after].some(hasGameMarkup) ? { ...c, name: plainText(c.name), marked: hasGameMarkup(c.name) ? c.name : undefined, before: plainText(c.before), after: plainText(c.after) } : c;
 
 export function useChanges(): Change[] | null {
   const generation = useGeneration();
@@ -39,7 +46,7 @@ export function useChanges(): Change[] | null {
       setChanges(folder ? null : []);
       return;
     }
-    request<Change[]>("project.changes", { lang: gameLanguage() }).then(setChanges, (e: Error) => {
+    request<Change[]>("project.changes", { lang: gameLanguage() }).then((all) => setChanges(all.map(plainChange)), (e: Error) => {
       setChanges([]);
       fail(e);
     });
@@ -65,12 +72,16 @@ function characterWords(people: Characters | null, field: string, ids: string): 
   }).join("; ");
 }
 const documentOf = (c: Change) =>
-  c.kind === "animation" ? myAnimationDoc(c.id) : c.kind === "gate" || c.kind === "regionplace" ? "map" : c.kind === "mission" ? missionDoc(c.id) : c.kind === "character" ? characterDoc(c.id) : c.kind === "mycharacter" ? myCharacterDoc(c.id) : c.kind === "voiceline" ? "facerecorder:" + c.id : c.kind ? entityDoc(c.kind, c.id) : "file:" + c.path;
+  c.kind === "animation" ? myAnimationDoc(c.id) : c.kind === "gate" || c.kind === "regionplace" ? "map" : c.kind === "mission" ? missionDoc(c.id) : c.kind === "script" ? scriptDoc(c.id) : c.kind === "character" ? characterDoc(c.id) : c.kind === "mycharacter" ? myCharacterDoc(c.id) : c.kind === "uimenu" ? "uimenu:" + c.id : c.kind === "uipicture" ? "uipictures" : c.kind === "voiceline" ? "facerecorder:" + c.id : c.kind === "cockpit" ? "newcockpit:" + c.id.replace(/^(bridge|cockpit|room)_own_[a-z]+_/, "") : c.kind ? entityDoc(c.kind, c.id) : "file:" + c.path;
 function revertCharacter(c: Change, field?: string): Promise<unknown> {
   if (c.kind === "character" && c.field === "look") return request("character.setLook", { id: c.id });
   if (c.kind === "character") return request("character.setGroups", { id: c.id, groups: c.before.split(",").filter((g) => g.includes(".")), lang: gameLanguage() });
   return field ? request("character.update", { id: c.id, changes: { [field]: [] }, lang: gameLanguage() }) : request("character.remove", { id: c.id });
 }
+
+const actions: { id: Change["action"]; label: string }[] = [
+  { id: "changed", label: "Changed" }, { id: "added", label: "New" }, { id: "removed", label: "Removed" }, { id: "missing", label: "Not in your game" },
+];
 
 function ChangeList({ changes }: { changes: Change[] }) {
   const people = useCharacters().data;
@@ -85,18 +96,47 @@ function ChangeList({ changes }: { changes: Change[] }) {
   }, [changes]);
   const revert = (c: Change, field?: string) =>
     (c.kind === "animation" ? request("animation.remove", { id: c.id }) : c.kind === "character" && !field ? (groups.find((g) => g[0] === c) ?? []).reduce<Promise<unknown>>((p, x) => p.then(() => revertCharacter(x)), Promise.resolve())
-      : isCharacter(c) ? revertCharacter(c, field) : c.kind === "voiceline" ? request("voice.remove", { key: c.id }) : c.kind === "regionplace" ? request("map.removeRegion", { cluster: c.id.split("/")[0], connection: c.id.split("/")[1] }) : request(c.kind === "mission" ? (c.action === "added" ? "mission.remove" : "mission.revert") : "entity.revert", { kind: c.kind, id: c.id, ...(field ? { field, key: field } : {}), lang: gameLanguage() })).then(() => {
+      : isCharacter(c) ? revertCharacter(c, field) : c.kind === "uimenu" ? request("ui.removeMenu", { id: c.id }) : c.kind === "uipicture" ? request("ui.resetPicture", { name: c.id }) : c.kind === "voiceline" ? request("voice.remove", { key: c.id }) : c.kind === "regionplace" ? request("map.removeRegion", { cluster: c.id.split("/")[0], connection: c.id.split("/")[1] }) : request(c.kind === "script" ? (c.action === "added" ? "script.remove" : "script.revert") : c.kind === "mission" ? (c.action === "added" ? "mission.remove" : "mission.revert") : "entity.revert", { kind: c.kind, id: c.id, ...(field ? { field, key: field } : {}), lang: gameLanguage() })).then(() => {
       toast(t("Taken back"), { severity: "success" });
     }, fail);
+  // one list of headings and changes; only those in sight exist, as a big mod adds thousands of files
+  const [closed, setClosed] = useViewState<string[]>("changesClosed", []);
+  const rows = useMemo(() => actions.flatMap((a): (Change[] | { id: string; label: string; count: number })[] => {
+    const mine = groups.filter((g) => g[0].action === a.id);
+    return mine.length ? [{ ...a, count: mine.length }, ...(closed.includes(a.id) ? [] : mine)] : [];
+  }), [groups, closed]);
+  const box = useRef<HTMLDivElement>(null);
+  const virtual = useVirtualizer({ count: rows.length, getScrollElement: () => box.current, estimateSize: () => 48, overscan: 8,
+    getItemKey: (i) => { const r = rows[i]; return Array.isArray(r) ? r[0].kind + r[0].id + r[0].path : "a:" + r.id; } });
   return (
-    <div className="changes">
-      {groups.map((list) => {
+    <div className="changes" ref={box}>
+      <div style={{ height: virtual.getTotalSize(), position: "relative" }}>
+      {virtual.getVirtualItems().map((item) => {
+        const list = rows[item.index];
+        const place = { ref: virtual.measureElement, "data-index": item.index, className: "change-item", style: { transform: `translateY(${item.start}px)` } };
+        if (!Array.isArray(list)) {
+          const open = !closed.includes(list.id);
+          return (
+            <div key={item.key} {...place}>
+              <button type="button" className="change-section" aria-expanded={open} onClick={() => setClosed(open ? [...closed, list.id] : closed.filter((x) => x !== list.id))}>
+                <span className="ui-glyph" aria-hidden="true">{glyph(open ? Glyph.ChevronDown : Glyph.ChevronRight)}</span>
+                <span>{t(list.label)}</span>
+                <span className="change-count">{showNumber(list.count)}</span>
+              </button>
+            </div>
+          );
+        }
         const c = list[0];
+        const slash = c.kind ? -1 : c.name.lastIndexOf("/");  // a file: its name, the folder small below
         return (
-          <div key={c.kind + c.id + c.path} className="change-group">
+          <div key={item.key} {...place}>
+          <div className="change-group">
             <div className="change-head">
-              {c.kind === "mission" || isCharacter(c) || c.kind === "voiceline" || c.kind === "animation" ? <span className="ui-glyph" aria-hidden="true">{glyph(isCharacter(c) ? Glyph.People : c.kind === "voiceline" ? Glyph.Chat : c.kind === "animation" ? Glyph.PersonWalking : Glyph.Quest)}</span> : c.kind && <EntityIcon kind={c.kind} id={c.id} />}
-              <EntityLink disabled={c.action === "removed"} onClick={() => openDocument(documentOf(c))}>{c.kind === "character" ? characterWords(people, "replace", c.id) : c.kind === "mission" ? t(c.name) : c.name}</EntityLink>
+              {c.kind === "mission" || c.kind === "script" || isCharacter(c) || c.kind === "voiceline" || c.kind === "animation" || c.kind === "uimenu" || c.kind === "uipicture" ? <span className="ui-glyph" aria-hidden="true">{glyph(c.kind === "script" ? Glyph.Code : isCharacter(c) ? Glyph.People : c.kind === "uimenu" ? Glyph.Window : c.kind === "uipicture" ? Glyph.Image : c.kind === "voiceline" ? Glyph.Chat : c.kind === "animation" ? Glyph.PersonWalking : Glyph.Quest)}</span> : c.kind && <EntityIcon kind={c.kind} id={c.id} />}
+              <span className="change-name" title={c.kind ? undefined : c.name}>
+              <EntityLink disabled={c.action === "removed"} onClick={() => openDocument(documentOf(c))}>{c.kind === "character" ? characterWords(people, "replace", c.id) : c.kind === "mission" ? t(c.name) : c.marked ? <GameText text={c.marked} /> : c.name.slice(slash + 1)}</EntityLink>
+              {slash > 0 && <span className="change-folder">{c.name.slice(0, slash)}</span>}
+              </span>
               {c.action === "added" && <span className="badge badge-added">{t("New")}</span>}
               {c.action === "removed" && <span className="badge badge-removed">{t("Removed")}</span>}
               {c.action === "missing" && <span className="badge badge-removed" title={t("It changes a file that is not in your game, e.g. of a DLC you do not have. The game skips it.")}>{t("Not in your game")}</span>}
@@ -132,8 +172,10 @@ function ChangeList({ changes }: { changes: Change[] }) {
               </div>
             ))}
           </div>
+          </div>
         );
       })}
+      </div>
     </div>
   );
 }

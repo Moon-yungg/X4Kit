@@ -3,13 +3,19 @@
 #include <windows.h>
 #include <wrl.h>
 
+#include <filesystem>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <vector>
 
 #include <WebView2.h>
 
 #include "backend.h"
+#include "editor_pipe.h"
 #include "capture.h"
+#include "updater.h"
 
 namespace x4host {
 
@@ -28,15 +34,28 @@ private:
     void on_message(const std::string& json);
     void post_to_page(std::string json);  // any thread
     void resize();
+    // a request of an AI program (editor_pipe.h); called from the pipe's threads
+    void ask(const std::string& method, const nlohmann::json& params, std::function<void(nlohmann::json)> reply);
+    void on_window(std::function<void()> work);  // any thread: done by the window's
+    void screenshot(std::function<void(nlohmann::json)> reply);  // window thread
+    HRESULT send_film(ICoreWebView2WebResourceRequestedEventArgs* args);
 
     HINSTANCE instance_;
     HWND hwnd_ = nullptr;
     x4::GameFsOptions options_;
     CameraGuard camera_;
     bool no_camera_ = false;
+    bool close_unanswered_ = false;  // the page was asked whether to close and has not shown its question yet
     std::unique_ptr<Backend> backend_;
+    std::unique_ptr<UpdateService> updater_;  // goes before the backend, whose settings it uses
+    std::unique_ptr<EditorPipe> pipe_;  // goes before the backend it asks
+    std::map<std::uint64_t, std::function<void(nlohmann::json)>> page_asked_;  // window thread: what the page still has to answer
+    std::uint64_t last_asked_ = 0;
     Microsoft::WRL::ComPtr<ICoreWebView2Controller> controller_;
     Microsoft::WRL::ComPtr<ICoreWebView2> webview_;
+    Microsoft::WRL::ComPtr<ICoreWebView2Environment> environment_;
+    std::mutex films_mutex_;
+    std::vector<std::filesystem::path> films_;  // the ones the page may play, by the number in their address
 };
 
 }  // namespace x4host

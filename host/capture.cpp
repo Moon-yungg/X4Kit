@@ -239,6 +239,15 @@ std::string Voices::words(const VoiceContext& ctx, const x4::VoiceLine& l) {
     return it != t->end() && it->first == key && !it->second.empty() ? it->second : std::format("{{{},{}}}", l.page, l.id);
 }
 
+json sound_file(const x4::GameFs& fs, const std::string& path) {
+    const bool wav = path.ends_with(".wav");
+    if (!wav && !path.ends_with(".ogg")) throw x4::Error("not a recording: " + path);
+    const auto* f = fs.find(path);
+    if (!f || !f->base || !f->base->size) throw x4::Error("the game has no " + path);
+    if (f->base->size > kLongestFile) throw x4::Error("the recording is too long: " + path);
+    return {{"type", wav ? "audio/wav" : "audio/ogg"}, {"sound", base64(fs.read(*f->base))}};
+}
+
 json Voices::handle(const VoiceContext& ctx, const std::string& method, const json& params) {
     if (method == "voice.languages") {
         // the languages that are spoken: folders voice-lNNN

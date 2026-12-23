@@ -16,6 +16,8 @@ import { characterHint, characterName, idsOf, listValue, useCharacters, type Gro
 import { LookView, PartsEditor } from "./PartsEditor";
 import { isNothing, lookOf, lookValue, modelPath, shownRefs, type Look } from "./parts";
 import { openRecorder } from "../capture/recorderState";
+import { Cards } from "../entities/Cards";
+import { UsedInScripts } from "../scripts/UsedInScripts";
 import "./characters.css";
 
 const ModelView = lazy(() => import("../ModelView"));
@@ -121,7 +123,7 @@ export function CharacterDocument({ id }: { id: string }) {
         {wears && (
           <Banner className="character-banner" action={{ label: t("Open"), onClick: () => openDocument(myCharacterDoc(wears.id)) }}>{t("Looks like %1 in your mod.", wears.title)}</Banner>
         )}
-        <div className="entity-sections">
+        <Cards>
           <Section title={t("3D model")} className="entity-section entity-section-wide">
             {c.models
               ? <div className="character-model"><Suspense fallback={<Skeleton />}>{draft.changes.look || Object.keys(shown).length ? <LookView refs={shownRefs(look, shown)} /> : <ModelView name={id} generation={generation} panel={false} />}</Suspense></div>
@@ -153,7 +155,8 @@ export function CharacterDocument({ id }: { id: string }) {
               }} />
             </div>
           </Section>
-        </div>
+          <UsedInScripts kind="character" id={id} />
+        </Cards>
       </div>
       {copying && <DuplicateNpc like={id} name={name} look={look} onClose={() => setCopying(false)} />}
     </div>

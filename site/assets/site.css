@@ -1368,3 +1368,37 @@ summary.lang-select::marker { display: none; content: none; font-size: 0; }
 .lang-switch { display: flex; border: 1px solid var(--line-strong); }
 .lang-switch button { background: none; border: 0; color: var(--faint); padding: 6px 12px; font: inherit; font-size: 13px; letter-spacing: .1em; cursor: pointer; }
 .lang-switch button[aria-pressed="true"] { background: var(--surface-2); color: var(--ember); }
+
+/* the pictures are 2560 x 1440: give them the width of the window */
+@media (min-width: 1100px) {
+  .hero .hero-grid, .showcase .wrap { max-width: min(1760px, 94vw); }
+  .show-grid { grid-template-columns: 190px minmax(0, 1fr); }
+  .tab { padding: 10px 14px; }
+}
+.window img, .card.wide img { height: auto; }
+.lightbox { padding: 1.5vh 1vw; }
+.lightbox-scroll { display: flex; max-width: 100%; max-height: 100%; }
+.lightbox img { max-height: 97vh; cursor: zoom-in; }
+.lightbox.full { padding: 0; align-items: stretch; justify-content: stretch; }
+.lightbox.full .lightbox-scroll { display: block; overflow: auto; width: 100%; }
+.lightbox.full img { display: block; max-width: none; max-height: none; margin: 0 auto; border-radius: 0; cursor: zoom-out; }
+@media (min-width: 1100px) { .features .card:last-child { grid-column: span 2; } }  /* 16 cards, one of them wide */
+
+/* the title picture: its left third is empty for the text, its lower edge runs into the page */
+.hero-art { position: absolute; top: 0; left: 0; width: 100%; height: min(56.3vw, 1040px); object-fit: cover; object-position: 70% 40%;
+  -webkit-mask-image: linear-gradient(#000 62%, transparent); mask-image: linear-gradient(#000 62%, transparent); }
+#stars { position: relative; mix-blend-mode: screen; }
+@media (min-width: 1100px) {
+  .nav .wrap { max-width: min(1760px, 94vw); }
+  /* moved a little to the right: the ship's bow leaves the text alone */
+  .hero-art { left: 7vw; -webkit-mask-image: linear-gradient(#000 62%, transparent), linear-gradient(90deg, transparent, #000 14%); mask-image: linear-gradient(#000 62%, transparent), linear-gradient(90deg, transparent, #000 14%); -webkit-mask-composite: source-in; mask-composite: intersect; }
+  .hero-text .badge { max-width: none; white-space: nowrap; }
+  .hero-text h1 { margin-left: 0; margin-right: 0; font-size: clamp(38px, 3.7vw, 68px); }
+  .hero-text { max-width: min(31vw, 560px); min-height: min(calc(56.3vw - 330px), 640px); display: flex; flex-direction: column; justify-content: center; align-items: flex-start; text-align: left; }
+  .hero-text .hero-ctas, .hero-text .release-line { justify-content: flex-start; }
+  .hero-text .lead { margin-left: 0; margin-right: 0; font-size: clamp(16px, 1.1vw, 19px); }
+  .hero-text .btn-lg { padding-left: 20px; padding-right: 20px; }
+  .features .card:last-child { grid-column: auto; }  /* 17 cards fill the rows */
+}
+@media (max-width: 1099px) { .hero-art { height: 620px; opacity: .3; } }
+.badge b { color: #060a10; }  /* on the blue label */

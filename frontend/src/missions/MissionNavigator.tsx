@@ -8,7 +8,7 @@ import { Glyph, glyph } from "../icons";
 import { openDocument, pinDocument, useWorkbench } from "../shell/workbench";
 import { cx, EmptyState, ErrorState, SearchField, Skeleton, useRowHeight } from "../ui";
 import { NewMissionDialog } from "./blocks";
-import { useLevels } from "./MissionDocument";
+import { useLevels } from "./parts";
 import { groupOrder, kRewards, useMissions, type MissionSummary } from "./model";
 import "./missions.css";
 

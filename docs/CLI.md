@@ -53,6 +53,7 @@ Wares, ships, factions ... as forms ([ENTITIES.md](ENTITIES.md)). `--lang N` nam
 | Command | |
 | --- | --- |
 | `entity --kinds` | the kinds and their fields |
+| `entity --coverage [<kind>] [--all]` | which attributes of the game's rows and macros no form field reaches, by how many rows have one |
 | `entity <kind> [--find <text>]` | every entity: id, name, group; `*` changed, `+` added by the project |
 | `entity <kind> --table [<field>,...] [--sort [-]<field>]` | all of a kind side by side, tab-separated: names for references, `""` for the usual fields, `-` sorts down; what has no value stands last |
 | `entity <kind> <id>` | its values, with the game's own where the project differs |
@@ -67,6 +68,18 @@ virtual path, or a file name such as `gm_escort`.
 
 | Command | |
 | --- | --- |
+| `script [--find <text>] [--mine]` | every script, whatever it is about (SCRIPTS.md): path, name, group; AI scripts too (shown only) |
+| `script <script> [--source]` | its cues, triggers and actions, each with its place; `--source`: as XML |
+| `script <script> --check [--from <file>]` | what the game's schema says and how many names it holds; `--from`: of a file with an edited text of it |
+| `script <script> --from <file> [--force]` | save an edited text: a patch of the one `--project`, or its own file; new problems refuse it unless `--force` |
+| `script <script> set <place> <attribute>=<value> ...` | change attributes; an empty value takes the attribute away |
+| `script <script> insert <place> [conditions/\|actions/\|cues/]<element> <attribute>=<value> ...` | put an element into the one at `<place>`; the part of a cue is made when it is not there |
+| `script <script> remove\|duplicate\|up\|down\|rename <place> [<name>]` | the same for what is there |
+| `script new <file> empty\|start\|repeat\|count\|event_... <name>=<value> ...` | a script of the project's own (`interval=`, `begin=`, `step=`; else the event's attributes) |
+| `script --references <kind>:<id>` | the scripts that name a ware, faction, ship, sector ..., with the cues and how often |
+| `script --describe mdscript/cues/cue/actions/set_value` | what the schema offers there |
+| `script --texts`, `script text <words>` | the project's own texts for scripts; add one |
+| `script --check` | read-only sweep over every script (under a minute): read, checked, copied and renamed in memory |
 | `mission [--find <text>]` | every script that offers or starts a mission: path, name, group, the missions in it; `*` changed, `+` brought by the project |
 | `mission <script> [--all]` | its text variants, then each step with its values and their keys; `--all`: the inner workings too |
 | `mission <script> <key>=<value> ...` | change them and write the patches of the one `--project`; a number without its unit, a text as readable text or as a `{page,id}` reference |
@@ -87,6 +100,7 @@ and its lip sync (`.../lipsync/<id>.xpm`); the page is the voice (ANIMATIONS.md,
 
 | Command | |
 | --- | --- |
+| `music [<id>]` | the sound library's pieces of music: number of recordings, how many are missing, description; `<id>`: weight, title and file of each recording |
 | `voice [--lang N] [--find <text>]` | the voices: page, number of lines, whose (the page's title); `--find`: the lines that contain the text, as `l049/10201/1000001` |
 | `voice <line> [--remove]` | the text, where its lip sync comes from and each curve; `--remove`: the one `--project`'s own lip sync for it, and the folders it leaves empty |
 | `voice --check` | every lip sync file of the game made anew of its curves (`x4::lip_motion`) must move the face the same way, with the same tracks (about 13 s) |
@@ -136,17 +150,18 @@ Exported files belong in a scratch folder, never in the game folder.
 
 ## Ships
 
-Own models as ships (SHIPS.md); any model file through the scene layer (formats/models_in.md).
+Own models as ships (SHIPS.md), station modules, weapons, bridges, cockpits and rooms (MODELS.md); any model file through the scene layer (formats/models_in.md).
 
 | Command | |
 | --- | --- |
 | `scene <model> [--allow-outside] [--clips]` | what X4Kit reads from a `.glb`, `.gltf`, `.fbx` or `.obj`: nodes, meshes, triangles, size in metres, materials with their pictures (found beside the model or missing), skins, animations (`--clips`), notes |
-| `ship templates` | the game's ships an import can build on: size, ware, name |
-| `ship points <ware\|macro>` | a ship's points: kind, connection, place in the component, its mirrored partner |
-| `ship export <ware\|macro> -o out.glb` | its hull (visible own parts, LOD 0, base colour pictures) and an empty node per point named like the connection: a start for modellers; importing such empties places the points exactly |
-| `ship import <model> --project <mod> --as <id> --like <ship ware> [--name N] [--description D] [--picture p.png] [--forward +z] [--up +y] [--scale F] [--no-fit] [--no-centre] [--point <connection>=x,y,z]... [--max-texture N] [--allow-outside] [--dry-run]` | the model as the hull of a copy of the template: ware `ship_own_<size>_<id>`, its own macro, component, meshes (4 LODs), collision, materials, textures and picture. `--dry-run` shows the fit, the points and the checks without writing. Again with the same id: replaced |
-| `ship list` / `ship remove <id>` | the mod's imported ships; take one out with everything it brought |
+| `ship templates [--kind ship\|module\|weapon\|cockpit]` | the game's ships (modules, weapons and turrets) an import can build on: size, ware, name; the latter two with their class first, a weapon with its projectile |
+| `ship points <ware\|macro>` | its points: kind, connection, place in the component, its mirrored partner; a weapon's moving parts; of a dock, yard or interior each part with its fate and the room that has to stay free |
+| `ship export <ware\|macro> -o out.glb` | its hull (visible own parts, LOD 0, base colour pictures) and an empty node per point named like the connection: a start for modellers; importing such empties places the points exactly. What stays of a dock, yard or interior lies below `x4kit_reference`, which an import leaves out |
+| `ship import <model> --project <mod> --as <id> --like <ship, module or weapon ware, bridge or room macro> [--kind cockpit] [--name N] [--description D] [--picture p.png] [--forward +z] [--up +y] [--scale F] [--no-fit] [--no-centre] [--point <connection>=x,y,z[,axis]]... [--piece <object>=<part>]... [--bullet <weapon\|projectile>] [--no-factions] [--part <name>=keep\|solid\|drop]... [--keep-cockpit] [--for <ship macro>]... [--max-texture N] [--allow-outside] [--dry-run]` | the model as the hull of a copy of the template: ware `ship_own_<size>_<id>`, its own macro, component, meshes (4 LODs), collision, materials, textures and picture. `--dry-run` shows the fit, the points and the checks without writing. Again with the same id: replaced. What it becomes follows from `--like` (ware `module_own_...`, `weapon_own_...`, `turret_own_...`). `axis` (`+x` ... `-z`): the way a module's connection point looks; `--piece`: which moving part of a weapon an object of the model is; `--bullet`: another weapon's shots; `--no-factions`: only the player builds the module (MODELS.md) |
+| `ship list` / `ship remove <id> [--kind module]` | the mod's imported ships, modules, weapons and cockpits; take one out with everything it brought (`--kind` when two kinds share the id) |
 | `mesh --rewrite [text]` | every `.xmf` read and written again on all cores: byte for byte (formats/xmf.md, "Writing") |
+| `mesh --rewrite-ani [text]` | the same for every `.ani` (formats/ani.md) |
 | `mesh --check-shapes [text]` | each part's `.jcs` shapes built anew from its collision meshes and set against the game's (formats/jcs.md) |
 | `mesh --check-frames [text]` | how the meshes' tangent frames lie against their texture coordinates (formats/xmf.md) |
 
@@ -191,6 +206,19 @@ Motions of the game's characters (`.xsm` bones, `.xpm` faces and lip sync) and o
 | `motion check [text]` | read and write every motion (all versions of a path): byte for byte, facts about chunk versions, lengths, keys; exit code 1 on a difference |
 | `motion check --roundtrip [text]` | every used motion out to glTF and back onto a skeleton of its kind of character: largest differences |
 
+## Interface
+
+The game's colours, pictures and the project's own menus ([formats/ui.md](formats/ui.md)). The palette and its places are
+the entity kinds `colour` and `uiplace`.
+
+| Command | What |
+| --- | --- |
+| `ui colour <place> #rrggbb[aa] [--glow G]` | a colour of its own for one place, e.g. `crosshair_crosshair` |
+| `ui pictures [--find <text>]` | the interface's pictures: name, size, file; `*` replaced, `+` added by the project |
+| `ui picture <name> <file>` / `--reset` | an own picture there (a new name adds one), or the game's again |
+| `ui menus`, `ui menu <id> [--from <file.json> \| --remove]` | the project's own menus; one as JSON, written from JSON, or removed |
+| `ui pages` | the pages of the game a button can open |
+
 ## Pictures
 
 Textures are DDS files, mostly gzipped (`.gz`); icon names go through `libraries/icons.xml` (formats/texture.md). PNGs
@@ -202,6 +230,11 @@ belong in a scratch folder, never in the game folder or the repo.
 | `icon --check` | every icon name (patterns as the files they cover): how many have a file and decode; lists the others. Exit code 1 when a file fails to decode |
 | `texture <path> [-o out.png] [--mip N] [--layer N]` | one texture: a file on disk, or a virtual path with any extension (`.tga` as materials write it finds the `.gz`): size, format, mip levels, cube/volume/array; `-o` writes one picture (`--layer`: cube face, array element or volume slice) |
 | `texture --check [text]` | every `.gz` and `.dds` whose path contains `text`: unpack it whole (checksum), decode the mip nearest 256 pixels and the last picture in the file; formats counted, failures listed |
+
+## AI programs
+
+`mcp [--alone] [--data <folder>]` speaks the Model Context Protocol over stdin and stdout; `mcp --tools` lists its tools.
+Everything about it: [MCP.md](MCP.md).
 
 ## XML patches
 

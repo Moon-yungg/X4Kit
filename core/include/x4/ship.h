@@ -1,7 +1,11 @@
 #pragma once
-// Own ships: a model of another program becomes the hull of a ship of the game. A ship of the game lends everything
-// else (component structure, cockpit, docks, physics, engine, weapon and shield connections, cargo); the model replaces
-// its hull, with levels of detail, collision shapes and textures made for it. docs/SHIPS.md
+// Own ships, station modules and weapons: a model of another program becomes the hull of a thing of the game. A template
+// of the game lends everything else (component structure, cockpit, docks, physics, engine, weapon and shield
+// connections, cargo; a module's connection points and production; a weapon's moving parts and projectile); the model
+// replaces its hull, with levels of detail, collision shapes and textures made for it. The types are named after the
+// ship, the first of the kinds. docs/SHIPS.md, docs/MODELS.md
+// Docks, shipyards, bridges, cockpits and rooms work by parts a new hull cannot bring (doors, lifts, landing places,
+// screens, floors): their template keeps those and only its outer skin gives way (ShellPart, core/src/shell.cpp)
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -12,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "x4/ani.h"
 #include "x4/entity.h"
 #include "x4/gltf.h"
 #include "x4/mesh.h"
@@ -24,8 +29,15 @@ class GameFs;
 class AssetIndex;
 class EntityStore;
 
-// what a connection of a ship is for, as the import shows and moves it
-enum class ShipPointKind { Engine, Weapon, Turret, Shield, Dock, Cockpit, Camera, Exhaust, Storage, Other };
+// what of the game an own model becomes; the names are the entity kinds' ids. Cockpit: a big ship's bridge, a small
+// ship's cockpit or a room of a station; no ware sells them and no entity kind has them
+enum class OwnKind { Ship, Module, Weapon, Cockpit };
+const char* to_string(OwnKind k);  // "ship", "module", "weapon", "cockpit"
+OwnKind parse_own_kind(std::string_view s);  // throws Error
+
+// what a connection is for, as the import shows and moves it. Snap: where another module joins; Muzzle: where shots
+// leave; Joint: the place a moving part of a weapon turns about
+enum class ShipPointKind { Engine, Weapon, Turret, Shield, Dock, Cockpit, Camera, Exhaust, Storage, Other, Snap, Muzzle, Joint };
 const char* to_string(ShipPointKind k);  // "engine", "weapon" ...
 
 struct ShipPoint {
@@ -38,30 +50,96 @@ struct ShipPoint {
     std::string partner;     // that partner's name
 };
 
-// a ship of the game as a template: its hull in the component and its points
+// one part of a weapon that a new one has as well: what stands still, turns, tilts or recoils
+struct WeaponPart {
+    enum class Role { Still, Turns, Tilts, Recoils };
+    std::string name;        // the part, "part_gun"
+    std::string connection;  // the template's connection that holds it; empty: the template has no still part
+    std::string parent;      // the WeaponPart it hangs on; empty: the component
+    Role role = Role::Still;
+    Transform place;         // in the component, as the weapon stands when it is ready to fire
+};
+const char* to_string(WeaponPart::Role r);  // "still", "turns", "tilts", "recoils"
+
+// what becomes of a part of a template that works by its own parts
+enum class ShellFate {
+    Keep,   // as the game has it
+    Solid,  // unseen, but still walked on and bumped into
+    Drop,   // gone; the new model stands for it
+};
+const char* to_string(ShellFate f);  // "keep", "solid", "drop"
+ShellFate parse_shell_fate(std::string_view s);  // throws Error
+
+struct ShellPart {
+    enum class What { Skin, Paint, Glass, Screen, Light, Moving, Works };  // Works: a door, lift, trigger ...: always stays
+    std::string name, connection;
+    What what = What::Skin;
+    ShellFate fate = ShellFate::Keep;  // unless the modder chooses otherwise
+    bool collides = false;
+    Bounds bounds;  // in the component
+    std::size_t triangles = 0;
+};
+const char* to_string(ShellPart::What w);  // "skin", "paint", "glass", "screen", "light", "moving", "works"
+
+// room a template needs free to work: what the checks measure a new model by and the 3D view shows
+struct ShellZone {
+    enum class Kind { Pad, Approach, Bay, Person, Eye };
+    Kind kind = Kind::Pad;
+    std::string name;  // the connection
+    Transform place;   // of the box; Eye: where the pilot looks from, forward +z
+    Bounds box;
+};
+const char* to_string(ShellZone::Kind k);  // "pad", "approach", "bay", "person", "eye"
+
+// a ship, module or weapon of the game as a template: its hull in the component and its points
 struct ShipTemplate {
-    std::string ware, macro, component, component_file, cls;  // cls: "ship_s"
-    std::string size;  // "s", "m", "l", "xl"
+    OwnKind kind = OwnKind::Ship;
+    std::string ware, macro, component, component_file, cls;  // cls: "ship_s", "production", "missileturret"
+    std::string size;    // "s", "m", "l", "xl"; a module: the word its wares have for its kind ("prod", "stor")
+    std::string folder;  // where its component lies, without an extension's: "assets/units/size_s"
     Mesh hull;         // the visible own parts, LOD 0, placed: what the new hull replaces
     Bounds bounds;     // of `hull`
     std::vector<ShipPoint> points;
+    bool points_stay = false;  // a pier: its arms are other components and stay, so its points do too
+    std::vector<WeaponPart> parts;     // of a weapon, parents first; the first is the still one
+    std::vector<AniTrack> animations;  // of a weapon's parts
+    std::string bullet;                // of a weapon: the macro it fires
+    std::vector<std::pair<std::string, Bounds>> boxes;  // invisible boxes a pier marks its room with: part, in the part
+    // a template that keeps its working parts: `hull` is then only what gives way by default, and points stay
+    bool around = false;
+    std::vector<ShellPart> shell;  // its own parts, those that always stay (What::Works) included
+    std::vector<ShellZone> zones;
+    bool has_cockpit = false;      // a small ship with a pilot's seat in its own component (ShipImportOptions::cockpit)
 };
-// throws Error for a ware or macro that is no ship with a model
-ShipTemplate read_ship_template(const GameFs& fs, const AssetIndex& index, std::string_view ware_or_macro);
+// throws Error for a ware or macro that is none of `kind` with a model; MessageError for one whose parts an own model
+// cannot replace (mines, a venture platform). `made_from`: own_cockpits(project), so that a ship whose cockpit was
+// replaced is read with the one it had
+ShipTemplate read_ship_template(const GameFs& fs, const AssetIndex& index, std::string_view ware_or_macro, OwnKind kind = OwnKind::Ship,
+                                const std::map<std::string, std::string>& made_from = {});
+// own small ships' cockpits of a project: their component -> the ship's component they were made from
+std::map<std::string, std::string> own_cockpits(const std::filesystem::path& project);
 
-// the ship wares a template can be chosen from (those with a macro and a component), by size, then id
+// the wares a template can be chosen from (those with a macro and a component), by size, then id
 struct ShipChoice {
-    std::string ware, macro, size, name;  // name: as written ({page,id})
+    std::string ware, macro, size, name;  // name: as written ({page,id}); a bridge or room has its macro for a ware
+    std::string cls;     // the macro's class; empty for a ship
+    std::string bullet;  // of a weapon
 };
-std::vector<ShipChoice> ship_templates(const GameFs& fs, const AssetIndex& index);
+std::vector<ShipChoice> ship_templates(const GameFs& fs, const AssetIndex& index, OwnKind kind = OwnKind::Ship);
+// what a ware or macro of the game would become as a template, by its class; a ship when it is unknown
+OwnKind own_kind_of(const GameFs& fs, const AssetIndex& index, std::string_view ware_or_macro);
+// the projectile a weapon `name` fires, or `name` itself when it is a projectile, for a new weapon like `like`; throws
+// MessageError when there is none, or when one of the two fires missiles and the other does not
+std::string weapon_bullet(const GameFs& fs, const AssetIndex& index, std::string_view name, const ShipTemplate& like);
 
 enum class Axis { PlusX, MinusX, PlusY, MinusY, PlusZ, MinusZ };
+std::array<float, 4> looking_along(Axis a);  // the rotation that turns +z to it, up staying up where it can
 Axis parse_axis(std::string_view s);  // "+z", "-y", "x" ...; throws Error
 const char* to_string(Axis a);
 
 struct ShipImportOptions {
-    std::string id;     // a-z, 0-9, _: the ware becomes ship_own_<size>_<id>
-    std::string like;   // the template: a ship ware or macro
+    std::string id;     // a-z, 0-9, _: the ware becomes ship_own_<size>_<id> (own_ware_id)
+    std::string like;   // the template: a ware or macro
     // the model's front and top in its own file (glTF and FBX after their axes are applied: y up, front +z is usual)
     Axis forward = Axis::PlusZ, up = Axis::PlusY;
     bool fit = true;     // as long as the template; else the file's own size
@@ -77,12 +155,22 @@ struct ShipImportOptions {
     bool allow_outside = false;  // the model may read files outside its folder (x4/scene.h)
     // the ship's picture in the menus (PNG, JPEG), e.g. rendered from the editor's 3D view; empty: the template's
     std::vector<std::uint8_t> picture;
+    // a weapon: which moving part a piece of the model (a node's name) belongs to; others by their names, see fit_ship
+    std::map<std::string, std::string> pieces;
+    std::string bullet;    // a weapon: another projectile (weapon_bullet); empty: the template's
+    // a module: the factions that build the template build it, too (libraries/modules.xml); a room: stations have it
+    // where they may have the template (libraries/roomgroups.xml)
+    bool factions = true;
+    std::map<std::string, ShellFate> shell;  // parts of an `around` template chosen by hand
+    bool cockpit = false;  // a small ship: seat, cockpit and way in of the template stay, moved with the point "cockpit"
+    std::vector<std::string> ships;  // a small ship's cockpit: the ship macros that get it; empty: the template
 };
 
 // the model in the game's space and place, with its points: what the editor previews and the import writes
 struct ShipFit {
     Mesh hull;                       // game space, groups by the model's materials
     std::vector<int> group_material; // per hull group: index into the model's materials, -1 none
+    std::vector<std::string> group_part;  // per hull group: the WeaponPart it belongs to; empty for ships and modules
     Bounds bounds;
     float scale = 1;                 // from the file's units to metres in the game
     std::array<float, 3> move{};     // then moved by this, metres
@@ -90,52 +178,85 @@ struct ShipFit {
     std::vector<Message> checks;     // in plain words: what may go wrong in the game
     std::vector<Message> notes;      // what reading the model left out
     std::size_t triangles = 0;
+    std::vector<WeaponPart> parts;  // of a weapon: the template's, with their places on the new one
+    struct Piece {
+        std::string name, part;
+        std::size_t triangles = 0;
+    };
+    std::vector<Piece> pieces;      // of a weapon: the model's nodes with meshes and the part each belongs to
+    bool on_template = false;       // the model holds the exported template: its own size and place count
 };
-// fits a model read by read_scene to a template; throws MessageError for a model without triangles
+// the node an export gathers what stays of an `around` template under; an import leaves out what is below it
+inline constexpr const char* kReferenceNode = "x4kit_reference";
+// Fits a model read by read_scene to a template; throws MessageError for a model without triangles. A weapon's pieces go
+// to the parts of the same name (also ".001" behind it, or below a node of that name); the others stand still, but
+// when no piece has such a name, the model tilts and turns as a whole (a turret's only turns)
 ShipFit fit_ship(const GltfFile& model, const ShipTemplate& like, const ShipImportOptions& options);
 
 // where a point the model places itself (an empty node named like the connection, at `model` in the file's own space)
 // lies on the ship fitted with `fit`'s scale and the options' axes and place
 Transform ship_point_from_model(std::array<float, 3> model, const ShipFit& fit, const ShipImportOptions& options);
+// the points the model places itself: empties named like a connection, and a weapon's pieces named like a part, which
+// turn about their own origin. Adds them to options.points unless they are there; returns the names it added
+std::vector<std::string> place_named_points(const GltfFile& model, const ShipTemplate& like, ShipImportOptions& options);
 
 // what an import writes: documents (write_project_files) and the files of the mod's own (meshes, shapes, textures)
 struct ShipFiles {
     EditedFiles documents;
     std::vector<std::pair<std::string, std::vector<std::uint8_t>>> files;  // project paths
     std::string ware, macro, component;
+    OwnKind kind = OwnKind::Ship;
+    std::string folder;  // ShipTemplate::folder
+    std::string made_from;  // of a small ship's cockpit: ProjectShip::component
     std::vector<Message> notes;
 };
 
-// the import's notes in the project (.x4kit/ships/<id>.json): what to read again and how
+// the import's notes in the project (.x4kit/ships/<id>.json, modules/, weapons/): what to read again and how
 struct ProjectShip {
+    OwnKind kind = OwnKind::Ship;
+    std::string folder;  // ShipTemplate::folder
     std::string id, ware, like, source;
+    std::string component;  // of a small ship's cockpit: the component it was made from
     std::uint64_t source_size = 0;
     std::int64_t source_time = 0;
     ShipImportOptions options;
     std::size_t triangles = 0;
 };
-std::vector<ProjectShip> project_ships(const std::filesystem::path& project);
+std::vector<ProjectShip> project_ships(const std::filesystem::path& project, OwnKind kind = OwnKind::Ship);
+std::vector<ProjectShip> project_models(const std::filesystem::path& project);  // of every kind
 
 // everything an import of `options.id` into project `mod` needs, without writing; `progress(done, all)`.
 // A ship of that id the project made before is replaced. `store`: the game with the project (its ware may exist)
 ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::string& mod, const GltfFile& model,
                       const ShipTemplate& like, const ShipImportOptions& options,
                       const std::function<void(std::size_t, std::size_t)>& progress = {});
+// macros of ships whose component is `component`, or was before an own cockpit took its place: who may get that cockpit
+std::vector<std::string> ships_like(const EntityStore& store, const std::string& component, const std::map<std::string, std::string>& made_from);
 // writes it; returns the project paths written
 std::vector<std::string> write_ship(const GameFs& base, const std::filesystem::path& project, const ShipFiles& files, const ProjectShip& notes);
 // takes an imported ship out again, files, patches, texts and notes
-void remove_ship(const EntityStore& store, const GameFs& base, const std::filesystem::path& project, const std::string& id);
-// "My mod": an imported ship's files and library entries under the ship's own row (x4/summary.h)
+void remove_ship(const EntityStore& store, const GameFs& base, const std::filesystem::path& project, const std::string& id,
+                 OwnKind kind = OwnKind::Ship);
+// "My mod": an imported ship's, module's or weapon's files and library entries under its own row (x4/summary.h)
 std::vector<ProjectChange> with_ship_changes(const std::filesystem::path& project, const std::string& mod, std::vector<ProjectChange> changes);
 // the ware id an import of `id` on `like` gets
 std::string ship_ware_id(std::string_view size, std::string_view id);
+// ship_own_s_<id>, module_own_stor_<id>, weapon_own_m_<id>, turret_own_l_<id>: size or kind of module is the third word,
+// as in the game's ids, by which the lists group them
+std::string own_ware_id(const ShipTemplate& like, std::string_view id);
+bool is_own_ware(std::string_view ware);
 
-// a ship of the game as a model for other programs: the hull's parts with their base colour pictures, and an empty node
+// a ship, module or weapon of the game as a model for other programs: the hull's parts with their base colour pictures (a
+// weapon's gathered to its WeaponParts, each at its own origin, ready to fire), and an empty node
 // for each point (named like its connection), so that a modeller sees where things go and an import places them exactly
-GltfFile export_ship(const GameFs& fs, const AssetIndex& index, std::string_view ware_or_macro);
+GltfFile export_ship(const GameFs& fs, const AssetIndex& index, std::string_view ware_or_macro, OwnKind kind = OwnKind::Ship,
+                     const std::map<std::string, std::string>& made_from = {});
+// the 3D view of an `around` template: its own parts as nodes "part:<name>", all else of its component and its docking
+// bays as "kept", in plain colours
+GltfFile shell_view(const GameFs& fs, const AssetIndex& index, const ShipTemplate& like);
 
 // a picture for the menus (libraries/icons.xml) from an RGBA image: the uncompressed 32-bit DDS in a .gz the game's own
-// ship icons are
-std::vector<std::uint8_t> ship_icon_file(const Image& picture);
+// ship icons are; modules and weapons: `size` 256
+std::vector<std::uint8_t> ship_icon_file(const Image& picture, std::uint32_t size = 128);
 
 }  // namespace x4

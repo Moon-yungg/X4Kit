@@ -141,6 +141,13 @@ struct Outline {
             if (a == "max") label = L("At most");
             v.key = place_of(n) + "@" + attr + "~" + std::to_string(i);
             v.label = label;
+            // "$Faction.relationto.{faction.player} ge 0.01"; nothing between the two but the comparison
+            if (label == std::string_view("Number"))
+                if (const auto at = raw.rfind(".relationto.{", tokens[i].pos); at != std::string::npos)
+                    if (const auto end = raw.find('}', at); end < tokens[i].pos && tokens[i].pos - end < 6) {
+                        v.standing = true;
+                        v.label = L("Relation");
+                    }
             if (auto p = parse_place(v.key)) game_value(v, p->cue, *p);
             out.push_back(std::move(v));
         }
@@ -314,7 +321,29 @@ struct Outline {
     }
 
     bool own = false;  // the project's own script: every step may go
-    std::map<std::string, int> variables;  // how often each $name stands in the script
+    std::map<std::string, int, std::less<>> variables;  // how often each $name and each word stands in the script
+
+    // every $name and word of the attributes at and below an element
+    static void count_words(const pugi::xml_node& n, std::map<std::string, int, std::less<>>& out) {
+        for (auto a : n.attributes()) {
+            if (std::string_view(a.name()) == "comment") continue;
+            const std::string_view v = a.value();
+            for (std::size_t i = 0; i < v.size();) {
+                if (v[i] != '$' && !is_word(v[i])) {
+                    ++i;
+                    continue;
+                }
+                std::size_t end = i + 1;
+                while (end < v.size() && is_word(v[end])) ++end;
+                const auto word = v.substr(i, end - i);
+                if (auto it = out.find(word); it != out.end()) ++it->second;
+                else out.emplace(word, 1);
+                i = end;
+            }
+        }
+        for (auto c : n.children())
+            if (c.type() == pugi::node_element) count_words(c, out);
+    }
 
     // what may be done with an element as a whole. In the game's scripts only what nothing else waits for or reads
     std::vector<std::string> abilities(const pugi::xml_node& n) const {
@@ -328,16 +357,23 @@ struct Outline {
             can.push_back("remove");
             return can;
         }
-        if (frame || tag == "do_if" || tag == "do_elseif" || tag == "do_else" || !n.parent()) return can;
+        if (frame || !n.parent()) return can;
+        const bool branch = tag == "do_if" || tag == "do_elseif" || tag == "do_else";
         // (only an action list can take a neighbour)
         const std::string_view parent = n.parent().name();
         const bool list = parent == "actions" || parent == "do_if" || parent == "do_else" || parent == "do_elseif" || parent == "do_all" || parent == "do_for_each";
         if (!list) return can;
-        can.push_back("after");
-        if (plain.contains(tag) || block || (own && nothing_reads(n))) {
-            can.push_back("remove");
-            can.push_back("duplicate");
+        auto after = n.next_sibling();
+        while (after && after.type() != pugi::node_element) after = after.next_sibling();
+        const bool continued = std::string_view(after.name()) == "do_elseif" || std::string_view(after.name()) == "do_else";
+        if (branch) {  // (without its "if" an "else" says nothing)
+            if (!continued && may_go(n)) can.push_back("remove");
+            return can;
         }
+        can.push_back("after");
+        const bool simple = plain.contains(tag) || block;
+        if (simple || may_go(n)) can.push_back("remove");
+        if (simple || (own && nothing_reads(n))) can.push_back("duplicate");
         if (plain.contains(tag) || block) {
             auto neighbour = [&](bool forward) {
                 auto k = forward ? n.next_sibling() : n.previous_sibling();
@@ -350,15 +386,49 @@ struct Outline {
         }
         return can;
     }
-    // the variables an element sets are read nowhere else
+    // the variables set at and below an element are read nowhere else in the script
     bool nothing_reads(const pugi::xml_node& n) const {
-        for (const char* attr : {"name", "groupname", "result", "text"}) {
-            const std::string v = n.attribute(attr).value();
-            if (!v.starts_with("$")) continue;
-            auto it = variables.find(v);
-            if (it != variables.end() && it->second > 1) return false;
-        }
-        return true;
+        std::map<std::string, int, std::less<>> inside;
+        count_words(n, inside);
+        bool free = true;
+        each_set(n, [&](std::string_view v) {
+            if (!v.starts_with("$")) {
+                free = free && (own || v.find('$') == v.npos);  // player.entity.$x, md.Other.Cue.$y: who knows who reads it
+                return;
+            }
+            std::size_t end = 1;
+            while (end < v.size() && is_word(v[end])) ++end;
+            const auto all = variables.find(v.substr(0, end));
+            const auto here = inside.find(v.substr(0, end));
+            free = free && (all == variables.end() || here == inside.end() || all->second <= here->second);
+        });
+        return free;
+    }
+    template <class F>
+    static void each_set(const pugi::xml_node& n, F&& f) {
+        for (const char* attr : {"name", "groupname", "result", "text", "counter", "list"})
+            if (auto a = n.attribute(attr)) f(std::string_view(a.value()));
+        for (auto c : n.children())
+            if (c.type() == pugi::node_element) each_set(c, f);
+    }
+    // an action the course hangs on: it starts, ends or answers something
+    static bool drives(const pugi::xml_node& n) {
+        const std::string_view tag = n.name();
+        for (auto part : {"cue", "mission", "offer", "conversation", "choice", "_actions", "include", "return", "break", "continue", "lua_event"})
+            if (tag.find(part) != tag.npos) return true;
+        return std::any_of(n.begin(), n.end(), [](const pugi::xml_node& c) { return c.type() == pugi::node_element && drives(c); });
+    }
+    bool may_go(const pugi::xml_node& n) const { return (own || !drives(n)) && nothing_reads(n); }
+    // a whole step of a script: one nobody names, with nothing below it that others need
+    bool cue_may_go(const pugi::xml_node& n) const {
+        if (!step_kind(n).empty()) return true;
+        if (std::string_view(n.name()) != "cue" || std::string_view(n.parent().parent().name()) != "cue") return false;
+        if (n.child("cues").child("cue")) return false;
+        auto named = variables.find(std::string_view(n.attribute("name").value()));
+        if (named == variables.end() || named->second != 1) return false;
+        for (auto list : n.children("actions"))
+            if (drives(list)) return false;
+        return nothing_reads(n);
     }
 
     // one element of an action list, and what stands under it
@@ -502,7 +572,9 @@ struct Outline {
         if (tag == "add_faction_relation" || tag == "set_faction_relation") {
             auto s = step("relation", L("Relation changes"));
             for (const char* attr : {"faction", "otherfaction"}) add(s, n, attr, L("Faction"), Refs);
+            const auto things = s.values.size();
             add(s, n, "value", L("Change"), Numbers | Expressions);
+            for (auto i = things; i < s.values.size(); ++i) s.values[i].standing = s.values[i].type == MissionValueType::Number || s.values[i].type == MissionValueType::Integer;
             keep(std::move(s));
             return;
         }
@@ -724,6 +796,7 @@ struct Outline {
         c.technical = technical;
         c.step = step_kind(n);
         if (!c.step.empty()) c.can = {"remove", "duplicate", "up", "down", "after"};
+        else if (cue_may_go(n)) c.can = {"remove"};
         if (!n.attribute("ref") && !c.library) c.can.push_back("insert");
         if (n.attribute("ref")) c.calls = reference_name(n.attribute("ref").value());
         triggers(c, n.child("conditions"), depth == 0);
@@ -1110,15 +1183,7 @@ std::optional<MissionData> MissionStore::read(std::string_view id, int lang, con
     const auto saved_texts = texts_(lang);
     outline.game_texts = touched(text_file) ? &without : saved_texts.get();
     outline.own = d.summary.own;
-    if (d.summary.own)
-        for (auto& x : doc->select_nodes("//@*[contains(., '$')]")) {
-            const std::string_view v = x.attribute().value();
-            for (std::size_t i = v.find('$'); i != std::string_view::npos; i = v.find('$', i + 1)) {
-                std::size_t end = i + 1;
-                while (end < v.size() && is_word(v[end])) ++end;
-                ++outline.variables[std::string(v.substr(i, end - i))];
-            }
-        }
+    Outline::count_words(doc->document_element(), outline.variables);
     if (auto english = document(TextDb::path_for(kEnglish), false))
         for (auto page : english->document_element().children("page"))
             if (auto number = page.attribute("id").as_uint(); number > 10000 && number < 11000) {
@@ -1153,15 +1218,24 @@ std::optional<MissionData> MissionStore::read(std::string_view id, int lang, con
             MissionStep all;
             all.kind = "task";
             all.label = block_of(c.step).label;
-            std::set<std::string> seen;
+            std::set<std::string> seen, keys;
             auto take = [&](MissionCue& from) {
                 for (auto& s : from.steps) {
                     for (auto v : s.values) {
-                        static constexpr Named fields[] = {{"Deliver Ware", L("Ware")}, {"Deliver Amount", L("Amount")}, {"Owner", L("Station of")}, {"Target", L("Sector")}};
+                        static constexpr Named fields[] = {{"Deliver Ware", L("Ware")}, {"Deliver Amount", L("Amount")}, {"Target", L("Sector")},
+                                                           {"Ship Faction", L("Faction")}, {"Attacker Faction", L("Attacked by")}, {"Attackers", L("Attackers")}};
                         if (v.type == MissionValueType::Bool || v.type == MissionValueType::Expression || s.kind == "if" || s.kind == "check") continue;
                         if (s.kind == "message") v.label = L("Reply");
                         if (s.kind == "choice") v.label = L("Answer of the player");
                         if (auto l = label_for(fields, v.label)) v.label = l;
+                        if (v.label == "Owner") v.label = c.step == "destroy" ? L("Faction") : L("Station of");
+                        if (c.step == "escort") {
+                            // its two sectors, told apart by their place; how near the player must come is the block's own
+                            if (v.key.contains("find_sector[1]")) v.label = L("Start");
+                            if (v.key.contains("find_sector[2]")) v.label = L("Destination");
+                            if (!v.unit.empty()) continue;
+                        }
+                        if (!keys.insert(v.key).second) continue;  // a variable used at several places
                         if (seen.insert(v.type == MissionValueType::Ref ? v.label : v.type == MissionValueType::Text ? v.text : v.key).second) all.values.push_back(std::move(v));
                     }
                 }
@@ -1222,6 +1296,36 @@ EditedFiles MissionStore::edit(std::string_view id, const std::vector<MissionOp>
     return files;
 }
 
+// per script (missions and AI) that reaches into others: "md.Script" for each, and every ".name" and ".$name" in it
+std::shared_ptr<const MissionStore::ForeignNames> MissionStore::foreign_names() const {
+    std::lock_guard lock(foreign_mutex_);
+    if (foreign_) return foreign_;
+    auto out = std::make_shared<ForeignNames>();
+    auto is_script = [](std::string_view path) {  // md/x.xml, aiscripts/x.xml, also inside extensions/<id>/
+        if (!path.ends_with(".xml")) return false;
+        if (path.starts_with("extensions/")) path.remove_prefix(std::min(path.find('/', 11), path.size() - 1) + 1);
+        return path.starts_with("md/") || path.starts_with("aiscripts/");
+    };
+    for (auto it = game_->files().begin(); it != game_->files().end(); ++it) {
+        if (!is_script(it->first) || !it->second.base) continue;
+        const auto doc = std::move(game_->merge_xml(it->first).doc);  // (with what the mod and the DLCs put in; not worth keeping)
+        std::set<std::string> named;
+        for (auto& x : doc->select_nodes("//@*")) {
+            const std::string_view v = x.attribute().value();
+            for (std::size_t i = v.find('.'); i != v.npos; i = v.find('.', i + 1)) {
+                std::size_t end = i + 1;
+                if (end < v.size() && v[end] == '$') ++end;
+                while (end < v.size() && is_word(v[end])) ++end;
+                if (end - i < 2) continue;
+                named.emplace(v.substr(i, end - i));
+                if (i >= 2 && v.substr(i - 2, 2) == "md" && (i == 2 || !is_word(v[i - 3]))) named.emplace(v.substr(i - 2, end - i + 2));
+            }
+        }
+        if (std::any_of(named.begin(), named.end(), [](auto& s) { return s.starts_with("md."); })) out->emplace(it->first, std::move(named));
+    }
+    return foreign_ = std::move(out);
+}
+
 void MissionStore::check(const pugi::xml_document& before, const pugi::xml_document& after) const {
     std::shared_ptr<const Schema> schema;
     {
@@ -1244,19 +1348,8 @@ void MissionStore::check(const pugi::xml_document& before, const pugi::xml_docum
         }
         throw Error("the game's schema does not allow this: " + p.path + " " + p.message);
     }
-    // every cue the script signals, cancels or waits for by its plain name is there, unless it was missing before
-    auto missing = [](const pugi::xml_document& d) {
-        std::set<std::string> out;
-        const auto cues = cues_of(d);
-        for (auto& x : d.select_nodes("//@cue | //param[@name='EndSignalCue']/@value")) {
-            const std::string v = x.attribute().value();
-            if (v.empty() || !is_upper(v[0]) || !std::all_of(v.begin(), v.end(), is_word) || cues.contains(v)) continue;
-            out.insert(v);
-        }
-        return out;
-    };
-    const auto before_missing = missing(before);
-    for (auto& name : missing(after))
+    const auto before_missing = missing_cues(before);
+    for (auto& [name, node] : missing_cues(after))
         if (!before_missing.contains(name)) throw Error("another step still needs " + name);
 }
 
@@ -1282,12 +1375,11 @@ void MissionStore::restructure(EditedFiles& files, const std::string& path, cons
     Definitions defs;
     CueMap no_game;
     Outline rules{words, defs, no_game, {}, nullptr, nullptr, {}, nullptr, {}, own, {}};
-    if (own)
-        for (auto& x : doc.select_nodes("//@*[starts-with(., '$')]")) ++rules.variables[x.attribute().value()];
+    Outline::count_words(doc.document_element(), rules.variables);
     auto can = [&](std::string_view what) {
         if (on_cue) {
             const bool step = !step_kind(n).empty();
-            return what == "insert" ? !n.attribute("ref") : step;
+            return what == "insert" ? !n.attribute("ref") : what == "remove" ? rules.cue_may_go(n) : step;
         }
         auto list = rules.abilities(n);
         return std::find(list.begin(), list.end(), what) != list.end();
@@ -1372,6 +1464,20 @@ void MissionStore::restructure(EditedFiles& files, const std::string& path, cons
     }
     if (op.kind == "remove") {
         if (!can("remove")) throw Error("other parts of the script need this step");
+        if (!own) {
+            // md.Script.Cue.$name: other scripts may read what this one sets
+            std::set<std::string> names;
+            if (on_cue) names.insert("." + std::string(n.attribute("name").value()));
+            Outline::each_set(n, [&](std::string_view v) {
+                if (v.starts_with("$")) names.insert("." + std::string(v.substr(0, v.find('.'))));
+            });
+            const std::string script = doc.document_element().attribute("name").value();
+            for (auto& [other, named] : *foreign_names()) {
+                if (names.empty() || other == path || !named.contains("md." + script)) continue;
+                for (auto& name : names)
+                    if (named.contains(name)) throw Error(other + " needs this step");
+            }
+        }
         if (std::string_view(n.name()) == "delay") {
             // the action lists before and after it become one again
             auto cue = n.parent();
@@ -1381,6 +1487,12 @@ void MissionStore::restructure(EditedFiles& files, const std::string& path, cons
                 while (auto k = after.first_child()) before.append_move(k);
                 cue.remove_child(after);
             }
+            return;
+        }
+        if (on_cue && step_kind(n).empty()) {
+            auto list = n.parent();
+            list.remove_child(n);
+            if (!list.first_child()) list.parent().remove_child(list);
             return;
         }
         if (on_cue) {

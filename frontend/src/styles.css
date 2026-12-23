@@ -101,7 +101,16 @@ h2 { font-size: var(--size); color: var(--text-dim); margin: 12px 0 6px; }
   --ship-point-camera: #ffd28a;
   --ship-point-exhaust: #b28bff;
   --ship-point-storage: #9fb3c8;
+  --ship-point-snap: #38e0c0;
+  --ship-point-muzzle: #ff4d5e;
+  --ship-point-joint: #ffe14d;
   --ship-point-other: #8a8f99;
+  --ship-zone-pad: #6be07a;
+  --ship-zone-approach: #4dc3ff;
+  --ship-zone-bay: #ff8a3d;
+  --ship-zone-person: #ffe14d;
+  --ship-zone-eye: #e65cd9;
+  --ship-shell-height: 360px;
   --ship-stage-height: min(600px, 66vh);
   --ship-template-picture: 96px;
   --ship-dot-size: 10px;

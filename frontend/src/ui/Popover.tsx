@@ -27,11 +27,17 @@ export function Popover({ anchor, title, onClose, children, showHeader = true, w
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
-    const w = el.offsetWidth, h = el.offsetHeight;
-    const left = Math.max(kMargin, Math.min(anchor.left, window.innerWidth - w - kMargin));
-    let top = anchor.bottom + 4;
-    if (top + h > window.innerHeight - kMargin) top = Math.max(kMargin, Math.min(anchor.top - h - 4, window.innerHeight - h - kMargin));
-    setAt({ left, top });
+    const put = () => {
+      const w = el.offsetWidth, h = el.offsetHeight;
+      const left = Math.max(kMargin, Math.min(anchor.left, window.innerWidth - w - kMargin));
+      let top = anchor.bottom + 4;
+      if (top + h > window.innerHeight - kMargin) top = Math.max(kMargin, Math.min(anchor.top - h - 4, window.innerHeight - h - kMargin));
+      setAt((now) => (now?.left === left && now.top === top ? now : { left, top }));
+    };
+    put();
+    const grown = new ResizeObserver(put);  // what it shows may still have to load
+    grown.observe(el);
+    return () => grown.disconnect();
   }, [anchor]);
   useEffect(() => {
     const down = (e: MouseEvent) => {

@@ -83,6 +83,19 @@ std::size_t closing(std::string_view e) {
     return std::string_view::npos;
 }
 
+// -30 to 30 as the player reads a relation: the game's own table in gamestarts.xml (custom_budgeted, <relations><parameters>),
+// the nearest entry; as toPoints in frontend/src/entities/loadout.ts
+int relation_points(double relation) {
+    static constexpr double table[] = {0.00064, 0.00127, 0.00192, 0.00256, 0.0032, 0.0041, 0.0051, 0.0064, 0.0081, 0.01, 0.0129, 0.0163, 0.0205, 0.0259, 0.032,
+                                       0.041, 0.0515, 0.0647, 0.0813, 0.1, 0.1292, 0.163, 0.205, 0.2596, 0.32, 0.41, 0.515, 0.646, 0.812, 1};
+    const double size = std::abs(relation);
+    if (size < 0.0003) return 0;
+    int best = 0;
+    for (int i = 1; i < 30; ++i)
+        if (std::abs(std::log(table[i] / size)) < std::abs(std::log(table[best] / size))) best = i;
+    return relation < 0 ? -best - 1 : best + 1;
+}
+
 struct Speaker {
     const Reader& reader;
     Words out;
@@ -129,6 +142,14 @@ struct Speaker {
                         if (c.sign == " != ") key(L("not:"));
                         return key(state);
                     }
+                // the script's relation runs over orders of magnitude: said in the points of the menus
+                double value = 0;
+                const auto number = std::from_chars(right.data(), right.data() + right.size(), value);
+                if (left.contains(".relationto.{") && left.ends_with("}") && number.ec == std::errc{} && number.ptr == right.data() + right.size()) {
+                    say(left);
+                    key(c.label);
+                    return raw(std::to_string(relation_points(value)));
+                }
                 return join(e, c.sign, c.label, at);
             }
         if (e.front() == '(' && closing(e) == e.size() - 1) {

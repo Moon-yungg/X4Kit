@@ -15,6 +15,7 @@
 #include <thread>
 
 #include "commands.h"
+#include "x4/ani.h"
 #include "x4/collision.h"
 #include "x4/error.h"
 #include "x4/extension.h"
@@ -72,6 +73,30 @@ int xmf_rewrite(const x4::GameFs& fs, const std::string& filter) {
     std::cout << std::format("{} of {} XMF files written byte for byte, {} more with the same geometry; {:.2f} GB in {:.0f} s\n", same.load(),
                              files.size(), content.load(), bytes / 1e9, secs);
     return same == files.size() ? 0 : 1;
+}
+
+// every .ani read and written again: must come out byte for byte (docs/formats/ani.md)
+int ani_rewrite(const x4::GameFs& fs, const std::string& filter) {
+    std::size_t files = 0, same = 0, tracks = 0, keys = 0;
+    for (auto& [path, vf] : fs.files()) {
+        if (!path.ends_with(".ani") || path.find(filter) == path.npos) continue;
+        const auto& f = vf.patches.empty() ? *vf.base : vf.patches.back();
+        if (!f.size) continue;
+        ++files;
+        try {
+            const auto b = fs.read(f);
+            const auto read = x4::read_ani(b);
+            tracks += read.size();
+            for (auto& t : read)
+                for (auto& k : t.keys) keys += k.size();
+            if (x4::write_ani(read) == b) ++same;
+            else std::cout << path << ": written differently\n";
+        } catch (const std::exception& e) {
+            std::cout << path << ": " << e.what() << "\n";
+        }
+    }
+    std::cout << std::format("{} of {} .ani files written byte for byte, {} tracks, {} keys\n", same, files, tracks, keys);
+    return same == files ? 0 : 1;
 }
 
 // every part's collision shapes worked out from its collision mesh and set against the game's (docs/formats/jcs.md)
@@ -243,14 +268,42 @@ std::vector<std::string> option_values(const CommandLine& a, const std::string& 
     return out;
 }
 
+void print_points(const std::vector<x4::ShipPoint>& points) {
+    for (auto& p : points)
+        std::cout << std::format("  {:<8} {:<34} ({:8.2f} {:8.2f} {:8.2f}){}\n", x4::to_string(p.kind), p.name, p.place.pos[0], p.place.pos[1], p.place.pos[2],
+                                 p.partner.empty() ? "" : "  pairs with " + p.partner);
+}
+void print_parts(const std::vector<x4::WeaponPart>& parts) {
+    for (auto& p : parts) std::cout << std::format("  part     {:<34} {}{}\n", p.name, x4::to_string(p.role), p.parent.empty() ? "" : ", on " + p.parent);
+}
+
+// of a template that keeps its working parts: what may give way, how many always stay, and what the checks keep free
+void print_shell(const x4::ShipTemplate& t) {
+    std::size_t works = 0;
+    for (auto& p : t.shell) {
+        if (p.what == x4::ShellPart::What::Works) {
+            ++works;
+            continue;
+        }
+        std::cout << std::format("  {:<8} {:<34} {:<6} {} triangles{}\n", x4::to_string(p.what), p.name, x4::to_string(p.fate), p.triangles, p.collides ? ", collides" : "");
+    }
+    if (works) std::cout << "  and " << works << " working parts that always stay\n";
+    for (auto& z : t.zones)
+        std::cout << std::format("  {:<8} {:<34} ({:8.2f} {:8.2f} {:8.2f})  {:.0f} x {:.0f} x {:.0f} m\n", x4::to_string(z.kind), z.name, z.place.pos[0], z.place.pos[1], z.place.pos[2],
+                                 z.box.max[0] - z.box.min[0], z.box.max[1] - z.box.min[1], z.box.max[2] - z.box.min[2]);
+}
+
+// --kind ship|module|weapon|cockpit; without it `otherwise`
+x4::OwnKind kind_option(const CommandLine& a, x4::OwnKind otherwise) { return a.has("kind") ? x4::parse_own_kind(a.get("kind")) : otherwise; }
+
 void print_fit(const x4::ShipFit& fit, const x4::ShipTemplate& like) {
     const auto& b = fit.bounds;
     std::cout << std::format("hull: {} triangles, {:.2f} x {:.2f} x {:.2f} m (template {:.2f} x {:.2f} x {:.2f} m), scale {:.4f}\n", fit.triangles,
                              b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2], like.bounds.max[0] - like.bounds.min[0],
                              like.bounds.max[1] - like.bounds.min[1], like.bounds.max[2] - like.bounds.min[2], fit.scale);
-    for (auto& p : fit.points)
-        std::cout << std::format("  {:<8} {:<34} ({:8.2f} {:8.2f} {:8.2f}){}\n", x4::to_string(p.kind), p.name, p.place.pos[0], p.place.pos[1], p.place.pos[2],
-                                 p.partner.empty() ? "" : "  pairs with " + p.partner);
+    print_points(fit.points);
+    print_parts(fit.parts);
+    for (auto& p : fit.pieces) std::cout << std::format("  piece    {:<34} {} triangles, part {}\n", p.name, p.triangles, p.part);
     for (auto& n : fit.notes) std::cout << "note: " << n.str() << "\n";
     for (auto& c : fit.checks) std::cout << "check: " << c.str() << "\n";
 }
@@ -273,13 +326,28 @@ x4::ShipImportOptions import_options(const CommandLine& a, const std::string& id
         o.picture.assign(std::istreambuf_iterator<char>(f), {});
         if (o.picture.empty()) throw x4::Error("cannot read " + a.get("picture"));
     }
-    for (auto& p : option_values(a, "point")) {  // name=x,y,z
-        const auto eq = p.find('=');
-        if (eq == p.npos) throw x4::Error("--point <connection>=<x>,<y>,<z>");
+    for (auto& p : option_values(a, "point")) {  // name=x,y,z[,axis]
+        const auto eq = p.rfind('=');
+        if (eq == p.npos) throw x4::Error("--point <connection>=<x>,<y>,<z>[,<axis it looks along: +x -x +y -y +z -z>]");
         x4::Transform t;
         std::sscanf(p.c_str() + eq + 1, "%f,%f,%f", &t.pos[0], &t.pos[1], &t.pos[2]);
+        if (std::count(p.begin() + static_cast<std::ptrdiff_t>(eq), p.end(), ',') == 3) t.rot = x4::looking_along(x4::parse_axis(p.substr(p.rfind(',') + 1)));
         o.points[p.substr(0, eq)] = t;
     }
+    for (auto& p : option_values(a, "piece")) {  // node=part
+        const auto eq = p.rfind('=');
+        if (eq == p.npos) throw x4::Error("--piece <object of the model>=<part of the weapon>");
+        o.pieces[p.substr(0, eq)] = p.substr(eq + 1);
+    }
+    o.bullet = a.get("bullet");
+    o.factions = !a.has("no-factions");
+    for (auto& p : option_values(a, "part")) {  // name=keep|solid|drop
+        const auto eq = p.rfind('=');
+        if (eq == p.npos) throw x4::Error("--part <part of the template>=keep|solid|drop");
+        o.shell[p.substr(0, eq)] = x4::parse_shell_fate(p.substr(eq + 1));
+    }
+    o.cockpit = a.has("keep-cockpit");
+    o.ships = option_values(a, "for");
     return o;
 }
 
@@ -290,23 +358,29 @@ int cmd_ship(const CommandLine& a, const x4::GameFsOptions& options) {
     if (sub == "templates") {
         auto v = open_views(options, false);
         auto db = x4::TextDb::load(*v.with, 44);
-        for (auto& c : x4::ship_templates(*v.with, *v.index)) std::cout << c.size << "\t" << c.ware << "\t" << x4::resolve_text(db, c.name) << "\n";
+        const auto kind = kind_option(a, x4::OwnKind::Ship);
+        for (auto& c : x4::ship_templates(*v.with, *v.index, kind))
+            std::cout << (kind == x4::OwnKind::Ship ? "" : c.cls + "\t") << c.size << "\t" << c.ware << "\t" << x4::resolve_text(db, c.name) << (c.bullet.empty() ? "" : "\t" + c.bullet) << "\n";
         return 0;
     }
     if (sub == "points" && a.pos.size() > 2) {
         auto v = open_views(options, false);
-        const auto t = x4::read_ship_template(*v.with, *v.index, a.pos[2]);
+        const auto made_from = x4::own_cockpits(v.folder);
+        const auto t = x4::read_ship_template(*v.with, *v.index, a.pos[2], kind_option(a, x4::own_kind_of(*v.with, *v.index, a.pos[2])), made_from);
         std::cout << std::format("{} ({}), component {}, hull {} triangles, {:.2f} x {:.2f} x {:.2f} m\n", t.ware, t.macro, t.component, t.hull.indices.size() / 3,
                                  t.bounds.max[0] - t.bounds.min[0], t.bounds.max[1] - t.bounds.min[1], t.bounds.max[2] - t.bounds.min[2]);
-        for (auto& p : t.points)
-            std::cout << std::format("  {:<8} {:<34} ({:8.2f} {:8.2f} {:8.2f}){}\n", x4::to_string(p.kind), p.name, p.place.pos[0], p.place.pos[1], p.place.pos[2],
-                                     p.partner.empty() ? "" : "  pairs with " + p.partner);
+        print_points(t.points);
+        print_parts(t.parts);
+        if (t.around) print_shell(t);
+        if (t.kind == x4::OwnKind::Cockpit && t.cls.starts_with("ship_"))
+            for (auto& s : x4::ships_like(*v.store, t.component, made_from)) std::cout << "  ship     " << s << "\n";
+        if (!t.bullet.empty()) std::cout << "  fires " << t.bullet << "\n";
         return 0;
     }
     if (sub == "export" && a.pos.size() > 2) {
         if (!a.has("o")) throw x4::Error("usage: ship export <ware|macro> -o out.glb");
         auto v = open_views(options, false);
-        const auto g = x4::export_ship(*v.with, *v.index, a.pos[2]);
+        const auto g = x4::export_ship(*v.with, *v.index, a.pos[2], kind_option(a, x4::own_kind_of(*v.with, *v.index, a.pos[2])), x4::own_cockpits(v.folder));
         const auto bytes = x4::write_glb(g);
         std::ofstream(x4::utf8_path(a.get("o")), std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
         std::size_t points = 0;
@@ -316,18 +390,22 @@ int cmd_ship(const CommandLine& a, const x4::GameFsOptions& options) {
     }
     if (sub == "list") {
         auto v = open_views(options, true);
-        for (auto& s : x4::project_ships(v.folder))
-            std::cout << s.id << "\t" << s.ware << "\tlike " << s.like << "\t" << s.source << "\t" << s.triangles << " triangles\n";
+        for (auto& s : x4::project_models(v.folder))
+            std::cout << (s.kind == x4::OwnKind::Ship ? "" : std::string(x4::to_string(s.kind)) + "\t") << s.id << "\t" << s.ware << "\tlike " << s.like << "\t" << s.source << "\t" << s.triangles << " triangles\n";
         return 0;
     }
     if (sub == "remove" && a.pos.size() > 2) {
         auto v = open_views(options, true);
-        x4::remove_ship(*v.store, *v.without, v.folder, a.pos[2]);
+        // a module or weapon by its id alone, unless a ship has the same
+        auto kind = x4::OwnKind::Ship;
+        for (auto& s : x4::project_models(v.folder) | std::views::reverse)
+            if (s.id == a.pos[2]) kind = s.kind;
+        x4::remove_ship(*v.store, *v.without, v.folder, a.pos[2], kind_option(a, kind));
         std::cout << "removed " << a.pos[2] << "\n";
         return 0;
     }
     if (sub == "import" && a.pos.size() > 2) {
-        if (!a.has("as") || !a.has("like")) throw x4::Error("usage: ship import <model> --project <mod> --as <id> --like <ship ware> [--forward +z] [--up +y] ...");
+        if (!a.has("as") || !a.has("like")) throw x4::Error("usage: ship import <model> --project <mod> --as <id> --like <ship, module or weapon ware, bridge or room macro> [--forward +z] [--up +y] ...");
         auto v = open_views(options, !a.has("dry-run"));
         auto o = import_options(a, a.get("as"));
         const auto file = x4::utf8_path(a.pos[2]);
@@ -335,28 +413,23 @@ int cmd_ship(const CommandLine& a, const x4::GameFsOptions& options) {
         x4::SceneOptions so;
         so.allow_outside = o.allow_outside;
         const auto model = x4::read_scene(file, so);
-        const auto like = x4::read_ship_template(*v.with, *v.index, o.like);
+        const auto like = x4::read_ship_template(*v.with, *v.index, o.like, kind_option(a, x4::own_kind_of(*v.with, *v.index, o.like)), x4::own_cockpits(v.folder));
+        if (!o.bullet.empty()) x4::weapon_bullet(*v.with, *v.index, o.bullet, like);  // (fails before the work starts)
+        for (auto& [piece, part] : o.pieces)
+            if (std::none_of(like.parts.begin(), like.parts.end(), [&](auto& p) { return p.name == part; })) throw x4::Error("the template has no part " + part + " (ship points " + o.like + ")");
+        for (auto& [part, fate] : o.shell)
+            if (std::none_of(like.shell.begin(), like.shell.end(), [&](auto& p) { return p.name == part && p.what != x4::ShellPart::What::Works; }))
+                throw x4::Error("the template has no part " + part + " that may be chosen (ship points " + o.like + ")");
         // named empties in the model (as `ship export` writes them) place points exactly
-        {
-            const auto global = x4::gltf_global(model);
-            std::set<std::string> names;
-            for (auto& p : like.points) names.insert(p.name);
-            x4::ShipImportOptions probe = o;
-            probe.points.clear();
-            const auto rough = x4::fit_ship(model, like, probe);
-            for (std::size_t n = 0; n < model.nodes.size(); ++n)
-                if (model.nodes[n].mesh < 0 && names.contains(model.nodes[n].name) && !o.points.contains(model.nodes[n].name)) {
-                    const auto& g = global[n];
-                    o.points[model.nodes[n].name] = x4::ship_point_from_model({g[12], g[13], g[14]}, rough, o);
-                }
-        }
+        const auto asked = o;
+        x4::place_named_points(model, like, o);
         const auto fit = x4::fit_ship(model, like, o);
         print_fit(fit, like);
         if (a.has("dry-run")) return 0;
         auto files = x4::import_ship(*v.store, *v.with, v.store->project_dir(), model, like, o, [](std::size_t d, std::size_t n) { std::cerr << "\r" << d << "/" << n << std::flush; });
         std::cerr << "\n";
         x4::ProjectShip notes;
-        notes.id = o.id, notes.ware = files.ware, notes.like = like.ware, notes.options = o, notes.triangles = fit.triangles;
+        notes.id = o.id, notes.ware = files.ware, notes.like = like.ware, notes.options = asked, notes.triangles = fit.triangles;
         std::error_code ec;
         notes.source = std::filesystem::absolute(file, ec).u8string() | std::ranges::to<std::string>();
         notes.source_size = std::filesystem::file_size(file, ec);
@@ -364,7 +437,7 @@ int cmd_ship(const CommandLine& a, const x4::GameFsOptions& options) {
         for (auto& n : files.notes) std::cout << "note: " << n.str() << "\n";
         const auto written = x4::write_ship(*v.without, v.folder, files, notes);
         for (auto& w : written) std::cout << "  " << w << "\n";
-        std::cout << std::format("{} as {} ({}), {} files in {:.1f} s\n", a.pos[2], files.ware, files.macro, written.size(),
+        std::cout << std::format("{} as {} ({}), {} files in {:.1f} s\n", a.pos[2], files.ware, files.macro.empty() ? "a component" : files.macro, written.size(),
                                  std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
         return 0;
     }

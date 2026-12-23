@@ -140,6 +140,28 @@ int check_missions(const std::shared_ptr<const x4::GameFs>& fs) {
             std::cout << s.id << ": " << e.what() << "\n";
         }
     }
+    // a mission of one's own from every building block, against the game's schema
+    try {
+        const std::map<std::string, std::string> things{{"ship", "ship_arg_m_trans_container_01_a"}, {"ware", "energycells"}, {"faction", "argon"}, {"enemy", "xenon"},
+                                                        {"sector", "Cluster_01_Sector001_macro"}, {"target", "Cluster_01_Sector001_macro"}, {"difficulty", "level.easy"},
+                                                        {"relation", "noenemy"}};
+        auto filled = [&](const std::vector<x4::Field>& fields) {
+            std::map<std::string, std::string> out;
+            for (auto& f : fields) {
+                auto t = things.find(f.key);
+                out[f.key] = t != things.end() ? t->second : f.type == x4::FieldType::Name ? "Text" : "1";
+            }
+            return out;
+        };
+        x4::MissionStore::NewMission m{"x4kit_check", filled(x4::new_mission_fields()), {}};
+        for (auto& b : x4::mission_blocks())
+            if (b.where == "step") m.steps.push_back({b.id, filled(b.fields)});
+        store.create(m, x4::kEnglish);
+        std::cout << "a new mission of " << m.steps.size() << " steps: fine\n";
+    } catch (const std::exception& e) {
+        ++bad;
+        std::cout << "a new mission: " << e.what() << "\n";
+    }
     std::cout << scripts << " scripts, " << values << " editable values, " << computed << " computed, " << single << " changed alone with one op each, " << structural << " changes of steps, " << bad << " problems\n";
     for (auto& [k, n] : kinds) std::cout << "  " << k << "\t" << n << "\n";
     return bad ? 1 : 0;

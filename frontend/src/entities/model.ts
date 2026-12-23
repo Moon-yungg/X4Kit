@@ -18,8 +18,14 @@ export interface Field {
   help?: string;
   fallback?: string;  // what the game takes when the value is not there
   readonly?: boolean;
-  optional?: boolean;  // a reference that may be emptied
+  standing?: boolean;  // a relation, shown in the menu's points: -30 to 30
+  ungrouped?: boolean;  // a number without thousands separators (a year)
+  quoted?: boolean;  // the file writes the id as a script text: 'ter_defence'
+  share?: boolean;  // a weight in a row: shown with its part of all rows' weights
+  optional?: boolean;  // a reference that may be emptied; false: a form that waits for it
   twins?: string[];  // fields that usually hold the same
+  repeats?: boolean;  // rows: the same key may be added again
+  ifThere?: boolean;  // left out for an entity whose file has no place for it
   bracketed?: boolean;  // tags written "[a, b]"
   min?: number;
   max?: number;
@@ -88,8 +94,9 @@ export const textValue = (text: string, display?: string): Value => ({ text, ...
 let kinds: Kind[] = [];
 const kindListeners = new Set<() => void>();
 export async function loadKinds(): Promise<void> {
-  if (kinds.length) return;
-  kinds = await request<Kind[]>("entity.kinds");
+  const next = await request<Kind[]>("entity.kinds");  // (another version of the game has other fields)
+  if (JSON.stringify(next) === JSON.stringify(kinds)) return;
+  kinds = next;
   kindListeners.forEach((l) => l());
 }
 export const useKinds = () =>
@@ -102,6 +109,13 @@ export const useKinds = () =>
 export const kindById = (id: string) => kinds.find((k) => k.id === id);
 export const kindGlyph = (k: Kind | undefined) => (k && Glyph[k.glyph]) ?? Glyph.Cube;
 
+// the names of what the values point to, plain; a text's own codes stay, they are edited
+export const plainValue = (v: Value): Value => {
+  const named = hasGameMarkup(v.display) && !hasGameMarkup(v.text) && !v.text.includes("{") && v.source === undefined;
+  return !named && !v.rows ? v : { ...v, ...(named ? { display: plainText(v.display!) } : {}), ...(v.rows ? { rows: v.rows.map((r) => plainValues(r)) } : {}) };
+};
+const plainValues = (all: Record<string, Value>): Record<string, Value> => Object.fromEntries(Object.entries(all).map(([k, v]) => [k, plainValue(v)]));
+export const plainEntity = (e: Entity | null): Entity | null => e && { ...e, summary: plainSummary(e.summary), values: plainValues(e.values), game: e.game && plainValues(e.game) };
 // a name with the game's colour codes: plain for search, sort and tabs, the marked one kept for showing
 export const plainSummary = (s: Summary): Summary => (hasGameMarkup(s.name) ? { ...s, marked: s.name, name: plainText(s.name) } : s);
 
@@ -119,6 +133,23 @@ export function listEntities(kind: string, generation: number): Promise<Summary[
   lists.set(kind, entry);
   return entry.promise;
 }
+// the game's entities the mod took out
+export function useRemoved(kind: string | undefined): Summary[] {
+  const generation = useGeneration();
+  const { state: game, project } = useGame();
+  const folder = project?.folder;
+  const [state, setState] = useState<{ kind?: string; rows: Summary[] }>({ rows: [] });
+  useEffect(() => {
+    if (!kind || game !== "ready" || !folder) return setState({ rows: [] });
+    let live = true;
+    request<Summary[]>("entity.removed", { kind, lang: gameLanguage() }).then((rows) => live && setState({ kind, rows: rows.map(plainSummary) }), () => {});
+    return () => {
+      live = false;
+    };
+  }, [kind, generation, game, folder]);
+  return state.kind === kind ? state.rows : none;
+}
+const none: Summary[] = [];
 export function useEntities(kind: string | undefined): { rows: Summary[] | null; error: string } {
   const generation = useGeneration();
   const ready = useGame().state === "ready";
@@ -158,7 +189,8 @@ function byMacro(rows: Summary[]): Map<string, Summary> {
 }
 
 // what a reference writes for the picked row (macro names go in lower case, as the game's files have them)
-export const refText = (field: Field, id: string, row: Summary | undefined) => (field.refByMacro ? (row?.macro ?? id).toLowerCase() : id);
+export const refText = (field: Field, id: string, row: Summary | undefined) => (field.refByMacro ? (row?.macro ?? id).toLowerCase() : field.quoted ? `'${id}'` : id);
+export const refId = (field: Field, text: string) => (field.quoted ? text.replace(/^'(.*)'$/, "$1") : text);
 // where a reference leads: the kind and id of the page, or nothing when there is none
 export function pageOf(kind: string | undefined, row: Summary | undefined, id: string): { kind: string; id: string } | null {
   const known = kind ? kindById(kind) : undefined;

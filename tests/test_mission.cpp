@@ -420,6 +420,13 @@ TEST(mission_steps_come_and_go_and_leave_no_trace) {
     CHECK(refused(op("insert", "Offer:", "logbook", {{"title", "a"}, {"text", "b"}})));  // (this schema has no such action)
     CHECK(refused(op("insert", "Offer:", "visit", {{"text", "a"}, {"sector", "Cluster_01_Sector001_macro"}})));  // a step of own missions
     CHECK(refused(op("remove", "Accepted:")));
+
+    // what nobody reads may go from the game's scripts, what drives the course may not
+    auto can = [](const std::vector<std::string>& list) { return std::find(list.begin(), list.end(), "remove") != list.end(); };
+    CHECK(!refused(op("remove", "Accepted:actions[1]/do_all[1]")));
+    CHECK(!refused(op("remove", "Offer:actions[1]/do_if[1]")));
+    CHECK(refused(op("remove", "Accepted:actions[1]/remove_mission[1]")));
+    for (auto& c : s.read(kId, 44)->cues) CHECK(!can(c.can));
 }
 
 TEST(mission_of_ones_own_is_a_chain_of_steps) {
@@ -493,18 +500,21 @@ TEST(mission_rewards_by_what_they_mean) {
 TEST(mission_conditions_in_words_with_their_things) {
     World w;
     w.put("mod/md/mine.xml", "<mdscript name='Mine'><cues><cue name='A'><conditions><event_object_destroyed object='$Ship'/>"
-                             "<check_value value='$Ship.distanceto.{$Station} lt 5km and $Ship.owner == faction.xenon'/><check_value value='$Count == 1'/></conditions>"
+                             "<check_value value='$Ship.distanceto.{$Station} lt 5km and $Ship.owner == faction.xenon'/><check_value value='$Count == 1'/><check_value value='faction.argon.relationto.{faction.xenon} ge 0.01'/></conditions>"
                              "<actions><create_mission cue='A' name=\"'Mine'\"/></actions></cue></cues></mdscript>");
     w.reload();
     const char* id = "extensions/my_mod/md/mine.xml";
     auto d = *w.store().read(id, 44);
     auto& c = d.cues.at(0).conditions;
-    CHECK_EQ(c.size(), std::size_t(3));
+    CHECK_EQ(c.size(), std::size_t(4));
     std::string words;
     for (auto& x : c[1].words) words += x.text + "|";
     CHECK_EQ(words, std::string("\xE2\x80\x9EShip\xE2\x80\x9C|: distance to|\xE2\x80\x9EStation\xE2\x80\x9C|is less than|5 km|and|\xE2\x80\x9EShip\xE2\x80\x9C|\xE2\x80\xBA|owner|is|Xenon|"));
     CHECK_EQ(c[1].values.size(), std::size_t(2));
     CHECK_EQ(c[1].values[1].ref + c[1].values[1].text, std::string("factionxenon"));
+    // a relation is said and edited in the points of the menus, the script keeps its own number
+    CHECK_EQ(c[3].words.back().text, std::string("10"));
+    CHECK(c[3].values.back().standing && c[3].values.back().text == "0.01" && !c[1].values[0].standing);
     CHECK(c[2].values.empty());  // a bare 1 is the script's own state
     w.save(id, {{c[1].values[0].key, "8", {}}, {c[1].values[1].key, "argon", {}}});
     CHECK(w.file("mod/md/mine.xml").find("$Ship.distanceto.{$Station} lt 8km and $Ship.owner == faction.argon") != std::string::npos);

@@ -27,6 +27,9 @@ namespace x4 {
 // every L("...") and checks that each language has it)
 constexpr const char* L(const char* text) { return text; }
 
+class GameFs;
+class AssetIndex;
+
 enum class FieldType {
     Text,     // a plain attribute or text
     Name,     // a {page,id} reference, edited as the text the player reads (saving writes the project's texts)
@@ -47,7 +50,9 @@ struct Field {
     std::string key;    // unique in its kind (or its row)
     std::string label;  // catalog key
     FieldType type = FieldType::Text;
-    std::string path;   // from the row element: "price/@min", "@group"; Rows: the repeated elements "production"
+    // from the row element: "price/@min", "@group"; Rows: the repeated elements "production"; "@ref#2": the third part of
+    // a resource area's id, "<size>_<ware>_<yield>_<speed>" (get_path)
+    std::string path;
     int part = 0;       // 0: the kind's own row; 1: the linked macro (EntityKind::macro_ref)
     std::string unit;   // catalog key shown after the value ("m³", "Cr", "s")
     std::string ref;    // Ref: the kind it points to
@@ -63,8 +68,18 @@ struct Field {
     double min = -std::numeric_limits<double>::infinity();
     double max = std::numeric_limits<double>::infinity();
     bool readonly = false;
+    bool standing = false;       // a relation, -1 to 1 in the file: shown in the menu's points, -30 to 30
+    bool ungrouped = false;      // a number shown without thousands separators (a year)
+    bool quoted = false;         // Ref: the file writes the id as a script text, 'ter_defence'
     bool optional = false;       // Ref: may as well be nothing, the page offers to empty it
+    bool share = false;          // a weight in a row: shown with its part of all rows' weights, in percent
     bool bracketed = false;      // Tags: written "[a, b]" (jobs.xml, modules.xml), a single one plain; `ref`: they are entities
+    int since = 0;               // the game version that brought it (900): left out of the forms in an older game
+    int until = 0;               // the last game version that uses it (899): in a newer one shown only where it is filled
+    bool repeats = false;        // Rows: a key may be added again, new rows start with the columns' `fallback`
+    bool if_there = false;       // the page leaves it out for an entity whose file has no such place (a small ship's bridge)
+    // before a new value is written: puts right what goes with it in `element`, or throws Error when it cannot be there
+    void (*with_value)(pugi::xml_node element, const std::string& value, const GameFs& game, const AssetIndex& index) = nullptr;
     // Rows: each row's fields, paths from the repeated element; the first is its key and fixed, unless it is Tags: then
     // it is edited like the others and a row is recognised by its place and content
     std::vector<Field> columns;
@@ -74,6 +89,7 @@ struct Section {
     std::string id, label;   // label: catalog key
     std::string widget;      // a special editor of the page ("price", "recipes" ...); empty: plain fields
     std::vector<Field> fields;
+    int since = 0;           // as Field::since
 };
 
 struct EntityKind {
@@ -98,6 +114,7 @@ struct EntityKind {
     std::function<std::string(const pugi::xml_node&)> icon_of;
     // only there for references to name and pick (wares of one sort, pictures): no page, no changes of its own
     bool lookup = false;
+    int since = 0, until = 0;  // the game versions that have it: not offered in others
     // children of an element in the schema's order, by element name: where X4Kit puts one that is missing
     std::map<std::string, std::vector<std::string>> order;
     // elements of another file that name a row by its id: a duplicate gets its own, and they go with it
@@ -236,6 +253,7 @@ public:
                 std::function<std::shared_ptr<const TextDb>(int lang)> texts);
 
     std::vector<EntitySummary> list(const EntityKind& kind, int lang) const;
+    std::vector<EntitySummary> removed(const EntityKind& kind, int lang) const;  // the game's that the project took out (put_back)
     std::optional<EntityData> read(const EntityKind& kind, std::string_view id, int lang) const;
     // `fields`: keys, empty for EntityKind::compare. Throws Error for an unknown one and for lists of rows
     EntityTable table(const EntityKind& kind, const std::vector<std::string>& fields, int lang) const;
@@ -272,6 +290,7 @@ public:
     std::string project_dir() const;
     const AssetIndex& index() const { return *index_; }
     const GameFs& base() const { return *base_; }
+    const GameFs& game() const { return *game_; }  // with the project
     // the open project's folder, as the game view loads it; empty without one
     std::filesystem::path project_folder() const;
     // the operations of the project's patch of `path` that change this entity (its row, inside it, or adding it), as the
@@ -312,8 +331,11 @@ private:
     mutable std::shared_ptr<const std::vector<OrderInfo>> orders_;
 };
 
-// one value at a simple path below an element ("price/@min", "production[@method='default']/@time", "text()");
+// one value at a simple path below an element ("price/@min", "production[@method='default']/@time", "text()"; a step
+// "connection[macro='bridge_']" is the first one with a <macro> whose ref starts so, and is never created);
 // set creates missing elements and attributes, an empty value removes the attribute
+// "@ref#0" to "#3": one part of an id "<size>_<ware>_<yield>_<speed>", counted from its end as a size has a "_" itself;
+// setting one of an id not there yet fills up the others
 std::optional<std::string> get_path(const pugi::xml_node& element, std::string_view path);
 void set_path(pugi::xml_node element, std::string_view path, std::string_view value);
 

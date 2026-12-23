@@ -15,14 +15,14 @@ import { discard, draftOf, entityDoc, forgetSaved, isDirty, justSaved, redo, set
 import { EntityIcon } from "./EntityIcon";
 import { EntityPicker } from "./EntityPicker";
 import { numberText, showNumber } from "./fields";
-import { kindById, refText, textValue, twinsLeft, useKinds, type Field, type Kind, type Value } from "./model";
+import { kindById, plainSummary, plainValue, refText, textValue, twinsLeft, useKinds, type Field, type Kind, type Value } from "./model";
 
 type Cell = null | string | Value;
 interface Answer {
   fields: string[];
   rows: { summary: TableRow["summary"]; values: Cell[]; game?: Record<string, Cell> }[];
 }
-const valueOf = (c: Cell): Value => (c === null ? { text: "" } : typeof c === "string" ? { text: c } : c);
+const valueOf = (c: Cell): Value => (c === null ? { text: "" } : typeof c === "string" ? { text: c } : plainValue(c));
 
 function useTable(kind: string, fields: string[]) {
   const generation = useGeneration();
@@ -38,7 +38,7 @@ function useTable(kind: string, fields: string[]) {
       setState({
         error: "",
         rows: a.rows.map((r) => ({
-          summary: r.summary,
+          summary: plainSummary(r.summary),
           values: Object.fromEntries(a.fields.map((f, i) => [f, valueOf(r.values[i])])),
           game: r.game && Object.fromEntries(Object.entries(r.game).map(([i, c]) => [a.fields[Number(i)], valueOf(c)])),
         })),

@@ -2,6 +2,8 @@
 import { t } from "../i18n";
 import { Picker } from "../ui";
 import { EntityIcon } from "./EntityIcon";
+import { Film } from "./FilmPlayer";
+import { MusicPreview } from "./MusicPlayer";
 import { kindById, useEntities, type Summary } from "./model";
 
 export function EntityPicker({ kind, current, exclude = [], filter, size, onPick, onPickMany, onCancel }: {
@@ -29,7 +31,7 @@ export function EntityPicker({ kind, current, exclude = [], filter, size, onPick
       entries={entries}
       error={error || undefined}
       current={current}
-      preview={size ? (e) => <EntityIcon kind={kind} icon={e.picture} size={size} /> : undefined}
+      preview={kind === "music" || kind === "voicesequence" ? (e) => <MusicPreview kind={kind} id={e.key} /> : kind === "film" ? (e) => <Film id={e.key} /> : size ? (e) => <EntityIcon kind={kind} icon={e.picture} size={size} /> : undefined}
       multiple={!!onPickMany}
       onPickMany={(keys) => onPickMany?.((rows ?? []).filter((r) => keys.includes(r.id)))}
       onPick={(key) => {

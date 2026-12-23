@@ -1,5 +1,6 @@
 #pragma once
-// The editor's requests for own ships ("ship.*") over x4/ship.h. docs/SHIPS.md
+// The editor's requests for own ships, station modules and weapons ("ship.*", `kind` says which) over x4/ship.h.
+// docs/SHIPS.md, docs/MODELS.md
 #include <functional>
 #include <map>
 #include <memory>
@@ -33,14 +34,15 @@ public:
 
 private:
     std::shared_ptr<const x4::GltfFile> model(const std::string& path, bool allow_outside);
-    std::shared_ptr<const x4::ShipTemplate> like(const ShipContext& ctx, const std::string& ware);
+    std::shared_ptr<const x4::ShipTemplate> like(const ShipContext& ctx, const std::string& ware, x4::OwnKind kind);
 
     std::mutex mutex_;  // guards what is kept
     std::string model_key_;
     std::shared_ptr<const x4::GltfFile> model_;
     std::shared_ptr<const x4::GameFs> templates_of_;
-    std::map<std::string, std::shared_ptr<const x4::ShipTemplate>> templates_;
-    std::map<std::string, std::string> template_glb_;  // ware -> base64 .glb with pictures
+    std::map<std::string, std::shared_ptr<const x4::ShipTemplate>> templates_;  // "<kind>|<ware>"
+    std::map<std::string, std::string> template_glb_;  // the same -> base64 .glb with pictures
+    std::map<x4::OwnKind, std::vector<x4::ShipChoice>> choices_;  // (reading every weapon's component takes a moment)
     std::mutex write_mutex_;  // one import or removal at a time
 };
 

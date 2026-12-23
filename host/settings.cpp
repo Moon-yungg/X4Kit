@@ -17,6 +17,7 @@ using nlohmann::json;
 namespace {
 
 std::filesystem::path g_data;
+bool g_keep = false;
 
 std::string utf8(const std::filesystem::path& p) {
     auto u = p.u8string();
@@ -36,7 +37,18 @@ bool is_user_folder(const std::filesystem::path& p) {
     return false;
 }
 
+std::filesystem::path own_folder() {
+    std::wstring path(32768, 0);
+    path.resize(GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size())));
+    return std::filesystem::path(path).parent_path();
+}
+
 }  // namespace
+
+bool mcp_allowed(const json& settings) {
+    auto on = settings.find("mcp");
+    return on == settings.end() || !on->is_boolean() || on->get<bool>();
+}
 
 std::filesystem::path data_folder() {
     if (!g_data.empty()) return g_data;
@@ -47,6 +59,8 @@ std::filesystem::path data_folder() {
     return out / "X4Kit";
 }
 
+void keep_settings() { g_keep = true; }
+
 void set_data_folder(std::filesystem::path folder) { g_data = std::filesystem::absolute(folder); }
 
 json read_settings() {
@@ -56,6 +70,7 @@ json read_settings() {
 }
 
 void write_settings(const json& settings) {
+    if (g_keep) return;
     // beside it first: a full disk must not cost the settings there are
     std::filesystem::create_directories(data_folder());
     auto path = data_folder() / "settings.json", next = data_folder() / "settings.json.new";
@@ -70,6 +85,9 @@ void write_settings(const json& settings) {
 x4::GameFsOptions with_settings(const x4::GameFsOptions& command_line, const json& settings) {
     auto o = command_line;
     if (o.game.empty()) o.game = folder_of(settings, "gameFolder");
+    // the game moved to another drive since it was chosen: better the one there is than none
+    if (command_line.game.empty() && !o.game.empty() && !x4::is_game_folder(o.game))
+        if (auto found = x4::find_game_folder(); x4::is_game_folder(found)) o.game = found;
     if (o.user_folder.empty()) o.user_folder = folder_of(settings, "userFolder");
     if (o.user_folder.empty()) o.user_folder = x4::find_user_folder();
     if (auto own = settings.find("extensions"); own != settings.end() && own->is_object())
@@ -90,7 +108,7 @@ std::string change_settings(json& settings, const json& values) {
     auto next = settings;
     for (auto& [key, value] : values.items()) {
         const bool folder = key == "gameFolder" || key == "userFolder" || key == "modFolder";
-        if (!folder && key != "author" && key != "workshop" && key != "recentProjects" && key != "extensions") throw x4::Error("unknown setting " + key);
+        if (!folder && key != "author" && key != "workshop" && key != "mcp" && key != "updates" && key != "recentProjects" && key != "extensions") throw x4::Error("unknown setting " + key);
         if (value.is_null() || value == "") {
             next.erase(key);
             continue;
@@ -100,15 +118,14 @@ std::string change_settings(json& settings, const json& values) {
             for (auto& [id, on] : value.items())
                 if (!on.is_boolean() || id.empty() || id.size() > 200) throw x4::Error("bad value for extensions");
         }
-        if (key == "workshop" ? !value.is_boolean() : key == "recentProjects" ? !value.is_array() : key == "extensions" ? !value.is_object() : !value.is_string())
+        if (key == "workshop" || key == "mcp" || key == "updates" ? !value.is_boolean() : key == "recentProjects" ? !value.is_array() : key == "extensions" ? !value.is_object() : !value.is_string())
             throw x4::Error("bad value for " + key);
         if (folder) {
             auto path = x4::utf8_path(value.get<std::string>());
             std::error_code ec;
             if (key == "gameFolder") {
-                // (the folder above it is an easy mistake in the dialog)
-                if (!x4::is_game_folder(path) && x4::is_game_folder(path / "X4 Foundations")) path /= "X4 Foundations";
-                if (!x4::is_game_folder(path)) return "game";
+                path = x4::game_folder_near(path);
+                if (path.empty()) return "game";
             } else if (key == "userFolder") {
                 if (!is_user_folder(path)) return "user";
             } else if (!std::filesystem::is_directory(path, ec)) {
@@ -127,8 +144,11 @@ json describe_settings(const x4::GameFsOptions& command_line, const json& settin
     json out = settings;
     const auto used = with_settings(command_line, settings);
     out["workshop"] = used.workshop;
+    out["mcp"] = mcp_allowed(settings);
+    if (auto on = settings.find("updates"); on == settings.end() || !on->is_boolean()) out["updates"] = true;  // looks unless switched off
+    out["cli"] = utf8(own_folder() / "x4kit-cli.exe");
     auto place = [&](const std::filesystem::path& cli, const char* key, const std::filesystem::path& folder) {
-        const char* by = folder.empty() ? "" : !cli.empty() ? "commandLine" : !folder_of(settings, key).empty() ? "setting" : "found";
+        const char* by = folder.empty() ? "" : !cli.empty() ? "commandLine" : folder == folder_of(settings, key) ? "setting" : "found";
         return json{{"folder", utf8(folder)}, {"by", by}};
     };
     out["game"] = place(command_line.game, "gameFolder", used.game.empty() ? x4::find_game_folder() : used.game);

@@ -9,7 +9,8 @@ import { useGeneration } from "../game";
 import { bytes } from "../gameMaterials";
 import { t } from "../i18n";
 import { Glyph } from "../icons";
-import { Checkbox, IconButton, Spinner } from "../ui";
+import { useLargeView } from "../LargeView";
+import { cx, Checkbox, IconButton, Spinner } from "../ui";
 import { Stage } from "./stage";
 import { unpackClip, type MotionClip } from "./clip";
 import "./animation.css";
@@ -95,6 +96,7 @@ export default function AnimationPlayer({ character, motion = null, morphs, view
   const [playing, setPlaying] = useState(autoPlay);
   const [bones, setBones] = useState(false);
   const [layers, setLayers] = useState<MotionClip[]>([]);
+  const [large, sizeButton] = useLargeView();
   const wanted = useMemo(() => [motion].flat().filter((m) => m !== null), [motion]);
   const key = wanted.map((m) => (typeof m === "string" ? m : m.name)).join("|");
   const length = Math.max(0, ...layers.map((l) => l.duration));
@@ -207,8 +209,9 @@ export default function AnimationPlayer({ character, motion = null, morphs, view
   });
 
   return (
-    <div className="animation-player" data-ready={there > 0 && !failed} data-layers={layers.length}>
+    <div className={cx("animation-player", large && "view-large")} data-ready={there > 0 && !failed} data-layers={layers.length}>
       <div className="animation-canvas" ref={box}>
+        {sizeButton}
         {label && <span className="animation-label">{label}</span>}
         {!there && !failed && <span className="animation-wait"><Spinner /></span>}
         {failed && <p className="form-warning">{failed}</p>}

@@ -8,6 +8,9 @@ add_library(x4_core STATIC
     src/entities/factions.cpp
     src/entities/gamestarts.cpp
     src/entities/start_scripts.cpp
+    src/entities/interface.cpp
+    src/ui_look.cpp
+    src/ui_menu.cpp
     src/orders.cpp
     src/entities/universe.cpp
     src/map.cpp
@@ -29,6 +32,9 @@ add_library(x4_core STATIC
     src/project.cpp
     src/project_text.cpp
     src/schema.cpp
+    src/script.cpp
+    src/script_edit.cpp
+    src/script_text.cpp
     src/text.cpp
     src/texture.cpp
     src/xml.cpp
@@ -45,13 +51,20 @@ add_library(x4_core STATIC
     src/character_shapes.cpp
     src/character_parts.cpp
     src/summary.cpp
+    src/entities/lookups.cpp
+    src/entities/masterdata.cpp
+    src/film.cpp
+    src/sound.cpp
     src/voice.cpp
     src/gltf.cpp
     src/image.cpp
+    src/ani.cpp
     src/collision.cpp
     src/scene.cpp
     src/ship_fit.cpp
     src/ship_project.cpp
+    src/shell.cpp
+    src/weapon_parts.cpp
 )
 target_include_directories(x4_core PUBLIC include PRIVATE src)
 target_link_libraries(x4_core PUBLIC pugixml PRIVATE meshoptimizer zlib ufbx jolt)

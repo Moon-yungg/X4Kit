@@ -15,6 +15,7 @@ import { startImport } from "./importState";
 import { characterHint, characterName, idsOf, justMade, listValue, notesOf, say, useCharacter, useCharacters, type Message, type MyCharacter } from "./model";
 import { LookView, PartsEditor } from "./PartsEditor";
 import { lookOf, lookValue, shownRefs } from "./parts";
+import { Cards } from "../entities/Cards";
 import "./characters.css";
 
 const ModelView = lazy(() => import("../ModelView"));
@@ -127,7 +128,7 @@ export function MyCharacterDocument({ id }: { id: string }) {
             <ul className="character-notes">{notes.map((n, i) => <li key={i}>{say(n)}</li>)}</ul>
           </Banner>
         )}
-        <div className="entity-sections">
+        <Cards>
           <Section title={t("3D model")} className="entity-section entity-section-wide">
             <div className="character-model"><Suspense fallback={<Skeleton />}>{c.variant && (draft.changes.look || Object.keys(shown).length) ? <LookView refs={shownRefs(look, shown)} /> : <ModelView name={c.macro} generation={generation} panel={false} />}</Suspense></div>
           </Section>
@@ -159,7 +160,7 @@ export function MyCharacterDocument({ id }: { id: string }) {
               <CharacterChips ids={idsOf(value("replace"))} filter={(x) => (c.bodyOnly ? !!x.torso : !!x.models)} onChange={(ids) => change("replace", listValue(ids))} />
             </div>}
           </Section>
-        </div>
+        </Cards>
       </div>
       {asking && (
         <Dialog title={t("Remove %1?", title)} role="alertdialog" size="narrow" onClose={() => setAsking(false)}

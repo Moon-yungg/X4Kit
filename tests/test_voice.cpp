@@ -3,7 +3,10 @@
 #include <fstream>
 
 #include "check.h"
+#include "x4/catalog.h"
 #include "x4/error.h"
+#include "x4/film.h"
+#include "x4/sound.h"
 #include "x4/voice.h"
 
 namespace {
@@ -97,4 +100,68 @@ TEST(voice_project_lines) {
     CHECK(std::filesystem::exists(dir / "subst" / "voice-l049" / "notes.txt"));  // somebody's file stays
     std::filesystem::remove(dir / "subst" / "voice-l049" / "notes.txt");
     std::filesystem::remove_all(dir);
+}
+
+TEST(sound_tracks_of_a_choice) {
+    const auto dir = scratch("x4kit-test-sound");
+    std::filesystem::create_directories(dir / "game/mods/m/music/Cluster");
+    std::ofstream(dir / "game/version.dat") << "800";
+    x4::write_catalog(dir / "game/01.cat", {});
+    std::ofstream(dir / "game/mods/m/content.xml") << "<content id='m' version='1'/>";
+    std::ofstream(dir / "game/mods/m/music/Cluster/P1_Amb.ogg") << "x";
+    x4::GameFsOptions o;
+    o.game = dir / "game";
+    o.select = x4::ExtensionSelect::None;
+    o.extension_folders = {dir / "game/mods/m"};
+    const auto fs = x4::GameFs::open(o);
+    pugi::xml_document d;
+    d.load_string("<soundlibrary><sound id='a'><sample selection='random'>"
+                  "<select weight='3' start='extensions\\m\\music\\Cluster\\P1_Amb'/><select start='music\\gone'/><select weight='nan' start='x'/></sample></sound>"
+                  "<sound id='b'><sample start='one'/></sound><sound id='c'/></soundlibrary>");
+    const auto t = x4::sound_tracks(*fs, d, "a");
+    CHECK_EQ(t.size(), std::size_t(3));
+    CHECK_EQ(t[0].path, std::string("extensions/m/music/cluster/p1_amb.ogg"));
+    CHECK(t[0].title == "P1_Amb" && t[0].weight == 3);
+    CHECK(t[1].path.empty() && t[1].title == "gone" && t[1].weight == 1 && t[2].weight == 0);
+    CHECK_EQ(x4::sound_tracks(*fs, d, "b").size(), std::size_t(1));
+    CHECK(x4::sound_tracks(*fs, d, "c").empty() && x4::sound_tracks(*fs, d, "none").empty());
+}
+
+TEST(films_and_voices_of_the_menu) {
+    const auto dir = scratch("x4kit-test-film");
+    const auto put = [&](const char* rel, const char* text) {
+        std::filesystem::create_directories((dir / rel).parent_path());
+        std::ofstream(dir / rel, std::ios::binary) << text;
+    };
+    put("version.dat", "800");
+    put("videos/one.mkv", "x");
+    std::vector<x4::CatalogInput> in;
+    const auto add = [&](const char* path, const char* text) {
+        put((std::string("source/") + path).c_str(), text);
+        in.push_back({path, dir / "source" / path});
+    };
+    add("cutscenes/a.xml", "<cutscene><director key='one'/><p><shot><video name='videos/one'/></shot></p></cutscene>");
+    add("cutscenes/b.xml", "<cutscene><director key='none'/></cutscene>");
+    add("cutscenes/c.xml", "<cutscene><p><shot><video name='../../secret'/></shot></p></cutscene>");
+    add("libraries/gamestarts.xml", "<gamestarts><gamestart id='s' name='{1,2}'><cutscene ref='one'/></gamestart></gamestarts>");
+    add("voice-l044/7/normal/1.ogg", "x");
+    add("voice-l049/7/normal/1.ogg", "x");
+    add("voice-l044/8/normal/2.ogg", "x");
+    x4::write_catalog(dir / "01.cat", in);
+    x4::GameFsOptions o;
+    o.game = dir;
+    const auto fs = x4::GameFs::open(o);
+    const auto films = x4::film_library(*fs);
+    CHECK_EQ(films->select_nodes("/films/film").size(), std::size_t(2));  // the scene without a video is none
+    CHECK_EQ(std::string(films->select_node("//film[@id='one']/@name").attribute().value()), std::string("{1,2}"));
+    CHECK_EQ(x4::film_file(*fs, "videos/one").filename().string(), std::string("one.mkv"));
+    for (const char* bad : {"videos/gone", "videos/../../secret", "c:/one", "01", ""}) CHECK(x4::film_file(*fs, bad).empty());
+
+    pugi::xml_document d;
+    d.load_string("<voicesequences><voicesequence id='v' page='7'><delay time='1'/><speak line='1'/><speak page='8' line='2'/><speak line='99'/></voicesequence></voicesequences>");
+    const auto t = x4::voice_tracks(*fs, d, "v", 49);
+    CHECK_EQ(t.size(), std::size_t(3));
+    CHECK_EQ(t[0].path, std::string("voice-l049/7/normal/1.ogg"));
+    CHECK_EQ(t[1].path, std::string("voice-l044/8/normal/2.ogg"));  // not spoken in that language: English
+    CHECK(t[2].path.empty() && t[2].title == "{7,99}");
 }

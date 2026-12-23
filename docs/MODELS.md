@@ -1,0 +1,204 @@
+# Own 3D models as station modules, weapons, bridges, cockpits and rooms
+
+## Status
+
+Game 8.00 (version.dat 800), the 7 Egosoft DLCs active, 2026-12-22. Test models: `scripts/ships/make_test_parts.py` (made by
+X4Kit, plain Python). The pipeline is the ships' (SHIPS.md: formats, axes, meshes, collision, textures); this page has
+what the other kinds add.
+
+- **Proven offline** (X4Kit against the installed game's files):
+  - An own model imports as storage, connection, production module and pier, as turret (own pieces; one piece; on a Split
+    turret made of another component's parts), fixed gun and missile launcher. The patches apply with 0 errors, every
+    index entry has its file, all parts load, the editor shows page, picture and 3D model.
+  - `ship export` of the game's turrets, gun and storage and importing that file again: same size, every connection
+    point, muzzle and pivot within 3 cm.
+  - Docks, shipyards, the processing module, bridges, rooms and S/M cockpits (2026-12-22/23): one of each imported, all parts
+    load. Exporting the template and importing that file again gives the same size and no false check for the 1M6S dock, the
+    M wharf (`module_gen_build_dockarea_m_01`), the L yard, the scrap works, the Argon L bridge, the Nova cockpit and the bar.
+    Every template reads without an error and has a part to replace: 35 docks, yards and processing modules, 17 bridges, 37
+    rooms, the first variant (`_a`) of every S and M ship with a seat.
+  - Removing one takes all its files, library entries and texts out.
+  - Ships come out byte for byte as before this was added (one import, 20 files).
+- **Only the running game can show, nothing here has been tried in it**: that a module can be built, joined and flown
+  round; that the factions use it; that a turret turns, tilts, fires and recoils; that hidden stand-ins and X4Kit's own
+  `.ani` files are taken; that the pictures show in the menus. For docks, yards and rooms: see the end of "Docks, shipyards
+  and interiors".
+
+Code: `core/src/ship_fit.cpp` (template, fit, export), `core/src/ship_project.cpp` (files, removal, building plans),
+`core/src/weapon_parts.cpp` (moving parts), `core/src/shell.cpp` (templates that keep their working parts), `core/src/ani.cpp`, `host/ships.*`, `frontend/src/ships/`; tests
+`tests/test_models.cpp`.
+
+## What an import writes
+
+| | Module | Weapon |
+| --- | --- | --- |
+| Ware | `module_own_<prod\|stor\|hab\|conn\|def\|pier\|radar\|welfare>_<id>` | `weapon_own_<size>_<id>`, `turret_own_<size>_<id>` |
+| Copied from the template | ware with price, building material, research, licence, owners; macro | ware; macro with heat, turning speed, hull and projectile |
+| Component | one part `part_main`; the template's points | the template's moving parts with their limits |
+| Picture | icon `module_<macro>` | icon `upgrade_<macro>` |
+| Besides | `libraries/modulegroups.xml`, `libraries/modules.xml` | `<ware>_data.ani` |
+| Notes | `.x4kit/modules/<id>.json` | `.x4kit/weapons/<id>.json` |
+
+Component and meshes lie in the template's folder inside the mod. Pictures are 256 x 256, 32 bits, one level: 2 of the
+game's module pictures and 17 of its equipment pictures are stored so, the others compressed.
+
+A blueprint is no entry of its own: the player's blueprint is the ware. Who sells it follows from the ware's owners and
+licence, which are the template's until changed on the module's page.
+
+## Which modules
+
+320 wares are modules, each with a component. By class (`ship templates --kind module` lists 281):
+
+| Class | Wares | Template? |
+| --- | --- | --- |
+| connectionmodule, storage, production, habitation, defencemodule, welfaremodule, radar | 68, 66, 64, 28, 27, 3, 1 | yes (one landmark storage has no part of its own: no) |
+| pier | 25 | yes, its arms stay |
+| buildmodule, dockarea, processingmodule | 23, 13, 1 | yes, everything that works stays (next section); not the two docks for ventures |
+| ventureplatform | 1 | no: made for the online ventures |
+
+What a replaced module loses (not a dock, yard or processing module): the template's lights, effects and own small animations (dishes, signs).
+
+### Connection points
+
+`snap` connections say where the next module joins; their own +z points outwards, and 660 of 733 lie on that face of the
+hull's box. The import keeps each point's direction and moves it to the model's last face along it, so two modules stay in
+line. A point whose line misses the model is named in the checks. Points can be dragged, placed by an empty of the same
+name, and turned to one of six directions.
+
+27 of the templates, all of them parts of landmark stations, have no snap; the checks say so.
+
+### Piers
+
+A pier's arms are other components' parts (`xref_dockingbay_...`) at its docking bays, and an invisible box
+(`bounding_box`, 22 of 25) marks the room of the docked ships. Both stay in place, as do all points; the model replaces the
+pier's own hull and has to be built round them.
+
+### Ways round the module
+
+`<waypoints>` in the component's layer guide drones and small ships. They keep their share of the hull's box. Whether they
+then pass through a very different hull is not checked.
+
+### Who builds it
+
+`modules.xml` says which races and factions use a module of which group, how many and with what; `modulegroups.xml` which
+macros a group has. The import adds a group of its own with the new macro and a copy of every plan of the template's
+groups, so nothing of the game changes; `--no-factions` (a tick on the page) leaves that out. A second group makes that
+kind of module likelier in a faction's plan than one more macro in the old group would.
+
+## Docks, shipyards and interiors
+
+These templates have doors, lifts, landing places and people. A replaced hull would lose them, so only their outer skin is
+replaced: the own component is the template's, copied whole, with the skin's parts taken out and one part added.
+
+### What the game's files say
+
+- **No file holds a walking map.** X4.exe names the step: "Could not process collision mesh %s for navmesh generation",
+  "CreateNavigationMesh for %s: Could not init Detour navmesh"; `libraries/parameters.xml` has its settings (`<navmesh
+  cellwidth="0.13" cellheight="0.11" maxslope="60" maxclimb="0.41">`). So the game makes it from collision meshes while it
+  runs, steered by connection tags (`walk_exclude`, `walk_forbidden`, `walk_stairway`, `walk_dockingbay`,
+  `navmesh_blocking`). That is read from texts and settings, not seen in the running game.
+- `collisiononly` on a connection (3294 uses, e.g. `bridge_tfm_l_01`) means solid but not drawn; `geometryinvisible` (107)
+  not drawn.
+- `<part ref="component.part">` (7821 uses) takes a part from a component with `referenceable="1"` (131 of class
+  `positional`); large colliding hulls with LODs do so (piers, `engine_arg_s_combat_01_body`, Boron rooms). A component
+  finds its own meshes and `.ani` in its `<source geometry>` folder; five pairs of components share one.
+- Landing pads (`dockingbay_*`), rooms and much decoration are separate macros on the dock's or yard's connections. The skin
+  holds no waypoints.
+- The scrap works' main hull is tagged `animation` but its `.ani` has no keys for it: it may go.
+
+### What is written
+
+- The own component keeps the template's `<source geometry>`, so all that stays finds its meshes and animations. Every
+  connection, tag, animation, reference, light, waypoint and box stays as it is.
+- The new hull lies in a component of its own, `<ware>_hull` (class `positional`, `referenceable="1"`, own file), and hangs in
+  the first as `con_hull_x4kit` with `<part ref="<ware>_hull.part_main">`.
+- Points do not move: the model is built round them.
+
+### Which part goes
+
+Each own part of the template has one of three fates (page: "What stays of the template"; `--part <name>=keep|solid|drop`):
+
+| Part | Told by | Without a choice |
+| --- | --- | --- |
+| works | an animation with keys, a trigger, `inside`, `ui`, `walk_*`, `navmesh_blocking`, `<restrictions>`, an unseen part that is no stand-in for the skin | stays, no choice |
+| moves in a loop, glass, screen, light | animation, most of its triangles' materials | keep |
+| paint | `p1paint.*`, decals, position lights | drop |
+| hull | the rest | drop; indoors, when it collides: solid |
+
+*solid* leaves the old walls and floor unseen but solid, so people walk where they did; the new hull then does not collide.
+A part others hang on is hidden instead of taken out.
+
+### Checks
+
+Named in words on the page and by the CLI, measured against room the template itself leaves free: the model lies over a
+landing place; closes the way to one; reaches into a building place; runs through somebody's place; closes the view from the
+helm or the seat (more than half of what the template leaves open ahead); ends before a connection point or stands out past
+it; shows its outside to those within; nothing of the floor stays. The 3D view shows these rooms as coloured boxes. The way
+to a landing place is tried in 26 straight lines: a bent way a ship could fly is not found, so that check can be too strict.
+They are warnings, not refusals.
+
+### Bridges, cockpits, rooms
+
+| Template | What it becomes | Who gets it |
+| --- | --- | --- |
+| a bridge (17, `bridge_*`) | `bridge_own_<l\|xl>_<id>`, a macro with its component | ships that choose it: the ship page's field Bridge |
+| an S/M ship with a seat | `cockpit_own_<s\|m>_<id>`, a variant of that ship's component | the ships chosen on the page (`--for`), only those with the same hull |
+| a room (37) | `room_own_int_<id>`, a macro with its component | the template's groups in `libraries/roomgroups.xml`, unless `--no-factions` |
+
+- An S/M ship's visible cockpit is part of the ship's own component; `cockpit_gen_virtual_01` has no walls. So another ship's
+  cockpit cannot be a plain choice: seat, canopy and hull are one piece. An own cockpit is the same ship with other walls.
+- A bridge is a macro on the ship's `con_cockpit` (or `con_cockpit_01`); beside it stands the bridge's own connection, called
+  either way. The game mixes them (Teladi L four times) and puts XL bridges on L ships (Split, Terran), so the field offers all
+  17 and writes both values. Whether the window then lies free of the hull is not checked.
+- 85 room macros exist; the 48 no room group names are not offered: nothing found that would place a copy.
+- `--keep-cockpit` ("Keep the template's cockpit"): an own S/M ship keeps seat, controls, screens and canopy of the template;
+  it was and is without them otherwise.
+- Removing a bridge gives the ships that chose it the game's again (a ship of the mod's own: the template's); removing a
+  cockpit gives its ships back their component.
+
+### The export as a start
+
+`ship export` writes the replaced parts as meshes and all that stays below a node `x4kit_reference`, which an import leaves
+out, so the file can be imported again as it is, at its own size and place. Repeated landing bays share their meshes: the M
+wharf is 20.5 MB with 60 meshes, not 143 MB with over 4 million vertices. Rename or move your own objects out of that node.
+The way through a 3D program and back has not been tried.
+
+### Only the running game can show
+
+That ships land, are built and leave; that people walk on unseen floors (the walking map from `collisiononly` parts); that a
+static module's skin from another component collides; that a component may lie elsewhere than its geometry folder; how another
+bridge looks in a hull it was not made for.
+
+Not built: own moving parts for docks and rooms; two docks for ventures and the venture platform.
+
+## Weapons
+
+268 weapon wares; 257 are templates: 99 guns and 18 launchers fixed to the hull, 108 turrets and 32 missile turrets. Not:
+mines and the bomb launcher (no weapon in a slot), spacesuit weapons, and three main guns without parts (their barrel
+is part of the ship's hull: Kha'ak destroyer and battleship, Terran flagship).
+
+### Moving parts
+
+A turret is a chain: a still part, one that turns (`<restriction type="rotation_y">`), one that tilts (`rotation_x` with
+limits), often a barrel that recoils, and on it the muzzles (tag `laser` or `rocket`). All turrets and nearly all guns
+have it; missile launchers are one still part. The parts' names differ from weapon to weapon, so X4Kit goes by the
+restrictions and the muzzles' parents, never by name.
+
+- An object of the model named like a part (also `part_gun.001`, or below such an object) becomes that part and turns
+  about its own origin. Others stand still. The page and `--piece <object>=<part>` choose otherwise.
+- If no object has such a name, the whole model moves: a gun tilts and turns, a turret only turns, which the checks say.
+- `ship export` gives the template in these pieces, named and with their origins: the best start.
+- A turning or tilting part without a mesh stays as a hidden box of 10 cm, as the game has them (`detail_xs_rotator`,
+  `hidden="true"`, a few triangles), so that what hangs on it still moves.
+
+### Poses
+
+116 of 140 turrets stand folded in their component and unfold by the animation `turret_active` (formats/ani.md). X4Kit
+shows, measures and fits the unfolded one, and an own turret always stands so: its animations keep their names and
+lengths and move nothing, except the recoil when firing, which is the template's distance at the new size.
+
+### Size and shots
+
+A gun is as long as the template, a turret as large along its longest side, standing on the template's foot. The slot it
+fits comes from the template's connection tags. `--bullet` (page: "Fires the shots of") takes another weapon's projectile,
+but a weapon that fires missiles and one that does not cannot be mixed: a launcher needs ammunition and storage.

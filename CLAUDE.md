@@ -18,7 +18,7 @@ a WebView2 UI (React + TypeScript) like CDKit's. XML is pugixml (DOM + XPath 1.0
 | `i18n/locales/` | UI text per language (en, de) |
 | `tests/` | unit tests, no framework (`CHECK` macro in `tests/check.h`) |
 | `docs/` | **`KNOWLEDGE.md` first** (short index: what is known where, how sure), `ARCHITECTURE.md`, `ROADMAP.md`, `CLI.md`, `formats/*.md` (each opens with `## Status`) |
-| `scripts/` | `setup_deps.py`; research scripts in `scripts/re/<topic>/` with a README |
+| `scripts/` | `setup_deps.py`; `deploy.py` makes a release (docs/RELEASING.md, `CHANGELOG.md`); research scripts in `scripts/re/<topic>/` with a README |
 
 ## Build and verify
 

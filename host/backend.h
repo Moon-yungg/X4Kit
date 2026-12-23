@@ -24,6 +24,7 @@
 #include "characters.h"
 #include "ships.h"
 #include "missions.h"
+#include "scripts.h"
 
 #include "x4/extension.h"
 #include "x4/gamefs.h"
@@ -33,15 +34,23 @@
 
 namespace x4host {
 
+inline constexpr char kFilmHost[] = "films.x4kit.local";  // where the page finds the films of show_film
+
 class Backend {
 public:
     // `send` is called from worker threads with a complete JSON message for the page
     // `options`: what the command line gives; the settings and what is found here complete it (settings.h)
+    // the window lets the page play this file, and gives its address under https://<kFilmHost>/; called by a worker
+    std::function<std::string(const std::filesystem::path&)> show_film;
     explicit Backend(std::function<void(std::string)> send, x4::GameFsOptions options);
     ~Backend();  // drains: stops accepting, joins the workers and the loader
 
     void start();                            // opens the game in the background, then announces it
     void submit(const nlohmann::json& msg);  // a request from the page; returns at once
+    void submit(const nlohmann::json& msg, std::function<void(nlohmann::json)> reply);  // the answer goes to `reply`, from a worker
+    bool mcp_allowed();  // the setting "mcp"
+    long long update_looked();  // when X4Kit last looked for an update of itself (seconds since 1970), kept in settings.json
+    void keep_update_looked(long long when);
 
 private:
     struct Views {
@@ -67,7 +76,7 @@ private:
     std::shared_ptr<const x4::EntityStore> entities(const Views& v, const std::string& project_id);
     std::shared_ptr<const x4::MissionStore> missions(const Views& v, const std::string& project_id);
     // each edited document becomes the project's patch (or its file when it is the project's own); one reload after all
-    nlohmann::json write_files(const Views& v, const x4::Extension& project, const x4::EditedFiles& files);
+    nlohmann::json write_files(const Views& v, const x4::Extension& project, const x4::EditedFiles& files, bool keep_texts = false);
     void remember_project(const std::filesystem::path& folder);
     void forget_open_project();
     std::string start_note_;  // the mod that was open last and is not there any more (game state "notice")  // the recent list in settings.json
@@ -95,6 +104,7 @@ private:
     std::shared_ptr<const x4::EntityStore> entities_;
     std::shared_ptr<const x4::GameFs> entities_fs_;
     Missions missions_;                       // locks itself
+    Scripts scripts_;                         // locks itself
     Characters characters_;                   // locks itself
     Ships ships_;                             // locks itself
     Animations animations_;                   // locks itself

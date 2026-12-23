@@ -1,0 +1,34 @@
+/* the research tree: cards over the lines that join them (sizes: tree.ts) */
+:root {
+  --research-before: var(--map-step-4);
+  --research-after: var(--map-step-2);
+}
+.research-box { flex: 1; min-width: 0; overflow: auto; padding: var(--space-16); background: var(--view); }
+.map-page .entity-toolbar .ui-switch { margin-right: var(--space-12); }
+.research-board { position: relative; }
+.research-board svg { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+.research-line { fill: none; stroke: var(--text-dim); stroke-width: 1.5px; }
+.research-line-near { stroke: var(--accent); stroke-width: 2.5px; }
+.research-line-loop { stroke: var(--danger); stroke-dasharray: 5 4; }
+.research-line-dim { stroke-opacity: 0.3; }
+.research-arrow { fill: var(--text-dim); }
+.research-arrow-near { fill: var(--accent); }
+.research-arrow-loop { fill: var(--danger); }
+.research-card { width: 208px; height: 54px; box-sizing: border-box; border: 1px solid var(--border-strong); border-radius: var(--radius-card); background: var(--card); }
+.research-board .research-card { position: absolute; left: 0; top: 0; }
+.research-alone .research-card { position: relative; }
+.research-card:hover { background: var(--raised); }
+.research-card-outside { border-style: dashed; }
+.research-card-before { border-color: var(--research-before); }
+.research-card-after { border-color: var(--research-after); }
+.research-card-selected, .research-card-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.research-card-dim .research-card-main { opacity: 0.35; }
+.research-card-main { display: flex; align-items: center; gap: var(--space-8); width: 100%; height: 100%; padding: 0 var(--space-12); border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
+.research-card-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.research-card-name, .research-card-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.research-card-sub { color: var(--text-dim); font-size: var(--font-11); }
+.research-handle { position: absolute; right: -8px; top: 50%; width: 14px; height: 14px; margin-top: -7px; border-radius: var(--radius-full); border: 2px solid var(--view); box-sizing: border-box; background: var(--text-dim); cursor: crosshair; opacity: 0; touch-action: none; }
+.research-card:hover .research-handle, .research-card-selected .research-handle { opacity: 1; }
+.research-handle:hover { background: var(--accent); }
+.research-alone-title { margin: 28px 0 var(--space-12); }
+.research-alone { display: flex; flex-wrap: wrap; gap: 14px; }

@@ -13,6 +13,8 @@
 #include <nlohmann/json.hpp>
 
 #include "project_text.h"
+#include "shell.h"
+#include "weapon_parts.h"
 #include "x4/catalog.h"
 #include "x4/collision.h"
 #include "x4/entity.h"
@@ -33,6 +35,10 @@ using V3 = std::array<float, 3>;
 constexpr const char* kMaterials = "libraries/material_library.xml";
 constexpr const char* kComponents = "index/components.xml";
 constexpr const char* kIcons = "libraries/icons.xml";
+constexpr const char* kModules = "libraries/modules.xml";
+constexpr const char* kModuleGroups = "libraries/modulegroups.xml";
+constexpr const char* kMacros = "index/macros.xml";
+constexpr const char* kRoomGroups = "libraries/roomgroups.xml";
 
 bool simple_id(std::string_view s) {
     return !s.empty() && s.size() <= 40 && s[0] >= 'a' && s[0] <= 'z' &&
@@ -194,10 +200,23 @@ json to_json(const ProjectShip& s) {
     json points = json::object();
     for (auto& [name, t] : s.options.points) points[name] = {t.pos[0], t.pos[1], t.pos[2], t.rot[0], t.rot[1], t.rot[2], t.rot[3]};
     const auto& o = s.options;
-    return {{"id", s.id}, {"ware", s.ware}, {"like", s.like}, {"source", s.source}, {"sourceSize", s.source_size}, {"sourceTime", s.source_time},
+    json out = {{"id", s.id}, {"ware", s.ware}, {"like", s.like}, {"source", s.source}, {"sourceSize", s.source_size}, {"sourceTime", s.source_time},
             {"forward", to_string(o.forward)}, {"up", to_string(o.up)}, {"fit", o.fit}, {"scale", o.scale}, {"centre", o.centre},
             {"offset", o.offset}, {"points", points}, {"maxTexture", o.max_texture}, {"name", o.name}, {"description", o.description},
             {"lods", o.lods}, {"triangles", s.triangles}};
+    if (s.kind != OwnKind::Ship) {
+        out["kind"] = to_string(s.kind), out["folder"] = s.folder;
+        if (s.kind == OwnKind::Weapon) out["pieces"] = o.pieces, out["bullet"] = o.bullet;
+        else out["factions"] = o.factions;
+    }
+    if (!o.shell.empty()) {
+        json shell = json::object();
+        for (auto& [part, fate] : o.shell) shell[part] = to_string(fate);
+        out["shell"] = shell;
+    }
+    if (o.cockpit) out["cockpit"] = true;
+    if (s.kind == OwnKind::Cockpit) out["component"] = s.component, out["ships"] = o.ships;
+    return out;
 }
 
 ProjectShip from_json(const json& j) {
@@ -228,17 +247,111 @@ ProjectShip from_json(const json& j) {
             o.points[name] = t;
         }
     s.triangles = j.value("triangles", std::size_t(0));
+    s.kind = parse_own_kind(j.value("kind", std::string("ship")));
+    s.folder = j.value("folder", std::string());
+    o.pieces = j.value("pieces", o.pieces);
+    o.bullet = j.value("bullet", std::string());
+    o.factions = j.value("factions", true);
+    for (auto& [part, fate] : j.value("shell", json::object()).items()) o.shell[part] = parse_shell_fate(fate.get<std::string>());
+    o.cockpit = j.value("cockpit", false);
+    o.ships = j.value("ships", o.ships);
+    s.component = j.value("component", std::string());
     return s;
 }
 
-std::filesystem::path notes_folder(const std::filesystem::path& project) { return project / ".x4kit" / "ships"; }
+std::filesystem::path notes_folder(const std::filesystem::path& project, OwnKind kind) {
+    return project / ".x4kit" / (kind == OwnKind::Ship ? "ships" : kind == OwnKind::Module ? "modules" : kind == OwnKind::Weapon ? "weapons" : "cockpits");
+}
 
-std::string data_folder(const std::string& size, const std::string& ware) { return "assets/units/size_" + size + "/" + ware + "_data"; }
+std::string data_folder(const std::string& folder, const std::string& ware) { return folder + "/" + ware + "_data"; }
+// the component file of a hull that lies outside its thing's own component (shell.h)
+std::string hull_file(const std::string& folder, const std::string& ware) { return folder + "/" + ware + "_hull.xml"; }
+std::string macro_file(const std::string& folder, const std::string& ware) { return folder + "/macros/" + ware + "_macro.xml"; }  // of a bridge or room
+// a folder a note names: inside the project's assets and nowhere else, whoever wrote the note
+bool own_folder(std::string_view f) { return f.starts_with("assets/") && f.find("..") == f.npos && f.find_first_of("\\:") == f.npos && !f.ends_with("/"); }
+// the menus' picture of a thing: ships by an icon of their own, the others by the macro's name
+std::string picture_file(OwnKind kind, const std::string& ware) {
+    return std::string("assets/textures/ui/") + (kind == OwnKind::Ship ? "shipicon/" : kind == OwnKind::Module ? "stationmodules/" : "upgrades/") + ware;
+}
 std::string texture_folder(const std::string& ware) { return "assets/textures/" + ware; }
 
 std::string size_of_ware(std::string_view ware) {  // ship_own_<size>_<id>
     const auto a = ware.find('_', 5), b = ware.find('_', a + 1);
     return a == ware.npos || b == ware.npos ? std::string() : std::string(ware.substr(a + 1, b - a - 1));
+}
+
+// <size> and <size_raw> of a part, and its levels of detail with their materials
+void fill_part(pugi::xml_node part, const Bounds& b, const std::vector<std::string>& materials, std::size_t lods) {
+    auto lod_list = part.append_child("lods");
+    for (std::size_t l = 0; l < lods; ++l) {
+        auto lod = lod_list.append_child("lod");
+        lod.append_attribute("index") = static_cast<unsigned>(l);
+        auto ms = lod.append_child("materials");
+        for (std::size_t i = 0; i < materials.size(); ++i) {
+            auto m = ms.append_child("material");
+            m.append_attribute("id") = static_cast<unsigned>(i + 1);
+            m.append_attribute("ref") = materials[i].c_str();
+        }
+    }
+    for (auto tag : {"size", "size_raw"}) {
+        auto s = part.append_child(tag);
+        auto mx = s.append_child("max"), ce = s.append_child("center");
+        for (int k = 0; k < 3; ++k) {
+            const char* axis[] = {"x", "y", "z"};
+            mx.append_attribute(axis[k]) = (b.max[static_cast<std::size_t>(k)] - b.min[static_cast<std::size_t>(k)]) / 2;
+            ce.append_attribute(axis[k]) = (b.max[static_cast<std::size_t>(k)] + b.min[static_cast<std::size_t>(k)]) / 2;
+        }
+    }
+}
+
+// a box as a mesh: what a hidden stand-in and a pier's marked room are
+Mesh box_mesh(const Bounds& b) {
+    Mesh m;
+    for (int axis = 0; axis < 3; ++axis)
+        for (int side = 0; side < 2; ++side) {
+            const auto base = static_cast<std::uint32_t>(m.vertex_count());
+            const auto n = static_cast<std::size_t>(axis), u = (n + 1) % 3, v = (n + 2) % 3;
+            for (int c = 0; c < 4; ++c) {
+                V3 p{}, normal{};
+                const bool cu = c == 1 || c == 2, cv = c >= 2;
+                p[n] = side ? b.max[n] : b.min[n], p[u] = cu ? b.max[u] : b.min[u], p[v] = cv ? b.max[v] : b.min[v];
+                normal[n] = side ? 1.0f : -1.0f;
+                m.positions.insert(m.positions.end(), p.begin(), p.end());
+                m.normals.insert(m.normals.end(), normal.begin(), normal.end());
+                m.uvs.insert(m.uvs.end(), {cu ? 1.0f : 0.0f, cv ? 1.0f : 0.0f});
+            }
+            if (side) m.indices.insert(m.indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+            else m.indices.insert(m.indices.end(), {base, base + 2, base + 1, base, base + 3, base + 2});
+        }
+    m.groups.push_back({"", 0, static_cast<std::uint32_t>(m.indices.size())});
+    return m;
+}
+
+// the groups of a weapon's hull that belong to one part, in the part's own space, and which materials they wear
+Mesh part_mesh(const ShipFit& fit, const WeaponPart& part, const std::vector<std::string>& materials, std::vector<std::string>& used) {
+    Mesh out;
+    const Transform to = part.place.inverse();
+    std::map<std::uint32_t, std::uint32_t> at;
+    for (std::size_t g = 0; g < fit.hull.groups.size(); ++g) {
+        if (fit.group_part[g] != part.name) continue;
+        const auto& group = fit.hull.groups[g];
+        const auto first = static_cast<std::uint32_t>(out.indices.size());
+        for (std::uint32_t k = group.first; k < group.first + group.count; ++k) {
+            const auto v = fit.hull.indices[k];
+            auto [it, fresh] = at.try_emplace(v, static_cast<std::uint32_t>(out.vertex_count()));
+            if (fresh) {
+                const auto p = to.apply({fit.hull.positions[v * 3], fit.hull.positions[v * 3 + 1], fit.hull.positions[v * 3 + 2]});
+                const auto n = to.rotate({fit.hull.normals[v * 3], fit.hull.normals[v * 3 + 1], fit.hull.normals[v * 3 + 2]});
+                out.positions.insert(out.positions.end(), p.begin(), p.end());
+                out.normals.insert(out.normals.end(), n.begin(), n.end());
+                out.uvs.insert(out.uvs.end(), {fit.hull.uvs[v * 2], fit.hull.uvs[v * 2 + 1]});
+            }
+            out.indices.push_back(it->second);
+        }
+        out.groups.push_back({group.material, first, group.count});
+        used.push_back(materials[g]);
+    }
+    return out;
 }
 
 // the component: the template's, without its hull's parts and lights, with one part for the new hull
@@ -250,12 +363,21 @@ void build_component(pugi::xml_node comp, const ShipTemplate& like, const ShipFi
     for (auto& p : fit.points) placed[p.name] = p.place;
     std::set<std::string> removed;  // parts that go
     auto connections = comp.child("connections");
+    // a pier's arms are other components' parts and stay where their landing places are, with the room it marks
+    auto stays = [&](pugi::xml_node c) {
+        if (!like.points_stay) return false;
+        for (auto p : c.child("parts").children("part"))
+            if (!p.attribute("ref") && std::none_of(like.boxes.begin(), like.boxes.end(), [&](auto& b) { return b.first == p.attribute("name").value(); })) return false;
+        return static_cast<bool>(c.child("parts"));
+    };
     for (auto c : connections.children("connection"))
-        for (auto p : c.child("parts").children("part")) removed.insert(p.attribute("name").value());
+        for (auto p : c.child("parts").children("part"))
+            if (!stays(c)) removed.insert(p.attribute("name").value());
     // connections that held parts go; the others stay, placed anew where they are points, without parents that went
     for (auto c = connections.first_child(); c;) {
         auto next = c.next_sibling();
-        if (c.child("parts")) {
+        if (stays(c)) {
+        } else if (c.child("parts")) {
             connections.remove_child(c);
         } else {
             const std::string parent = c.attribute("parent").value();
@@ -285,32 +407,19 @@ void build_component(pugi::xml_node comp, const ShipTemplate& like, const ShipFi
     hull.append_child("offset");
     auto part = hull.append_child("parts").append_child("part");
     part.append_attribute("name") = "part_main";
-    auto lod_list = part.append_child("lods");
-    for (std::size_t l = 0; l < lods; ++l) {
-        auto lod = lod_list.append_child("lod");
-        lod.append_attribute("index") = static_cast<unsigned>(l);
-        auto ms = lod.append_child("materials");
-        for (std::size_t i = 0; i < materials.size(); ++i) {
-            auto m = ms.append_child("material");
-            m.append_attribute("id") = static_cast<unsigned>(i + 1);
-            m.append_attribute("ref") = materials[i].c_str();
-        }
-    }
-    auto size = [&](const char* tag) {
-        auto s = part.append_child(tag);
-        auto mx = s.append_child("max"), ce = s.append_child("center");
-        const auto& b = fit.bounds;
-        for (int k = 0; k < 3; ++k) {
-            const char* axis[] = {"x", "y", "z"};
-            mx.append_attribute(axis[k]) = (b.max[static_cast<std::size_t>(k)] - b.min[static_cast<std::size_t>(k)]) / 2;
-            ce.append_attribute(axis[k]) = (b.max[static_cast<std::size_t>(k)] + b.min[static_cast<std::size_t>(k)]) / 2;
-        }
-    };
-    size("size");
-    size("size_raw");
+    fill_part(part, fit.bounds, materials, lods);
     // lights belonged to the template's hull; trails follow the exhaust points
     for (auto layer : comp.child("layers").children("layer")) {
         layer.remove_child("lights");
+        // the ways drones and small ships take round a module: at the same share of the new one's box
+        if (like.kind == OwnKind::Module && !like.points_stay)
+            for (auto w : layer.child("waypoints").children("waypoint"))
+                for (std::size_t k = 0; k < 3; ++k) {
+                    const char* axis[] = {"x", "y", "z"};
+                    const float span = like.bounds.max[k] - like.bounds.min[k];
+                    if (auto a = w.attribute(axis[k]); a && span > 1e-4f)
+                        a.set_value(fit.bounds.min[k] + (a.as_float() - like.bounds.min[k]) / span * (fit.bounds.max[k] - fit.bounds.min[k]));
+                }
         std::size_t trail = 0;
         for (auto e : layer.child("trailemitters").children("emitter")) {
             const auto it = placed.find(std::format("trail:{}", trail++));
@@ -320,22 +429,122 @@ void build_component(pugi::xml_node comp, const ShipTemplate& like, const ShipFi
             pos.append_attribute("x") = it->second.pos[0], pos.append_attribute("y") = it->second.pos[1], pos.append_attribute("z") = it->second.pos[2];
         }
     }
-    (void)like;
+}
+
+// The plans the factions build their stations by (libraries/modules.xml: which faction takes a module of which group,
+// how many, together with what; libraries/modulegroups.xml: the macros of a group): for every plan whose group holds
+// the template's macro a copy of its own, for a group of the new macro alone. Nothing the game has is changed
+void write_plans(EditedFiles& files, const DocumentSource& documents, const std::string& like_macro, const ShipFiles& own, bool wanted, std::vector<Message>& notes) {
+    auto& groups = editable_document(files, documents, kModuleGroups);
+    auto& modules = editable_document(files, documents, kModules);
+    auto root = groups.document_element(), plans = modules.document_element();
+    while (auto g = root.find_child_by_attribute("group", "name", own.ware.c_str())) root.remove_child(g);
+    while (auto m = plans.find_child_by_attribute("module", "group", own.ware.c_str())) plans.remove_child(m);
+    if (!wanted) return;
+    std::vector<pugi::xml_node> copies;
+    for (auto g : root.children("group")) {
+        bool holds = false;
+        for (auto x : g.children("select")) holds |= like_macro == x.attribute("macro").value();
+        if (!holds) continue;
+        for (auto m : plans.children("module"))
+            if (std::string_view(m.attribute("group").value()) == g.attribute("name").value()) copies.push_back(m);
+    }
+    if (copies.empty()) {
+        notes.push_back({L("No faction builds its stations with the template: this module is there for the player alone."), {}});
+        return;
+    }
+    auto g = root.append_child("group");
+    g.append_attribute("name") = own.ware.c_str();
+    g.append_child("select").append_attribute("macro") = own.macro.c_str();
+    for (std::size_t i = 0; i < copies.size(); ++i) {
+        auto m = plans.append_copy(copies[i]);
+        m.attribute("id").set_value((i ? own.ware + "_" + std::to_string(i + 1) : own.ware).c_str());
+        m.attribute("group").set_value(own.ware.c_str());
+    }
+}
+
+void index_entry(pugi::xml_node index, const std::string& name, const std::string& path) {
+    while (auto e = index.find_child_by_attribute("entry", "name", name.c_str())) index.remove_child(e);
+    if (path.empty()) return;
+    auto entry = index.append_child("entry");
+    entry.append_attribute("name") = name.c_str();
+    entry.append_attribute("value") = backslashes(path.substr(0, path.size() - 4)).c_str();
+}
+
+pugi::xml_node macro_in(const pugi::xml_document& doc, std::string_view name) {
+    auto same = [](std::string_view a, std::string_view b) {
+        return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](unsigned char x, unsigned char y) { return std::tolower(x) == std::tolower(y); });
+    };
+    for (auto m : doc.document_element().children("macro"))
+        if (same(m.attribute("name").value(), name)) return m;
+    return {};
+}
+
+// every ship macro of the given sizes with its file; a mod's own lie in folders named alike
+void each_ship(const EntityStore& store, std::initializer_list<const char*> sizes, const std::function<void(const std::string& name, const std::string& path, pugi::xml_node)>& f) {
+    for (auto& e : store.index().macros.entries()) {
+        if (e.wildcard || !e.exists || std::none_of(sizes.begin(), sizes.end(), [&](auto s) { return e.path.find(std::string("/units/size_") + s + "/") != e.path.npos; })) continue;
+        const auto doc = store.document(e.path);
+        if (auto m = macro_in(*doc, e.name); m && std::string_view(m.attribute("class").value()).starts_with("ship_")) f(e.name, e.path, m);
+    }
+}
+
+pugi::xml_node bridge_of(pugi::xml_node ship) {
+    for (auto c : ship.child("connections").children("connection"))
+        if (std::string_view(c.child("macro").attribute("ref").value()).starts_with("bridge_")) return c.child("macro");
+    return {};
+}
+
+// stations choose their rooms by these groups: beside the template in each that holds it, or in none
+void write_rooms(EditedFiles& files, const DocumentSource& documents, const std::string& like_macro, const std::string& macro, bool wanted) {
+    auto root = editable_document(files, documents, kRoomGroups).document_element();
+    for (auto g : root.children("group")) {
+        while (auto s = g.find_child_by_attribute("select", "macro", macro.c_str())) g.remove_child(s);
+        if (auto s = g.find_child_by_attribute("select", "macro", like_macro.c_str()); s && wanted) g.append_copy(s).attribute("macro").set_value(macro.c_str());
+    }
 }
 
 }  // namespace
 
-std::string ship_ware_id(std::string_view size, std::string_view id) { return "ship_own_" + std::string(size) + "_" + std::string(id); }
+std::map<std::string, std::string> own_cockpits(const std::filesystem::path& project) {
+    std::map<std::string, std::string> out;
+    if (project.empty()) return out;
+    for (auto& s : project_ships(project, OwnKind::Cockpit))
+        if (!s.component.empty()) out[s.ware] = s.component;
+    return out;
+}
 
-std::vector<ProjectShip> project_ships(const std::filesystem::path& project) {
+std::vector<std::string> ships_like(const EntityStore& store, const std::string& component, const std::map<std::string, std::string>& made_from) {
+    std::vector<std::string> out;
+    each_ship(store, {"s", "m"}, [&](auto& name, auto&, auto macro) {
+        const std::string has = macro.child("component").attribute("ref").value();
+        const auto was = made_from.find(has);
+        if ((was == made_from.end() ? has : was->second) == component) out.push_back(name);
+    });
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+std::vector<ProjectShip> project_models(const std::filesystem::path& project) {
+    std::vector<ProjectShip> out;
+    for (auto k : {OwnKind::Ship, OwnKind::Module, OwnKind::Weapon, OwnKind::Cockpit})
+        for (auto& s : project_ships(project, k)) out.push_back(std::move(s));
+    return out;
+}
+
+std::vector<ProjectShip> project_ships(const std::filesystem::path& project, OwnKind kind) {
     std::vector<ProjectShip> out;
     std::error_code ec;
-    for (auto& e : std::filesystem::directory_iterator(notes_folder(project), ec)) {
+    for (auto& e : std::filesystem::directory_iterator(notes_folder(project, kind), ec)) {
         if (e.path().extension() != ".json") continue;
         try {
             std::ifstream f(e.path(), std::ios::binary);
             auto s = from_json(json::parse(f));
-            if (simple_id(s.id) && file_name(e.path()) == s.id + ".json") out.push_back(std::move(s));
+            if (s.kind == OwnKind::Ship) s.folder = "assets/units/size_" + size_of_ware(s.ware);
+            // (its ware and folder decide what a removal deletes: only names an import gives)
+            if (s.kind == kind && simple_id(s.id) && is_own_ware(s.ware) && simple_id(s.ware.substr(s.ware.find("_own_") + 5)) && own_folder(s.folder) &&
+                file_name(e.path()) == s.id + ".json")
+                out.push_back(std::move(s));
         } catch (const std::exception&) {  // (a broken note is left alone)
         }
     }
@@ -345,12 +554,14 @@ std::vector<ProjectShip> project_ships(const std::filesystem::path& project) {
 
 ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::string& mod, const GltfFile& model, const ShipTemplate& like,
                       const ShipImportOptions& o, const std::function<void(std::size_t, std::size_t)>& progress) {
-    (void)fs;
     if (!simple_id(o.id)) throw MessageError({L("The id may only have a-z, 0-9 and _, and starts with a letter: %1"), {o.id}});
     if (mod.empty() || mod.find_first_of("/\\:") != mod.npos) throw Error("the mod's id cannot be part of a path: " + mod);
-    if (like.ware.empty()) throw MessageError({L("%1 is sold by no ware: choose a ship of the game as the template."), {like.macro}});
-    const auto* kind = find_entity_kind("ship");
-    if (!kind) throw Error("no entity kind ship");
+    if (like.ware.empty())
+        throw MessageError({like.kind == OwnKind::Ship ? L("%1 is sold by no ware: choose a ship of the game as the template.") : L("%1 is sold by no ware: choose another template."), {like.macro}});
+    const auto* kind = find_entity_kind(to_string(like.kind));
+    const bool cockpit = like.kind == OwnKind::Cockpit, small = cockpit && like.cls.starts_with("ship_");
+    const bool around = like.around || (o.cockpit && like.has_cockpit);  // the hull lies in a component of its own (shell.h)
+    if (!kind && !cockpit) throw Error(std::string("no entity kind ") + to_string(like.kind));
     std::size_t done = 0;
     const std::size_t all = 6 + model.materials.size() * 4;
     auto step = [&] {
@@ -358,7 +569,9 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
     };
 
     ShipFiles out;
-    out.ware = ship_ware_id(like.size, o.id);
+    out.ware = own_ware_id(like, o.id);
+    out.kind = like.kind;
+    out.folder = like.folder;
     out.macro = out.ware + "_macro";
     out.component = out.ware;
     const DocumentSource documents = [&](const std::string& path, bool with) { return store.document(path, with); };
@@ -370,56 +583,110 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
 
     // the ware and its macro: a copy of the template's (the entity store gives it its own macro, index entry, name and
     // picture); a second import keeps them and replaces the rest
-    const bool again = static_cast<bool>(store.read(*kind, out.ware, 44));
+    const bool again = !cockpit && static_cast<bool>(store.read(*kind, out.ware, 44));
     std::string name = o.name;
-    if (!again) {
+    if (cockpit && !small) {  // (no ware has it: a macro and its index entry alone)
+        const auto from = store.index().macros.resolve(like.macro);
+        if (!from) throw Error("its macro is missing: " + like.macro);
+        const std::string path = own + macro_file(like.folder, out.ware);
+        std::string named;  // a name of an earlier import
+        if (store.exists(path)) named = macro_in(*store.document(path), out.macro).child("properties").child("identification").attribute("name").value();
+        auto doc = std::make_unique<pugi::xml_document>();
+        auto made = doc->append_child("macros").append_copy(macro_in(*store.document(from->path), like.macro));
+        made.attribute("name").set_value(out.macro.c_str());
+        made.child("component").attribute("ref").set_value(out.component.c_str());
+        auto properties = made.child("properties") ? made.child("properties") : made.append_child("properties");
+        auto ident = properties.child("identification") ? properties.child("identification") : properties.prepend_child("identification");
+        if (!ident.attribute("name")) ident.append_attribute("name");
+        // (all bridges of the game are called alike: the lists need a name to tell this one by)
+        ident.attribute("name").set_value(write_project_text(out.documents, documents, mod, named, escape_text(name.empty() ? o.id : name), 44).c_str());
+        out.documents[path] = std::move(doc);
+        index_entry(editable_document(out.documents, documents, kMacros).document_element(), out.macro, path);
+        if (like.cls == "room") write_rooms(out.documents, documents, like.macro, out.macro, o.factions);
+    } else if (small) {
+        out.macro.clear();
+        out.made_from = like.component;
+        const auto made_from = own_cockpits(store.project_folder());
+        std::set<std::string> wanted(o.ships.begin(), o.ships.end());
+        if (wanted.empty()) wanted.insert(like.macro);
+        std::set<std::string> found;
+        each_ship(store, {"s", "m"}, [&](auto& ship, auto& path, auto macro) {
+            const std::string has = macro.child("component").attribute("ref").value();
+            const auto was = made_from.find(has);
+            const std::string game = was == made_from.end() ? has : was->second;
+            const bool gets = wanted.contains(ship) && game == like.component;
+            if (gets) found.insert(ship);
+            if (gets ? has == out.component : has != out.component) return;  // (one that had it and is no longer named gets the game's back)
+            macro_in(editable_document(out.documents, documents, path), ship).child("component").attribute("ref").set_value((gets ? out.component : game).c_str());
+        });
+        for (auto& w : wanted)
+            if (!found.contains(w)) throw MessageError({L("The ship %1 has another cockpit than the template: choose one with the same hull."), {w}});
+    } else if (!again) {
         out.documents = store.duplicate(*kind, like.ware, out.ware, name, 44);
     }
-    // the macro file the copy got (or has): its component is the new one
-    std::string macro_path;
-    for (auto& [path, doc] : out.documents)
-        if (path.ends_with("/" + out.macro + ".xml")) macro_path = path;
-    if (macro_path.empty()) {
-        const auto m = store.index().macros.resolve(out.macro);
-        if (!m) throw Error("the ship's macro is missing: " + out.macro);
-        macro_path = m->path;
-        auto doc = std::make_unique<pugi::xml_document>();
-        doc->reset(*store.document(macro_path));
-        out.documents[macro_path] = std::move(doc);
-    }
-    auto macro = out.documents[macro_path]->document_element().find_child_by_attribute("macro", "name", out.macro.c_str());
-    macro.child("component").attribute("ref").set_value(out.component.c_str());
-    // its own description, in the ware and the macro as the game's wares have it (docs/ENTITIES.md)
-    if (!o.description.empty()) {
-        auto& wares = editable_document(out.documents, documents, kind->file);
-        auto ware = wares.document_element().find_child_by_attribute("ware", "id", out.ware.c_str());
-        auto ident = macro.child("properties").child("identification");
-        const std::string now = ware.attribute("description").value();
-        const std::string like_description = wares.document_element().find_child_by_attribute("ware", "id", like.ware.c_str()).attribute("description").value();
-        const std::string ref = write_project_text(out.documents, documents, mod, again && now != like_description ? now : "", escape_text(o.description), 44);
-        if (!ware.attribute("description")) ware.append_attribute("description");
-        ware.attribute("description").set_value(ref.c_str());
-        if (!ident.attribute("description")) ident.append_attribute("description");
-        ident.attribute("description").set_value(ref.c_str());
-    }
-    // its picture: one icon of its own, which the macro names and the menus' picture by macro name shows as well
-    if (!o.picture.empty()) {
-        const std::string file = "assets/textures/ui/shipicon/" + out.ware;
-        out.files.push_back({file + ".gz", ship_icon_file(decode_image(o.picture))});
-        auto& icons = editable_document(out.documents, documents, kIcons);
-        auto root = icons.document_element();
-        for (const auto& n : {out.ware, "ship_" + out.macro})
-            while (auto old = root.find_child_by_attribute("icon", "name", n.c_str())) root.remove_child(old);
-        for (const auto& n : {out.ware, "ship_" + out.macro}) {
-            auto icon = root.append_child("icon");
-            icon.append_attribute("name") = n.c_str();
-            icon.append_attribute("texture") = backslashes(own + file + ".tga").c_str();  // (as the game's own entries are written)
-            icon.append_attribute("height") = 128;
-            icon.append_attribute("width") = 128;
+    if (!cockpit) {
+        // the macro file the copy got (or has): its component is the new one
+        std::string macro_path;
+        for (auto& [path, doc] : out.documents)
+            if (path.ends_with("/" + out.macro + ".xml")) macro_path = path;
+        if (macro_path.empty()) {
+            const auto m = store.index().macros.resolve(out.macro);
+            if (!m) throw Error("its macro is missing: " + out.macro);
+            macro_path = m->path;
+            auto doc = std::make_unique<pugi::xml_document>();
+            doc->reset(*store.document(macro_path));
+            out.documents[macro_path] = std::move(doc);
         }
-        auto ident = macro.child("properties").child("identification");
-        if (!ident.attribute("icon")) ident.append_attribute("icon");
-        ident.attribute("icon").set_value(out.ware.c_str());
+        auto macro = out.documents[macro_path]->document_element().find_child_by_attribute("macro", "name", out.macro.c_str());
+        macro.child("component").attribute("ref").set_value(out.component.c_str());
+        // its own description, in the ware and the macro as the game's wares have it (docs/ENTITIES.md)
+        if (!o.description.empty()) {
+            auto& wares = editable_document(out.documents, documents, kind->file);
+            auto ware = wares.document_element().find_child_by_attribute("ware", "id", out.ware.c_str());
+            auto ident = macro.child("properties").child("identification");
+            const std::string now = ware.attribute("description").value();
+            const std::string like_description = wares.document_element().find_child_by_attribute("ware", "id", like.ware.c_str()).attribute("description").value();
+            const std::string ref = write_project_text(out.documents, documents, mod, again && now != like_description ? now : "", escape_text(o.description), 44);
+            if (!ware.attribute("description")) ware.append_attribute("description");
+            ware.attribute("description").set_value(ref.c_str());
+            if (!ident.attribute("description")) ident.append_attribute("description");
+            ident.attribute("description").set_value(ref.c_str());
+        }
+        if (like.kind == OwnKind::Weapon)  // (a second import may choose another one, or the template's again)
+            if (auto b = macro.child("properties").child("bullet").attribute("class"))
+                b.set_value((o.bullet.empty() ? like.bullet : weapon_bullet(fs, store.index(), o.bullet, like)).c_str());
+        if (like.kind == OwnKind::Module) write_plans(out.documents, documents, like.macro, out, o.factions, out.notes);
+        // a module's and a weapon's picture: menus look for "module_<macro>" and "upgrade_<macro>", 256 x 256
+        if (!o.picture.empty() && like.kind != OwnKind::Ship) {
+            const std::string file = picture_file(like.kind, out.ware), name_of = (like.kind == OwnKind::Module ? "module_" : "upgrade_") + out.macro;
+            out.files.push_back({file + ".gz", ship_icon_file(decode_image(o.picture), 256)});
+            auto root = editable_document(out.documents, documents, kIcons).document_element();
+            while (auto old = root.find_child_by_attribute("icon", "name", name_of.c_str())) root.remove_child(old);
+            auto icon = root.append_child("icon");
+            icon.append_attribute("name") = name_of.c_str();
+            icon.append_attribute("texture") = backslashes(own + file + ".tga").c_str();
+            icon.append_attribute("height") = 256;
+            icon.append_attribute("width") = 256;
+        }
+        // its picture: one icon of its own, which the macro names and the menus' picture by macro name shows as well
+        if (!o.picture.empty() && like.kind == OwnKind::Ship) {
+            const std::string file = picture_file(like.kind, out.ware);
+            out.files.push_back({file + ".gz", ship_icon_file(decode_image(o.picture))});
+            auto& icons = editable_document(out.documents, documents, kIcons);
+            auto root = icons.document_element();
+            for (const auto& n : {out.ware, "ship_" + out.macro})
+                while (auto old = root.find_child_by_attribute("icon", "name", n.c_str())) root.remove_child(old);
+            for (const auto& n : {out.ware, "ship_" + out.macro}) {
+                auto icon = root.append_child("icon");
+                icon.append_attribute("name") = n.c_str();
+                icon.append_attribute("texture") = backslashes(own + file + ".tga").c_str();  // (as the game's own entries are written)
+                icon.append_attribute("height") = 128;
+                icon.append_attribute("width") = 128;
+            }
+            auto ident = macro.child("properties").child("identification");
+            if (!ident.attribute("icon")) ident.append_attribute("icon");
+            ident.attribute("icon").set_value(out.ware.c_str());
+        }
     }
     step();
 
@@ -462,8 +729,13 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
         return v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1 / 2.4f) - 0.055f;
     };
     std::set<std::string> taken;
+    std::map<int, std::string> made;  // (a weapon's parts share their materials)
     for (std::size_t g = 0; g < fit.group_material.size(); ++g) {
         const int mi = fit.group_material[g];
+        if (const auto it = made.find(mi); it != made.end()) {
+            material_names.push_back(it->second);
+            continue;
+        }
         const GltfMaterial m = mi >= 0 && mi < static_cast<int>(model.materials.size()) ? model.materials[static_cast<std::size_t>(mi)] : GltfMaterial{"", {0.7f, 0.7f, 0.7f, 1}, 0, 0.6f};
         std::string mname;
         for (char c : m.name.empty() ? std::string("hull") : m.name)
@@ -471,6 +743,7 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
         mname = mname.substr(0, 40);
         while (!taken.insert(mname).second) mname += "_";
         material_names.push_back(out.ware + "." + mname);
+        made[mi] = material_names.back();
         auto e = collection.append_child("material");
         e.append_attribute("name") = mname.c_str();
         e.append_attribute("shader") = "P1_complex_surface.fx";
@@ -531,20 +804,58 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
     }
 
     // the meshes: LOD 0 as fitted, three simpler ones; collision from LOD 0 and 1 as the game's files are made
-    const std::string data = data_folder(like.size, out.ware);
-    std::vector<Mesh> lods = {fit.hull};
-    for (float share : o.lods)
-        if (share > 0 && share < 1 && fit.triangles * share >= 64) lods.push_back(simplified(fit.hull, share));
-    for (std::size_t l = 0; l < lods.size(); ++l) out.files.push_back({data + std::format("/part_main-lod{}.xmf", l), hull_xmf(lods[l], material_names)});
-    step();
-    const Mesh c0 = welded(lods[0]), c1 = welded(lods.size() > 1 ? lods[1] : lods[0]);
-    out.files.push_back({data + "/part_main-collision.xmf", collision_xmf(c0)});
-    if (lods.size() > 1) out.files.push_back({data + "/part_main-collision1.xmf", collision_xmf(c1)});
-    // the hull a ship collides with: pieces, so that the space between wings and below a hull stays free
-    const std::size_t pieces = like.size == "s" ? 6 : like.size == "m" ? 10 : like.size == "l" ? 20 : 32;
-    const Mesh& rough = lods.size() > 2 ? lods[2] : lods.back();
-    out.files.push_back({data + "/part_main-hull.jcs", write_hull_jcs(convex_pieces(rough.positions, rough.indices, pieces))});
-    out.files.push_back({data + "/part_main-mesh.jcs", write_mesh_jcs(c1.positions, c1.indices)});
+    const std::string data = data_folder(like.folder, out.ware);
+    auto write_part = [&](const std::string& part, const Mesh& mesh, const std::vector<std::string>& materials, std::size_t pieces, bool simplify) {
+        std::vector<Mesh> lods = {mesh};
+        if (simplify)
+            for (float share : o.lods)
+                if (share > 0 && share < 1 && mesh.indices.size() / 3 * share >= 64) lods.push_back(simplified(mesh, share));
+        const std::string stem = data + "/" + part;
+        for (std::size_t l = 0; l < lods.size(); ++l) out.files.push_back({stem + std::format("-lod{}.xmf", l), hull_xmf(lods[l], materials)});
+        const Mesh c0 = welded(lods[0]), c1 = welded(lods.size() > 1 ? lods[1] : lods[0]);
+        out.files.push_back({stem + "-collision.xmf", collision_xmf(c0)});
+        if (lods.size() > 1) out.files.push_back({stem + "-collision1.xmf", collision_xmf(c1)});
+        // the hull it collides with: pieces, so that the space between wings and below a hull stays free
+        const Mesh& rough = lods.size() > 2 ? lods[2] : lods.back();
+        auto hulls = convex_pieces(rough.positions, rough.indices, pieces);
+        std::vector<std::uint8_t> shape;
+        try {
+            shape = write_hull_jcs(hulls);
+        } catch (const Error&) {  // a flat piece (a sheet, a decal) has no volume: its box, a little thicker, stands in
+            if (like.kind == OwnKind::Ship) throw;
+            Bounds box = bounds(mesh);
+            const float thick = 0.01f + 0.01f * std::max({box.max[0] - box.min[0], box.max[1] - box.min[1], box.max[2] - box.min[2]});
+            for (std::size_t k = 0; k < 3; ++k)
+                if (box.max[k] - box.min[k] < thick) box.min[k] -= thick / 2, box.max[k] += thick / 2;
+            shape = write_hull_jcs({box_mesh(box).positions});
+        }
+        out.files.push_back({stem + "-hull.jcs", std::move(shape)});
+        out.files.push_back({stem + "-mesh.jcs", write_mesh_jcs(c1.positions, c1.indices)});
+        return lods.size();
+    };
+    struct Written {
+        std::vector<std::string> materials;
+        std::size_t lods = 1;
+        Bounds box;
+    };
+    std::map<std::string, Written> parts;  // of a weapon
+    std::size_t lod_count = 1;
+    const std::string hull = out.component + "_hull";
+    if (like.kind == OwnKind::Weapon) {
+        for (auto& p : fit.parts) {
+            Written w;
+            const Mesh m = part_mesh(fit, p, material_names, w.materials);
+            if (m.indices.empty()) continue;
+            w.box = bounds(m);
+            w.lods = write_part(p.name, m, w.materials, 4, true);
+            parts[p.name] = std::move(w);
+        }
+    } else {
+        const std::size_t pieces = like.kind == OwnKind::Module ? 24 : cockpit ? 16 : like.size == "s" ? 6 : like.size == "m" ? 10 : like.size == "l" ? 20 : 32;
+        step();
+        lod_count = write_part("part_main", fit.hull, material_names, pieces, true);
+        for (auto& [box_name, box] : like.boxes) write_part(box_name, box_mesh(box), {"p1effects.p1_lightcone_soft"}, 1, false);  // (what the game's own wear)
+    }
     step();
 
     // the component, in a file of the mod's own, and its index entry
@@ -552,14 +863,46 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
     auto comp_doc = std::make_unique<pugi::xml_document>();
     auto comps = comp_doc->append_child("components");
     auto comp = comps.append_copy(find_component(*template_doc, like.component));
-    build_component(comp, like, fit, out.component, own + data, material_names, lods.size());
-    const std::string comp_path = own + "assets/units/size_" + like.size + "/" + out.component + ".xml";
+    if (like.kind == OwnKind::Weapon) {
+        comp.attribute("name").set_value(out.component.c_str());
+        comp.child("source").attribute("geometry").set_value(backslashes(own + data).c_str());
+        for (auto layer : comp.child("layers").children("layer")) layer.remove_child("lights");
+        std::map<std::string, bool> filled;
+        for (auto& [part_name, w] : parts) filled[part_name] = true;
+        const auto kept = build_weapon_connections(comp, like, fit, filled);
+        for (auto& p : kept) {
+            auto it = parts.find(p.name);
+            if (it == parts.end()) {  // a hidden stand-in, so that what hangs on it still turns
+                Written w;
+                w.box.min = {-0.05f, -0.05f, -0.05f}, w.box.max = {0.05f, 0.05f, 0.05f}, w.box.empty = false;
+                w.materials = {material_names.front()};
+                write_part(p.name, box_mesh(w.box), w.materials, 1, false);
+                it = parts.emplace(p.name, std::move(w)).first;
+            }
+            for (auto c : comp.child("connections").children("connection"))
+                if (auto part = c.child("parts").find_child_by_attribute("part", "name", p.name.c_str())) fill_part(part, it->second.box, it->second.materials, it->second.lods);
+        }
+        const float before = like.bounds.max[2] - like.bounds.min[2], after = fit.bounds.max[2] - fit.bounds.min[2];
+        if (const auto tracks = build_weapon_animations(like, kept, comp, before > 0 ? after / before : 1.0f); !tracks.empty()) out.files.push_back({data + ".ani", write_ani(tracks)});
+    } else if (around) {
+        if (like.around) build_shell(comp, like, o, out.component, hull);
+        else build_with_cockpit(comp, like, fit, out.component, hull);
+    } else {
+        build_component(comp, like, fit, out.component, own + data, material_names, lod_count);
+    }
+    const std::string comp_path = own + like.folder + "/" + out.component + ".xml";
     out.documents[comp_path] = std::move(comp_doc);
-    auto& index = editable_document(out.documents, documents, kComponents);
-    while (auto e = index.document_element().find_child_by_attribute("entry", "name", out.component.c_str())) index.document_element().remove_child(e);
-    auto entry = index.document_element().append_child("entry");
-    entry.append_attribute("name") = out.component.c_str();
-    entry.append_attribute("value") = backslashes(comp_path.substr(0, comp_path.size() - 4)).c_str();
+    auto index = editable_document(out.documents, documents, kComponents).document_element();
+    index_entry(index, out.component, comp_path);
+    const std::string hull_path = own + hull_file(like.folder, out.component);
+    index_entry(index, hull, around ? hull_path : "");
+    if (around) {
+        auto hull_doc = std::make_unique<pugi::xml_document>();
+        fill_part(hull_component(hull_doc->append_child("components"), hull, backslashes(own + data)), fit.bounds, material_names, lod_count);
+        out.documents[hull_path] = std::move(hull_doc);
+    } else if (store.exists(hull_path)) {
+        out.documents[hull_path] = nullptr;
+    }
     step();
     return out;
 }
@@ -572,8 +915,8 @@ std::vector<std::string> write_ship(const GameFs& base, const std::filesystem::p
     // what an earlier import of this ship wrote, and this one does not
     std::set<std::string> now;
     for (auto& [path, bytes] : files.files) now.insert(path);
-    const auto size = size_of_ware(files.ware);
-    for (const auto& folder : {project / utf8_path(data_folder(size, files.ware)), project / utf8_path(texture_folder(files.ware))})
+    if (const auto ani = data_folder(files.folder, files.ware) + ".ani"; !now.contains(ani)) std::filesystem::remove(project / utf8_path(ani), ec);
+    for (const auto& folder : {project / utf8_path(data_folder(files.folder, files.ware)), project / utf8_path(texture_folder(files.ware))})
         for (auto& e : std::filesystem::directory_iterator(folder, ec)) {
             const auto rel = e.path().lexically_relative(project).generic_u8string();
             if (!now.contains(std::string(rel.begin(), rel.end()))) std::filesystem::remove(e.path(), ec);
@@ -587,54 +930,93 @@ std::vector<std::string> write_ship(const GameFs& base, const std::filesystem::p
         if (!f) throw Error("cannot write " + path);
         written.push_back(path);
     }
-    std::filesystem::create_directories(notes_folder(project));
-    std::ofstream(notes_folder(project) / utf8_path(notes.id + ".json"), std::ios::binary) << to_json(notes).dump(2) << "\n";
+    auto note = notes;
+    note.kind = files.kind, note.folder = files.folder, note.component = files.made_from;
+    std::filesystem::create_directories(notes_folder(project, files.kind));
+    std::ofstream(notes_folder(project, files.kind) / utf8_path(notes.id + ".json"), std::ios::binary) << to_json(note).dump(2) << "\n";
     return written;
 }
 
-void remove_ship(const EntityStore& store, const GameFs& base, const std::filesystem::path& project, const std::string& id) {
+void remove_ship(const EntityStore& store, const GameFs& base, const std::filesystem::path& project, const std::string& id, OwnKind of) {
     if (!simple_id(id)) throw Error("bad id");
-    std::string ware;
-    for (auto& s : project_ships(project))
-        if (s.id == id) ware = s.ware;
-    if (ware.empty()) throw MessageError({L("The mod has no imported ship %1."), {id}});
-    const auto* kind = find_entity_kind("ship");
+    std::string ware, folder, component, like;
+    for (auto& s : project_ships(project, of))
+        if (s.id == id) ware = s.ware, folder = s.folder, component = s.component, like = s.like;
+    if (ware.empty())
+        throw MessageError({of == OwnKind::Ship ? L("The mod has no imported ship %1.") : of == OwnKind::Module ? L("The mod has no imported module %1.") : of == OwnKind::Weapon ? L("The mod has no imported weapon %1.") : L("The mod has no imported cockpit %1."), {id}});
+    const auto* kind = find_entity_kind(to_string(of));
     const DocumentSource documents = [&](const std::string& path, bool with) { return store.document(path, with); };
     EditedFiles files;
-    if (store.read(*kind, ware, 44)) files = store.remove(*kind, ware);
+    if (kind && store.read(*kind, ware, 44)) files = store.remove(*kind, ware);
+    const std::string own = "extensions/" + store.project_dir() + "/";
+    if (of == OwnKind::Cockpit && !component.empty()) {  // the ships that have it get the game's back
+        each_ship(store, {"s", "m"}, [&](auto& ship, auto& path, auto macro) {
+            if (ware == macro.child("component").attribute("ref").value())
+                macro_in(editable_document(files, documents, path), ship).child("component").attribute("ref").set_value(component.c_str());
+        });
+    } else if (of == OwnKind::Cockpit) {
+        const std::string macro_name = ware + "_macro";
+        if (ware.starts_with("bridge_")) {
+            each_ship(store, {"m", "l", "xl"}, [&](auto& ship, auto& path, auto macro) {
+                if (macro_name != bridge_of(macro).attribute("ref").value()) return;
+                // the one the game has there; a ship of the mod's own: the template's
+                std::string back = like;
+                if (base.find(path)) back = bridge_of(macro_in(*store.document(path, false), ship)).attribute("ref").value();
+                auto b = bridge_of(macro_in(editable_document(files, documents, path), ship));
+                b.attribute("ref").set_value(back.c_str());
+                b.attribute("connection").set_value(bridge_connection(store.game(), store.index(), back).c_str());
+            });
+        } else if (store.exists(kRoomGroups)) {
+            write_rooms(files, documents, like, macro_name, false);
+        }
+        index_entry(editable_document(files, documents, kMacros).document_element(), macro_name, "");
+        files[own + macro_file(folder, ware)] = nullptr;
+    }
     if (!store.document(kMaterials, false)->document_element().find_child_by_attribute("collection", "name", ware.c_str())) {
         auto& lib = editable_document(files, documents, kMaterials);
         while (auto c = lib.document_element().find_child_by_attribute("collection", "name", ware.c_str())) lib.document_element().remove_child(c);
     }
-    auto& index = editable_document(files, documents, kComponents);
-    while (auto e = index.document_element().find_child_by_attribute("entry", "name", ware.c_str())) index.document_element().remove_child(e);
+    auto index = editable_document(files, documents, kComponents).document_element();
+    index_entry(index, ware, "");
+    index_entry(index, ware + "_hull", "");
+    if (store.exists(own + hull_file(folder, ware))) files[own + hull_file(folder, ware)] = nullptr;
     if (store.document(kIcons)->document_element().find_child_by_attribute("icon", "name", ware.c_str())) {
         auto& icons = editable_document(files, documents, kIcons);
         while (auto i = icons.document_element().find_child_by_attribute("icon", "name", ware.c_str())) icons.document_element().remove_child(i);
     }
+    if (of == OwnKind::Module) {
+        auto groups = editable_document(files, documents, kModuleGroups).document_element();
+        while (auto g = groups.find_child_by_attribute("group", "name", ware.c_str())) groups.remove_child(g);
+        auto plans = editable_document(files, documents, kModules).document_element();
+        while (auto m = plans.find_child_by_attribute("module", "group", ware.c_str())) plans.remove_child(m);
+    }
     std::error_code ec;
-    std::filesystem::remove(project / utf8_path("assets/textures/ui/shipicon/" + ware + ".gz"), ec);
-    for (auto p : {"assets/textures/ui/shipicon", "assets/textures/ui"}) std::filesystem::remove(project / p, ec);
-    const std::string size = size_of_ware(ware);
-    files["extensions/" + store.project_dir() + "/assets/units/size_" + size + "/" + ware + ".xml"] = nullptr;
+    const auto picture = picture_file(of, ware);
+    std::filesystem::remove(project / utf8_path(picture + ".gz"), ec);
+    for (auto p : {picture.substr(0, picture.rfind('/')), std::string("assets/textures/ui")}) std::filesystem::remove(project / p, ec);
+    files[own + folder + "/" + ware + ".xml"] = nullptr;
     for (auto& [path, doc] : store.unused_texts(files)) files[path] = std::move(doc);
     write_project_files(base, project, files);
-    for (auto& folder : {data_folder(size, ware), texture_folder(ware)}) std::filesystem::remove_all(project / utf8_path(folder), ec);
-    std::filesystem::remove(notes_folder(project) / utf8_path(id + ".json"), ec);
-    for (auto p : {"assets/units/size_" + size, std::string("assets/units"), std::string("assets/textures"), std::string("assets"),
-                   std::string(".x4kit/ships"), std::string(".x4kit")})
-        std::filesystem::remove(project / utf8_path(p), ec);  // (only when empty)
+    for (auto& f : {data_folder(folder, ware), texture_folder(ware)}) std::filesystem::remove_all(project / utf8_path(f), ec);
+    std::filesystem::remove(project / utf8_path(data_folder(folder, ware) + ".ani"), ec);
+    std::filesystem::remove(notes_folder(project, of) / utf8_path(id + ".json"), ec);
+    // (the folders above, only when empty)
+    std::filesystem::remove(project / "assets/textures", ec);
+    std::filesystem::remove(project / utf8_path(folder + "/macros"), ec);
+    for (std::string p = folder; !p.empty(); p = p.substr(0, p.find('/') == p.npos ? 0 : p.rfind('/'))) std::filesystem::remove(project / utf8_path(p), ec);
+    std::filesystem::remove(notes_folder(project, of), ec);
+    std::filesystem::remove(project / ".x4kit", ec);
 }
 
-std::vector<std::uint8_t> ship_icon_file(const Image& picture) {
-    // 128 x 128, uncompressed 32 bits, one level: as assets/textures/ui/shipicon/*.gz are
-    const Image img = resample(picture, 128, 128);
+std::vector<std::uint8_t> ship_icon_file(const Image& picture, std::uint32_t size) {
+    // uncompressed 32 bits, one level: as assets/textures/ui/shipicon/*.gz are, and some of stationmodules and upgrades
+    const Image img = resample(picture, size, size);
     std::vector<std::uint8_t> dds;
     auto u32 = [&](std::uint32_t v) {
         for (int i = 0; i < 4; ++i) dds.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
     };
     dds.insert(dds.end(), {'D', 'D', 'S', ' '});
-    u32(124), u32(0x100f), u32(128), u32(128), u32(128 * 4), u32(0), u32(1);
+    u32(124), u32(0x100f), u32(size), u32(size), u32(size * 4), u32(0), u32(1);
     for (int i = 0; i < 11; ++i) u32(0);
     u32(32), u32(0x41), u32(0), u32(32), u32(0xff0000), u32(0xff00), u32(0xff), u32(0xff000000);
     u32(0x1000), u32(0), u32(0), u32(0), u32(0);
@@ -647,29 +1029,48 @@ std::vector<std::uint8_t> ship_icon_file(const Image& picture) {
 namespace x4 {
 
 std::vector<ProjectChange> with_ship_changes(const std::filesystem::path& project, const std::string& mod, std::vector<ProjectChange> changes) {
-    const auto mine = project_ships(project);
+    const auto mine = project_models(project);
     if (mine.empty()) return changes;
     // what an imported ship is made of is the ship: its files and its entries in the shared libraries go under its row
     std::vector<std::string> own;
     for (auto& s : mine) {
-        const auto size = size_of_ware(s.ware);
         const std::string root = "extensions/" + mod + "/";
-        for (const auto& p : {data_folder(size, s.ware) + "/", texture_folder(s.ware) + "/", "assets/textures/ui/shipicon/" + s.ware + ".",
-                              "assets/units/size_" + size + "/" + s.ware + ".xml"})
+        for (const auto& p : {data_folder(s.folder, s.ware) + "/", data_folder(s.folder, s.ware) + ".ani", texture_folder(s.ware) + "/",
+                              picture_file(s.kind, s.ware) + ".", s.folder + "/" + s.ware + ".xml", hull_file(s.folder, s.ware),
+                              s.kind == OwnKind::Cockpit ? macro_file(s.folder, s.ware) : s.folder + "/" + s.ware + ".xml"})
             own.push_back(root + p);
     }
+    const bool rooms = std::any_of(mine.begin(), mine.end(), [](auto& s) { return s.ware.starts_with("room_own_"); });
+    const auto shared = [&](auto& c) { return (rooms && c.path == kRoomGroups) || c.path == "index/components.xml" || c.path == kMaterials || c.path == kIcons || c.path == kModuleGroups; };
     const bool only_ships = std::none_of(changes.begin(), changes.end(), [&](auto& c) {
-        return c.kind.empty() && (c.path == "index/components.xml" || c.path == kMaterials || c.path == kIcons) &&
+        return c.kind.empty() && shared(c) &&
                std::none_of(mine.begin(), mine.end(), [&](auto& s) { return c.target.find(s.ware) != std::string::npos; }) && !c.target.empty();
     });
     std::erase_if(changes, [&](auto& c) {
+        // (the plans by which the factions build an own module: <ware>, <ware>_2 ...)
+        if (c.kind == "moduleplan")
+            return std::any_of(mine.begin(), mine.end(), [&](auto& s) {
+                if (s.kind != OwnKind::Module || !c.id.starts_with(s.ware)) return false;
+                const auto rest = c.id.substr(s.ware.size());
+                return rest.empty() || (rest.size() > 1 && rest[0] == '_' && rest.find_first_not_of("0123456789", 1) == rest.npos);
+            });
         if (!c.kind.empty()) return false;
+        if ((c.path == kMacros || c.path == kRoomGroups) &&
+            std::any_of(mine.begin(), mine.end(), [&](auto& s) { return s.kind == OwnKind::Cockpit && c.target.find(s.ware) != std::string::npos; }))
+            return true;
         if (std::any_of(own.begin(), own.end(), [&](auto& p) { return c.path.starts_with(p); })) return true;
-        return only_ships && (c.path == "index/components.xml" || c.path == kMaterials || c.path == kIcons);
+        return only_ships && shared(c);
     });
     for (auto& s : mine)
         for (auto& c : changes)
-            if (c.kind == "ship" && c.id == s.ware && c.field.empty()) c.where = "imported";  // (the editor offers "read again")
+            if (c.kind == to_string(s.kind) && c.id == s.ware && c.field.empty()) c.where = "imported";  // (the editor offers "read again")
+    for (auto& s : mine)
+        if (s.kind == OwnKind::Cockpit) {  // (no entity kind lists it)
+            ProjectChange c;
+            c.kind = "cockpit", c.id = s.ware, c.name = s.options.name.empty() ? s.id : s.options.name;
+            c.path = "extensions/" + mod + "/" + s.folder + "/" + s.ware + ".xml", c.action = "added", c.where = "imported";
+            changes.push_back(std::move(c));
+        }
     return changes;
 }
 

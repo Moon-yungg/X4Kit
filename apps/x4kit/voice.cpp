@@ -1,9 +1,11 @@
 // voice: spoken lines and their lip sync (x4/voice.h)
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 
 #include "commands.h"
 #include "x4/error.h"
+#include "x4/sound.h"
 #include "x4/voice.h"
 
 namespace {
@@ -77,6 +79,23 @@ int cmd_voice(const CommandLine& a, x4::GameFs& fs) {
         }
         for (auto id : p.lines)
             if (auto t = x4::text(texts, {p.page, id}); t.find(find) != t.npos) std::cout << x4::VoiceLine{lang, p.page, id}.key() << "\t" << p.title << "\t" << t << "\n";
+    }
+    return 0;
+}
+
+int cmd_music(const CommandLine& a, x4::GameFs& fs) {
+    const auto library = fs.merge_xml("libraries/sound_library.xml").doc;
+    if (a.pos.size() > 1) {
+        const auto tracks = x4::sound_tracks(fs, *library, a.pos[1]);
+        if (tracks.empty()) throw x4::Error("no sound with a recording: " + a.pos[1]);
+        for (auto& t : tracks) std::cout << t.weight << "\t" << t.title << "\t" << (t.path.empty() ? "(missing)" : t.path) << "\n";
+        return 0;
+    }
+    for (auto s : library->document_element().children("sound")) {
+        const std::string id = s.attribute("id").value();
+        if (!id.starts_with("music")) continue;
+        const auto tracks = x4::sound_tracks(fs, *library, id);
+        std::cout << id << "\t" << tracks.size() << "\t" << std::count_if(tracks.begin(), tracks.end(), [](auto& t) { return t.path.empty(); }) << " missing\t" << s.attribute("description").value() << "\n";
     }
     return 0;
 }

@@ -13,7 +13,8 @@ import { fail, saveDocument } from "../shell/documents";
 import { openDocument, pinDocument } from "../shell/workbench";
 import { Button, cx, EntityLink, ErrorState, IconButton, Section, Skeleton, toast, Toolbar, ToolbarSpacer } from "../ui";
 import { kRewards, type MissionSummary, type MissionValue } from "./model";
-import { useLevels } from "./MissionDocument";
+import { useLevels } from "./parts";
+import { Cards } from "../entities/Cards";
 import "./missions.css";
 
 interface Rewards {
@@ -101,7 +102,7 @@ export function RewardsDocument() {
             <div className="entity-sub"><span>{t("The game works this out for every offer: base sum, times the difficulty's factor, times the size of the mission.")}</span></div>
           </div>
         </header>
-        <div className="entity-sections">
+        <Cards>
           <Section title={t("By difficulty")} className="entity-section entity-section-wide" hint={t("A good relation to the faction raises the money further, up to twice or three times as much; that part cannot be changed here.")}>
             <table className="rows-grid mission-pay">
               <thead><tr><th>{t("Difficulty")}</th><th>{t("Factor for money")}</th><th>{t("A small mission pays")}</th><th>{t("A large mission pays")}</th><th>{t("Factor for relation")}</th><th>{t("Relation of a small mission")}</th></tr></thead>
@@ -138,7 +139,7 @@ export function RewardsDocument() {
               </div>
             ))}
           </Section>
-        </div>
+        </Cards>
       </div>
       {patch && <PatchDialog method="mission.preview" id={kRewards} changes={draft.changes} onClose={() => setPatch(false)} />}
     </div>

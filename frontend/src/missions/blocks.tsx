@@ -14,6 +14,7 @@ import { openDocument } from "../shell/workbench";
 import { gameState } from "../game";
 import { Button, cx, Dialog, IconButton, Skeleton, toast } from "../ui";
 import { blockGlyph } from "./model";
+import { templates, type MissionTemplate } from "./templates";
 
 export interface Block {
   id: string;
@@ -41,7 +42,7 @@ export function useBlocks(): Blocks | null {
 }
 
 type Values = Record<string, Value>;
-const starts: Record<string, string> = { amount: "1", time: "10", distance: "5", money: "10000", value: "0.005", difficulty: "level.easy", relation: "noenemy", minimum: "0", reputation: "0.005" };
+const starts: Record<string, string> = { amount: "1", time: "10", distance: "5", money: "10000", value: "0.0051", difficulty: "level.easy", relation: "noenemy", minimum: "0", reputation: "0.0051" };
 const startValues = (fields: Field[]): Values => Object.fromEntries(fields.map((f) => [f.key, { text: starts[f.key] ?? "" }]));
 export const textsOf = (v: Values) => Object.fromEntries(Object.entries(v).filter(([, x]) => x.text !== "").map(([k, x]) => [k, x.text]));
 
@@ -53,6 +54,7 @@ export function taskText(block: string, v: Values): string {
     case "station": return t("Fly to a station of: %1", name("faction"));
     case "deliver": return t("Deliver %1 x %2", v.amount?.text || "\u2026", name("ware"));
     case "destroy": return t("Destroy %1 x %2 in %3", v.amount?.text || "\u2026", name("ship"), name("sector"));
+    case "escort": return t("Escort %1 to %2", name("ship"), name("target"));
     case "talk": return t("Talk to the manager of a station of: %1", name("faction"));
     case "pause": return t("Wait");
     default: return "";
@@ -67,7 +69,7 @@ function BlockForm({ fields, block, values, onChange, levels }: { fields: Field[
       {fields.map((f) => {
         const auto = block?.where === "step" && f.key === "text" && !values.text?.text;
         return (
-          <FieldRow key={f.key} field={f.key === "difficulty" && levels ? { ...f, choices: levels } : f}
+          <FieldRow key={f.key} field={{ ...f, optional: !!f.optional, ...(f.key === "difficulty" && levels ? { choices: levels } : {}) }}
             value={auto ? { text: taskText(block.id, values) } : (values[f.key] ?? { text: "" })} dirty={false}
             onChange={(v) => !sameValue(v, values[f.key]) && onChange({ ...values, [f.key]: v })} />
         );
@@ -124,6 +126,26 @@ export function BlockDialog({ steps, onInsert, onClose }: { steps: boolean; onIn
   );
 }
 
+// where a new mission begins: a template's steps, or none
+function TemplateList({ kinds, onChoose }: { kinds: Block[]; onChoose: (template: MissionTemplate | null) => void }) {
+  return (
+    <div className="mission-templates">
+      {templates.filter((x) => x.steps.every((s) => kinds.some((b) => b.id === s.block))).map((x) => (
+        <button key={x.id} type="button" className="mission-template" data-template={x.id} onClick={() => onChoose(x)}>
+          <span className="mission-template-glyphs" aria-hidden="true">{x.steps.map((s, i) => <span key={i} className="ui-glyph">{glyph(blockGlyph(s.block))}</span>)}</span>
+          <span>{t(x.label)}</span>
+          <span className="mission-caption">{t(x.help)}</span>
+        </button>
+      ))}
+      <button type="button" className="mission-template" data-template="empty" onClick={() => onChoose(null)}>
+        <span className="mission-template-glyphs" aria-hidden="true"><span className="ui-glyph">{glyph(Glyph.Add)}</span></span>
+        <span>{t("Empty mission")}</span>
+        <span className="mission-caption">{t("Choose every step yourself.")}</span>
+      </button>
+    </div>
+  );
+}
+
 const fileFrom = (name: string) =>
   name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\u00df/g, "ss").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
 
@@ -134,9 +156,25 @@ export function NewMissionDialog({ levels, onClose }: { levels: { value: string;
   const [values, setValues] = useState<Values | null>(null);
   const [steps, setSteps] = useState<NewStep[]>([]);
   const [open, setOpen] = useState(0);
+  const [begun, setBegun] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   if (!all) return <Dialog title={t("New mission")} onClose={onClose} size="wide"><Skeleton /></Dialog>;
+  const begin = (x: MissionTemplate | null) => {
+    if (x) {
+      setValues({ ...startValues(all.mission), name: { text: t(x.label) }, description: { text: t(x.description) } });
+      setSteps(x.steps.map((s, i) => ({ key: i + 1, block: s.block, values: { ...startValues(kinds.find((b) => b.id === s.block)!.fields), ...Object.fromEntries(Object.entries(s.values ?? {}).map(([k, text]) => [k, { text }])) } })));
+      setOpen(1);
+    }
+    setBegun(true);
+  };
+  if (!begun)
+    return (
+      <Dialog title={t("New mission")} size="wide" onClose={onClose} footer={<Button onClick={onClose}>{t("Cancel")}</Button>}>
+        <p className="form-note">{t("What is it about? Every step can be changed, added or removed afterwards.")}</p>
+        <TemplateList kinds={kinds} onChoose={begin} />
+      </Dialog>
+    );
   const form = values ?? startValues(all.mission);
   const file = fileFrom(form.name?.text ?? "");
   const add = (b: Block) => {

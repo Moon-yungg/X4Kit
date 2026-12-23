@@ -1,0 +1,161 @@
+"""Releases X4Kit: builds, tests, packs and publishes the version in CMakeLists.txt (docs/RELEASING.md).
+
+    python scripts/deploy.py --dry-run     everything but the publishing: build/deploy/vX.Y.Z/
+    python scripts/deploy.py               also publishes it in Moon-yungg/X4Kit-Releases
+      [--no-verify]                        without checking the installed game
+
+After CDKit's scripts/deploy.py. A release has a folder of its own for the build, so the X4Kit one works with stays.
+"""
+import argparse
+import datetime
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import sys
+import time
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+REPO = "Moon-yungg/X4Kit-Releases"
+PAGE = f"https://github.com/{REPO}/releases"
+VCVARS = r"C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+BUILD = ROOT / "build" / "deploy" / "build"
+PROGRAMS = ["X4Kit.exe", "x4kit-cli.exe"]  # and web/: nothing else of bin/ belongs to a release
+DLCS = "ego_dlc_boron,ego_dlc_mini_01,ego_dlc_pirate,ego_dlc_split,ego_dlc_terran,ego_dlc_timelines,ego_dlc_ventures"
+
+
+def out_of(*cmd, ok=(0,)):
+    r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+    if r.returncode not in ok:
+        sys.exit(f"{' '.join(map(str, cmd))} failed:\n{r.stdout[-2000:]}{r.stderr[-2000:]}")
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def step(text):
+    print(f"\n== {text}", flush=True)
+
+
+def released(tag):
+    """name -> size of the files a release has; None: there is no such release"""
+    text = out_of("gh", "release", "view", tag, "-R", REPO, "--json", "assets", ok=(0, 1))
+    return {a["name"]: a["size"] for a in json.loads(text)["assets"]} if text else None
+
+
+def identity(dry):
+    version = re.search(r"project\(X4Kit VERSION (\d+\.\d+\.\d+)", (ROOT / "CMakeLists.txt").read_text(encoding="utf-8"))[1]
+    tag = f"v{version}"
+    notes = re.search(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), re.M | re.S)
+    if not notes or not notes[1].strip():
+        sys.exit(f"CHANGELOG.md says nothing about {version}")
+    if len(notes[1].encode()) > 15 * 1024:
+        sys.exit("the notes are too long for the feed (host/update_feed.cpp: 16 KB)")
+    if not dry:
+        if out_of("git", "status", "--porcelain"):
+            sys.exit("there are uncommitted changes: a release is a commit")
+        out_of("git", "fetch", "-q", "origin", "main")
+        if out_of("git", "rev-parse", "HEAD") != out_of("git", "rev-parse", "origin/main"):
+            sys.exit("HEAD is not origin/main: push first")
+        if "latest.json" in (released(tag) or {}):
+            sys.exit(f"{tag} is released already: raise the version in CMakeLists.txt")
+    # one number more than the newest release's: X4Kit compares its own with the feed's
+    before = out_of("gh", "release", "download", "-R", REPO, "-p", "latest.json", "-O", "-", ok=(0, 1))
+    return version, tag, (json.loads(before)["build"] if before else 0) + 1, notes[1].strip()
+
+
+def build(number, out):
+    script = out / "build.bat"
+    script.write_text(f'@echo off\r\ncall "{VCVARS}" >nul || exit /b 1\r\ncd /d "{ROOT}"\r\n'
+                      f'cmake -S . -B "{BUILD}" -G Ninja -DCMAKE_CXX_COMPILER=cl -DCMAKE_BUILD_TYPE=Release -DX4KIT_BUILD_NUMBER={number} || exit /b 1\r\n'
+                      f'cmake --build "{BUILD}" || exit /b 1\r\nctest --test-dir "{BUILD}" --output-on-failure || exit /b 1\r\n', encoding="ascii")
+    log = out / "build.log"
+    checks = [subprocess.Popen(["cmd", "/c", "npm", "run", "-s", c], cwd=ROOT / "frontend", stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for c in ("typecheck", "test")] if (ROOT / "frontend/node_modules").exists() else []
+    if not checks:
+        sys.exit("run npm ci in frontend/ first")
+    texts = [c.communicate()[0].decode(errors="replace") for c in checks]  # (before the build, whose npm ci would replace the packages under them)
+    for c, text in zip(checks, texts):
+        if c.returncode:
+            sys.exit("the UI's checks failed:\n" + text[-3000:])
+    with log.open("wb") as f:
+        if subprocess.run(["cmd", "/c", str(script)], cwd=ROOT, stdout=f, stderr=subprocess.STDOUT).returncode:
+            sys.exit(f"the build or its tests failed: {log}\n" + log.read_text(encoding="utf-8", errors="replace")[-3000:])
+
+
+def pack(out):
+    where = BUILD / "bin"
+    files = [where / p for p in PROGRAMS] + sorted(f for f in (where / "web").rglob("*") if f.is_file())
+    for needed in PROGRAMS + ["web/index.html", "web/licenses.json", "web/locales/de.json"]:
+        if not (where / needed).exists():
+            sys.exit(f"the build has no {needed}")
+    archive = out / "X4Kit.zip"
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for f in files:
+            z.write(f, f.relative_to(where).as_posix())
+        z.write(ROOT / "CHANGELOG.md", "CHANGELOG.md")
+    # nobody's own paths in what is given away: MSVC writes the source folder into __FILE__ and the .pdb's name
+    for f in files:
+        if f.suffix in (".exe", ".js", ".json", ".html", ".css") and re.search(rb"(?i)[a-z]:[\\/]+users[\\/]", f.read_bytes()):
+            sys.exit(f"{f} holds a path of this computer's user")
+    print(f"  {archive.name}: {archive.stat().st_size / 1048576:.1f} MB, {len(files) + 1} files")
+    return archive
+
+
+def publish(tag, version, files, notes):
+    if released(tag) is None:
+        out_of("gh", "release", "create", tag, "-R", REPO, "--title", f"X4Kit {version}", "--notes-file", str(notes), "--latest")
+    # the feed last: an X4Kit that looks in between must not be sent to a file that is not there. A broken upload is
+    # continued by running this again
+    for f in files:
+        if (released(tag) or {}).get(f.name) == f.stat().st_size:
+            continue
+        for attempt in range(1, 7):
+            if subprocess.run(["gh", "release", "upload", tag, str(f), "-R", REPO, "--clobber"], cwd=ROOT).returncode == 0:
+                break
+            if attempt == 6:
+                sys.exit(f"{f.name} did not go up: run this again, what is there stays")
+            time.sleep(10 * attempt)
+    feed = json.loads(out_of("gh", "release", "download", "-R", REPO, "-p", "latest.json", "-O", "-"))
+    if feed["version"] != version:
+        sys.exit(f"published, but the feed names {feed['version']}")
+    print(f"  {PAGE}/tag/{tag}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--no-verify", action="store_true")
+    args = ap.parse_args()
+    step("identity")
+    version, tag, number, notes = identity(args.dry_run)
+    print(f"  {tag}, number {number}")
+    out = ROOT / "build" / "deploy" / tag
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    step("build and tests")
+    build(number, out)
+    if not args.no_verify:
+        step("the installed game")
+        last = out_of(str(BUILD / "bin" / "x4kit-cli.exe"), "verify", "--roundtrip", "--ext", DLCS).splitlines()[-1]
+        print(f"  {last}")
+        if not last.startswith("all good"):
+            sys.exit("verify is not all good")
+    step("package")
+    archive = pack(out)
+    notes_file = out / "notes.md"
+    notes_file.write_text(notes + "\n", encoding="utf-8", newline="\n")
+    feed = out / "latest.json"
+    feed.write_text(json.dumps({
+        "version": version, "build": number, "published": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "url": f"{PAGE}/download/{tag}/X4Kit.zip", "page": f"{PAGE}/tag/{tag}", "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+        "size": archive.stat().st_size, "notes": notes}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    if args.dry_run:
+        step(f"not published (--dry-run): {out}")
+    else:
+        step("publish")
+        publish(tag, version, [archive, feed], notes_file)
+
+
+if __name__ == "__main__":
+    main()

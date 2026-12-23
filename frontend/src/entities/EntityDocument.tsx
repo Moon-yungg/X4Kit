@@ -7,14 +7,16 @@ import { t } from "../i18n";
 import { Glyph } from "../icons";
 import { fail, saveDocument } from "../shell/documents";
 import { openDocument, pinDocument } from "../shell/workbench";
-import { Button, Checkbox, cx, Dialog, ErrorState, GameText, IconButton, Section, Skeleton, TextField, toast, Toolbar, ToolbarSpacer } from "../ui";
+import { Button, Checkbox, cx, Dialog, EmptyState, ErrorState, GameText, IconButton, Section, Skeleton, TextField, toast, Toolbar, ToolbarSpacer } from "../ui";
 import { currentValue, discard, endStep, entityDoc, forgetSaved, isDirty, justSaved, redo, setField, setFields, undo, useDraft } from "./drafts";
 import { EntityIcon } from "./EntityIcon";
 import { JobShips } from "./JobShips";
 import { EntityPlace } from "./Translations";
-import { kindById, plainSummary, sameValue, useKinds, type Entity, type Value } from "./model";
+import { kindById, plainEntity, sameValue, useKinds, useRemoved, type Entity, type Value } from "./model";
 import { startWidgets } from "./starts";
 import { PlainFields, RowsWidget, widgets } from "./widgets";
+import { Cards } from "./Cards";
+import { UsedInScripts } from "../scripts/UsedInScripts";
 
 // three.js loads with the first ship that is opened
 const ModelView = lazy(() => import("../ModelView"));
@@ -24,7 +26,7 @@ export function useEntity(kind: string, id: string) {
   const [state, setState] = useState<{ entity: Entity | null; error: string; missing: boolean }>({ entity: null, error: "", missing: false });
   useEffect(() => {
     let live = true;
-    request<Entity | null>("entity.get", { kind, id, lang: gameLanguage() }).then((e) => e && { ...e, summary: plainSummary(e.summary) }).then(
+    request<Entity | null>("entity.get", { kind, id, lang: gameLanguage() }).then(plainEntity).then(
       (entity) => {
         if (!live) return;
         forgetSaved(entityDoc(kind, id));
@@ -38,6 +40,12 @@ export function useEntity(kind: string, id: string) {
   }, [kind, id, generation]);
   return state;
 }
+
+// the game's clusters and sectors cannot go: the whole galaxy hangs on them (core, remove_place)
+const fixedPlaces = new Set(["cluster", "sector"]);
+
+export const restore = (kind: string, id: string, name: string) =>
+  request("entity.revert", { kind, id, lang: gameLanguage() }).then(() => void toast(t("%1 is back in the game", name), { severity: "success" }), fail);
 
 function DuplicateDialog({ kind, entity, onClose }: { kind: string; entity: Entity; onClose: () => void }) {
   const [name, setName] = useState(t("%1 (copy)", entity.summary.name));
@@ -123,9 +131,15 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
   const { entity: loaded, error, missing } = useEntity(kindId, id);
   const draft = useDraft(doc);
   const project = useGame().project;
-  const [dialog, setDialog] = useState<"" | "duplicate" | "patch">("");
+  const [dialog, setDialog] = useState<"" | "duplicate" | "patch" | "remove">("");
   const place = useMemo(() => ({ kind: kindId, id }), [kindId, id]);
 
+  const gone = useRemoved(missing ? kindId : undefined).find((r) => r.id === id);
+  if (gone)
+    return (
+      <EmptyState icon={Glyph.Delete} title={t("%1 is removed from the game by your mod", gone.name)} text={t("Restored, it is again as the game has it.")}
+        action={{ label: t("Restore"), icon: Glyph.Undo, onClick: () => void restore(kindId, id, gone.name) }} />
+    );
   if (missing) return <ErrorState title={t("%1 is not in the game any more", id)} error={t("It may belong to an extension that is switched off.")} />;
   if (error && !loaded) return <ErrorState title={t("This could not be opened")} error={error} />;
   if (!loaded || !kind) return <Skeleton />;
@@ -162,7 +176,10 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
         <IconButton icon={Glyph.Redo} label={t("Redo")} disabled={!draft.future.length} onClick={() => redo(doc)} />
         <ToolbarSpacer />
         <Button icon={Glyph.Duplicate} variant="quiet" disabled={!project || dirty} onClick={() => setDialog("duplicate")}>{t("Duplicate")}</Button>
-        <Button icon={Glyph.Reset} variant="quiet" disabled={!project || dirty || !changed} onClick={remove}>{added ? t("Remove from mod") : t("Reset to game")}</Button>
+        {!added && changed && <Button icon={Glyph.Reset} variant="quiet" disabled={!project || dirty} onClick={remove}>{t("Reset to game")}</Button>}
+        {(added || !fixedPlaces.has(kindId)) && (
+          <Button icon={Glyph.Delete} variant="quiet" disabled={!project || dirty} onClick={() => (added ? void remove() : setDialog("remove"))}>{added ? t("Remove from mod") : t("Remove from the game")}</Button>
+        )}
         <IconButton icon={Glyph.Code} label={t("What gets written")} onClick={() => setDialog("patch")} />
       </Toolbar>
       <div className="entity-scroll">
@@ -181,7 +198,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
           <p className="form-note entity-note">{t("If the copy takes part in the scripts of its original, they expect its ship, people and place: after changing those, try the start in the game.")}</p>
         )}
         <EntityPlace.Provider value={place}>
-        <div className="entity-sections">
+        <Cards>
           {!(entity.macro && entity.macroPath) && wholeStation(kindId, id, entity) && (
             <Section title={t("3D model")} className="entity-section entity-section-wide">
               <div className="entity-model"><Suspense fallback={<Skeleton />}><ModelView {...wholeStation(kindId, id, entity)!} panel={false} /></Suspense></div>
@@ -196,19 +213,33 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
             // a macro value the entity does not have at all stays out of the way
             const own = startWidgets[s.widget];
             if (own?.hidden?.(value, game)) return null;
-            const fields = s.fields.filter((f) => own || f.type === "rows" || !s.widget || s.widget === "price" || s.widget === "place" || value(f.key).text !== "" || (entity.game[f.key]?.text ?? "") !== "");
+            const fields = s.fields.filter((f) => (!f.ifThere || value(f.key).text !== "") && (own || f.type === "rows" || !s.widget || ["price", "place", "colour", "factionlook"].includes(s.widget) || value(f.key).text !== "" || (entity.game[f.key]?.text ?? "") !== ""));
             if (!fields.length) return null;
             const Widget = own?.widget ?? (s.widget ? (widgets[s.widget] ?? RowsWidget) : PlainFields);
             return (
-              <Section key={s.id} title={t(s.label)} className={cx("entity-section", !own?.narrow && s.fields.some((f) => f.type === "rows") && "entity-section-wide")}>
+              <Section key={s.id} title={t(s.label)} className={cx("entity-section", !own?.narrow && s.widget !== "owners" && s.fields.some((f) => f.type === "rows") && "entity-section-wide")}>
                 <Widget section={{ ...s, fields }} value={value} game={game} dirty={(k) => k in draft.changes} onChange={change} onChanges={changeAll} saved={(k) => entity.values[k] ?? { text: "" }} labelOf={labelOf} />
               </Section>
             );
           })}
           {kindId === "job" && <JobShips values={{ faction: value("faction"), ship_faction: value("ship_faction"), ship_tags: value("ship_tags"), ship_size: value("ship_size") }} />}
-        </div>
+          <UsedInScripts kind={kindId} id={id} />
+        </Cards>
         </EntityPlace.Provider>
       </div>
+      {dialog === "remove" && (
+        <Dialog title={t("Remove %1 from the game?", name)} role="alertdialog" size="narrow" onClose={() => setDialog("")}
+          footer={<><Button onClick={() => setDialog("")}>{t("Cancel")}</Button><Button variant="primary" onClick={() => {
+            setDialog("");
+            request("entity.remove", { kind: kindId, id, lang: gameLanguage() }).then(() => {
+              discard(doc);
+              toast(t("%1 is removed from the game", name), { severity: "success" });
+            }, fail);
+          }}>{t("Remove")}</Button></>}>
+          <p>{t("With your mod switched on, the game no longer has it. If something else in the game still needs it, such as a recipe, a ship or a mission, there can be errors.")}</p>
+          <p className="form-note">{t("You can restore it at any time: in the list under \u201cRemoved by your mod\u201d or in \u201cMy mod\u201d.")}</p>
+        </Dialog>
+      )}
       {dialog === "duplicate" && <DuplicateDialog kind={kindId} entity={entity} onClose={() => setDialog("")} />}
       {dialog === "patch" && <PatchDialog kind={kindId} id={id} changes={draft.changes} onClose={() => setDialog("")} />}
     </div>

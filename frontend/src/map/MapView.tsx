@@ -15,6 +15,8 @@ import { askForMod } from "../shell/ModDialogs";
 import { EntityPicker } from "../entities/EntityPicker";
 import { NewPlaceDialog } from "./MapDialogs";
 import { Button, cx, ErrorState, SearchField, SelectField, Skeleton, Toolbar, ToolbarSpacer, toast } from "../ui";
+import { limits, STEPS, stepColour, valueStep, yieldNames, yieldStep } from "./bands";
+import { showNumber } from "../entities/fields";
 import { hexagon, placeSectors, RADIUS, sameCell, snap, toGame, toMap, type Point } from "./hex";
 import { SectorSide, type Cluster, type Galaxy, type Placed, type Sector } from "./SectorSide";
 import "./map.css";
@@ -72,6 +74,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
   const wares = useEntities("ware").rows;
   const drafts = useDraftVersion();
   const [mode, setMode] = useState("owner");
+  const [only, setOnly] = useState<number | null>(null);  // the step of the scale to pick out
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState("");
   const [tool, setTool] = useState<Tool>("");
@@ -93,9 +96,11 @@ export function MapView({ onSave }: { onSave: () => void }) {
   }, [galaxy !== null]);
 
   const yields = useMemo(() => {
-    const field = kinds.find((k) => k.id === "region")?.sections.flatMap((s) => s.fields).find((f) => f.key === "resources");
+    // (since 9.00 the sector has them itself, before it was the regions placed in it)
+    const field = kinds.filter((k) => k.id === "region" || k.id === "sector").flatMap((k) => k.sections.flatMap((s) => s.fields)).find((f) => f.key === "resources" || f.key === "resourceareas");
     return field?.columns?.find((c) => c.key === "yield")?.choices ?? [];
   }, [kinds]);
+  const modeName = (m: string) => (m.startsWith("ware:") ? wareName(m.slice(5)) : t(m === "sunlight" ? "Sunlight" : m === "economy" ? "Economy" : "Security"));
   const wareName = (id: string) => wares?.find((w) => w.id === id)?.name ?? id;
 
   // unsaved moves show at their new place
@@ -129,18 +134,20 @@ export function MapView({ onSave }: { onSave: () => void }) {
     return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, scale: Math.min(size.w / (x1 - x0), size.h / (y1 - y0)) };
   };
   const v = view ?? whole();
-  const rank = new Map(yields.map((y, i) => [y.value, (i + 1) / yields.length]));
-  const richness = (s: Sector, ware: string) => Math.max(0, ...s.resources.filter((r) => r.ware === ware).map((r) => rank.get(r.yield) ?? 0.5));
+  const ware = mode.startsWith("ware:") ? mode.slice(5) : "";
+  const order = yields.map((y) => y.value);
+  const amount = (s: Sector) => (mode === "sunlight" ? s.sunlight : mode === "economy" ? s.economy : s.security);
+  const stepOf = (s: Sector) => (ware ? yieldStep(order, s.resources.filter((r) => r.ware === ware).map((r) => r.yield)) : valueStep(amount(s), limits[mode] ?? []));
+  const stepName = (n: number) => {
+    const bounds = limits[mode];
+    if (!bounds) return t(yieldNames[n]);
+    return n === 0 ? t("None") : n === 1 ? t("up to %1", showNumber(bounds[0])) : n > bounds.length ? t("over %1", showNumber(bounds[n - 2])) : t("%1 to %2", showNumber(bounds[n - 2]), showNumber(bounds[n - 1]));
+  };
   // colour and strength of a sector in the chosen view
   const paint = (s: Sector): { color: string; strength: number } => {
     if (mode === "owner") return s.owner ? { color: factions.get(s.owner)?.css ?? "var(--text-dim)", strength: 0.4 } : { color: "var(--text-dim)", strength: 0.08 };
-    if (mode.startsWith("ware:")) {
-      const n = richness(s, mode.slice(5));
-      return { color: "var(--success)", strength: n ? 0.15 + n * 0.65 : 0.03 };
-    }
-    if (mode === "sunlight") return { color: "var(--warning)", strength: Math.min(0.85, 0.05 + s.sunlight / 4) };
-    if (mode === "economy") return { color: "var(--accent)", strength: 0.05 + Math.min(1, s.economy) * 0.75 };
-    return { color: "var(--success)", strength: 0.05 + Math.min(1, s.security) * 0.75 };
+    const n = stepOf(s);
+    return { color: stepColour(n), strength: n ? 0.6 : 0.03 };
   };
   // a new cluster's sky: the nearest one's, until another is chosen
   const nearest = (at: Point) => {
@@ -242,7 +249,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
           <SelectField ariaLabel={t("Galaxy")} value={galaxy!.galaxy} onChange={setWanted} className="map-mode"
             options={galaxy!.galaxies.map((g) => ({ value: g.macro, label: t("%1 (%2 game starts)", galaxyLabel(g.macro), g.starts) }))} />
         )}
-        <SelectField ariaLabel={t("Colour by")} value={mode} onChange={setMode} className="map-mode"
+        <SelectField ariaLabel={t("Colour by")} value={mode} onChange={(m) => (setMode(m), setOnly(null))} className="map-mode"
           options={[
             { value: "owner", label: t("Owner") }, { value: "sunlight", label: t("Sunlight") },
             { value: "economy", label: t("Economy") }, { value: "security", label: t("Security") },
@@ -274,10 +281,10 @@ export function MapView({ onSave }: { onSave: () => void }) {
               const { color, strength } = paint(p.sector);
               return (
                 <g key={p.sector.macro} data-sector={p.sector.macro} data-cluster={p.cluster.connection} transform={`translate(${p.at.x} ${p.at.y})`}
-                  className={cx("map-sector", p.sector.macro === selected && "map-sector-selected", words.length > 0 && !hit(p) && "map-sector-dim")}>
-                  <title>{p.sector.name}</title>
+                  className={cx("map-sector", p.sector.macro === selected && "map-sector-selected", ((words.length > 0 && !hit(p)) || (only !== null && stepOf(p.sector) !== only)) && "map-sector-dim")}>
+                  <title>{mode === "owner" ? p.sector.name : `${p.sector.name}: ${ware ? stepName(stepOf(p.sector)) : showNumber(amount(p.sector))}`}</title>
                   <polygon className="map-sector-back" points={hexagon(p.radius * 0.9)} />
-                  <polygon points={hexagon(p.radius * 0.9)} style={{ fill: color, fillOpacity: strength, stroke: color }} />
+                  <polygon points={hexagon(p.radius * 0.9)} style={{ fill: color, fillOpacity: strength, stroke: color, strokeOpacity: strength < 0.05 ? 0.45 : 1 }} />
                   {names && <SectorName name={p.sector.name} radius={p.radius} scale={v.scale} />}
                 </g>
               );
@@ -292,6 +299,18 @@ export function MapView({ onSave }: { onSave: () => void }) {
           )}
         </div>
         <aside className="map-side">
+          {mode !== "owner" && (
+            <div className="map-scale" role="group" aria-label={modeName(mode)}>
+              <div className="section-title">{modeName(mode)}</div>
+              {Array.from({ length: STEPS + 1 }, (_, i) => STEPS - i).map((n) => (
+                <button key={n} type="button" className={cx("map-legend", only === n && "map-legend-on")} aria-pressed={only === n} onClick={() => setOnly(only === n ? null : n)}>
+                  <span className={cx("map-step", n === 0 && "map-step-none")} style={{ background: n ? stepColour(n) : undefined }} />
+                  <span>{stepName(n)}</span>
+                  <span className="map-count">{[...placed.values()].filter((p) => stepOf(p.sector) === n).length}</span>
+                </button>
+              ))}
+            </div>
+          )}
           {current ? (
             <SectorSide placed={current} galaxy={galaxy} find={(m) => placed.get(m)} owner={factions.get(current.sector.owner)} wareName={wareName}
               yieldName={(y) => t(yields.find((c) => c.value === y)?.label ?? y)} onShow={show}
@@ -306,6 +325,19 @@ export function MapView({ onSave }: { onSave: () => void }) {
                 const kind = macro === current.cluster.macro ? "cluster" : "sector";
                 void change("entity.remove", { kind, id: macro }, t("%1 was removed from your mod", kind === "cluster" ? current.cluster.name : current.sector.name));
               }} />
+          ) : mode !== "owner" ? (
+            <>
+              <div className="section-title">{t("Where there is most")}</div>
+              {[...placed.values()].map((p) => ({ p, step: stepOf(p.sector) })).filter((x) => x.step > 0 && (only === null || x.step === only))
+                .sort((a, b) => b.step - a.step || (ware ? 0 : amount(b.p.sector) - amount(a.p.sector)) || a.p.sector.name.localeCompare(b.p.sector.name))
+                .map(({ p, step }) => (
+                  <button key={p.sector.macro} type="button" className="map-legend" onClick={() => show(p)}>
+                    <span className="map-step" style={{ background: stepColour(step) }} />
+                    <span>{p.sector.name}</span>
+                    <span className="map-count">{ware ? stepName(step) : showNumber(amount(p.sector))}</span>
+                  </button>
+                ))}
+            </>
           ) : (
             <>
               <div className="section-title">{t("Who starts where")}</div>

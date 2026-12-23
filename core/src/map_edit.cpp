@@ -457,6 +457,8 @@ MapEdit add_region(const EntityStore& store, std::string_view sector, std::strin
     const auto at = e.find_sector(sector);
     auto kind = find_entity_kind("region");
     auto known = kind ? store.read(*kind, region, kEnglish) : std::nullopt;
+    if (std::atoi(store.game().game_version().c_str()) >= 900)
+        throw Error("since 9.00 a sector holds its resources itself: entity sector " + std::string(sector) + ", field resourceareas");
     if (!known) throw Error("no resource region " + std::string(region));
     auto list = e.macro(at.cluster).child("connections");
     const auto place = position_of(named(list, "connection", "name", at.sector_connection));

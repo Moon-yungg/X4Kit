@@ -10,15 +10,23 @@ import { PeopleNavigator } from "./animation/AnimationNavigator";
 import { FileTree } from "./FileTree";
 import { gameState, loadGame, useGame, useGeneration } from "./game";
 import { t, useLanguage } from "./i18n";
+import { InterfaceNavigator } from "./interface/InterfaceNavigator";
 import { MissionNavigator } from "./missions/MissionNavigator";
+import { ScriptNavigator } from "./scripts/ScriptNavigator";
 import { Glyph, glyph } from "./icons";
 import { CommandPalette, openPalette } from "./shell/CommandPalette";
 import { installKeys, registerCommands } from "./shell/commands";
 import { activeDocument, CloseDialog, documentComponents, fail, requestClose, saveDocument, saveDocuments, tabComponents } from "./shell/documents";
+import { answerAi, useAiWorking } from "./shell/mcp";
 import { ModDialogs, newMod, openMod } from "./shell/ModDialogs";
+import { QuitDialog } from "./shell/QuitDialog";
 import { ModNavigator } from "./shell/ModView";
+import { keepTabs } from "./shell/session";
+import { UpdateNotice, useUpdateLook } from "./shell/updates";
+import { useSettings } from "./settings";
 import { areas, openDocument, selectArea, setDock, setWorkbench, useWorkbench, workbench } from "./shell/workbench";
-import { Banner, cx, SidePane, Spinner, toast, ToastHost } from "./ui";
+import { useViewState } from "./services/viewState";
+import { Banner, cx, SidePane, Spinner, Tabs, toast, ToastHost } from "./ui";
 
 const saveAll = () => saveDocuments(dirtyDocs());
 registerCommands([
@@ -33,8 +41,12 @@ registerCommands([
   { id: "start", label: "Start", glyph: Glyph.Home, run: () => openDocument("start") },
   { id: "texts", label: "Game texts", glyph: Glyph.Translate, run: () => openDocument("texts") },
   { id: "map", label: "Galaxy map", glyph: Glyph.Planet, run: () => openDocument("map") },
+  { id: "researchTree", label: "Research tree", glyph: Glyph.Routes, run: () => openDocument("researchtree") },
   { id: "importCharacter", label: "Import an NPC", glyph: Glyph.Import, run: () => openDocument("newcharacter:new") },
   { id: "importShip", label: "Import a ship", glyph: Glyph.Ship, run: () => openDocument("newship:new") },
+  { id: "importModule", label: "Import a station module", glyph: Glyph.Factory, run: () => openDocument("newmodule:new") },
+  { id: "importWeapon", label: "Import a weapon", glyph: Glyph.Import, run: () => openDocument("newweapon:new") },
+  { id: "importCockpit", label: "Import a cockpit, bridge or room", glyph: Glyph.Import, run: () => openDocument("newcockpit:new") },
   { id: "newMod", label: "New mod", glyph: Glyph.Add, run: () => void newMod() },
   { id: "openMod", label: "Open mod", glyph: Glyph.Folder, run: () => void openMod().catch(fail) },
   { id: "settings", label: "Settings", glyph: Glyph.Settings, shortcut: "Ctrl+,", run: () => openDocument("settings") },
@@ -72,10 +84,17 @@ function ActivityBar() {
 function FilesNavigator() {
   const { active } = useWorkbench();
   const generation = useGeneration();
+  const { project } = useGame();
+  const [scope, setScope] = useViewState("filesScope", "game");
+  const mine = scope === "mod" && !!project;
   return (
     <div className="navigator">
       <Banner severity="info">{t("For experts: the raw files of the game. Everything else is easier in the other areas.")}</Banner>
+      <Tabs label={t("Files to show")} active={mine ? "mod" : "game"} onChange={(v) => setScope(v)}
+        tabs={[{ id: "game", label: t("X4 game data") }, { id: "mod", label: t("My mod"), disabled: !project, title: project ? project.name || project.id : t("No mod open") }]} />
       <FileTree
+        key={mine ? "mod:" + project?.id : "game"}
+        mine={mine}
         selected={active.startsWith("file:") ? active.slice(5) : ""}
         generation={generation}
         onSelect={(f) => openDocument("file:" + f.path, { preview: true, params: { file: f } })}
@@ -85,6 +104,7 @@ function FilesNavigator() {
 }
 
 function StatusBar() {
+  const ai = useAiWorking();
   const game = useGame();
   useDraftVersion();
   const unsaved = dirtyDocs().length;
@@ -100,7 +120,9 @@ function StatusBar() {
         <span className="ui-glyph" aria-hidden="true">{glyph(Glyph.Project)}</span>
         {game.project ? game.project.name || game.project.id : t("No mod open")}
       </button>
+      {ai && <span className="status-item" title={t("An AI program works in this window. The settings switch that off.")}><span className="ui-glyph" aria-hidden="true">{glyph(Glyph.Sparkle)}</span>{t("AI at work")}</span>}
       <span className="status-space" />
+      <UpdateNotice />
       {unsaved > 0 && (
         <button type="button" className="status-item status-unsaved" onClick={() => void saveAll()}>
           {unsaved === 1 ? t("1 thing not saved") : t("%1 things not saved", unsaved)}
@@ -117,6 +139,7 @@ function StatusBar() {
 function ready(event: DockviewReadyEvent) {
   setDock(event.api);
   openDocument("start");
+  void keepTabs(Object.keys(documentComponents));
 }
 
 function Navigator() {
@@ -125,6 +148,8 @@ function Navigator() {
   if (area === "mod") return <ModNavigator />;
   if (game.state === "loading") return <div className="nav-loading"><Spinner />{t("Reading the game")}</div>;
   if (area === "missions") return <MissionNavigator />;
+  if (area === "interface") return <InterfaceNavigator />;
+  if (area === "scripts") return <ScriptNavigator />;
   if (area === "characters") return <PeopleNavigator />;
   return area === "files" ? <FilesNavigator /> : <EntityNavigator key={area} area={area} />;
 }
@@ -133,22 +158,24 @@ export function App() {
   useLanguage();
   const { navigator } = useWorkbench();
   const game = useGame();
+  useEffect(() => answerAi(Object.keys(documentComponents)), []);
   useEffect(() => {
     void loadGame();
     return installKeys();
   }, []);
   // the mod open last time could not be opened again: said once
   const missing = game.notice?.missingProject;
+  useUpdateLook(useSettings());
   useEffect(() => {
     if (missing) toast(t("The mod you had open last time is not there any more: %1", missing), { severity: "warning", duration: 0 });
   }, [missing]);
   useEffect(() => {
     if (game.state === "ready") void loadKinds().catch(fail);
-  }, [game.state]);
+  }, [game.state, game.version]);
   return (
     <div className="shell">
       <header className="shell-title">
-        <span className="shell-name">X4Kit</span>
+        <span className="shell-name"><img src="/icon.png" alt="" draggable={false} />X4Kit</span>
         <button type="button" className="shell-search" onClick={() => openPalette()}>
           <span className="ui-glyph" aria-hidden="true">{glyph(Glyph.Search)}</span>
           {t("Search wares, ships, factions \u2026")}
@@ -156,7 +183,7 @@ export function App() {
         </button>
       </header>
       {!inHost && <Banner severity="warning">{t("Open this page in X4Kit.exe: it has no game data here.")}</Banner>}
-      {game.state === "error" && <Banner severity="danger" action={{ label: t("Settings"), onClick: () => openDocument("settings") }}>{game.noGame ? t("X4 was not found. Choose its folder in the settings.") : game.error}</Banner>}
+      {game.state === "error" && <Banner severity="danger" action={game.noGame ? { label: t("Start"), onClick: () => openDocument("start") } : { label: t("Settings"), onClick: () => openDocument("settings") }}>{game.noGame ? t("X4 was not found. The start page asks for its folder.") : game.error}</Banner>}
       <div className="shell-body">
         <ActivityBar />
         {navigator && (
@@ -172,6 +199,7 @@ export function App() {
       <CommandPalette />
       <ModDialogs />
       <CloseDialog />
+      <QuitDialog />
       <ToastHost />
     </div>
   );

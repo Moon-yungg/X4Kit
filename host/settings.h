@@ -17,7 +17,11 @@ void set_data_folder(std::filesystem::path folder);  // before the window opens;
 
 // callers serialise these two
 nlohmann::json read_settings();  // {} when missing or broken
+void keep_settings();            // from now on nothing is written: an MCP server beside the editor leaves its choices alone
 void write_settings(const nlohmann::json& settings);
+
+// whether AI programs may work in the open editor (editor_pipe.h); yes unless switched off
+bool mcp_allowed(const nlohmann::json& settings);
 
 // `command_line` completed by the settings, then by what is found on this computer
 x4::GameFsOptions with_settings(const x4::GameFsOptions& command_line, const nlohmann::json& settings);

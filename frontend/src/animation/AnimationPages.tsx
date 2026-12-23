@@ -15,6 +15,7 @@ import { Banner, Button, Dialog, EmptyState, ErrorState, Field, NumberField, Pic
 import { unpackClip, type MotionClip } from "./clip";
 import { changeAnimation, editAnimation, endAnimation, startAnimation, useAnimationChoices } from "./importState";
 import { animationName, askedName, fileStem, gameAnimationName, groupLabel, kindName, myAnimationDoc, useAnimations, whoHasIt, type GameAnimation, type Preview } from "./model";
+import { Cards } from "../entities/Cards";
 import "./animation.css";
 
 const AnimationPlayer = lazy(() => import("./AnimationPlayer"));
@@ -79,12 +80,12 @@ export function AnimationDocument({ path }: { path: string }) {
           </div>
         </header>
         {mine && <Banner className="character-banner" action={{ label: t("Open"), onClick: () => openDocument(myAnimationDoc(mine.id)) }}>{t("Your mod plays %1 instead.", mine.title)}</Banner>}
-        <div className="entity-sections">
+        <Cards>
           <Section title={a.face ? t("Face") : t("Movement")} className="entity-section entity-section-wide">
             <div className="animation-stage"><Suspense fallback={<Skeleton />}><AnimationPlayer character={who} motion={motion} view={a.face ? "face" : "body"} /></Suspense></div>
           </Section>
           <AnimationUses a={a} />
-        </div>
+        </Cards>
       </div>
     </div>
   );
@@ -134,7 +135,7 @@ export function MyAnimationDocument({ id }: { id: string }) {
         </header>
         {m.state === "changed" && <Banner className="character-banner" action={{ label: t("Read again"), onClick: () => editAnimation(m) }}>{t("The file has changed since the import.")}</Banner>}
         {m.state === "missing" && <Banner severity="warning" className="character-banner">{t("The file %1 is missing.", m.source)}</Banner>}
-        <div className="entity-sections">
+        <Cards>
           <Section title={t("In the game")} className="entity-section entity-section-wide">
             <div className="animation-stage"><Suspense fallback={<Skeleton />}><AnimationPlayer character={like} motion={motion} view={m.face ? "face" : "body"} /></Suspense></div>
           </Section>
@@ -147,7 +148,7 @@ export function MyAnimationDocument({ id }: { id: string }) {
             </dl>
             {m.script && <ScriptLine text={m.script} />}
           </Section>
-        </div>
+        </Cards>
       </div>
       {removing && (
         <Dialog title={t("Remove %1 from your mod?", m.title)} size="narrow" onClose={() => setRemoving(false)}
@@ -274,7 +275,7 @@ export function NewAnimationDocument({ page }: { page: string }) {
         <ToolbarSpacer />
       </Toolbar>
       <div className="entity-scroll">
-        <div className="entity-sections">
+        <Cards>
           <Section title={t("The animation")} className="entity-section">
             <div className="animation-form">
               <Field label={t("From")}>
@@ -344,7 +345,7 @@ export function NewAnimationDocument({ page }: { page: string }) {
               )}
             </div>
           </Section>
-        </div>
+        </Cards>
       </div>
       {picking && <ReplacePicker like={like} face={preview?.hasBody === false ? true : preview?.hasFace && !preview.hasBody ? true : c.face ? true : preview ? false : null}
         onPick={(p) => (change({ replace: [p], face: p.endsWith(".xpm") }), setPicking(false))} onCancel={() => setPicking(false)} />}

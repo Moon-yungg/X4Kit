@@ -20,6 +20,9 @@ namespace x4 {
 
 // the X4 folder: X4KIT_GAME, else the Steam libraries (app 392160); empty when not found
 std::filesystem::path find_game_folder();
+// the X4 folder a player means by `p`: itself, one inside it or above it (a Steam library, "common", "extensions", X4.exe);
+// empty: there is none
+std::filesystem::path game_folder_near(const std::filesystem::path& p);
 bool is_game_folder(const std::filesystem::path& folder);  // holds 01.cat and version.dat
 
 // <library>/steamapps/workshop/content/392160 of every Steam library (libraryfolders.vdf) that has one; `steam`: the

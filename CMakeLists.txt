@@ -78,10 +78,10 @@ if(MSVC)
 endif()
 
 add_subdirectory(core)
-add_subdirectory(apps/x4kit)
 if(X4K_BUILD_EDITOR AND WIN32)
-    add_subdirectory(host)
+    add_subdirectory(host)  # first: x4kit-cli's MCP server stands on its x4_backend
 endif()
+add_subdirectory(apps/x4kit)
 
 if(X4K_BUILD_TESTS)
     enable_testing()

@@ -1,3 +1,4 @@
+#include "x4/entity.h"
 #include "x4/map.h"
 
 #include <algorithm>
@@ -116,6 +117,11 @@ private:
                 s.sunlight = area.attribute("sunlight").as_double();
                 s.economy = area.attribute("economy").as_double();
                 s.security = area.attribute("security").as_double();
+                for (auto r : it->second.child("resourceareas").children("resourcearea")) {
+                    MapResource area_of{get_path(r, "@ref#1").value_or(""), get_path(r, "@ref#2").value_or(""), "", "", get_path(r, "@ref#3").value_or("")};
+                    area_of.amount = r.attribute("amount").as_int(1);
+                    if (!area_of.ware.empty()) s.resources.push_back(std::move(area_of));
+                }
             }
             add_region(s, "globalregion_" + s.macro);  // placed by its name alone (region_definitions.xml says so)
             sector_by_connection_[connection + "/" + lower(n.attribute("name").value())] = s.macro;

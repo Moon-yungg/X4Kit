@@ -1,0 +1,239 @@
+// the game's interface: colours of single places, pictures, menus of the mod's own (docs/formats/ui.md)
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <string>
+
+#include "check.h"
+#include "x4/catalog.h"
+#include "x4/error.h"
+#include "x4/project.h"
+#include "x4/ui.h"
+
+namespace {
+
+struct Game {
+    std::filesystem::path root;
+    std::shared_ptr<x4::GameFs> game, base;
+    Game() {
+        root = std::filesystem::temp_directory_path() / ("x4kit-ui-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)));
+        std::filesystem::remove_all(root);
+        put("version.dat", "800");
+        std::vector<x4::CatalogInput> in;
+        auto add = [&](const char* path, std::string_view text) {
+            const auto src = "src/" + std::to_string(in.size());
+            put(src, text);
+            in.push_back({path, root / src});
+        };
+        add("libraries/colors.xml",
+            "<colormap><colors><color id='white' r='255' g='255' b='255' a='255'/><color id='red' r='255' g='0' b='0' a='255' glow='0.5'/></colors>"
+            "<mappings><mapping id='text_normal' ref='white'/><mapping id='crosshair_hull' ref='white'/></mappings></colormap>");
+        for (auto path : {"index/macros.xml", "index/components.xml"}) add(path, "<index/>");
+        add("libraries/icons.xml",
+            "<icons><icon name='menu_info' texture='assets\\ui\\info.tga' height='32' width='32'/>"
+            "<icon name='ship_*' texture='assets\\ui\\ships\\*.tga' height='256' width='256'/></icons>");
+        const auto picture = x4::write_dds({8, 8, std::vector<std::uint8_t>(256, 200)}, x4::TextureKind::ColorAlpha);
+        const std::string dds(picture.begin(), picture.end());
+        add("assets/ui/info.dds", dds);
+        add("assets/ui/ships/ship_a_macro.dds", dds);
+        add("libraries/wares.xml", "<wares><ware id='medkit' name='{1,1}' tags='inventory'/></wares>");
+        add("libraries/factions.xml", "<factions><faction id='argon' name='{1,2}'/></factions>");
+        add("t/0001-l044.xml", "<language id='44'><page id='1'><t id='1'>Medkit</t><t id='2'>Argon</t></page></language>");
+        add("t/0001-l049.xml", "<language id='49'><page id='1'><t id='1'>Verbandskasten</t></page></language>");
+        x4::write_catalog(root / "01.cat", in);
+        put("mod/content.xml", "<content id='my_mod' name='My mod' version='100'/>");
+        reload();
+    }
+    ~Game() {
+        std::error_code ec;
+        std::filesystem::remove_all(root, ec);
+    }
+    void put(const std::filesystem::path& rel, std::string_view text) const {
+        std::filesystem::create_directories((root / rel).parent_path());
+        std::ofstream(root / rel, std::ios::binary) << text;
+    }
+    std::string file(const std::filesystem::path& rel) const {
+        std::ifstream f(root / "mod" / rel, std::ios::binary);
+        return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
+    }
+    bool has(const char* rel) const { return std::filesystem::exists(root / "mod" / rel); }
+    std::filesystem::path mod() const { return root / "mod"; }
+    void reload() {
+        x4::GameFsOptions o;
+        o.game = root;
+        base = x4::GameFs::open(o);
+        o.extension_folders = {root / "mod"};
+        game = x4::GameFs::open(o);
+    }
+    x4::EntityStore store() const {
+        return x4::EntityStore(game, base, std::make_shared<const x4::AssetIndex>(x4::AssetIndex::load(*game)), "my_mod",
+                               [g = game](int l) { return std::make_shared<const x4::TextDb>(x4::TextDb::load(*g, l)); });
+    }
+    void write(const x4::EditedFiles& files) {
+        x4::write_project_files(*base, mod(), files);
+        reload();
+    }
+    void save(const x4::UiMenu& m, int lang = 44) {
+        x4::save_ui_menu(store(), *base, mod(), m, lang);
+        reload();
+    }
+};
+
+const x4::EntityKind& kind(const char* id) { return *x4::find_entity_kind(id); }
+bool holds(const std::string& text, std::string_view part) { return text.find(part) != text.npos; }
+
+x4::UiMenu shop() {
+    x4::UiMenu m;
+    m.id = "shop";
+    m.title = "Black market";
+    x4::UiMenuRow text{.id = "r1", .type = "text", .text = "Welcome (again)"};
+    x4::UiMenuRow buy{.id = "r2", .type = "button", .text = "Buy a medkit", .action = "effects", .cost = 5000, .once = true};
+    buy.effects = {{"item", "medkit", 2, ""}, {"relation", "argon", -0.05, ""}, {"message", "", 0, "Done"}};
+    x4::UiMenuRow close{.id = "r3", .type = "button", .text = "Close", .action = "close"};
+    m.rows = {text, buy, close};
+    return m;
+}
+
+}  // namespace
+
+TEST(ui_a_place_gets_a_colour_of_its_own_and_gives_it_back) {
+    Game g;
+    g.write(x4::own_place_colour(g.store(), "crosshair_hull", {10, 20, 30, 200, 0.25}));
+    auto s = g.store();
+    CHECK_EQ(s.read(kind("uiplace"), "crosshair_hull", 44)->values["colour"].text, std::string("crosshair_hull_own"));
+    CHECK_EQ(s.read(kind("uiplace"), "text_normal", 44)->values["colour"].text, std::string("white"));
+    CHECK_EQ(s.read(kind("colour"), "crosshair_hull_own", 44)->values["glow"].text, std::string("0.25"));
+    CHECK_EQ(s.list(kind("uiplace"), 44)[1].icon, std::string("#0a141e"));
+    // a second time the same colour changes, and none is left over
+    g.write(x4::own_place_colour(g.store(), "crosshair_hull", {1, 2, 3, 255, 0}));
+    CHECK_EQ(g.store().list(kind("colour"), 44).size(), std::size_t(3));
+    // taken out, the place shows the game's colour: a place without one would be skipped by the game
+    g.write(g.store().remove(kind("colour"), "crosshair_hull_own"));
+    CHECK_EQ(g.store().read(kind("uiplace"), "crosshair_hull", 44)->values["colour"].text, std::string("white"));
+    CHECK(!g.has("libraries/colors.xml"));
+    CHECK_THROWS(g.store().remove(kind("colour"), "white"));
+    CHECK_THROWS(x4::own_place_colour(g.store(), "nowhere", {}));
+    CHECK_THROWS(x4::own_place_colour(g.store(), "text_normal", {300, 0, 0, 0, 0}));
+}
+
+TEST(ui_a_picture_is_replaced_and_comes_back) {
+    Game g;
+    const x4::Image red{2, 4, std::vector<std::uint8_t>(32, 255)};
+    CHECK_EQ(x4::ui_pictures(g.store()).size(), std::size_t(2));  // the pattern stands for its file
+    for (auto name : {"menu_info", "ship_ship_a_macro", "my_new"}) {
+        x4::write_picture(*g.base, g.mod(), x4::replace_picture(g.store(), name, red));
+        g.reload();
+    }
+    int replaced = 0, added = 0;
+    for (auto& p : x4::ui_pictures(g.store())) {
+        replaced += p.replaced, added += p.added;
+        CHECK(p.file.starts_with("extensions/my_mod/assets/textures/ui/x4kit/"));
+        if (p.name == "menu_info") {
+            CHECK_EQ(p.width, 32u);  // drawn as large as before
+            const auto img = x4::read_texture(g.game->read(*g.game->find(p.file)->base));
+            CHECK_EQ(img.width, 8u);
+            CHECK_EQ(int(img.rgba[3]), 0);  // half as wide as high: clear at the sides, not stretched
+        }
+    }
+    CHECK_EQ(replaced, 2);
+    CHECK_EQ(added, 1);
+    auto told = x4::with_ui_changes(g.store(), g.mod(), g.store().project_changes(44), 44);
+    CHECK_EQ(told.size(), std::size_t(3));
+    for (auto name : {"menu_info", "ship_ship_a_macro", "my_new"}) {
+        x4::write_picture(*g.base, g.mod(), x4::reset_picture(g.store(), name));
+        g.reload();
+    }
+    CHECK(!g.has("libraries/icons.xml"));
+    CHECK(!g.has("assets"));
+    CHECK_THROWS(x4::reset_picture(g.store(), "menu_info"));
+    CHECK_THROWS(x4::replace_picture(g.store(), "../x", red));
+}
+
+TEST(ui_a_menu_becomes_lua_a_script_and_an_addon) {
+    Game g;
+    g.save(shop());
+    const auto lua = g.file("ui/x4kit_menus.lua"), md = g.file("md/x4kit_menus.xml"), addon = g.file("ui.xml");
+    CHECK(holds(lua, "name = \"X4Kit_my_mod_shop\""));
+    CHECK(holds(lua, "cost = 5000, once = \"$x4kit_my_mod_shop_r2\""));
+    CHECK(!holds(lua, "Welcome"));  // words are texts of the mod, to be translated
+    CHECK(holds(md, "ware=\"ware.medkit\" exact=\"2\""));
+    CHECK(holds(md, "money=\"-5000Cr\""));
+    CHECK(holds(md, "value=\"not player.entity.$x4kit_my_mod_shop_r2?\""));
+    CHECK(holds(addon, "<file name=\"ui/x4kit_menus.lua\""));
+    CHECK(holds(addon, "ego_detailmonitorHelper"));
+    auto m = x4::project_menus(g.mod()).at(0);
+    CHECK_EQ(g.store().readable(m.rows[0].text, 44, true), std::string("Welcome (again)"));
+    auto told = x4::with_ui_changes(g.store(), g.mod(), g.store().project_changes(44), 44);
+    CHECK_EQ(told.size(), std::size_t(1));
+    CHECK_EQ(told[0].kind + " " + told[0].name, std::string("uimenu Black market"));
+    // built, the files the game reads loose stay loose
+    const auto packed = x4::scan_project(g.mod());
+    CHECK_EQ(packed.loose.size(), std::size_t(2));
+
+    // German words go to the German file and keep their place; a row less takes its texts along
+    const std::string title = m.title;
+    auto german = shop();
+    german.title = "Schwarzmarkt";
+    german.rows.erase(german.rows.begin());
+    g.save(german, 49);
+    m = x4::project_menus(g.mod()).at(0);
+    CHECK_EQ(m.title, title);
+    CHECK_EQ(g.store().readable(title, 44), std::string("Black market"));
+    CHECK_EQ(g.store().readable(title, 49), std::string("Schwarzmarkt"));
+    CHECK(!holds(g.file("t/0001-l044.xml"), "Welcome"));
+
+    x4::remove_ui_menu(g.store(), *g.base, g.mod(), "shop");
+    for (auto f : {"ui.xml", "ui", "md", "t/0001-l044.xml", "t/0001-l049.xml", ".x4kit"}) CHECK(!g.has(f));
+}
+
+TEST(ui_a_menu_leaves_the_authors_own_files_alone) {
+    Game g;
+    const std::string addon = "<?xml version=\"1.0\"?>\n<addon name=\"mine\">\n\t<environment type=\"menus\">\n\t\t<!-- my own -->\n\t\t<file name=\"ui/mine.lua\" />\n\t</environment>\n</addon>\n";
+    g.put("mod/ui.xml", addon);
+    g.put("mod/ui/mine.lua", "-- mine");
+    g.reload();
+    g.save(shop());
+    CHECK(holds(g.file("ui.xml"), "my own") && holds(g.file("ui.xml"), "ui/mine.lua") && holds(g.file("ui.xml"), "ui/x4kit_menus.lua"));
+    CHECK(holds(g.file("ui.xml"), "name=\"mine\""));
+    // a hand's change is not overwritten
+    const auto lua = g.file("ui/x4kit_menus.lua");
+    g.put("mod/ui/x4kit_menus.lua", lua + "-- more\n");
+    CHECK_THROWS(g.save(shop()));
+    g.put("mod/ui/x4kit_menus.lua", lua);
+    // nor are menus lost whose notes are not there (a mod unpacked from its build)
+    const auto note = g.file(".x4kit/menus/shop.json");
+    std::filesystem::remove(g.mod() / ".x4kit/menus/shop.json");
+    auto second = shop();
+    second.id = "second";
+    CHECK_THROWS(g.save(second));
+    CHECK_EQ(g.file("ui/x4kit_menus.lua"), lua);
+    g.put("mod/.x4kit/menus/shop.json", note);
+    x4::remove_ui_menu(g.store(), *g.base, g.mod(), "shop");
+    CHECK(holds(g.file("ui.xml"), "ui/mine.lua") && !holds(g.file("ui.xml"), "x4kit_menus"));
+    CHECK_EQ(g.file("ui/mine.lua"), std::string("-- mine"));
+}
+
+TEST(ui_a_menu_that_cannot_work_is_refused) {
+    Game g;
+    auto refused = [&](auto change) {
+        auto m = shop();
+        change(m);
+        CHECK_THROWS(x4::save_ui_menu(g.store(), *g.base, g.mod(), m, 44));
+        CHECK(!g.has("ui.xml") && !g.has("t"));
+    };
+    refused([](auto& m) { m.title = ""; });
+    refused([](auto& m) { m.id = "../x"; });
+    refused([](auto& m) { m.rows[1].effects.clear(); });
+    refused([](auto& m) { m.rows[1].effects[0].target = "cells"; });
+    refused([](auto& m) { m.rows[1].effects[1].amount = 2; });
+    refused([](auto& m) { m.rows[2].action = "menu", m.rows[2].target = "nowhere"; });
+    refused([](auto& m) { m.rows[2].id = "r1"; });
+    refused([](auto& m) { m.picture = "nowhere"; });
+    refused([](auto& m) { m.rows[0].colour = "text_nowhere"; });
+    for (auto bad : {"", "[]", "{", R"({"id":"a","rows":7})", R"({"id":"a","width":1e99})", R"({"id":"a","title":5})", R"({"id":"a","rows":[{"id":"x","type":"script"}]})",
+                     R"({"id":"a","rows":[{"id":"x","type":"button","target":"a'b"}]})"})
+        CHECK_THROWS(x4::read_ui_menu(bad));
+    // text cannot leave its string
+    x4::UiMenu m{.id = "a", .title = "x\" .. os.exit() .. \"\n\\"};
+    CHECK(holds(x4::menus_lua("m", {m}), "title = \"x\\034 .. os.exit() .. \\034\\010\\092\""));
+}
