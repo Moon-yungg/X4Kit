@@ -71,7 +71,9 @@ void add_economy_kinds(std::vector<EntityKind>& kinds) {
     ware.icon = "icon/@active";
     ware.group = "@group";
     ware.accept = [](const pugi::xml_node& w) { return ware_is(w, {"container", "liquid", "solid", "condensate"}) &&
-                                                       !std::string_view(w.attribute("id").value()).starts_with("module_"); };
+                                                       !std::string_view(w.attribute("id").value()).starts_with("module_") &&
+                                                       // (a mod's modules are named as it likes; the tag and what they build tell)
+                                                       !w.child("component") && (" " + std::string(w.attribute("tags").value()) + " ").find(" module ") == std::string::npos; };
     ware.sections = {
         {"general", L("General"), "", {
             {.key = "name", .label = L("Name"), .type = FieldType::Name, .path = "@name"},

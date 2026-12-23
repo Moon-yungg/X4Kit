@@ -112,11 +112,16 @@ private:
             s.name = name_of(s.macro);
             s.x = position(n).attribute("x").as_double();
             s.z = position(n).attribute("z").as_double();
-            if (auto it = defaults_.find(lower(s.macro)); it != defaults_.end()) {
-                auto area = it->second.child("area");
-                s.sunlight = area.attribute("sunlight").as_double();
-                s.economy = area.attribute("economy").as_double();
-                s.security = area.attribute("security").as_double();
+            // a cluster of one sector often says it in the sector's place (Kingdom End, every sector of the Star Wars mod)
+            const auto own = defaults_.find(lower(s.macro)), around = defaults_.find(lower(cluster.macro));
+            auto area = [&](const char* key) {
+                for (auto& of : {own, around})
+                    if (of != defaults_.end())
+                        if (auto a = of->second.child("area").attribute(key)) return a.as_double();
+                return 0.0;
+            };
+            s.sunlight = area("sunlight"), s.economy = area("economy"), s.security = area("security");
+            if (auto it = own; it != defaults_.end()) {
                 for (auto r : it->second.child("resourceareas").children("resourcearea")) {
                     MapResource area_of{get_path(r, "@ref#1").value_or(""), get_path(r, "@ref#2").value_or(""), "", "", get_path(r, "@ref#3").value_or("")};
                     area_of.amount = r.attribute("amount").as_int(1);
@@ -251,6 +256,38 @@ private:
 GalaxyMap load_map(const AssetIndex& index, const OpenXml& open, const std::function<std::string(std::string_view)>& readable,
                    std::string_view galaxy) {
     return Reader(index, open, readable).read(galaxy);
+}
+
+std::vector<GalaxyChoice> galaxies_of(const AssetIndex& index, const OpenXml& open) {
+    std::map<std::string, int> used;
+    std::shared_ptr<const pugi::xml_document> starts;
+    try {
+        starts = open("libraries/gamestarts.xml");
+    } catch (const Error&) {  // a game without starts has its own galaxy all the same
+    }
+    if (starts)
+        for (auto s : starts->select_nodes("//gamestart")) {
+            // <gamestart><location galaxy="swi_galaxy_macro" sector="…">; one that names none is in the game's own
+            std::string g = s.node().child("location").attribute("galaxy").value();
+            if (g.empty()) g = s.node().attribute("galaxy").value();
+            ++used[g.empty() ? std::string(kGalaxyMacro) : g];
+        }
+    std::vector<GalaxyChoice> out;
+    for (auto& [macro, number] : used) {
+        const auto m = index.macros.resolve(macro);
+        if (!m) continue;
+        // only whole galaxies: the tutorials and timelines bring tiny ones of a few clusters
+        const auto doc = macro != kGalaxyMacro && m->exists ? open(m->path) : nullptr;
+        if (macro == kGalaxyMacro || (doc && doc->select_nodes("/macros/macro/connections/connection[@ref='clusters']").size() >= 5)) out.push_back({macro, number});
+    }
+    std::stable_sort(out.begin(), out.end(), [](auto& a, auto& b) { return a.starts > b.starts; });
+    return out;
+}
+
+std::string chosen_galaxy(const AssetIndex& index, const std::vector<GalaxyChoice>& all, std::string_view wanted) {
+    std::string galaxy(wanted);
+    if (galaxy.empty() && !all.empty()) galaxy = all.front().macro;
+    return galaxy.empty() || !index.macros.resolve(galaxy) ? std::string(kGalaxyMacro) : galaxy;
 }
 
 }  // namespace x4

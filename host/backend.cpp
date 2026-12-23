@@ -9,6 +9,7 @@
 #include "interface.h"
 #include "json_text.h"
 #include "map.h"
+#include "reports.h"
 #include "mcp.h"
 #include "models.h"
 #include "settings.h"
@@ -598,6 +599,14 @@ json Backend::handle(const std::string& method, const json& params) {
             if (!project) throw x4::Error("no project is open");
             return write_files(v, *project, files);
         }, method, params);
+    if (method.starts_with("report.")) {
+        const WriteFiles write = [&](const x4::EditedFiles& files) {
+            if (!project) throw x4::Error("no project is open");
+            return write_files(v, *project, files);
+        };
+        auto o = [&] { std::lock_guard lock(fs_mutex_); return options_; }();
+        return handle_report({*entities(v, project ? project->id : std::string()), project ? &*project : nullptr, std::move(o), write}, method, params);
+    }
     if (method == "project.changes") {
         if (!project) return json::array();
         return changes_json(x4::with_voice_changes(project->folder, x4::with_animation_changes(*entities(v, project->id), project->folder, project->dir, x4::project_summary(*entities(v, project->id), *missions(v, project->id), project->folder, project->dir,
@@ -943,10 +952,13 @@ json Backend::handle(const std::string& method, const json& params) {
         for (auto& c : entities(v, project->id)->contradictions(params.value("lang", x4::kEnglish)))
             problems.push_back({{"problem", "contradiction"}, {"kind", c.kind}, {"id", c.id}, {"name", c.name}, {"field", c.field}, {"label", c.label},
                                 {"message", {{"text", c.message.text}, {"args", c.message.args}}}});
+        const auto store = entities(v, project->id);
+        const int lang = params.value("lang", x4::kEnglish);
         auto& order = fs.load_order();
         auto pos = std::find_if(order.begin(), order.end(), [&](auto& e) { return e.id == project->id; });
         return {{"loadPosition", pos - order.begin() + 1}, {"loadCount", order.size()}, {"applied", applied},
-                {"errors", errors}, {"ownFiles", own}, {"files", files}, {"overlaps", overlaps}, {"problems", problems}};
+                {"errors", errors}, {"ownFiles", own}, {"files", files}, {"overlaps", overlaps}, {"problems", problems},
+                {"findings", findings_json(x4::find_gaps(*store, lang))}, {"clashes", clashes_json(x4::cluster_clashes(*store, lang), fs)}};
     }
     if (method == "project.install") {
         // pack into X4Kit's own build folder, then copy into the extensions folder the user picked (install only

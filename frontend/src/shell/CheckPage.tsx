@@ -1,11 +1,14 @@
 // "Check" of "My mod": the mod on top of the game as X4 will load it: does every change find its place, and which other
 // extensions change the same things. The host's project.check, in plain words; the selectors stand in the tooltips
 import { useEffect, useState } from "react";
+import { GameText } from "../ui/GameText";
+import { EntityIcon } from "../entities/EntityIcon";
 import { gameLanguage, useGame, useGeneration } from "../game";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { checkProject, type CheckResult } from "../project";
 import { Banner, Button, EmptyState, EntityLink, ErrorState, Section, Skeleton } from "../ui";
+import { ClashCard, clashKey } from "../reports/ClashCard";
 import { FileIcon } from "../FileIcon";
 import { openDocument } from "./workbench";
 
@@ -29,6 +32,34 @@ function ProblemGroup({ paths, title, text }: { paths: string[]; title: (n: stri
       {paths.length > shown.length && <Button variant="quiet" onClick={() => setAll(true)}>{t("Show all %1", paths.length)}</Button>}
     </div>
   );
+}
+
+// what the mod's own things lack: one sentence, and the things it is true of
+type Finding = CheckResult["findings"][number];
+function FindingGroup({ list }: { list: Finding[] }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? list : list.slice(0, 5);
+  return (
+    <div className="check-group">
+      <div className="check-group-title">{t(list[0].message.text, ...list[0].message.args)} <span className="map-count">{list.length > 1 && list.length.toLocaleString(document.documentElement.lang || undefined)}</span></div>
+      {shown.map((f, i) => (
+        <div key={i} className="check-row">
+          <EntityIcon kind={f.kind} id={f.id} />
+          <EntityLink title={f.id} onClick={() => openDocument(`entity:${f.kind}:${f.id}`)}><GameText text={f.name || f.id} /></EntityLink>
+          {f.label && <span className="check-group-text">{t(f.label)}</span>}
+        </div>
+      ))}
+      {list.length > shown.length && <Button variant="quiet" onClick={() => setAll(true)}>{t("Show all %1", list.length)}</Button>}
+    </div>
+  );
+}
+function groupsOf(list: Finding[]): Finding[][] {
+  const by = new Map<string, Finding[]>();
+  for (const f of list) {
+    const key = [f.message.text, ...f.message.args].join("\n");
+    by.set(key, [...(by.get(key) ?? []), f]);
+  }
+  return [...by.values()].sort((a, b) => b.length - a.length);
 }
 
 export function CheckPage() {
@@ -56,17 +87,24 @@ export function CheckPage() {
   const how = (o: CheckResult["overlaps"][number]) =>
     o.kind === "builds on" ? t("%1 changes something that %2 brought in", name(o.later), name(o.earlier)) : t("%1 replaces what %2 changed", name(o.later), name(o.earlier));
   const files = result.files.length + result.ownFiles;
+  const broken = result.errors > 0 || result.problems.length > 0, open = result.findings.filter((f) => f.serious), hints = result.findings.filter((f) => !f.serious);
+  const unsure = !broken && (result.clashes.length > 0 || open.length > 0);
   return (
     <div className="start check">
       <div className="start-inner">
         <h1>{t("Check: %1", project.name || project.id)}</h1>
-        <Banner severity={result.errors || result.problems.length ? "danger" : files ? "success" : "info"}>
-          {result.errors || result.problems.length ? (result.errors || result.problems.length > contradictions.length ? t("Some changes do not reach the game.") : t("Values that contradict each other"))
+        <Banner severity={broken ? "danger" : unsure ? "warning" : files ? "success" : "info"}>
+          {unsure ? t("All changes reach the game, but something here needs a look.") : broken ? (result.errors || result.problems.length > contradictions.length ? t("Some changes do not reach the game.") : t("Values that contradict each other"))
             : files ? t("Everything fits: all changes find their place in the game.") : t("Nothing changed yet")}
         </Banner>
         <p className="check-summary">
           {t("Changes made: %1", result.applied)}{" \u00b7 "}{t("New files: %1", result.ownFiles)}{" \u00b7 "}{t("Loaded as extension %1 of %2", result.loadPosition, result.loadCount)}
         </p>
+        {result.clashes.length > 0 && (
+          <Section title={t("Mods that use the same place on the map")} hint={t("Both lie on top of each other. Take one of them out.")}>
+            {result.clashes.map((c) => <ClashCard key={clashKey(c)} clash={c} />)}
+          </Section>
+        )}
         {(failed.length > 0 || result.problems.length > 0) && (
           <Section title={t("Problems")}>
             <ProblemGroup paths={pathsOf("missingBase")}
@@ -95,6 +133,12 @@ export function CheckPage() {
                 {f.messages.map((m) => <div key={m.op} className="check-text" title={m.sel}>{t("Change %1: %2", m.op + 1, reason(m.status))}{m.message && ` (${m.message})`}</div>)}
               </div>
             ))}
+          </Section>
+        )}
+        {open.length > 0 && <Section title={t("What is missing")}>{groupsOf(open).map((g) => <FindingGroup key={g[0].message.text + g[0].message.args.join()} list={g} />)}</Section>}
+        {hints.length > 0 && (
+          <Section title={t("Worth a look")} hint={t("May well be meant so.")}>
+            {groupsOf(hints).map((g) => <FindingGroup key={g[0].message.text + g[0].message.args.join()} list={g} />)}
           </Section>
         )}
         {result.overlaps.length > 0 && (

@@ -117,6 +117,20 @@ and its lip sync (`.../lipsync/<id>.xpm`); the page is the voice (ANIMATIONS.md,
 | `map gate <sector> <sector>`, `map no-gate <connection>` | join two sectors, take a connection out |
 | `map region <sector> <region>`, `map own-region` / `no-region <cluster> <connection>` | resource regions: place one, give one place its own definition, take one out |
 | `map remove <cluster or sector>` | take out what the project added, with its gates |
+| `map take-out <connection> [n]` | take a cluster another mod brings off the map, by a patch of the project; `n`: which of that name, from 0 ([REPORTS.md](REPORTS.md)) |
+
+## Reports
+
+[REPORTS.md](REPORTS.md) says what the numbers mean.
+
+| Command | What |
+| --- | --- |
+| `report` | the names of the reports |
+| `report <name> [--mine] [--galaxy <macro>] [--lang N]` | `balance:ship`, `balance:weapon`, `balance:shield`, `balance:engine`, `economy`, `factions`, `universe`; `--mine`: only what the project adds or changes |
+| `report gaps` | what the project's own things lack: texts, sellers, recipes, prices, pictures |
+| `report clashes` | clusters of mods that lie on top of another |
+| `report snapshot -o <file>` | the values of this version of the game, without mods |
+| `report versions <file> [<file>]` | what changed since that snapshot, and whether it touches the project |
 
 ## Macros
 

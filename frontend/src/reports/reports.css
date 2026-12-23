@@ -1,0 +1,44 @@
+/* reports: the list at the side, tables, the balance chart, clashing clusters */
+.report-list { padding: var(--space-8); gap: var(--space-4); overflow: auto; }
+.report-entry { display: flex; align-items: flex-start; gap: var(--space-8); padding: var(--space-8); border: 0; border-radius: var(--radius-field); background: none; text-align: left; cursor: pointer; }
+.report-entry:hover { background: var(--hover); }
+.report-entry-on { background: var(--accent-soft); }
+.report-entry > span:last-child { display: flex; flex-direction: column; min-width: 0; }
+.report-entry-text { color: var(--text-dim); font-size: var(--font-11); }
+
+.report { --report-link: 220px; --report-number: 132px; --report-text: 260px; }
+.report-versions { --report-text: 200px; }
+.report .ui-toolbar { flex-wrap: wrap; row-gap: var(--space-4); height: auto; min-height: var(--height-toolbar); padding-right: var(--space-12); }
+.report .ui-toolbar .report-group { flex: none; width: 220px; }
+.report .ui-toolbar .report-version { flex: none; width: 150px; }
+.report-note { flex: none; margin: 0; padding: var(--space-4) var(--space-12) 0; }
+.report-note + .compare-box { margin-top: var(--space-8); }
+.report-plain { cursor: default; }
+.report-off { color: var(--text-dim); font-size: var(--font-11); }
+
+.report-chart { position: relative; flex: none; margin: var(--space-8) 0; cursor: pointer; }
+.report-chart svg { display: block; }
+.report-nochart { flex: none; padding: var(--space-12); }
+.report-grid { stroke: var(--border); stroke-width: 1px; }
+.report-tick, .report-axis { fill: var(--text-dim); font-size: var(--font-11); font-variant-numeric: tabular-nums; }
+.report-point { fill: var(--text-dim); fill-opacity: 0.75; stroke: var(--pane); stroke-width: 2px; }
+.report-point-mine { fill: var(--accent); fill-opacity: 1; }
+.report-ring { fill: none; stroke: var(--text); stroke-width: 1.5px; }
+.report-tip { position: absolute; width: 216px; padding: var(--space-8); border-radius: var(--radius-card); background: var(--raised); box-shadow: var(--elevation-menu); pointer-events: none; }
+.report-tip-row { display: flex; justify-content: space-between; gap: var(--space-8); color: var(--text-dim); }
+.report-legend { display: flex; gap: var(--space-16); padding-left: 64px; color: var(--text-dim); font-size: var(--font-11); }
+.report-legend span { display: flex; align-items: center; gap: var(--space-4); }
+.report-dot { width: 8px; height: 8px; border-radius: var(--radius-full); background: var(--text-dim); }
+.report-dot-mine { background: var(--accent); }
+
+.clash { display: flex; flex-direction: column; gap: var(--space-8); padding: var(--space-12); border-radius: var(--radius-card); border-left: var(--status-line) solid var(--warning); background: var(--card); }
+.ui-section .clash { margin-top: var(--space-8); }
+.clash + .clash { margin-top: var(--space-8); }
+.clash > .ui-button { align-self: flex-start; }
+.clash-title { display: flex; align-items: center; gap: var(--space-8); }
+.clash-title .ui-glyph { color: var(--warning); }
+.clash-side { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 var(--space-8); }
+.clash-side .ui-button { grid-column: 2; grid-row: 1 / span 2; }
+.clash-name { overflow-wrap: anywhere; }
+.clash-mod { color: var(--text-dim); font-size: var(--font-11); overflow-wrap: anywhere; }
+.clash .form-note { margin: 0; }

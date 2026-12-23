@@ -51,7 +51,11 @@ void add_lookup_kinds(std::vector<EntityKind>& kinds) {
 
     auto colour = lookup("factioncolor", L("Faction colour"), L("Faction colours"), "Color", "libraries/colors.xml", "/colormap/mappings/mapping");
     colour.name = "";
-    colour.name_text = [](const pugi::xml_node& m, const auto& name) { return name("faction", std::string_view(m.attribute("id").value()).substr(8)); };
+    colour.name_text = [](const pugi::xml_node& m, const auto& name) {
+        std::string_view id = m.attribute("id").value();
+        if (id.starts_with("faction_")) id.remove_prefix(8);  // (a mod may name one otherwise)
+        return name("faction", id);
+    };
     colour.accept = [](const pugi::xml_node& m) { return std::string_view(m.attribute("id").value()).starts_with("faction_"); };
     colour.icon_of = mapped_colour;
     colour.lookup = false;

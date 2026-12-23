@@ -3,6 +3,18 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.7]
+
+- New area "Reports": how your ships, weapons, shields and engines compare with others of their class, what wares cost and
+  bring, factions and sectors at a glance, and what an update of the game changed and whether your mod touches it.
+- Two mods that put a cluster in the same place of the map: X4Kit tells you when you open your mod, marks the place on the map
+  and takes one of them out with a click. The other mods stay as they are. Not tried in the running game yet; nor do I know
+  what a running save makes of it, so better start a new game with it.
+- The mod check finds more: things that do not exist, missing texts, wares nobody sells or can build, missing prices.
+- Fixed: a mod with one broken XML file showed no changes at all in "My mod". Now that file is named and the rest is there.
+- Fixed: sunlight, economy and security read 0 on the map in clusters of one sector (the Boron ones, all of Star Wars).
+- Fixed: station modules of some mods were listed among the wares.
+
 ## [0.9.6]
 
 - Ships: a place for equipment is moved and turned with one gizmo, arrows inside and rings around them; no more switching.

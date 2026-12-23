@@ -56,7 +56,7 @@ const char* size_group(const pugi::xml_node& w) {
         if (size == "s") return L("Small (S)");
         if (size == "m") return L("Medium (M)");
         if (size == "l") return L("Large (L)");
-        if (size == "xl") return L("Very large (XL)");
+        if (size == "xl" || size == "xxl") return L("Very large (XL)");
         return nullptr;
     };
     if (words.size() > 3)

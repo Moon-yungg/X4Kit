@@ -1,5 +1,6 @@
 // project requests of the host (docs/EDITOR.md, "Projects")
 import { request } from "./bridge";
+import type { Clash } from "./reports/model";
 
 export interface ProjectInfo {
   id: string;
@@ -24,6 +25,8 @@ export interface CheckResult {
   ownFiles: number;
   files: { path: string; kind: string; applied: number; errors: number; messages: CheckMessage[]; others: string[] }[];
   overlaps: { kind: string; target: string; earlier: string; later: string; earlierSel: string; laterSel: string }[];
+  findings: { serious: boolean; kind: string; id: string; name: string; label: string; message: { text: string; args: string[] } }[];
+  clashes: Clash[];
   problems: (
     | { path: string; problem: "missingBase" | "notXml" | "oldResources" }
     | { problem: "contradiction"; kind: string; id: string; name: string; field: string; label: string; message: { text: string; args: string[] } }

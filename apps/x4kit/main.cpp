@@ -32,7 +32,9 @@
 #include "x4/material.h"
 #include "x4/mesh.h"
 #include "x4/model.h"
+#include "x4/files.h"
 #include "x4/project.h"
+#include "x4/report.h"
 #include "x4/text.h"
 #include "x4/texture.h"
 #include "x4/xml_diff.h"
@@ -160,6 +162,18 @@ map (the galaxy: clusters, sectors, gates; docs/MAP.md)
   map gate <sector> <sector>         a pair of gates; no-gate <connection> takes one out (--links names them)
   map region <sector> <region>       a resource region there; own-region | no-region <cluster> <connection>
   map remove <cluster | sector>      take out what the --project added, with its gates
+  map take-out <connection> [n]      take a cluster another mod brings off the map, by a patch of the --project; n: which
+                                     one of that name, from 0 (report clashes lists them)
+
+reports (tables over the whole game at its start; docs/REPORTS.md)
+  report                             their names
+  report <name> [--mine] [--galaxy <macro>] [--lang N]  balance:ship, balance:weapon, balance:shield, balance:engine, economy, factions,
+                                     universe; --mine: only what the --project adds or changes
+  report gaps                        what the --project's own things lack: texts, sellers, recipes, prices, pictures
+  report clashes                     clusters of mods that lie on top of another
+  report snapshot -o <file>          the values of this version of the game (no mods), for comparing later
+  report versions <file> [<file>]    what changed since that snapshot (up to the second one, else the game as it is), and
+                                     whether it touches the --project
 
 models (*.xmf geometry, *.xac characters; OBJ is right-handed, y up; docs/formats/xmf.md, xac.md)
   mesh <path> [-o out.obj] [--info] [--collision]
@@ -2035,6 +2049,17 @@ int map_edit(const Args& a, int lang) {
     if (what == "no-region") return opened.write(x4::remove_region(store, arg(2), arg(3)));
     if (what == "no-gate") return opened.write(x4::remove_gate(store, arg(2)));
     if (what == "remove") return opened.write(x4::remove_place(store, arg(2)));
+    if (what == "take-out") {
+        const int nth = a.pos.size() > 3 ? static_cast<int>(number(arg(3))) : 0;
+        std::string owner;
+        for (auto& c : x4::cluster_clashes(store, lang))
+            for (auto* s : {&c.a, &c.b})
+                if (x4::normalize_path(s->connection) == x4::normalize_path(arg(2)) && s->nth == nth) owner = s->owner;
+        if (owner.empty()) throw x4::Error("map take-out: " + arg(2) + " is no cluster of a mod that is there twice (report clashes lists them)");
+        const int r = opened.write(x4::take_out_cluster(store, arg(2), nth));
+        if (owner != store.project() && x4::load_after(g_fs_options.extension_folders[0], owner)) std::cout << "content.xml\tloads after " << owner << "\n";
+        return r;
+    }
     throw x4::Error("map " + what + ": no such command");
 }
 
@@ -2070,6 +2095,84 @@ int cmd_map(const Args& a) {
     }
     for (auto& n : map.notes) std::cerr << "note: " << n << "\n";
     std::cerr << map.clusters.size() << " clusters, " << sectors << " sectors, " << map.links.size() << " links\n";
+    return 0;
+}
+
+int cmd_report(const Args& a) {
+    const int lang = static_cast<int>(number_opt(a, "lang", x4::kEnglish));
+    if (a.pos.size() < 2) {
+        for (auto& id : x4::report_ids()) std::cout << id << "\n";
+        std::cout << "gaps\nclashes\nsnapshot\nversions\n";
+        return 0;
+    }
+    const auto& what = a.pos[1];
+    auto file_text = [](const std::string& name) {
+        std::ifstream in(x4::utf8_path(name), std::ios::binary);
+        if (!in) throw x4::Error("cannot read " + name);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    if (what == "snapshot") {
+        const auto out = a.get("o");
+        if (out.empty()) throw x4::Error("usage: report snapshot -o <file>");
+        const auto s = x4::snapshot_of_game(g_fs_options);
+        x4::write_file(x4::utf8_path(out), x4::write_snapshot(s));
+        std::size_t n = 0;
+        for (auto& [kind, all] : s.kinds) n += all.size();
+        std::cout << s.version << "\t" << n << " entities of " << s.kinds.size() << " kinds\n";
+        return 0;
+    }
+    const ProjectStore opened;
+    auto& store = *opened.store;
+    if (what == "versions") {
+        if (a.pos.size() < 3) throw x4::Error("usage: report versions <file> [<file>]");
+        auto one_line = [](std::string s) {
+            std::replace(s.begin(), s.end(), '\n', ' ');
+            return s;
+        };
+        const auto before = x4::read_snapshot(file_text(a.pos[2])), after = a.pos.size() > 3 ? x4::read_snapshot(file_text(a.pos[3])) : x4::snapshot_of_game(g_fs_options);
+        const auto changes = x4::compare_versions(before, after, store.project().empty() ? std::vector<x4::ProjectChange>() : store.project_changes(lang));
+        for (auto& c : changes) {
+            if (a.has("mine") && !c.mine) continue;
+            std::cout << (c.same_field ? "!!" : c.mine ? "!" : "") << "\t" << c.action << "\t" << c.kind << "\t" << c.id << "\t" << c.name;
+            if (!c.field.empty()) std::cout << "\t" << c.label << "\t" << one_line(c.before) << " -> " << one_line(c.after);
+            std::cout << "\n";
+        }
+        std::cerr << before.version << " -> " << after.version << ": " << changes.size() << " changes\n";
+        return 0;
+    }
+    if (what == "gaps") {
+        if (store.project().empty()) throw x4::Error("report gaps: needs exactly one --project <dir>");
+        const auto found = x4::find_gaps(store, lang);
+        for (auto& f : found) std::cout << (f.serious ? "problem" : "hint") << "\t" << f.kind << "\t" << f.id << "\t" << f.name << "\t" << f.label << "\t" << f.message.str() << "\n";
+        std::cerr << found.size() << " findings\n";
+        return 0;
+    }
+    if (what == "clashes") {
+        const auto found = x4::cluster_clashes(store, lang);
+        auto side = [](const x4::ClusterClash::Side& s) { return s.name + "\t" + s.connection + "\t" + std::to_string(s.nth) + "\t" + (s.owner.empty() ? "the game" : s.owner); };
+        for (auto& c : found) std::cout << (c.same_macro ? "the same cluster twice" : "two in one place") << "\n  " << side(c.a) << "\n  " << side(c.b) << "\n";
+        std::cerr << found.size() << " clashes\n";
+        return 0;
+    }
+    const auto r = x4::make_report(store, what, lang, a.get("galaxy"));
+    for (std::size_t i = 0; i < r.columns.size(); ++i) std::cout << (i ? "\t" : "id\tgroup\t") << r.columns[i].label;
+    std::cout << "\n";
+    std::size_t shown = 0;
+    for (auto& row : r.rows) {
+        if (a.has("mine") && !row.mine) continue;
+        ++shown;
+        std::cout << (row.mine ? "*" : "") << row.id << "\t";
+        for (std::size_t i = 0; i < row.group.size(); ++i) std::cout << (i ? " / " : "") << row.group[i];
+        for (auto& c : row.cells) {
+            std::cout << "\t" << c.text;
+            if (c.number) std::cout << std::format("{:.4g}", *c.number);
+            if (c.number && c.usual && *c.usual != 0) std::cout << std::format(" ({:+.0f} %)", (*c.number / *c.usual - 1) * 100);
+            for (auto& l : c.labels) std::cout << l << ". ";
+        }
+        std::cout << "\n";
+    }
+    std::cerr << shown << " rows\n";
+    for (auto& n : r.notes) std::cerr << "note: " << n << "\n";
     return 0;
 }
 
@@ -2207,6 +2310,7 @@ int main(int argc, char** argv) {
         if (c == "mission") return cmd_mission({a.pos, a.opt, {}, {}}, g_fs_options);
         if (c == "script") return cmd_script({a.pos, a.opt, {}, {}}, g_fs_options);
         if (c == "map") return cmd_map(a);
+        if (c == "report") return cmd_report(a);
         if (c == "macro") return cmd_macro(a);
         if (c == "mesh") return cmd_mesh(a);
         if (c == "scene") return cmd_scene({a.pos, a.opt, {}, {}});

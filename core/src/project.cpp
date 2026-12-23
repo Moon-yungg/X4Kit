@@ -178,6 +178,21 @@ void create_project(const std::filesystem::path& dir, const NewProject& p) {
     save_xml(doc, dir / "content.xml");
 }
 
+bool load_after(const std::filesystem::path& project, const std::string& id) {
+    auto doc = load_xml_file(project / "content.xml");
+    auto c = doc->child("content");
+    if (!c) throw Error((project / "content.xml").string() + " holds no <content>");
+    for (auto d : c.children("dependency"))
+        if (normalize_path(d.attribute("id").value()) == normalize_path(id)) return false;
+    auto last = c.last_child();
+    while (last && std::string_view(last.name()) != "dependency") last = last.previous_sibling();
+    auto n = last ? c.insert_child_after("dependency", last) : c.append_child("dependency");
+    n.append_attribute("id").set_value(id.c_str());
+    n.append_attribute("optional").set_value("true");
+    save_xml(*doc, project / "content.xml");
+    return true;
+}
+
 [[noreturn]] static void throw_same_folder(const std::filesystem::path& folder) {
     throw MessageError({L("%1 is the mod itself, or holds it: choose another folder to put it in."), {generic_utf8(folder)}});
 }

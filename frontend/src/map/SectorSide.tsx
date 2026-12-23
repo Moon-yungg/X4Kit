@@ -6,6 +6,7 @@ import { t } from "../i18n";
 import { Glyph } from "../icons";
 import { openDocument } from "../shell/workbench";
 import { Button, EntityLink, IconButton } from "../ui";
+import type { Clash } from "../reports/model";
 import type { Point } from "./hex";
 
 export interface Sector {
@@ -21,6 +22,7 @@ export interface Galaxy {
   galaxy: string;  // the one shown: chosen, else the one most game starts use
   galaxies: { macro: string; starts: number }[];
   regions: boolean;  // resources come from regions placed in the sector (until 8.00), else from the sector itself
+  clashes?: Clash[];  // clusters of mods on top of each other
   editable: boolean;  // adding clusters and gates goes into the game's own galaxy only
 }
 export interface Placed { sector: Sector; cluster: Cluster; at: Point; radius: number }

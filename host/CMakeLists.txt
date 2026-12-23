@@ -48,6 +48,7 @@ add_library(x4_backend STATIC
     animations.cpp
     capture.cpp
     map.cpp
+    reports.cpp
     gameicons.cpp
 )
 target_include_directories(x4_backend PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

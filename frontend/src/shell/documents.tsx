@@ -38,6 +38,8 @@ import { MapView, movedClusters } from "../map/MapView";
 import { MissionDocument } from "../missions/MissionDocument";
 import { kRewards, useMissions } from "../missions/model";
 import { useScripts } from "../scripts/model";
+import { reportPages } from "../reports/model";
+import { ReportPage } from "../reports/ReportPage";
 import { ResearchTree } from "../research/ResearchTree";
 import { ScriptDocument } from "../scripts/ScriptDocument";
 import { ScriptTexts } from "../scripts/ScriptTexts";
@@ -201,7 +203,7 @@ const pages: Record<string, { glyph: number; label: string }> = {
   scripttexts: { glyph: Glyph.Translate, label: "Texts of your mod for scripts" },
   about: { glyph: Glyph.Info, label: "About X4Kit" },
   settings: { glyph: Glyph.Settings, label: "Settings" },
-  check: { glyph: Glyph.CheckMark, label: "Check" },
+  check: { glyph: Glyph.CheckMark, label: "Mod check" },
   gametest: { glyph: Glyph.Play, label: "Test in the game" },
   facerecorder: { glyph: Glyph.Camera, label: "Face recorder" },
   uipictures: { glyph: Glyph.Image, label: "Pictures" },
@@ -224,6 +226,7 @@ export function DocumentTab(props: IDockviewPanelHeaderProps) {
         : kind === "mission" ? <MissionTitle doc={id} />
         : kind === "uicolours" ? <ColoursTab /> : kind === kResearchTree ? <ResearchTab /> : kind === "uimenu" ? <MenuTab doc={id} /> : kind === "uipanel" ? <PanelTab doc={id} /> : kind === kHud ? <HudTab />
         : kind === "script" ? <ScriptTitle doc={id} />
+        : kind === "report" ? <ReportTitle id={id.slice(7)} />
         : kind.endsWith("character") ? <CharacterTitle doc={id} />
         : kind.endsWith("animation") ? <AnimationTitle doc={id} />
         : file ? <FileTitle path={file} />
@@ -276,6 +279,10 @@ function ResearchTab() {
   useDraftVersion();
   return <><span className="ui-glyph">{glyph(Glyph.Routes)}</span><span className="tab-name">{t("Research tree")}{isDirty(kResearchTree) && " *"}</span></>;
 }
+function ReportTitle({ id }: { id: string }) {
+  const page = reportPages.find((p) => p.id === id) ?? reportPages[0];
+  return <><span className="ui-glyph">{glyph(page.glyph)}</span><span className="tab-name">{t(page.label)}</span></>;
+}
 const TextsPanel = () => <TextView generation={useGeneration()} />;
 
 const panels: Record<string, FunctionComponent<IDockviewPanelProps<any>>> = {
@@ -283,6 +290,7 @@ const panels: Record<string, FunctionComponent<IDockviewPanelProps<any>>> = {
   about: () => <AboutPage />,
   settings: () => <SettingsPage />,
   check: () => <CheckPage />,
+  report: ({ params }) => <ReportPage id={params.id.slice(7)} />,
   gametest: () => <GameTestPage />,
   entity: EntityPanel,
   table: ({ params }) => <CompareView kind={parseTableDoc(params.id) ?? ""} />,

@@ -11,7 +11,9 @@ import { Glyph } from "../icons";
 import { shortcutText } from "../shell/commands";
 import { fail } from "../shell/documents";
 import { openDocument } from "../shell/workbench";
-import { setGalaxyChoice, useGalaxyChoice } from "./galaxyChoice";
+import { ClashCard, clashKey } from "../reports/ClashCard";
+import { useMapFocus } from "./mapFocus";
+import { galaxyOptions, setGalaxyChoice, useGalaxyChoice } from "./galaxyChoice";
 import { askForMod } from "../shell/ModDialogs";
 import { askRemoval } from "../shell/questions";
 import { untilReloaded, useWorking } from "../shell/reload";
@@ -49,8 +51,6 @@ function useGalaxy(wanted: string) {
   }, [generation, ready, wanted]);
   return state;
 }
-// "swi_galaxy_macro" -> "swi galaxy"
-const galaxyLabel = (macro: string) => /^xu_ep2_universe_macro$/i.test(macro) ? t("Main game") : macro.replace(/_macro$/i, "").replace(/_/g, " ");
 
 // a game colour can be nearly black (they are made to glow): keep the hue, lift it to a visible brightness
 function visible([r, g, b]: [number, number, number]): string {
@@ -131,6 +131,17 @@ export function MapView({ onSave }: { onSave: () => void }) {
   }, [galaxy, places, drag]);
   const factions = useMemo(() => new Map((galaxy?.factions ?? []).map((f) => [f.id, { ...f, css: visible(f.color) }])), [galaxy]);
   const resourceWares = useMemo(() => [...new Set((galaxy?.clusters ?? []).flatMap((c) => c.sectors.flatMap((s) => s.resources.map((r) => r.ware))))], [galaxy]);
+
+  // another page wants a cluster shown
+  const focus = useMapFocus(), focused = useRef(0);
+  useEffect(() => {
+    const c = focus.nth !== focused.current && galaxy?.clusters.find((x) => x.macro.toLowerCase() === focus.cluster.toLowerCase());
+    if (!c) return;
+    focused.current = focus.nth;
+    const at = places.get(c.connection)!;
+    setSelected(c.sectors[0]?.macro ?? "");
+    setView({ x: at.x, y: at.y, scale: 7 });
+  }, [focus, galaxy, places]);
 
   if (error && !galaxy) return <ErrorState title={t("The map could not be read")} error={error} />;
   if (!galaxy) return <Skeleton />;
@@ -243,6 +254,10 @@ export function MapView({ onSave }: { onSave: () => void }) {
 
   const moved = movedClusters(), steps = tableSteps(kMap);
   const current = placed.get(selected);
+  const clashes = galaxy.clashes ?? [];
+  // (one lies under the other: the name on top speaks for both)
+  const bothNames = new Map(clashes.flatMap((c) => [c.a, c.b].map((s) => [s.connection, c.a.name === c.b.name ? c.a.name : `${c.a.name} / ${c.b.name}`] as const)));
+  const here = current && clashes.filter((c) => c.a.connection === current.cluster.connection || c.b.connection === current.cluster.connection);
   const names = v.scale >= 6.5;
   return (
     <div className="map-page">
@@ -258,7 +273,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
         <ToolbarSpacer />
         {(galaxy?.galaxies.length ?? 0) > 0 && (
           <SelectField ariaLabel={t("Galaxy")} value={galaxy!.galaxy} onChange={setWanted} className="map-mode"
-            options={galaxy!.galaxies.map((g) => ({ value: g.macro, label: g.starts === 1 ? t("%1 (1 game start)", galaxyLabel(g.macro)) : t("%1 (%2 game starts)", galaxyLabel(g.macro), g.starts) }))} />
+            options={galaxyOptions(galaxy!.galaxies)} />
         )}
         <SelectField ariaLabel={t("Colour by")} value={mode} onChange={(m) => (setMode(m), setOnly(null))} className="map-mode"
           options={[
@@ -296,7 +311,18 @@ export function MapView({ onSave }: { onSave: () => void }) {
                   <title>{mode === "owner" ? p.sector.name : `${p.sector.name}: ${ware ? stepName(stepOf(p.sector)) : showNumber(amount(p.sector))}`}</title>
                   <polygon className="map-sector-back" points={hexagon(p.radius * 0.9)} />
                   <polygon points={hexagon(p.radius * 0.9)} style={{ fill: color, fillOpacity: strength, stroke: color, strokeOpacity: strength < 0.05 ? 0.45 : 1 }} />
-                  {names && <SectorName name={p.sector.name} radius={p.radius} scale={v.scale} />}
+                  {names && <SectorName name={bothNames.get(p.cluster.connection) ?? p.sector.name} radius={p.radius} scale={v.scale} />}
+                </g>
+              );
+            })}
+            {clashes.map((c) => {
+              const at = places.get(c.a.connection);
+              const first = galaxy.clusters.find((x) => x.connection === c.a.connection)?.sectors[0]?.macro;
+              return at && (
+                <g key={clashKey(c)} className="map-clash" transform={`translate(${at.x} ${at.y})`} data-sector={first} data-clash={clashKey(c)}>
+                  <title>{t("Two clusters in one place")}: {c.a.name}, {c.b.name}</title>
+                  <polygon points={hexagon(RADIUS * 1.02)} />
+                  <g transform={`translate(0 ${-RADIUS * 0.86}) scale(${1 / v.scale})`}><circle r={11} /><text y={5}>!</text></g>
                 </g>
               );
             })}
@@ -322,6 +348,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
               ))}
             </div>
           )}
+          {(here?.length ? here : !current && mode === "owner" ? clashes : []).map((c) => <ClashCard key={clashKey(c)} clash={c} onMap />)}
           {current ? (
             <SectorSide placed={current} galaxy={galaxy} find={(m) => placed.get(m)} owner={factions.get(current.sector.owner)} wareName={wareName}
               yieldName={(y) => t(yields.find((c) => c.value === y)?.label ?? y)} onShow={show}

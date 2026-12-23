@@ -3,6 +3,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { request } from "../bridge";
 import { useGeneration } from "../game";
+import { t } from "../i18n";
 import { readView, writeView } from "../services/viewState";
 
 let chosen = readView("mapGalaxy", "");
@@ -13,6 +14,11 @@ export function setGalaxyChoice(macro: string) {
   listeners.forEach((l) => l());
 }
 export const useGalaxyChoice = () => useSyncExternalStore((l) => (listeners.add(l), () => void listeners.delete(l)), () => chosen);
+
+// "swi_galaxy_macro" -> "swi galaxy"
+const galaxyLabel = (macro: string) => /^xu_ep2_universe_macro$/i.test(macro) ? t("Main game") : macro.replace(/_macro$/i, "").replace(/_/g, " ");
+export const galaxyOptions = (all: { macro: string; starts: number }[]) =>
+  all.map((g) => ({ value: g.macro, label: g.starts === 1 ? t("%1 (1 game start)", galaxyLabel(g.macro)) : t("%1 (%2 game starts)", galaxyLabel(g.macro), g.starts) }));
 
 export interface Members { galaxy: string; clusters: Set<string>; sectors: Set<string> }
 // the members of the chosen galaxy; null while asked or when the game has none

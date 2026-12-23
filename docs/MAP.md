@@ -31,6 +31,8 @@ are even or both odd (`kClusterWidth`, `kClusterHeight`).
 - The owner of a sector is the faction with most of the stations placed there, a defence station counting ten times.
   The game decides ownership while it runs; stations of `ownerless` and `civilian`, of the player and of single game
   starts are left out.
+- Sunlight, economy and security: what a sector's own `dataset` leaves open, its cluster's says. The game writes it so for
+  clusters of one sector (11 in 9.00, the Boron ones among them), the Star Wars mod for all of its own.
 - A region hangs on its cluster, not on a sector: it is told for the nearest sector.
 
 ## In the editor
@@ -46,7 +48,7 @@ Sectors inside a cluster are drawn evenly around its centre: their real distance
 `map.addCluster | addSector | addGate | addRegion | ownRegion | removeRegion` change it (`entity.remove` takes out a
 `gate`, `sector` or `cluster`). `map.get {lang}` gives `{clusters:[{connection, macro, name, x, z, sectors:[{macro, name, x, z, sunlight, economy,
 security, owner, stations:[{id, owner, type}], resources:[{ware, yield, region}]}]}], links:[{from, to, highway}], factions:[{id, name,
-color}], notes[]}`.
+color}], notes[], clashes[]}`. `clashes`: clusters of mods on top of each other, marked on the map ([REPORTS.md](REPORTS.md)).
 
 ## Adding to the map
 

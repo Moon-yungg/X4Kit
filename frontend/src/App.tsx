@@ -10,6 +10,8 @@ import { PeopleNavigator } from "./animation/AnimationNavigator";
 import { FileTree } from "./FileTree";
 import { gameState, loadGame, useGame, useGeneration } from "./game";
 import { t, useLanguage } from "./i18n";
+import { ReportNavigator } from "./reports/ReportNavigator";
+import { useStartChecks } from "./reports/startChecks";
 import { InterfaceNavigator } from "./interface/InterfaceNavigator";
 import { MissionNavigator } from "./missions/MissionNavigator";
 import { ScriptNavigator } from "./scripts/ScriptNavigator";
@@ -157,6 +159,7 @@ function Navigator() {
   if (game.state === "loading") return <div className="nav-loading"><Spinner />{t("Reading the game")}</div>;
   if (area === "missions") return <MissionNavigator />;
   if (area === "interface") return <InterfaceNavigator />;
+  if (area === "reports") return <ReportNavigator />;
   if (area === "scripts") return <ScriptNavigator />;
   if (area === "characters") return <PeopleNavigator />;
   return area === "files" ? <FilesNavigator /> : <EntityNavigator key={area} area={area} />;
@@ -174,6 +177,7 @@ export function App() {
   // the mod open last time could not be opened again: said once
   const missing = game.notice?.missingProject, failed = game.notice?.failedProject;
   useUpdateLook(useSettings());
+  useStartChecks();
   useEffect(() => {
     if (missing) toast(t("The mod you had open last time is not there any more: %1", missing), { severity: "warning", duration: 0 });
   }, [missing]);

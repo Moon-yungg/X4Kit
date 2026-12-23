@@ -32,6 +32,7 @@
 #include "x4/texture.h"
 #include "x4/ui.h"
 #include "x4/motion.h"
+#include "x4/report.h"
 #include "x4/voice.h"
 #include "x4/xac.h"
 #include "x4/xmf.h"
@@ -518,6 +519,14 @@ int main(int argc, char** argv) {
                        }});
     const std::string hud_seed = R"({"parts":[{"id":"radar","x":10,"y":-20,"scale":0.7},{"id":"ticker","x":5}],"made_from":"a"})";
     targets.push_back({"hud", {Bytes(hud_seed.begin(), hud_seed.end())}, [](const Bytes& b) { x4::hud_lua(x4::read_ui_hud({reinterpret_cast<const char*>(b.data()), b.size()}).parts); }});
+
+    // the kept values of a game version (versions/<n>.txt)
+    const std::string snapshot_seed = "x4kit snapshot 1\t900\nk\tware\ne\tcells\tEnergy Cells\nv\tprice\t16\nv\towners\ta\\nb\ne\tice\tIce\n";
+    targets.push_back({"snapshot", {Bytes(snapshot_seed.begin(), snapshot_seed.end())}, [](const Bytes& b) {
+                           const auto s = x4::read_snapshot({reinterpret_cast<const char*>(b.data()), b.size()});
+                           if (x4::write_snapshot(x4::read_snapshot(x4::write_snapshot(s))) != x4::write_snapshot(s)) throw std::runtime_error("the written snapshot differs");
+                           x4::compare_versions(s, s, {});
+                       }});
 
     synthetic_seeds(targets);
     if (!synthetic) {

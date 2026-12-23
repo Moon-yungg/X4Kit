@@ -40,6 +40,10 @@ EditedFiles remove_region(const EntityStore& store, std::string_view cluster, st
 // Takes out a cluster or sector the project added, with everything that hangs on it: its gates (and their other ends),
 // index entries, defaults and the project's stations there. Throws when a station of the game was moved there.
 EditedFiles remove_place(const EntityStore& store, std::string_view macro);
+// Takes a cluster another mod brings off the map, with the gates to it and the stations placed in it, by a patch of the
+// project; that mod stays as it is. `nth`: which of the connections of that name. The project has to load after it
+// (load_after). Throws for a cluster of the game or a DLC.
+EditedFiles take_out_cluster(const EntityStore& store, std::string_view connection, int nth);
 // takes a connection out of the galaxy; the gates themselves stay unless the project made them
 EditedFiles remove_gate(const EntityStore& store, std::string_view connection);
 

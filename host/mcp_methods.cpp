@@ -51,6 +51,14 @@ const std::vector<McpMethod>& mcp_methods() {
 
         {"map.get", "{lang}", "the galaxy: clusters, sectors, gates, owners, resources"},
         {"map.members", "{sector, lang}", "stations and jobs of a sector"},
+        {"report.list", "", "the reports there are"},
+        {"report.get", "{id, lang, galaxy?}", "a report over the whole game at its start with the mod: balance:ship | balance:weapon | balance:shield | balance:engine (`usual`: the median of its group), economy, factions, universe"},
+        {"report.clashes", "{lang}", "clusters of mods that lie on top of another cluster"},
+        {"report.takeOut", "{connection, nth, lang}", "takes one of two clashing clusters off the map, by a patch of the open mod, which then loads after the other", true},
+        {"report.versions", "{remember?}", "the game's version and those whose values X4Kit keeps; remember: keep this one's"},
+        {"report.addVersion", "{folder}", "reads and keeps the values of another copy of the game"},
+        {"report.compare", "{before, after, lang}", "what changed between two kept versions, and what of it the mod changes too"},
+
         {"map.addCluster", "{name, x, z, like, sunlight, economy, security, lang}", "a new cluster with a sector", true},
         {"map.addSector", "{cluster, name, sunlight, economy, security, lang}", "a new sector in a cluster of the mod", true},
         {"map.addGate", "{from, to}", "a pair of gates between two sectors", true},

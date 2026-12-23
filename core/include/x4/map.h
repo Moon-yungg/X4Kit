@@ -67,4 +67,13 @@ using OpenXml = std::function<std::shared_ptr<const pugi::xml_document>(const st
 GalaxyMap load_map(const AssetIndex& index, const OpenXml& open, const std::function<std::string(std::string_view)>& readable,
                    std::string_view galaxy = kGalaxyMacro);
 
+// the galaxies the game starts use, the most used first: a mod may bring its own. Without the tiny ones of the tutorials
+struct GalaxyChoice {
+    std::string macro;
+    int starts = 0;
+};
+std::vector<GalaxyChoice> galaxies_of(const AssetIndex& index, const OpenXml& open);
+// `wanted` if there is such a galaxy, else the one most game starts use
+std::string chosen_galaxy(const AssetIndex& index, const std::vector<GalaxyChoice>& all, std::string_view wanted);
+
 }  // namespace x4

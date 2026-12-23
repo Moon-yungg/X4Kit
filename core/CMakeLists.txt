@@ -14,6 +14,7 @@ add_library(x4_core STATIC
     src/ui_menu.cpp
     src/ui_panel.cpp
     src/orders.cpp
+    src/report.cpp
     src/entities/universe.cpp
     src/map.cpp
     src/map_edit.cpp

@@ -1,4 +1,5 @@
 #include "map.h"
+#include "reports.h"
 
 #include <map>
 
@@ -31,32 +32,11 @@ json handle_map(const x4::EntityStore& store, const x4::AssetIndex& index, const
         auto m = index.macros.resolve(macro);
         return m && store.own_file(m->path);
     };
-    // the galaxies the game starts use (a mod may bring its own: the Star Wars mod's swi_galaxy_macro), the most used first;
-    // a start that names none is in the game's own
-    std::map<std::string, int> used;
-    if (auto starts = store.document("libraries/gamestarts.xml"))
-        for (auto s : starts->select_nodes("//gamestart")) {
-            // <gamestart><location galaxy="swi_galaxy_macro" sector="…">
-            std::string g = s.node().child("location").attribute("galaxy").value();
-            if (g.empty()) g = s.node().attribute("galaxy").value();
-            ++used[g.empty() ? std::string(x4::kGalaxyMacro) : g];
-        }
-    // only whole galaxies: the tutorials and timelines bring tiny ones of a few clusters
-    auto clusters_of = [&](const std::string& macro) {
-        auto m = index.macros.resolve(macro);
-        if (!m || !m->exists) return std::size_t(0);
-        auto doc = store.document(m->path);
-        return doc ? doc->select_nodes("/macros/macro/connections/connection[@ref='clusters']").size() : std::size_t(0);
-    };
-    std::erase_if(used, [&](auto& g) { return g.first != x4::kGalaxyMacro && clusters_of(g.first) < 5; });
-    std::vector<std::pair<std::string, int>> galaxies(used.begin(), used.end());
-    std::stable_sort(galaxies.begin(), galaxies.end(), [](auto& a, auto& b) { return a.second > b.second; });
-    std::string galaxy = text("galaxy");
-    if (galaxy.empty()) galaxy = galaxies.empty() ? std::string(x4::kGalaxyMacro) : galaxies.front().first;
-    if (!index.macros.resolve(galaxy)) galaxy = x4::kGalaxyMacro;
+    auto open = [&](const std::string& p) { return store.document(p); };
+    const auto galaxies = x4::galaxies_of(index, open);
+    const auto galaxy = x4::chosen_galaxy(index, galaxies, text("galaxy"));
     json choices = json::array();
-    for (auto& [g, n] : galaxies)
-        if (index.macros.resolve(g)) choices.push_back({{"macro", g}, {"starts", n}});
+    for (auto& g : galaxies) choices.push_back({{"macro", g.macro}, {"starts", g.starts}});
     if (method == "map.members") {
         // the clusters and sectors of that galaxy (lower case), for the lists beside the map: galaxy -> clusters -> sectors
         json clusters = json::array(), sectors = json::array();
@@ -79,7 +59,7 @@ json handle_map(const x4::EntityStore& store, const x4::AssetIndex& index, const
         }
         return {{"galaxy", galaxy}, {"clusters", clusters}, {"sectors", sectors}};
     }
-    auto map = x4::load_map(index, [&](const std::string& p) { return store.document(p); },
+    auto map = x4::load_map(index, open,
                             [&](std::string_view raw) { return store.readable(raw, lang); }, galaxy);
     json clusters = json::array(), links = json::array(), factions = json::array();
     for (auto& c : map.clusters) {
@@ -100,6 +80,7 @@ json handle_map(const x4::EntityStore& store, const x4::AssetIndex& index, const
     // (adding to the map writes into the game's own galaxy only: map_edit.cpp)
     return {{"clusters", clusters}, {"links", links}, {"factions", factions}, {"notes", map.notes}, {"galaxy", galaxy},
             {"galaxies", choices}, {"editable", galaxy == x4::kGalaxyMacro},
+            {"clashes", galaxy == x4::kGalaxyMacro ? clashes_json(x4::cluster_clashes(store, lang), store.game()) : json::array()},
             {"regions", std::atoi(store.game().game_version().c_str()) < 900}};
 }
 

@@ -51,3 +51,8 @@
 .map-swatch { width: 10px; height: 10px; border-radius: var(--radius-full); flex: none; }
 .map-label { color: var(--text-dim); }
 .map-count { margin-left: auto; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.map-clash { cursor: pointer; }
+.map-clash polygon { fill: none; stroke: var(--warning); stroke-width: 3px; stroke-dasharray: 8 4; vector-effect: non-scaling-stroke; }
+.map-clash circle { fill: var(--warning); }
+.map-clash text { fill: var(--bg); font-size: var(--font-16); text-anchor: middle; }
+.map-side .clash { flex: none; margin-bottom: var(--space-12); }

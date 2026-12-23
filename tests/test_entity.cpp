@@ -1,4 +1,5 @@
 // entities as forms: values from the merged game, edits back into documents, the patch they make
+#include <algorithm>
 #include <fstream>
 
 #include "check.h"
@@ -8,6 +9,8 @@
 #include "x4/error.h"
 #include "x4/map.h"
 #include "x4/map_edit.h"
+#include "x4/project.h"
+#include "x4/report.h"
 #include "x4/xml_diff.h"
 
 namespace {
@@ -51,7 +54,7 @@ struct World {
             "<defaults><dataset macro='Cluster_01_macro'><properties><identification name='{20201,1}(Cells)'/></properties></dataset>"
             "<dataset macro='Cluster_01_Sector001_macro'><properties><identification name='{20201,2}'/><area sunlight='1.5' economy='0.5' security='0.25'/></properties></dataset>"
             "<dataset macro='Cluster_02_Sector001_macro'><properties><identification name='{20101,1}'/><area sunlight='1'/></properties></dataset>"
-            "<dataset macro='demo_Cluster_01_macro'/></defaults>");
+            "<dataset macro='Cluster_02_macro'><properties><area sunlight='3' security='0.75'/></properties></dataset><dataset macro='demo_Cluster_01_macro'/></defaults>");
         add("libraries/region_definitions.xml", "<regions><region name='rocks'><resources><resource ware='ice' yield='low'/></resources></region></regions>");
         add("libraries/god.xml",
             "<god><stations><station id='a' owner='argon'><location class='zone' macro='zone_a_macro'/></station>"
@@ -102,6 +105,7 @@ struct World {
     void reload() {
         x4::GameFsOptions o;
         o.game = root;
+        if (std::filesystem::exists(root / "ext")) o.extension_dirs = {root / "ext"};  // mods by others
         base = x4::GameFs::open(o);
         o.extension_folders = {root / "mod"};
         game = x4::GameFs::open(o);
@@ -423,6 +427,7 @@ TEST(map_of_the_galaxy) {
     CHECK_EQ(first.owner, std::string("argon"));                 // by a station in one of its zones
     CHECK_EQ(first.resources.at(0).ware, std::string("ice"));
     auto& second = m.clusters[1].sectors.at(0);
+    CHECK(second.sunlight == 1 && second.security == 0.75);      // what the sector leaves open its cluster says
     CHECK(second.owner.empty());                                 // ownerless and the player's own claim nothing
     CHECK_EQ(second.stations.at(0).id, std::string("b"));
     CHECK_EQ(m.links.size(), std::size_t(1));
@@ -439,7 +444,7 @@ TEST(map_of_the_galaxy) {
     CHECK_EQ(changes.at(0).name, std::string("Energiezellen"));
     CHECK_EQ(changes.at(0).label, std::string("East"));
     CHECK_EQ(w.store().list(kind("sector"), 49).size(), std::size_t(2));
-    CHECK_EQ(w.store().list(kind("cluster"), 49).size(), std::size_t(1));  // the demo map's is left out
+    CHECK_EQ(w.store().list(kind("cluster"), 49).size(), std::size_t(2));  // the demo map's is left out
 }
 
 TEST(entity_duplicated_ship_has_its_own_macro) {
@@ -1088,4 +1093,166 @@ TEST(entity_a_store_takes_over_what_a_save_did_not_touch) {
     auto last = store(view());
     last->take_over(*after);
     CHECK(!last->document("libraries/wares.xml")->select_node("//ware[@id='fresh']"));
+}
+
+// --- reports, and clusters two mods put in one place
+
+namespace {
+// a mod by somebody else with one cluster and a gate from Cluster_01 to it
+void other_mod(World& w, const std::string& dir, const std::string& cluster, const char* x, const char* z) {
+    const std::string at = "ext/" + dir + "/";
+    w.put(at + "content.xml", "<content id='" + dir + "' name='Mod " + dir + "' enabled='1'/>");
+    w.put(at + "maps/xu_ep2_universe/galaxy.xml",
+          "<diff><add sel=\"/macros/macro[@name='XU_EP2_universe_macro']/connections\"><connection name='" + cluster + "_connection' ref='clusters'><offset><position x='" + x +
+              "' y='0' z='" + z + "'/></offset><macro ref='" + cluster + "_macro' connection='galaxy'/></connection>"
+              "<connection name='" + dir + "_gate' ref='destination' path='../Cluster_01_connection/S1_connection/Z/g'><macro connection='destination' path='../../../" + cluster +
+              "_connection/S1_connection/Z/g'/></connection></add></diff>");
+    w.put(at + "maps/xu_ep2_universe/clusters.xml", "<diff><add sel='/macros'><macro name='" + cluster + "_macro' class='cluster'><connections/></macro></add></diff>");
+}
+int connections(const World& w, const std::string& name) {
+    return static_cast<int>(w.store().document("maps/xu_ep2_universe/galaxy.xml")->select_nodes(("//connection[@name='" + name + "']").c_str()).size());
+}
+}  // namespace
+
+TEST(report_clusters_of_two_mods_in_one_place) {
+    World w;
+    CHECK(x4::cluster_clashes(w.store(), 44).empty());
+    other_mod(w, "aa", "Cluster_70", "30000000", "0");
+    other_mod(w, "bb", "Cluster_71", "30000100", "10");  // (nobody places them to the metre)
+    other_mod(w, "cc", "Cluster_72", "45000000", "8660000");  // a neighbour
+    w.reload();
+    const auto found = x4::cluster_clashes(w.store(), 44);
+    CHECK_EQ(found.size(), std::size_t(1));
+    CHECK_EQ(found[0].a.owner + " " + found[0].b.owner, std::string("aa bb"));
+    CHECK(!found[0].same_macro && found[0].a.removable && found[0].b.removable);
+
+    w.save(x4::take_out_cluster(w.store(), "Cluster_70_connection", 0));
+    CHECK(x4::cluster_clashes(w.store(), 44).empty());
+    CHECK_EQ(connections(w, "Cluster_70_connection") + connections(w, "aa_gate"), 0);
+    CHECK_EQ(connections(w, "Cluster_71_connection") + connections(w, "bb_gate") + connections(w, "Gate"), 3);
+    CHECK_THROWS(x4::take_out_cluster(w.store(), "Cluster_70_connection", 0));  // it is gone
+
+    CHECK(x4::load_after(w.root / "mod", "aa"));
+    CHECK(!x4::load_after(w.root / "mod", "aa"));  // said once
+    pugi::xml_document content;
+    CHECK(static_cast<bool>(content.load_file((w.root / "mod/content.xml").c_str())));
+    CHECK_EQ(std::string(content.select_node("/content/dependency[@id='aa']").node().attribute("optional").value()), std::string("true"));
+}
+
+TEST(report_the_same_cluster_from_two_mods) {
+    for (int nth : {0, 1}) {
+        World w;
+        other_mod(w, "aa", "Cluster_70", "30000000", "0");
+        other_mod(w, "bb", "Cluster_70", "60000000", "0");
+        w.reload();
+        const auto found = x4::cluster_clashes(w.store(), 44);
+        CHECK_EQ(found.size(), std::size_t(1));
+        CHECK(found[0].same_macro);
+        CHECK_EQ(found[0].a.owner + " " + found[0].b.owner, std::string("aa bb"));
+        w.save(x4::take_out_cluster(w.store(), "Cluster_70_connection", nth));
+        CHECK(x4::cluster_clashes(w.store(), 44).empty());
+        CHECK_EQ(connections(w, "Cluster_70_connection"), 1);
+        CHECK_EQ(connections(w, "aa_gate") + connections(w, "bb_gate"), 2);  // both still lead somewhere
+        const auto left = w.store().document("maps/xu_ep2_universe/galaxy.xml")->select_node("//connection[@name='Cluster_70_connection']/offset/position").node();
+        CHECK_EQ(std::string(left.attribute("x").value()), std::string(nth ? "30000000" : "60000000"));
+    }
+}
+
+TEST(report_a_mod_on_a_place_of_the_game) {
+    World w;
+    other_mod(w, "aa", "Cluster_70", "15000000", "8660000");
+    w.reload();
+    const auto found = x4::cluster_clashes(w.store(), 44);
+    CHECK_EQ(found.size(), std::size_t(1));
+    CHECK(found[0].a.owner.empty() && !found[0].a.removable && found[0].b.removable);
+}
+
+TEST(report_tables) {
+    World w;
+    w.save(w.store().edit(kind("ware"), "cells", {{"price_average", val("20")}}, 49));
+    const auto s = w.store();
+    for (auto& id : x4::report_ids()) {
+        const auto r = x4::make_report(s, id, 49);
+        CHECK(!r.columns.empty());
+        for (auto& row : r.rows) CHECK_EQ(row.cells.size(), r.columns.size());
+    }
+    CHECK_THROWS(x4::make_report(s, "nothing", 49));
+    auto cell = [&](const x4::Report& r, const std::string& row, const char* column) {
+        for (auto& x : r.rows)
+            if (x.id == row)
+                for (std::size_t i = 0; i < r.columns.size(); ++i)
+                    if (r.columns[i].key == column) return x.cells[i];
+        CHECK(false);
+        return x4::ReportCell{};
+    };
+    const auto economy = x4::make_report(s, "economy", 49);
+    for (auto& row : economy.rows) CHECK_EQ(row.mine, row.id == "cells");
+    CHECK(cell(economy, "cells", "price").number == 20);
+    const auto factions = x4::make_report(s, "factions", 49);
+    CHECK_EQ(factions.galaxy, std::string(x4::kGalaxyMacro));
+    CHECK(cell(factions, "argon", "sectors").number == 1);
+    CHECK(cell(x4::make_report(s, "balance:ship", 49), "ship_a", "hull").number == 3100);
+}
+
+TEST(report_modules_are_no_wares) {
+    World w;
+    w.put("mod/libraries/wares.xml", "<diff><add sel='/wares'><ware id='struct_own_01' transport='container' tags='module'><component ref='ship_a_macro'/></ware></add></diff>");
+    w.reload();
+    for (auto& e : w.store().list(kind("ware"), 49)) CHECK(e.id != "struct_own_01");
+}
+
+TEST(report_what_a_mod_leaves_open) {
+    World w;
+    CHECK(x4::find_gaps(w.store(), 49).empty());  // the game's own are no business of the mod
+    x4::EntityValue recipe = w.store().read(kind("ware"), "cells", 49)->values["production"];
+    recipe.rows.at(0)["ingredients"].rows.at(0)["ware"] = val("gone");
+    w.save(w.store().edit(kind("ware"), "cells", {{"production", recipe}}, 49));
+    const auto gaps = x4::find_gaps(w.store(), 49);
+    bool gone = false;
+    for (auto& g : gaps) gone |= g.serious && g.id == "cells" && g.message.text == "%1 does not exist." && g.message.args.at(0) == "gone";
+    CHECK(gone);
+    CHECK_EQ(gaps.size(), std::size_t(2));  // (and the method's name, which this small game does not have either)
+}
+
+TEST(report_versions_of_the_game) {
+    World w;
+    const auto before = x4::take_snapshot(w.store());
+    auto after = x4::read_snapshot(x4::write_snapshot(before));
+    CHECK_EQ(after.version, before.version);
+    CHECK(x4::compare_versions(before, after, {}).empty());
+
+    auto& wares = after.kinds.at("ware");
+    wares.at("cells").values["price_average"] = "17";
+    wares.at("cells").values["volume"] = "2";
+    wares["new\tone"].name = "New\nline \\ and tab";
+    wares.erase("ice");
+    after = x4::read_snapshot(x4::write_snapshot(after));
+    CHECK_EQ(after.kinds.at("ware").at("new\tone").name, std::string("New\nline \\ and tab"));
+
+    x4::ProjectChange mine;
+    mine.kind = "ware", mine.id = "cells", mine.field = "price_average";
+    const auto changes = x4::compare_versions(before, after, {mine});
+    CHECK_EQ(changes.size(), std::size_t(4));
+    int same = 0, touched = 0;
+    std::string actions;
+    for (auto& c : changes) {
+        same += c.same_field, touched += c.mine;
+        if (c.same_field) CHECK_EQ(c.before + " -> " + c.after, std::string("16 -> 17"));
+        actions += c.action[0];
+    }
+    std::ranges::sort(actions);
+    CHECK_EQ(actions, std::string("accr"));
+    CHECK_EQ(same, 1);
+    CHECK_EQ(touched, 2);
+    for (const char* bad : {"", "x4kit snapshot 1\t900\nv\ta\tb\n", "x4kit snapshot 1\t900\nq\n"}) CHECK_THROWS(x4::read_snapshot(bad));
+}
+
+TEST(entity_changes_survive_a_file_that_cannot_be_read) {
+    World w;
+    w.save(w.store().edit(kind("ware"), "cells", {{"price_average", val("20")}}, 49));
+    w.put("mod/libraries/jobs.xml", "<diff><add sel='/jobs'><job id='x'></add></diff>");
+    w.reload();
+    bool told = false, kept = false;
+    for (auto& c : w.store().project_changes(49)) told |= c.action == "broken", kept |= c.id == "cells" && c.after == "20";
+    CHECK(told && kept);
 }

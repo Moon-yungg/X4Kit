@@ -28,6 +28,10 @@ struct NewProject {
 // writes <dir>/content.xml; throws Error when one exists already
 void create_project(const std::filesystem::path& dir, const NewProject& p);
 
+// Makes the project load after another extension: an optional dependency in its content.xml, which works without that
+// extension, too. False when it says so already
+bool load_after(const std::filesystem::path& project, const std::string& id);
+
 struct PackResult {
     std::filesystem::path folder;
     std::size_t ext = 0, subst = 0, loose = 0;

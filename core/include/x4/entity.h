@@ -251,7 +251,8 @@ struct ProjectChange {
     std::string kind, id, name;     // the entity; empty kind: a file no kind describes
     std::string path;               // the patched file
     std::string field, label;       // the field's key and label; empty: the whole entity or an unknown place
-    std::string action;             // "changed", "added", "removed"; "missing": it patches a file the game lacks
+    std::string action;             // "changed", "added", "removed"; "missing": it patches a file the game lacks;
+                                    // "broken": it is no XML (`after` says where)
     std::string before, after;      // readable values for a changed field (a choice or yes/no: a catalog key)
     std::string target;             // the node, for the advanced view
     std::string where;              // of a mission: which step

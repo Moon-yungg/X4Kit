@@ -748,6 +748,11 @@ const char* EntityStore::group_of_macro(const EntityKind& kind, const pugi::xml_
             if (tags.contains("medium")) return "Medium (M)";
             if (tags.contains("large")) return "Large (L)";
             if (tags.contains("extralarge")) return "Very large (XL)";
+            // classes of a mod's own: "largelight" and "extralargeheavy" in the Star Wars mod
+            for (auto& tag : tags)
+                if (tag.starts_with("extralarge")) return "Very large (XL)";
+                else if (tag.starts_with("large")) return "Large (L)";
+                else if (tag.starts_with("medium")) return "Medium (M)";
             return nullptr;
         };
         // the component's own connection says it; a mod's may leave "component" out ("engine yv medium"), so after
@@ -2246,7 +2251,16 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
         c.kind = kind.id;
         c.id = id;
         c.path = path;
-        auto data = read(kind, id, lang);
+        std::optional<EntityData> data;
+        try {
+            data = read(kind, id, lang);
+        } catch (const Error&) {  // one of its files cannot be read: it is told by its own path below, the rest goes on
+            auto row = find_row(*document(kind.file), kind, id);
+            c.name = row ? name_of(kind, row, lang) : id;
+            c.action = "changed";
+            out.push_back(c);
+            return;
+        }
         if (!data) {  // removed by the project
             auto base = document(kind.file, false);
             auto row = find_row(*base, kind, id);
@@ -2368,6 +2382,16 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
             continue;
         }
         if (path.starts_with("t/")) continue;  // the texts of changed names: shown as the name's change
+        if (path.ends_with(".xml")) try {
+            document(path);
+        } catch (const Error& e) {  // no XML, the game cannot read it either: one such file is no reason to hide the rest
+            ProjectChange c;
+            c.path = c.name = path;
+            c.action = "broken";
+            c.after = e.what();
+            out.push_back(std::move(c));
+            continue;
+        }
         bool known = false;
         bool names_only = false, only_companions = false;
         // what a duplicate brought along is part of its being new

@@ -534,6 +534,44 @@ EditedFiles remove_place(const EntityStore& store, std::string_view macro) {
     return std::move(e.files);
 }
 
+EditedFiles take_out_cluster(const EntityStore& store, std::string_view connection, int nth) {
+    Editor e(store);
+    auto g = e.galaxy();
+    pugi::xml_node cluster;
+    int of_name = 0, at = 0;
+    for (auto c : g.children("connection"))
+        if (std::string_view(c.attribute("ref").value()) == "clusters" && same(c.attribute("name").value(), connection))
+            if (++of_name; at++ == nth) cluster = c;
+    if (!cluster) throw MessageError({L("There is no %1 any more."), {std::string(connection)}});
+    const std::string macro = cluster.child("macro").attribute("ref").value();
+    if (e.own_place(macro)) return remove_place(store, macro);
+    g.remove_child(cluster);
+    // what else led there goes only when nothing of that name is left to lead to
+    if (of_name > 1) return std::move(e.files);
+    for (auto c = g.first_child(); c;) {
+        auto next = c.next_sibling();
+        const auto from = path_names(c.attribute("path").value()), to = path_names(c.child("macro").attribute("path").value());
+        if ((!from.empty() && same(from[0], connection)) || (!to.empty() && same(to[0], connection))) g.remove_child(c);
+        c = next;
+    }
+    std::vector<std::string> places = {lower(macro)};
+    for (auto s : e.look(macro).child("connections").children("connection")) {
+        if (std::string_view(s.attribute("ref").value()) != "sectors") continue;
+        const std::string sector = s.child("macro").attribute("ref").value();
+        places.push_back(lower(sector));
+        for (auto z : e.look(sector).child("connections").children("connection")) places.push_back(lower(z.child("macro").attribute("ref").value()));
+    }
+    std::erase(places, "");
+    auto stands_there = [&](const pugi::xml_node& s) { return std::count(places.begin(), places.end(), lower(s.child("location").attribute("macro").value())) > 0; };
+    bool any = false;
+    if (store.exists(kGodFile))
+        for (auto s : store.document(kGodFile)->select_nodes("/god/*/*[location]")) any |= stands_there(s.node());
+    if (any)
+        for (auto s : e.root(kGodFile).select_nodes("*/*[location]"))
+            if (stands_there(s.node())) s.node().parent().remove_child(s.node());
+    return std::move(e.files);
+}
+
 bool only_map_additions(const EntityStore& store, const std::string& path, std::vector<MapAddition>& regions) {
     if (path.find("maps/") == std::string::npos || !store.exists(path)) return false;
     const std::string mark = Editor(store).mark();

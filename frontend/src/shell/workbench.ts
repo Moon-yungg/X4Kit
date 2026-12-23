@@ -22,6 +22,7 @@ export const areas: Area[] = [
   { id: "scripts", label: "Scripts", glyph: Glyph.Code },
   { id: "gamestarts", label: "Game starts", glyph: Glyph.Play },
   { id: "interface", label: "Interface", glyph: Glyph.Window },
+  { id: "reports", label: "Reports", glyph: Glyph.Gauge },
   { id: "basics", label: "Basic data", glyph: Glyph.List },
   { id: "mod", label: "My mod", glyph: Glyph.Project },
   { id: "files", label: "Game files", glyph: Glyph.Folder },

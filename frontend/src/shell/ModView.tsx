@@ -31,7 +31,7 @@ export interface Change {
   path: string;
   field: string;
   label: string;
-  action: "added" | "changed" | "removed" | "missing";
+  action: "added" | "changed" | "removed" | "missing" | "broken";
   before: string;
   after: string;
   where?: string;  // missions: the step the value stands in
@@ -93,7 +93,7 @@ const kChanges = "changes";
 // (pages that show more than the one thing)
 const sharedPages = new Set(["gate", "regionplace", "uipicture", "voiceline", "cockpit"]);
 const actions: { id: Change["action"]; label: string }[] = [
-  { id: "changed", label: "Changed" }, { id: "added", label: "New" }, { id: "removed", label: "Removed" }, { id: "missing", label: "Not in your game" },
+  { id: "changed", label: "Changed" }, { id: "added", label: "New" }, { id: "removed", label: "Removed" }, { id: "missing", label: "Not in your game" }, { id: "broken", label: "Cannot be read" },
 ];
 
 function ChangeList({ changes }: { changes: Change[] }) {
@@ -167,6 +167,7 @@ function ChangeList({ changes }: { changes: Change[] }) {
               </span>
               {c.action === "added" && <span className="badge badge-added">{t("New")}</span>}
               {c.action === "removed" && <span className="badge badge-removed">{t("Removed")}</span>}
+              {c.action === "broken" && <span className="badge badge-removed" title={c.after}>{t("Cannot be read")}</span>}
               {c.action === "missing" && <span className="badge badge-removed" title={t("It changes a file that is not in your game, e.g. of a DLC you do not have. The game skips it.")}>{t("Not in your game")}</span>}
               {c.kind && (
                 <IconButton icon={isOwn(c) ? Glyph.Delete : Glyph.Reset} disabled={working} label={c.action === "removed" ? t("Put %1 back", c.name) : isOwn(c) ? t("Remove from mod") : t("Take back all changes of %1", c.name)} onClick={() => void revert(c)} />
