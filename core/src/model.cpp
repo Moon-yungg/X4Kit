@@ -49,6 +49,7 @@ struct ComponentDoc {
         std::string error;  // unresolved parent
     };
     std::vector<Connection> connections;  // file order
+    std::shared_ptr<pugi::xml_document> own;  // of the places that are in no file (use_places)
 
     const Connection* find(std::string_view name) const {
         const auto key = normalize_path(name);
@@ -186,6 +187,31 @@ struct Loader {
         }
         if (error) *error = it->second.second;
         return it->second.first.get();
+    }
+
+    // X4Kit's own places of the model are those asked for, instead of those in its file. Before anything points at its
+    // connections
+    void use_places(const std::string& name) {
+        auto it = components.find(normalize_path(name));
+        if (!opt.places || it == components.end() || !it->second.first) return;
+        if (opt.places->size() > 1000) throw Error("too many places");
+        auto& c = *it->second.first;
+        std::erase_if(c.connections, [](auto& con) { return normalize_path(con.node.attribute("name").as_string()).starts_with(kOwnPlace); });
+        c.own = std::make_shared<pugi::xml_document>();
+        for (auto& p : *opt.places) {
+            if (!p.name.starts_with(kOwnPlace) || c.find(p.name)) throw Error("not a place of X4Kit's own, or there twice: " + p.name);
+            Transform t{p.at, p.turn};
+            float size = 0;
+            for (float v : t.pos) if (!std::isfinite(v)) throw Error("bad position: " + p.name);
+            for (float v : t.rot) size += v * v;
+            if (!std::isfinite(size) || size < 1e-6f) throw Error("bad rotation: " + p.name);
+            for (float& v : t.rot) v /= std::sqrt(size);
+            auto n = c.own->append_child("connection");
+            n.append_attribute("name") = p.name.c_str();
+            n.append_attribute("tags") = p.tags.c_str();
+            n.append_attribute("group") = p.group.c_str();
+            c.connections.push_back({n, t, {}});
+        }
     }
 
     Macro& macro(const std::string& name) {
@@ -376,7 +402,7 @@ struct Loader {
         model.attachments[index].parts = model.parts.size() - before;
         connect(m, *c, world, where, own_loadout(m, opt.loadout == "none" ? "" : "default"), depth + 1);
         if (depth == 0)
-            for (std::size_t i = before; i < model.parts.size(); ++i) model.parts[i].slot_turn = slot->world.rot;
+            for (std::size_t i = before; i < model.parts.size(); ++i) model.parts[i].slot_at = slot->world.pos, model.parts[i].slot_turn = slot->world.rot;
     }
 
     void check_choices(const ComponentDoc& c) {
@@ -472,6 +498,7 @@ Model load_model(const GameFs& fs, const AssetIndex& ix, std::string_view name, 
     std::string error;
     auto* c = l.component(component, &error);
     if (!c) throw Error(error);
+    l.use_places(component);
     l.model.component = c->node.attribute("name").as_string();
     l.model.component_file = c->file;
     l.model.geometry = c->geometry;
@@ -485,9 +512,11 @@ Model load_model(const GameFs& fs, const AssetIndex& ix, std::string_view name, 
     return std::move(l.model);
 }
 
-EquipmentSlots equipment_slots(const GameFs& fs, const AssetIndex& ix, std::string_view name, const std::string& loadout) {
+EquipmentSlots equipment_slots(const GameFs& fs, const AssetIndex& ix, std::string_view name, const std::string& loadout,
+                               std::optional<std::vector<ModelPlace>> places) {
     ModelOptions opt;
     opt.loadout = loadout;
+    opt.places = std::move(places);
     Loader l{fs, ix, opt};
     l.meshes_wanted = false;
     auto& mac = l.macro(std::string(name));
@@ -495,6 +524,7 @@ EquipmentSlots equipment_slots(const GameFs& fs, const AssetIndex& ix, std::stri
     std::string error;
     auto* c = l.component(mac.found->info.component, &error);
     if (!c) throw Error(mac.found->info.component.empty() ? std::format("{} has no component", name) : error);
+    l.use_places(mac.found->info.component);
     EquipmentSlots out;
     out.macro = mac.found->info.name;
     // "component" marks an equipment's own side of the joint; the Star Wars mod writes it on its ships' slots too

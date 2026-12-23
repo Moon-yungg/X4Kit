@@ -4,7 +4,8 @@
 .play-over { position: absolute; z-index: 1; left: var(--space-8); top: var(--space-8); padding: var(--space-8) var(--space-12); border-radius: var(--radius-field); background: color-mix(in srgb, var(--model-background) 80%, transparent); color: var(--model-text-dim); font-size: var(--font-11); pointer-events: none; }
 .play-speed { color: var(--model-text); font-size: var(--font-20); font-variant-numeric: tabular-nums; }
 .play-line { font-variant-numeric: tabular-nums; }
-.play-heat { display: grid; grid-template-columns: auto var(--play-bar) auto; align-items: center; gap: var(--space-2) var(--space-8); margin-top: var(--space-4); }
+.play-bars { display: grid; grid-template-columns: auto var(--play-bar) auto; justify-content: start; align-items: center; gap: var(--space-2) var(--space-8); margin: var(--space-4) 0; }
+.play-bars:empty { display: none; }
 .play-bar { height: 4px; border-radius: 2px; background: var(--model-grid-axis); overflow: hidden; }
 .play-bar i { display: block; height: 100%; background: var(--model-shot); }
 .play-bar-hot i { background: var(--model-range-blocked); }

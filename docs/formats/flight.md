@@ -29,6 +29,12 @@ Ship macro `<physics mass><inertia/><drag/><accfactors/></physics>`, engine macr
 turn rate. Their positions: 0 to 1 is the usual top speed, 1 to 2 boost, 2 to 3 travel; with boost the faster one, the
 other way round. Straight lines between the points are an assumption.
 
+The dust that passes the ship is slower than the figures: at most 0.8 ship radii a second at top speed, boost and travel by the
+root of what they add (`drift`). In true proportion a fighter's is only flicker.
+
+The preview does not wait for `charge`: the ship gains speed at once and reaches the travel speed after the same `charge` +
+`attack` seconds. In the game it keeps its usual speed until the drive is charged.
+
 Left out: `jerk`, boost `attack` / `release` / `coast`, `strafe`, the pilot's skill, equipment mods, damage.
 
 ## Guns

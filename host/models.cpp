@@ -632,6 +632,16 @@ json plan_mesh(const ModelContext& ctx, const std::string& id, int wanted) {
     throw x4::Error(std::format("the station {} is too large to show: more than {} vertices or {} triangles at LOD {}", id, kMaxVertices, kMaxTriangles, kMaxLod));
 }
 
+// {places: [{name, tags, group, at, turn}]}: a ship's own places as its page has them, saved or not
+std::optional<std::vector<x4::ModelPlace>> places_of(const json& params) {
+    auto it = params.find("places");
+    if (it == params.end() || it->is_null()) return {};
+    std::vector<x4::ModelPlace> out;
+    for (auto& p : *it)
+        out.push_back({p.at("name").get<std::string>(), p.value("tags", ""), p.value("group", ""), p.at("at").get<std::array<float, 3>>(), p.at("turn").get<std::array<float, 4>>()});
+    return out;
+}
+
 json mesh_request(const ModelContext& ctx, const json& params) {
     if (auto plan = params.value("plan", std::string()); !plan.empty()) return plan_mesh(ctx, plan, params.value("lod", 0));
     auto t = read_target(ctx, params);
@@ -646,6 +656,7 @@ json mesh_request(const ModelContext& ctx, const json& params) {
     const int wanted = std::clamp(params.value("lod", 0), 0, kMaxLod);
     const bool connected = params.value("connected", false);
     x4::ModelOptions opt;
+    opt.places = places_of(params);
     if (connected) {
         for (auto& [slot, macro] : params.value("equip", std::map<std::string, std::string>())) opt.equip[slot] = macro;
         for (auto& slot : params.value("only", std::vector<std::string>())) opt.only.insert(slot);
@@ -675,7 +686,7 @@ json mesh_request(const ModelContext& ctx, const json& params) {
                     part["file"] = p.file;
                     part["error"] = p.error;
                     part["slot"] = p.slot;
-                    if (!p.slot.empty()) part["turn"] = p.slot_turn;
+                    if (!p.slot.empty()) part["turn"] = p.slot_turn, part["at"] = p.slot_at;
                     part["light"] = x4::is_effect(m.meshes[i], effects);
                     part["hidden"] = p.invisible;
                     if (!p.uv_animations.empty()) part["moves"] = uv_animations_json(p.uv_animations);
@@ -714,7 +725,7 @@ json slots_request(const ModelContext& ctx, const json& params) {
     auto t = read_target(ctx, params);
     json r = {{"macro", ""}, {"loadout", ""}, {"slots", json::array()}, {"fits", json::array()}, {"items", json::array()}};
     if (t.file || !x4::find_macro(*ctx.game, *ctx.index, t.name)) return r;  // a component or a mesh: nothing to equip
-    auto ship = x4::equipment_slots(*ctx.game, *ctx.index, t.name);
+    auto ship = x4::equipment_slots(*ctx.game, *ctx.index, t.name, {}, places_of(params));
     r["macro"] = ship.macro;
     r["loadout"] = ship.loadout;
     if (ship.slots.empty()) return r;

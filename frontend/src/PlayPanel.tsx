@@ -21,6 +21,12 @@ export interface PlayValues {
 
 type Programme = "accelerate" | "boost" | "travel" | "turn" | "fire" | "fly";
 const kKeys = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "KeyW", "KeyS", "KeyA", "KeyD", "ShiftLeft", "ShiftRight", "KeyT", "Space"]);
+// Whether a key pressed there flies the ship. A click into the picture or beside it leaves the focus on some box around the
+// view, so everything counts that does not itself want keys
+const kTyping = "textarea, select, [contenteditable=true], [role=dialog], [role=listbox], [role=menu], input:not([type=checkbox], [type=radio], [type=button])";
+const kPressed = "button, a, input, summary, [role=button], [role=tab], [role=option], [role=treeitem]";
+export const fliesFrom = (at: Element, root: Element) => !at.closest(kTyping) && (root.contains(at) || !at.closest(kPressed));
+
 const kPatience = 24;  // seconds a programme may take on the screen
 
 const n = (v: number, digits = 0) => formatDecimal(v, digits, undefined, true);
@@ -56,6 +62,11 @@ function lasts(p: Programme, f: Flight | null): number {
   if (p === "boost") return f.boostTime + braking(f, f.boost).time;
   if (p === "travel") return f.travelCharge + f.travelAttack + runUp(f).time + braking(f, f.travel).time;
   return halfTurn(f.yaw, f.yawAcc);
+}
+
+// a row of the running numbers' bars
+function Bar({ name, share, look, says = "" }: { name: string; share: number; look?: string | false; says?: string }) {
+  return <><span>{name}</span><span className={cx("play-bar", look)}><i style={{ width: `${Math.min(1, share) * 100}%` }} /></span><span>{says}</span></>;
 }
 
 interface Column { title: string; flight: Flight | null }
@@ -124,7 +135,7 @@ export function PlayPanel({ scene, name, title, equipment, equip, values, range,
   values: PlayValues | null;
   range: FiringRange | null;   // a gun's own page
   over: HTMLElement | null;    // where the running numbers go, on the picture
-  root: HTMLElement | null;    // the view: keys count while the focus is in it
+  root: HTMLElement | null;    // the view
 }) {
   const [data, setData] = useState<PlayData | null>(null);
   const [error, setError] = useState("");
@@ -216,7 +227,7 @@ export function PlayPanel({ scene, name, title, equipment, equip, values, range,
   useEffect(() => {
     if (begun.current || !ready) return;
     begun.current = true;
-    start(flight ? "accelerate" : "fire");
+    start(flight ? "fly" : "fire");
     root?.querySelector(".play")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   });
   useEffect(() => () => void scene.play(null), [scene]);
@@ -232,11 +243,10 @@ export function PlayPanel({ scene, name, title, equipment, equip, values, range,
   useEffect(() => {
     if (running !== "fly" || !root) return;
     const down = (e: KeyboardEvent) => {
-      const at = e.target as HTMLElement;
-      if (!kKeys.has(e.code) || e.ctrlKey || e.altKey || e.metaKey || !(root.contains(at) || at === document.body) || at.closest("input, select, textarea, [role=dialog]")) return;
+      if (!kKeys.has(e.code) || e.ctrlKey || e.altKey || e.metaKey || !root.clientWidth || !(e.target instanceof Element) || !fliesFrom(e.target, root)) return;  // (no width: another tab is in front)
       e.preventDefault();  // (Space would press the button, arrows scroll)
       e.stopPropagation();
-      if (e.code === "KeyT" && !e.repeat) travel.current = !travel.current;
+      if (e.code === "KeyT" && !e.repeat && (travel.current = !travel.current)) throttle.current = 1;  // (switched off, it flies on)
       held.current.add(e.code);
     };
     const up = (e: KeyboardEvent) => {
@@ -264,12 +274,12 @@ export function PlayPanel({ scene, name, title, equipment, equip, values, range,
   if (error) return <div className="play"><p className="error">{error}</p></div>;
   if (!data) return <div className="play"><Spinner /></div>;
   const programmes: [Programme, string, boolean][] = [
+    ["fly", t("Fly it yourself"), !!flight],
     ["accelerate", t("Speed up and stop"), !!flight],
     ["boost", t("Boost"), !!flight?.boost],
     ["travel", t("Travel drive"), !!flight?.travel],
     ["turn", t("Turn around"), !!flight?.yaw],
     ["fire", t("Fire"), guns.length > 0],
-    ["fly", t("Fly it yourself"), !!flight],
   ];
   const m = state?.motion;
   const nameOf = (macro: string) => guns.find((g) => g.item.macro === macro)?.item.name || macro;
@@ -282,18 +292,11 @@ export function PlayPanel({ scene, name, title, equipment, equip, values, range,
             {[seconds(state.time), m && running !== "turn" && running !== "fire" && metres(state.distance), running === "turn" && t("%1\u00B0", n(state.turned)), haste > 1 && t("%1\u00D7 speed", haste)].filter(Boolean).join(" \u00B7 ")}
           </div>
           {state.damage > 0 && <div className="play-line">{t("Damage dealt: %1", n(state.damage))}</div>}
-          {m && running !== "fire" && flight!.boost > 0 && (running === "boost" || running === "fly") && (
-            <div className="play-heat"><span>{t("Boost")}</span><span className="play-bar play-bar-boost"><i style={{ width: `${(m.boost / flight!.boostTime) * 100}%` }} /></span><span /></div>
-          )}
-          {(running === "fire" || running === "fly") && state.heat.size > 0 && (
-            <div className="play-heat">
-              {[...state.heat].map(([macro, h]) => [
-                <span key={macro}>{nameOf(macro)}</span>,
-                <span key={macro + "b"} className={cx("play-bar", h.overheated && "play-bar-hot")}><i style={{ width: `${h.share * 100}%` }} /></span>,
-                <span key={macro + "t"}>{h.overheated ? t("overheated") : ""}</span>,
-              ])}
-            </div>
-          )}
+          <div className="play-bars">
+            {m && flight!.boost > 0 && (running === "boost" || running === "fly") && <Bar name={t("Boost")} share={m.boost / flight!.boostTime} look="play-bar-boost" />}
+            {m?.travelling && <Bar name={t("Travel drive")} share={m.speed / flight!.travel} look="play-bar-boost" says={t("%1 % of its top speed", Math.floor(Math.min(1, m.speed / flight!.travel) * 100 + 1e-6))} />}
+            {(running === "fire" || running === "fly") && [...state.heat].map(([macro, h]) => <Bar key={macro} name={nameOf(macro)} share={h.share} look={h.overheated && "play-bar-hot"} says={h.overheated ? t("overheated") : ""} />)}
+          </div>
           {running === "fire" && state.silent > 0 && <div className="play-line">{t("Cannot fire ahead: %1 of %2", state.silent, guns.length)}</div>}
           {running === "fly" && <div className="play-line">{t("W/S speed, arrows steer, A/D roll, Shift boost, T travel drive, Space fires")}</div>}
         </div>, over)}

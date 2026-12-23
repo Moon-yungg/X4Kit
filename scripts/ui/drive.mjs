@@ -20,6 +20,7 @@
 //   ["screenshot", "file.png"]          the page as PNG
 //   ["viewport", width, height, scale?] the page laid out for a window of that size (pictures larger than the window)
 //   ["focus", selector?]                the page behaves as if its window had the focus (Monaco's suggestions need it)
+//   ["hold", code or codes, ms]        keys held down, by their code ("KeyW", "Space"), wherever the focus is
 //   ["type", text]                      key presses into the page's focused element, after "focus"
 //   ["pick", path or null]              what the next folder or file dialog answers (none opens in an automated run: without
 //                                       this it counts as cancelled); several wait in their order
@@ -173,6 +174,15 @@ try {
         await send("Input.dispatchKeyEvent", { type: "keyUp", key: text });
       }
       console.log(`type ${a[0]}: ok`);
+    } else if (cmd === "hold") {
+      // keys by their code (KeyW, ArrowLeft, Space), held for a while, to wherever the page's focus is
+      const vk = (c) => ({ Space: 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, ShiftLeft: 16 })[c] ?? c.charCodeAt(c.length - 1);
+      const keyOf = (c) => (c === "Space" ? " " : c.startsWith("Key") ? c.slice(3).toLowerCase() : c.replace(/Left$|Right$/, (m) => (c.startsWith("Shift") ? "" : m)));
+      await send("Emulation.setFocusEmulationEnabled", { enabled: true });
+      for (const code of [a[0]].flat()) await send("Input.dispatchKeyEvent", { type: "rawKeyDown", code, key: keyOf(code), windowsVirtualKeyCode: vk(code) });
+      await sleep(a[1] ?? 500);
+      for (const code of [a[0]].flat()) await send("Input.dispatchKeyEvent", { type: "keyUp", code, key: keyOf(code), windowsVirtualKeyCode: vk(code) });
+      console.log(`hold ${a[0]}: ok`);
     } else if (cmd === "viewport") {
       await send("Emulation.setDeviceMetricsOverride", { width: a[0], height: a[1], deviceScaleFactor: a[2] ?? 1, mobile: false });
       console.log(`viewport ${a[0]} x ${a[1]}: ok`);

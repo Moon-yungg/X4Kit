@@ -2,7 +2,7 @@
 // is what the numbers of play.ts make of the controls.
 import { BufferAttribute, BufferGeometry, Color, DynamicDrawUsage, Group, LineBasicMaterial, LineSegments, Points, PointsMaterial, Quaternion, Vector3 } from "three";
 import type { FiringRange } from "./firingRange";
-import { atRest, fly, Firing, type Fire, type Flight, type Motion, type PlayItem, type Steer } from "./play";
+import { atRest, drift, fly, Firing, type Fire, type Flight, type Motion, type PlayItem, type Steer } from "./play";
 
 export interface PlayGun {
   slot: string;  // "" on a gun's own page
@@ -153,17 +153,20 @@ export class PlayStage {
     return false;
   }
 
+  private passing = (m: Motion) => drift(m.speed, this.setup.flight?.speed ?? 0, this.setup.radius);
+
   // the ship turns and moves on: all around it does the opposite
   private pass(m: Motion, dt: number) {
     const rad = (Math.PI / 180) * dt, h = this.half;
     const q = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), m.yaw * rad)
       .multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -m.pitch * rad))
       .multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), m.roll * rad));
+    const along = (this.passing(m) * dt) / this.setup.haste;  // (a run shown faster does not flicker either)
     const turning = Math.abs(m.yaw) + Math.abs(m.pitch) + Math.abs(m.roll) > 1e-6;
     const wrap = (v: number) => (v > h ? v - 2 * h * Math.ceil((v - h) / (2 * h)) : v < -h ? v + 2 * h * Math.ceil((-h - v) / (2 * h)) : v);
     for (const p of this.specks) {
       if (turning) p.applyQuaternion(q);
-      p.set(wrap(p.x), wrap(p.y), wrap(p.z + m.speed * dt));
+      p.set(wrap(p.x), wrap(p.y), wrap(p.z + along));
     }
     if (!turning) return;
     for (const b of this.shots) b.at.applyQuaternion(q), b.speed.applyQuaternion(q);
@@ -218,8 +221,8 @@ export class PlayStage {
       l.geometry.setDrawRange(0, n * 2);
       a.needsUpdate = true;
     };
-    // a speck at rest is a dot, a passing one as long as it moves in a frame and a half
-    const long = Math.max(this.setup.radius * 0.008, Math.min(this.half * 0.8, Math.abs(this.motion?.speed ?? 0) * this.setup.haste * 0.025));
+    // a speck at rest is a dot, a passing one a streak that shows its speed
+    const long = Math.max(this.setup.radius * 0.008, Math.min(this.half * 0.8, this.motion ? Math.abs(this.passing(this.motion)) * 0.06 : 0));
     put(this.dust, this.specks.length, (i, to, at) => {
       const p = this.specks[i];
       to.set([p.x, p.y, p.z, p.x, p.y, p.z - long], at);

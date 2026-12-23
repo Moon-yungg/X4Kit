@@ -98,7 +98,7 @@ export interface Motion {
   speed: number;
   yaw: number; pitch: number; roll: number;  // °/s
   boost: number;   // seconds of it left
-  charge: number;  // seconds the travel drive has charged
+  charge: number;  // seconds the travel drive is on
   boosting: boolean; travelling: boolean;
 }
 export const atRest = (f: Flight): Motion => ({ speed: 0, yaw: 0, pitch: 0, roll: 0, boost: f.boostTime, charge: 0, boosting: false, travelling: false });
@@ -110,9 +110,12 @@ export function fly(f: Flight, m: Motion, s: Steer, dt: number): Motion {
   // boost starts with a tenth of its time in store and runs until it is let go or empty
   const boosting = !!s.boost && f.boost > 0 && (m.boosting ? m.boost > 0 : m.boost > f.boostTime * 0.1);
   const charge = s.travel && f.travel > 0 && !boosting ? m.charge + dt : 0;
-  const travelling = charge > f.travelCharge;
+  const travelling = charge > 0;
   const goal = travelling ? f.travel : boosting ? f.boost : s.throttle >= 0 ? f.speed * s.throttle : f.reverse * s.throttle;
-  const up = travelling && m.speed >= f.speed * 0.99 && f.travelAttack ? (f.travel - f.speed) / f.travelAttack : boosting ? f.boostAcceleration : f.acceleration;
+  // The game charges first and then speeds up. Here it gains speed from the first moment and is there after the same time:
+  // what is left of the charge once it has its usual top speed goes into the rise
+  const rise = f.travelAttack + Math.max(0, f.travelCharge - runUp(f).time);
+  const up = travelling && m.speed >= f.speed * 0.99 && rise ? (f.travel - f.speed) / rise : boosting ? f.boostAcceleration : f.acceleration;
   const down = (f.braking || f.acceleration) * onCurve(f.brakingCurve, band(f, m.speed));
   const agile = onCurve(f.steering, band(f, m.speed));
   return {
@@ -123,6 +126,13 @@ export function fly(f: Flight, m: Motion, s: Steer, dt: number): Motion {
     boost: boosting ? Math.max(0, m.boost - dt) : Math.min(f.boostTime, m.boost + (f.boostRecharge ? (dt * f.boostTime) / f.boostRecharge : 0)),
     charge, boosting, travelling,
   };
+}
+
+// How fast the dust passes, in m/s: a fighter does 16 times its own size a second and more, which on a screen is only
+// flicker. So no faster than its size (`radius`) allows at its top speed, and boost and travel by the root of what they add
+export function drift(speed: number, top: number, radius: number): number {
+  const share = top > 0 ? Math.abs(speed) / top : 0;
+  return Math.sign(speed) * Math.min(Math.abs(speed), radius * 0.8 * (share > 1 ? Math.sqrt(share) : share));
 }
 
 // from a stand to (nearly) the top speed and back to a stand

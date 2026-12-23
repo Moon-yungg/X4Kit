@@ -1,6 +1,6 @@
 import { describe, expect, it, test } from "vitest";
 import { byLabel, gunOf, slotLabels, type Slots } from "../equipment";
-import { groupsFor, mountKind, partnerOf, placesAt, sizesFor, tagsFor } from "./mountRows";
+import { groupsFor, mountKind, partnerOf, placed, placesAt, sizesFor, tagsFor } from "./mountRows";
 import { readAngles, rotate, rotationOf, standingOn } from "../angles";
 import type { Row } from "./model";
 
@@ -76,5 +76,14 @@ describe("a new place", () => {
     expect(placesAt("turret", "medium", small, { at: [2, 1, 0], normal: [1, 0, 0] }, false)[0].x.text).toBe("4.7");
     expect(tagsFor("turret", "medium", small, [0, 0, 0]).split(" ").sort()).toEqual(["advanced", "combat", "medium", "turret", "unhittable"]);
     expect(sizesFor("engine", small)).toEqual([]);
+  });
+  it("moves and turns with its twin", () => {
+    const [a, b] = placesAt("turret", "medium", large, { at: [-40, 12, 30], normal: [0, 1, 0] }, true), rows = [...large, a, b];
+    const next = placed(rows, a, { at: [-42, 13, 31], turn: [10, 0, 5] }, true);
+    expect(["x", "y", "z", "turn"].map((k) => next.at(-1)![k].text)).toEqual(["42", "13", "31", "-10 0 -5"]);
+    expect(placed(rows, a, { at: [-42, 13, 31] }, false).at(-1)).toBe(b);
+    // the game's own stay where they are
+    const game = placed(rows, large[0], { at: [0, 0, 0], turn: [90, 0, 0] }, true);
+    expect([game[0].x.text, game[0].turn.text, game[1].turn.text]).toEqual(["-50", "90 0 0", "-90 0 0"]);
   });
 });

@@ -1,14 +1,14 @@
 // A ship's 3D view with the places its equipment hangs at: chosen in the list, a place shows which way it faces and
 // where its gun can fire, and is turned in degrees.
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { anglesText, mirrored, readAngles, rotationOf, type Angles } from "../angles";
+import { anglesOf, readAngles, rotationOf, type Angles, type Quat } from "../angles";
 import { byLabel, sizeShort, slotLabels } from "../equipment";
 import type { Turns } from "../modelScene";
 import type { PlayValues } from "../PlayPanel";
 import { t } from "../i18n";
 import { Glyph } from "../icons";
 import { Button, Checkbox, cx, formatDecimal, IconButton, NumberField, Select, Skeleton } from "../ui";
-import { freshGroup, groupsFor, isOwnPlace, kOwnPlace, mountKind, mountSize, needsGroup, partnerOf, placesAt, sizesFor, type MountKind, type Point } from "./mountRows";
+import { freshGroup, groupsFor, isOwnPlace, kOwnPlace, mountKind, mountSize, needsGroup, partnerOf, placed, placesAt, sizesFor, type MountKind, type Point } from "./mountRows";
 import { sameValue, textValue, type Row, type Value } from "./model";
 import "../ships/ships.css";
 
@@ -38,7 +38,7 @@ export function AngleFields({ value, onChange }: { value: Angles; onChange: (nex
 }
 
 // a place of one's own: where it is, and what it is fitted together with
-function PlaceFields({ row, rows, labels, onChange }: { row: Row; rows: Row[]; labels: Map<string, string>; onChange: (next: Row) => void }) {
+function PlaceFields({ row, rows, labels, onMove, onChange }: { row: Row; rows: Row[]; labels: Map<string, string>; onMove: (at: Point) => void; onChange: (next: Row) => void }) {
   const group = row.group?.text.trim() ?? "", joins = groupsFor(row, rows);
   const members = (g: string) => rows.filter((r) => r !== row && (r.group?.text ?? "").split(/\s+/).includes(g) && mountKind(r) === mountKind(row)).map((r) => labels.get(nameOf(r)) ?? nameOf(r));
   const alone = !members(group).length;
@@ -48,7 +48,7 @@ function PlaceFields({ row, rows, labels, onChange }: { row: Row; rows: Row[]; l
         {([["x", t("To the right")], ["y", t("Height")], ["z", t("To the front")]] as const).map(([axis, label]) => (
           <label key={axis}>
             <span className="form-note">{label}</span>
-            <NumberField value={number(row[axis])} min={-100000} max={100000} digits={2} step={0.5} ariaLabel={label} onCommit={(v) => onChange({ ...row, [axis]: textValue(String(v)) })} />
+            <NumberField value={number(row[axis])} min={-100000} max={100000} digits={2} step={0.5} ariaLabel={label} onCommit={(v) => onMove(placeOf({ ...row, [axis]: textValue(String(v)) }))} />
             <span className="form-unit">{t("m")}</span>
           </label>
         ))}
@@ -56,7 +56,7 @@ function PlaceFields({ row, rows, labels, onChange }: { row: Row; rows: Row[]; l
       {needsGroup(row, rows) && (
         <label className="mount-group" title={t("On large ships the game fits the places of a group together: all get the same equipment.")}>
           <span className="form-note">{t("Fitted together with")}</span>
-          <Select value={alone ? "" : group} aria-label={t("Fitted together with")} onChange={(e) => onChange({ ...row, group: textValue(e.target.value || freshGroup(rows)) })}>
+          <Select className="model-select" value={alone ? "" : group} aria-label={t("Fitted together with")} onChange={(e) => onChange({ ...row, group: textValue(e.target.value || freshGroup(rows)) })}>
             <option value="">{t("nothing, on its own")}</option>
             {joins.map((g) => <option key={g} value={g}>{members(g).slice(0, 3).join(", ") + (members(g).length > 3 ? " \u2026" : "")}</option>)}
           </Select>
@@ -66,9 +66,8 @@ function PlaceFields({ row, rows, labels, onChange }: { row: Row; rows: Row[]; l
   );
 }
 
-export function ShipView({ macro, there, value, game, onChange, play }: {
+export function ShipView({ macro, value, game, onChange, play }: {
   macro: string;
-  there?: Value;  // as the game was read last: the 3D view asks again when places have come or gone
   value: Value;
   game?: Value;  // undefined: the mod's own ship
   onChange: (v: Value) => void;
@@ -81,11 +80,8 @@ export function ShipView({ macro, there, value, game, onChange, play }: {
   const groups = kinds.map((k) => [k, byLabel(rows.filter((r) => mountKind(r) === k).map((row) => ({ name: nameOf(row), row })), labels)] as const).filter(([, l]) => l.length);
   const turns = useMemo<Turns>(() => new Map(rows.map((r) => [nameOf(r).toLowerCase(), { at: placeOf(r), turn: rotationOf(readAngles(r.turn?.text)) }])), [rows]);
   const chosen = rows.find((r) => nameOf(r) === selected);
-  // the places the model on screen was read with
-  const read = (there?.rows ?? []).filter(isOwnPlace).map((r) => [r.name, r.tags, r.group, r.x, r.y, r.z].map((c) => c?.text).join(" ")).join("\n");
-  const reads = useRef({ read, count: 0 });
-  if (reads.current.read !== read) reads.current = { read, count: reads.current.count + 1 };
-  const places = useMemo(() => Object.fromEntries((there?.rows ?? []).map((r) => [nameOf(r), r.tags?.text ?? ""])), [read, !there]);
+  // the view shows them as they are here, saved or not
+  const places = useMemo(() => rows.filter(isOwnPlace).map((r) => ({ name: nameOf(r), tags: r.tags?.text ?? "", group: r.group?.text ?? "", at: placeOf(r), turn: rotationOf(readAngles(r.turn?.text)) })), [rows]);
   // "Add a place": the next click on the hull puts it there
   const [adding, setAdding] = useState<{ kind: MountKind; size: string } | null>(null);
   const latest = useRef({ rows, value, both, onChange });
@@ -112,7 +108,6 @@ export function ShipView({ macro, there, value, game, onChange, play }: {
     if (selected === nameOf(r)) setSelected("");
   };
   const mount = useMemo(() => (chosen ? { name: nameOf(chosen), at: placeOf(chosen), turn: rotationOf(readAngles(chosen.turn?.text)) } : null), [chosen]);
-  const partner = chosen && partnerOf(chosen, rows);
   const gameRow = (r: Row) => game?.rows?.find((g) => nameOf(g) === nameOf(r));
   const changed = (r: Row) => {
     const g = gameRow(r);
@@ -120,10 +115,11 @@ export function ShipView({ macro, there, value, game, onChange, play }: {
   };
   const set = (to: Map<string, string>) => onChange({ ...value, rows: rows.map((r) => (to.has(nameOf(r)) ? { ...r, turn: textValue(to.get(nameOf(r))!) } : r)) });
   const turn = (a: Angles) => {
-    if (!chosen) return;
-    const to = new Map([[nameOf(chosen), anglesText(a)]]);
-    if (both && partner) to.set(nameOf(partner), anglesText(mirrored(a)));
-    set(to);
+    if (chosen) onChange({ ...value, rows: placed(rows, chosen, { turn: a }, both) });
+  };
+  const grip = (name: string, to: { at?: Point; turn?: Quat }) => {
+    const row = rows.find((r) => nameOf(r) === name);
+    if (row) onChange({ ...value, rows: placed(rows, row, { at: to.at, turn: to.turn && anglesOf(to.turn) }, both) });
   };
   const reset = (r: Row) => {
     const to = new Map<string, string>();
@@ -132,7 +128,7 @@ export function ShipView({ macro, there, value, game, onChange, play }: {
   };
   return (
     <>
-      <div className="entity-model entity-model-ship"><Suspense fallback={<Skeleton />}><ModelView name={macro} panel={false} mount={mount} turns={turns} play={play} onSpot={onSpot} places={places} generation={reads.current.count} /></Suspense></div>
+      <div className="entity-model entity-model-ship"><Suspense fallback={<Skeleton />}><ModelView name={macro} panel={false} mount={mount} turns={turns} play={play} onSpot={onSpot} places={places} onPlace={grip} onChoose={setSelected} /></Suspense></div>
       {groups.length > 0 && (
         <div className="mounts">
           <div className="mounts-head">
@@ -142,10 +138,10 @@ export function ShipView({ macro, there, value, game, onChange, play }: {
           </div>
           {adding && (
             <div className="mounts-add" role="group" aria-label={t("Add a place")}>
-              <Select value={adding.kind} aria-label={t("Kind")} onChange={(e) => add(e.target.value as MountKind)}>
+              <Select className="model-select" value={adding.kind} aria-label={t("Kind")} onChange={(e) => add(e.target.value as MountKind)}>
                 {possible.map((k) => <option key={k} value={k}>{kindLabel(k)}</option>)}
               </Select>
-              <Select value={adding.size} aria-label={t("Size")} onChange={(e) => add(adding.kind, e.target.value)}>
+              <Select className="model-select" value={adding.size} aria-label={t("Size")} onChange={(e) => add(adding.kind, e.target.value)}>
                 {sizesFor(adding.kind, rows).map((s) => <option key={s} value={s}>{sizeShort(s)}</option>)}
               </Select>
               <span>{t("Click the spot on the hull in the 3D view.")}</span>
@@ -184,8 +180,7 @@ export function ShipView({ macro, there, value, game, onChange, play }: {
                         )}
                       </div>
                       {on && <AngleFields value={readAngles(r.turn?.text)} onChange={turn} />}
-                      {on && isOwnPlace(r) && <PlaceFields row={r} rows={rows} labels={labels} onChange={(next) => replace(r, next)} />}
-                      {on && isOwnPlace(r) && !(there?.rows ?? []).some((x) => nameOf(x) === name) && <p className="form-note">{t("After saving, the 3D view can show equipment there.")}</p>}
+                      {on && isOwnPlace(r) && <PlaceFields row={r} rows={rows} labels={labels} onMove={(at) => onChange({ ...value, rows: placed(rows, r, { at }, both) })} onChange={(next) => replace(r, next)} />}
                     </div>
                   );
                 })}

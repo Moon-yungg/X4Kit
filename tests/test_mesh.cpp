@@ -550,6 +550,36 @@ TEST(equipment_slots_and_choices) {
     CHECK_THROWS(x4::load_model(*g.fs, ix, "ship_macro", o));
 }
 
+// places that are not saved yet stand in the model like those of the file
+TEST(equipment_own_places) {
+    ShipGame g("<loadouts><loadout id='default'>" + kEngine + "</loadout></loadouts>", "");
+    auto ix = x4::AssetIndex::load(*g.fs);
+    const std::string tags = x4::equipment_slots(*g.fs, ix, "ship_macro").slots[1].tags;
+    std::vector<x4::ModelPlace> places{{"con_x4kit_turret_01", tags, "g_new", {1, 2, 3}, {0, 0, 0, 2}}};
+    auto s = x4::equipment_slots(*g.fs, ix, "ship_macro", {}, places);
+    CHECK_EQ(s.slots.size(), std::size_t(6));
+    CHECK(s.slots[5].name == "con_x4kit_turret_01" && s.slots[5].kind == "turret" && s.slots[5].group == "g_new");
+    x4::ModelOptions o;
+    o.connected = true;
+    o.places = places;
+    o.equip = {{"con_x4kit_turret_01", "turret_macro"}};
+    o.only = {"con_x4kit_turret_01"};
+    auto m = x4::load_model(*g.fs, ix, "ship_macro", o);
+    CHECK_EQ(m.parts.size(), std::size_t(1));
+    CHECK(m.parts[0].slot_at == (std::array<float, 3>{1, 2, 3}) && m.parts[0].slot_turn == (std::array<float, 4>{0, 0, 0, 1}));
+    o.places->clear();
+    CHECK_THROWS(x4::load_model(*g.fs, ix, "ship_macro", o));  // gone, and its gun with it
+    o.equip.clear();
+    CHECK(x4::load_model(*g.fs, ix, "ship_macro", o).parts.empty());
+    auto refused = [&](x4::ModelPlace p) {
+        o.places = std::vector{p};
+        CHECK_THROWS(x4::load_model(*g.fs, ix, "ship_macro", o));
+    };
+    refused({"con_t1", tags, "", {0, 0, 0}, {0, 0, 0, 1}});
+    refused({"con_x4kit_a", tags, "", {0, 0, 0}, {0, 0, 0, 0}});
+    refused({"con_x4kit_a", tags, "", {0, NAN, 0}, {0, 0, 0, 1}});
+}
+
 TEST(effect_material_rule) {
     x4::Mesh m;
     m.groups = {{"fx.Plume", 0, 3}, {"hull.metal", 3, 0}};

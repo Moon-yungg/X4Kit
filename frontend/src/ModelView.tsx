@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { request } from "./bridge";
 import { requestBuffers } from "./buffers";
-import { changedSlots, chosen, fillEmpty, groupSlots, gunOf, plainSlots, stillFitting, type Choices, type Slots } from "./equipment";
+import { changedSlots, chosen, fillEmpty, groupSlots, gunOf, plainSlots, starterFor, stillFitting, type Choices, type Slots } from "./equipment";
 import { EquipmentPanel } from "./EquipmentPanel";
 import type { Quat } from "./angles";
 import { FireMap } from "./FireMap";
@@ -12,7 +12,7 @@ import { t } from "./i18n";
 import { useLargeView } from "./LargeView";
 import { PlayPanel, type PlayValues } from "./PlayPanel";
 import { loadTextures, type Paint } from "./gameMaterials";
-import { boundsOf, hasLight, ModelScene, readParts, startsHidden, type LightSetting, type MeshData, type ShownPart, type Stand, type Turns } from "./modelScene";
+import { boundsOf, hasLight, ModelScene, readParts, startsHidden, type HandleMode, type LightSetting, type MeshData, type ShownPart, type Stand, type Turns } from "./modelScene";
 import { Glyph } from "./icons";
 import { IconButton, Spinner } from "./ui";
 import { VirtualList } from "./VirtualList";
@@ -69,6 +69,10 @@ export interface Mount {
   turn: Quat;
 }
 
+// a place that is not in the game, or not yet (host places_of)
+export interface OwnPlace extends Mount { tags: string; group: string }
+const kNoMarks: readonly OwnPlace[] = [];
+
 const kNoTurns: Turns = new Map();
 const kSleep = 30_000;  // ms out of sight until a view gives its graphics memory back
 const kLosses = 3;      // how often a view the graphics card dropped comes back by itself
@@ -92,18 +96,20 @@ export interface ModelViewProps {
   mount?: Mount | null;  // the place of a ship to show: which way it faces, how far its gun turns
   turns?: Turns;  // places turned by unsaved changes (memoized)
   onSpot?: ((at: [number, number, number], normal: [number, number, number]) => void) | null;  // asks for a spot on the hull (memoized)
-  places?: Readonly<Record<string, string>>;  // the ship's saved places and what fits each: a choice for one that went or changed is dropped (memoized)
+  places?: readonly OwnPlace[];  // the ship's places of X4Kit's own, saved or not (memoized)
+  onPlace?: (name: string, to: { at?: Mount["at"]; turn?: Quat }) => void;  // moved or turned with the grips; without it there are none
+  onChoose?: (name: string) => void;  // a marked place was clicked
   play?: PlayValues | null;  // a ship's or gun's own page: its numbers with the unsaved changes, and those of the game (memoized)
   equip?: Choices;  // the page around it decides what hangs in the slots (memoized); then nothing is chosen here
 }
 
 // Stands alone: it asks the host itself, and fills the box it is put in, which has to have a height
-export default function ModelView({ name, path, plan, generation = 0, panel = true, equip: given, range, mount, places, play, onSpot = null, turns = kNoTurns }: ModelViewProps) {
+export default function ModelView({ name, path, plan, generation = 0, panel = true, equip: given, range, mount, places, onPlace, onChoose, play, onSpot = null, turns = kNoTurns }: ModelViewProps) {
   // an XML file may define several macros or components: the first unless another is picked
   const [picked, setPicked] = useState("");
   const [info, setInfo] = useState<Info | null>(null);
   const [model, setModel] = useState<Shown | null>(null);
-  const [slots, setSlots] = useState<{ view: string; data: Slots } | null>(null);
+  const [slots, setSlots] = useState<{ view: string; placesKey: string; data: Slots } | null>(null);
   const [connected, setConnected] = useState(true);
   const [error, setError] = useState("");
   const [lod, setLod] = useState(0);
@@ -150,12 +156,21 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
   // choices belong to the model they were made for
   const [choices, setChoices] = useState<{ target: object; equip: Choices }>({ target, equip: kNoChoices });
   const equip = given ?? (choices.target === target ? choices.equip : kNoChoices);
-  const placed = useRef(places);
+  // Own places: which there are and what fits them asks the host again; where they are does not
+  const latestPlaces = useRef(places);
+  latestPlaces.current = places;
+  const placesKey = places ? JSON.stringify(places.map((p) => [p.name, p.tags, p.group])) : "";
+  const placed = useRef<Record<string, string>>({});
+  const dressed = useRef(new Set<string>());  // those that were given something to show
   useEffect(() => {
-    const before = placed.current;
-    placed.current = places;
-    if (before && places) setChoices((c) => ({ ...c, equip: stillFitting(c.equip, before, places) }));
-  }, [places]);
+    const before = placed.current, now = Object.fromEntries((latestPlaces.current ?? []).map((p) => [p.name, p.tags]));
+    placed.current = now;
+    for (const name of dressed.current) if (before[name] !== now[name]) dressed.current.delete(name);
+    setChoices((c) => {
+      const equip = stillFitting(c.equip, before, now);
+      return equip === c.equip ? c : { ...c, equip };
+    });
+  }, [placesKey]);
 
   const seen = useRef(false);
   if (awake) seen.current = true;
@@ -178,11 +193,11 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
     if (!awake) return;
     const key = JSON.stringify([view, lod, connected]);
     const same = model?.key === key ? model : null;
-    const changed = same ? changedSlots(same.equip, equip) : [];
+    const changed = same && connected ? changedSlots(same.equip, equip) : [];
     if (same && !changed.length) return;
     let live = true;
     setError("");
-    const ask = (more: object) => requestBuffers<MeshData>("model.mesh", { ...target, lod, connected, equip, ...more });
+    const ask = (more: object) => requestBuffers<MeshData>("model.mesh", { ...target, lod, connected, equip, places: latestPlaces.current, ...more });
     const patience = setTimeout(() => setSlow(true), 1500);
     const read = async () => {
       if (!same && model?.view !== view) await pause();
@@ -220,12 +235,34 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
     if (!shownView) return;
     let live = true;
     const lang = document.documentElement.lang === "de" ? 49 : 44;
-    request<Slots>("model.slots", { ...target, lang }).then(plainSlots).then((d) => live && setSlots({ view: shownView, data: d }), () => {});
+    request<Slots>("model.slots", { ...target, lang, places: latestPlaces.current }).then(plainSlots).then((d) => live && setSlots({ view: shownView, placesKey, data: d }), () => {});
     return () => {
       live = false;
     };
-  }, [shownView, target]);
+  }, [shownView, target, placesKey]);
   const equipment = slots?.view === view && slots.data.slots.length ? slots.data : null;
+
+  // a new place shows something at once, or there would be nothing to see of it
+  useEffect(() => {
+    if (!equipment || !connected || given || slots?.placesKey !== placesKey) return;
+    const bare = (latestPlaces.current ?? []).filter((p) => !dressed.current.has(p.name));
+    if (!bare.length) return;
+    const add: Record<string, string> = {};
+    for (const { name } of bare) {
+      dressed.current.add(name);
+      const macro = name in equip ? "" : starterFor(equipment, name);
+      if (macro) add[name] = macro;
+    }
+    if (Object.keys(add).length) setChoices({ target, equip: { ...equip, ...add } });
+  }, [equipment, slots, placesKey, connected, equip, target, given]);
+
+  // the grips of the chosen place: the game's own can be turned only
+  const [grips, setGrips] = useState<HandleMode>("translate");
+  const movable = !!mount && !!places?.some((p) => p.name === mount.name);
+  const mode: HandleMode = movable ? grips : "rotate";
+  const marks = useMemo(() => places?.filter((p) => p.name !== mount?.name) ?? kNoMarks, [places, mount]);
+  const placing = useRef({ onPlace, onChoose });
+  placing.current = { onPlace, onChoose };
 
   const wears = !!data?.paintable && !!data.maker;
   useEffect(() => {
@@ -274,6 +311,8 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
       try {
         scene.current = new ModelScene(canvas.current);
         scene.current.onSight = setSight;
+        scene.current.onMark = (name) => placing.current.onChoose?.(name);
+        scene.current.onHandle = (name, at, turn, how) => placing.current.onPlace?.(name, how === "translate" ? { at } : { turn });
         scene.current.onLost = () => {
           drop.current();
           setAwake(false);
@@ -304,7 +343,9 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
     }
     if (data) laid.current = { view: data.view, key: data.key };
     s.setSpot(playing ? null : onSpot);
-  }, [awake, data, triangles, hidden, effects, wireframe, grid, textured, light, worn, paint, turns, aim, playing, onSpot]);
+    s.setMarks(data && !playing ? marks : kNoMarks);
+    s.setHandle(data && !playing && !onSpot && onPlace && mount ? mount : null, mode);
+  }, [awake, data, triangles, hidden, effects, wireframe, grid, textured, light, worn, paint, turns, aim, playing, onSpot, marks, mount, mode, !onPlace]);
   const [painted, setPainted] = useState(1);  // how much of the model has its pictures
   // the shapes are there; their pictures follow, and finer ones when the view is large
   useEffect(() => {
@@ -456,6 +497,12 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
         )}
         <div className="model-canvas" ref={canvas}>
           {!nothing && sizeButton}
+          {data && !playing && !onSpot && onPlace && movable && (
+            <span className="view-handles">
+              <IconButton icon={Glyph.Move} label={t("Move the place")} aria-pressed={mode === "translate"} onClick={() => setGrips("translate")} />
+              <IconButton icon={Glyph.Rotate} label={t("Turn the place")} aria-pressed={mode === "rotate"} onClick={() => setGrips("rotate")} />
+            </span>
+          )}
           {playable && (
             <span className="view-play">
               <IconButton icon={playing ? Glyph.Stop : Glyph.Play} label={playing ? t("Stop trying out") : isGun ? t("Try out how it fires") : t("Try out how it flies and fires")} aria-pressed={playing} onClick={startPlaying} />

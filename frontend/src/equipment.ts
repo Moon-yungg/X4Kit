@@ -55,6 +55,12 @@ export function gunOf(data: Slots, slot: string, choices: Choices): Item | null 
   return (macro ? data.items.find((i) => same(i.macro, macro)) : fit.find((i) => i.sold && i.range) ?? fit.find((i) => i.range)) ?? null;
 }
 
+// what a view hangs at a place nobody has equipped: what the button "Fill empty slots" would
+export function starterFor(data: Slots, name: string): string {
+  const slots = data.slots.filter((s) => s.name === name);
+  return slots[0]?.macro || (fillEmpty(groupSlots({ ...data, slots }), data.macro, {})[name] ?? "");
+}
+
 // the choices whose slot is as it was: the game's model refuses one for a slot that is gone or takes other things now
 export function stillFitting(choices: Choices, before: Readonly<Record<string, string>>, now: Readonly<Record<string, string>>): Choices {
   const kept = Object.entries(choices).filter(([slot]) => before[slot] === now[slot]);

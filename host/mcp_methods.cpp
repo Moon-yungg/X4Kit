@@ -126,10 +126,10 @@ const std::vector<McpMethod>& mcp_methods() {
 
         {"model.search", "{query}", "macros and components by name"},
         {"model.info", "{name | path, lang}", "what a macro or component is and which files belong to it"},
-        {"model.slots", "{name}", "a ship's equipment slots"},
+        {"model.slots", "{name, places?}", "a ship's equipment slots; places: [{name, tags, group, at, turn}] that are not saved yet"},
         {"model.play", "{name, macros?[], lang}", "the numbers a ship flies by and its guns fire by: physics, engines, thrusters, projectiles, heat"},
         {"model.owners", "", "which mod a model belongs to"},
-        {"model.mesh", "{name | path, lod?}", "a mesh as base64 arrays (large)"},
+        {"model.mesh", "{name | path, lod?, places?}", "a mesh as base64 arrays (large)"},
         {"model.textures", "{files[], size}", "textures as pictures (large)"},
         {"icon.get", "{name, size?}", "a picture of the game as PNG"},
         {"icon.many", "{names[], size?}", "several"},

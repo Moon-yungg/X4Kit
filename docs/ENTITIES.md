@@ -126,6 +126,12 @@ the surface, and decides what the file needs:
   medians over the game's models): 2.7 m for the folding medium turrets of S and M ships, which the game puts into hollows,
   1.3 and 0.3 m for medium and small weapons, 0.4 m for large turrets, nothing for shields and the medium turrets of L and XL.
 
+The 3D view shows them before they are saved: the page sends its own places along (`places` of `model.mesh` and
+`model.slots`, `ModelOptions::places`), which stand in for those of the file. A new one gets the equipment "Fill empty
+slots" would choose, a ring marks it through the hull, and grips (three's `TransformControls`) move and turn it. What hangs
+there follows at once; the form hears of it when the grip is let go, one undo step each. The game's places have the turning
+grips only.
+
 Not covered: whether the game's ship menu takes such a place everywhere, what happens to ships in a saved game, and
 whether NPC ships fill it (loadouts name groups and counts). That needs a run in the game.
 

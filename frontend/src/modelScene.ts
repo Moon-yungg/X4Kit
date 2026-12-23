@@ -1,9 +1,9 @@
 // The three.js side of the 3D view (ModelView.tsx): the parts a model.mesh answer describes, as meshes in one scene.
 // Parts come and go one by one (a slot's equipment is exchanged); the camera stays where it is unless told to fit.
 import {
-  BackSide, Box3, BufferAttribute, BufferGeometry, Color, DirectionalLight, DoubleSide, Float16BufferAttribute, GridHelper, HalfFloatType,
+  BackSide, Box3, BufferAttribute, BufferGeometry, CanvasTexture, Color, DirectionalLight, DoubleSide, Float16BufferAttribute, GridHelper, HalfFloatType,
   HemisphereLight, Mesh, MeshBasicMaterial,
-  MeshStandardMaterial, NeutralToneMapping, NoToneMapping, PerspectiveCamera, PMREMGenerator, Quaternion, Raycaster, Scene, Sphere, SphereGeometry,
+  MeshStandardMaterial, NeutralToneMapping, NoToneMapping, Object3D, PerspectiveCamera, PMREMGenerator, Quaternion, Raycaster, Scene, Sphere, SphereGeometry, Sprite, SpriteMaterial,
   Vector2, Vector3, WebGLRenderer, WebGLRenderTarget, type Material,
 } from "three";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
@@ -12,6 +12,7 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { wheelZoomsAlways } from "./orbitWheel";
 import { inverse, rotate, times, type Quat } from "./angles";
 import { cellsOf, RangeView, type Aim, type Sight } from "./firingRange";
@@ -40,6 +41,7 @@ export interface Part {
   error?: string;
   slot?: string;     // where it is attached: "con_engine_01", nested "con_a/con_b"; empty for the model's own
   turn?: Quat;       // the rotation of the ship's place it hangs at, as it was read; game space
+  at?: [number, number, number];  // and where that place was
   light?: boolean;   // every group is an effect
   hidden?: boolean;  // never drawn (collision, triggers)
 }
@@ -93,6 +95,7 @@ declare global {
       sun(x: number, y: number, z: number): void;  // where it stands, for "space"
       // moves what moves to where it is after so many seconds, and keeps it there
       at(seconds: number | null): void;
+      grip(): string | null;  // the grip of a place the mouse is over
       stats(): {
         meshes: number; visible: number; total: number; triangles: number; drawn: number; vertices: number;
         light: number; canvas: number[]; camera: number[]; size: number[] | null;
@@ -184,6 +187,11 @@ class DarkSky extends Scene {
   }
 }
 
+// a place that can be taken hold of; game space
+export interface Handle { name: string; at: [number, number, number]; turn: Quat }
+export type HandleMode = "translate" | "rotate";
+export interface Mark { name: string; at: [number, number, number] }
+
 export interface Stand { position: Vector3; target: Vector3; radius: number; spread: number }
 
 // The scene of one mesh answer. Draws only when something changed; no animation loop.
@@ -257,6 +265,7 @@ export class ModelScene {
       this.sun.position.set(x, y, z);
       this.draw();
     },
+    grip: () => this.gizmo?.axis ?? null,
     at: (seconds: number | null) => {
       this.held = seconds;
       if (seconds !== null) this.game?.advance((this.seconds = seconds));
@@ -345,12 +354,22 @@ export class ModelScene {
   private onSpot: ((at: [number, number, number], normal: [number, number, number]) => void) | null = null;
   private down: [number, number] | null = null;
   private spot = (e: PointerEvent) => {
-    if (e.type === "pointerdown") return void (this.down = e.button === 0 && this.onSpot ? [e.clientX, e.clientY] : null);
+    if (e.type === "pointerdown") return void (this.down = e.button === 0 && (this.onSpot || (this.marks.length && !this.gizmo?.axis)) ? [e.clientX, e.clientY] : null);
     const from = this.down;
     this.down = null;
-    if (!from || !this.onSpot || Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 4) return;  // (a drag turns the view)
+    if (!from || Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 4) return;  // (a drag turns the view)
     const r = this.renderer.domElement.getBoundingClientRect(), ray = new Raycaster();
     this.camera.updateMatrixWorld();
+    if (!this.onSpot) {
+      let best = "", least = 14;  // pixels
+      for (const { name, at } of this.marks) {
+        const p = new Vector3(at[0], at[1], -at[2]).project(this.camera);
+        const d = Math.hypot(((p.x + 1) / 2) * r.width + r.left - e.clientX, ((1 - p.y) / 2) * r.height + r.top - e.clientY);
+        if (p.z < 1 && d < least) best = name, least = d;
+      }
+      if (best) this.onMark?.(best);
+      return;
+    }
     ray.setFromCamera(new Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), this.camera);
     const hull = [...this.meshes.values()].filter(({ part, mesh }) => mesh.visible && !startsHidden(part) && !part.slot);
     const parts = new Map(hull.map(({ part, mesh }) => [mesh as unknown, part]));
@@ -364,13 +383,97 @@ export class ModelScene {
     }
   };
 
+  // places marked with a ring, seen through the hull; a click chooses one
+  onMark: ((name: string) => void) | null = null;
+  private marks: readonly Mark[] = [];
+  private rings: Sprite[] = [];
+  private ring: SpriteMaterial | null = null;
+  setMarks(marks: readonly Mark[]) {
+    if (marks === this.marks) return;
+    this.marks = marks;
+    this.scene.remove(...this.rings);
+    if (marks.length && !this.ring) {
+      const c = document.createElement("canvas"), g = c.getContext("2d")!;
+      c.width = c.height = 64;
+      const circle = (radius: number, width: number, colour: string) => {
+        g.beginPath();
+        g.arc(32, 32, radius, 0, Math.PI * 2);
+        g.lineWidth = width;
+        g.strokeStyle = colour;
+        g.stroke();
+      };
+      circle(22, 14, `#${cssColor("--model-background").getHexString()}`);
+      circle(22, 7, `#${cssColor("--model-mark").getHexString()}`);
+      circle(3, 7, `#${cssColor("--model-mark").getHexString()}`);
+      this.ring = new SpriteMaterial({ map: new CanvasTexture(c), sizeAttenuation: false, depthTest: false, depthWrite: false, toneMapped: false });
+      this.ring.map!.colorSpace = "srgb";
+    }
+    this.rings = marks.map(({ at }) => {
+      const s = new Sprite(this.ring!);
+      s.position.set(at[0], at[1], -at[2]);
+      s.scale.setScalar(0.045);
+      s.renderOrder = 20;
+      return s;
+    });
+    this.scene.add(...this.rings);
+    this.draw();
+  }
+
+  // grips at a place: what hangs there follows them at once, the page hears of it when they are let go
+  onHandle: ((name: string, at: [number, number, number], turn: Quat, mode: HandleMode) => void) | null = null;
+  private handle: Handle | null = null;
+  private held3d = new Object3D();
+  private gizmo: TransformControls | null = null;
+  setHandle(handle: Handle | null, mode: HandleMode) {
+    if (!handle && !this.gizmo) return;
+    if (!this.gizmo) {
+      this.gizmo = new TransformControls(this.camera, this.renderer.domElement);
+      this.gizmo.setSpace("local");
+      this.gizmo.setSize(0.8);
+      this.scene.add(this.held3d, this.gizmo.getHelper());
+      this.gizmo.addEventListener("change", this.draw);
+      this.gizmo.addEventListener("objectChange", () => {
+        if (!this.handle) return;
+        const key = this.handle.name.toLowerCase();
+        this.turns = new Map(this.turns).set(key, this.grip());
+        for (const { part, mesh } of this.meshes.values()) if ((part.slot ?? "").split("/")[0].toLowerCase() === key) this.turnPart(part, mesh);
+      });
+      this.gizmo.addEventListener("dragging-changed", (e) => {
+        const on = !!(e as unknown as { value: boolean }).value;
+        this.controls.enabled = !on;
+        cancelAnimationFrame(this.turning);
+        // (the range looks around for what is in the way: too much for every step)
+        if (this.ranges) this.ranges.group.visible = !on;
+        if (on || !this.handle) return;
+        this.stale = true;
+        const { at, turn } = this.grip();
+        this.onHandle?.(this.handle.name, at, turn, this.gizmo!.mode as HandleMode);
+      });
+    }
+    this.handle = handle;
+    if (handle && !this.gizmo.dragging) {
+      this.held3d.position.set(handle.at[0], handle.at[1], -handle.at[2]);
+      this.held3d.quaternion.set(-handle.turn[0], -handle.turn[1], handle.turn[2], handle.turn[3]).normalize();
+      this.held3d.updateMatrixWorld();
+    }
+    this.gizmo.setMode(mode);
+    if (handle) this.gizmo.attach(this.held3d);
+    else this.gizmo.detach();
+    this.draw();
+  }
+  private grip(): { at: [number, number, number]; turn: Quat } {
+    const { position: p, quaternion: q } = this.held3d;
+    return { at: [p.x, p.y, -p.z], turn: [-q.x, -q.y, q.z, q.w] };
+  }
+
   private turnPart(p: ShownPart, mesh: Mesh) {
     const to = p.slot && p.turn ? this.turns.get(p.slot.split("/")[0].toLowerCase()) : undefined;
     if (to) {
       const [x, y, z, w] = times(to.turn, inverse(p.turn!));
       mesh.quaternion.set(-x, -y, z, w).normalize();  // (z is mirrored here)
       const at = new Vector3(to.at[0], to.at[1], -to.at[2]);
-      mesh.position.copy(at).sub(at.clone().applyQuaternion(mesh.quaternion));
+      const was = p.at ? new Vector3(p.at[0], p.at[1], -p.at[2]) : at.clone();
+      mesh.position.copy(at).sub(was.applyQuaternion(mesh.quaternion));
     } else {
       mesh.quaternion.copy(new Quaternion());
       mesh.position.set(0, 0, 0);
@@ -770,6 +873,9 @@ export class ModelScene {
     document.removeEventListener("visibilitychange", this.move);
     this.resize.disconnect();
     this.controls.dispose();
+    this.gizmo?.dispose();
+    this.ring?.map?.dispose();
+    this.ring?.dispose();
     for (const [id, m] of this.meshes) this.remove(id, m);
     this.grid?.dispose();
     this.ranges?.dispose();

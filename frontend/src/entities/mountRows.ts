@@ -1,5 +1,5 @@
 // The rows of a ship's "mounts" (core/src/entities/ships.cpp): what hangs at a place, and which is its twin.
-import { anglesText, mirrored, readAngles, standingOn } from "../angles";
+import { anglesText, mirrored, readAngles, standingOn, type Angles } from "../angles";
 import { textValue, type Row } from "./model";
 
 export type MountKind = "turret" | "weapon" | "engine" | "shield";
@@ -74,6 +74,17 @@ export function groupsFor(r: Row, rows: Row[]): string[] {
 export function freshGroup(rows: Row[]): string {
   const used = new Set(rows.flatMap((r) => wordsOf(r, "group")));
   for (let i = 1; ; ++i) if (!used.has(`group_x4kit_${String(i).padStart(2, "0")}`)) return `group_x4kit_${String(i).padStart(2, "0")}`;
+}
+
+// a place moved or turned, and with `both` its twin on the other side alike. The game's own places only turn
+export function placed(rows: Row[], row: Row, to: { at?: Point; turn?: Angles }, both: boolean): Row[] {
+  const twin = both ? partnerOf(row, rows) : undefined;
+  const put = (r: Row, side: 1 | -1): Row => ({
+    ...r,
+    ...(to.at && isOwnPlace(r) ? { x: metres(side * to.at[0]), y: metres(to.at[1]), z: metres(to.at[2]) } : {}),
+    ...(to.turn ? { turn: textValue(anglesText(side === 1 ? to.turn : mirrored(to.turn))) } : {}),
+  });
+  return rows.map((r) => (r === row ? put(r, 1) : r === twin ? put(r, -1) : r));
 }
 
 const metres = (v: number) => textValue(String(Math.round(v * 1000) / 1000 || 0));

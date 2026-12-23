@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { atRest, band, braking, Firing, fireOf, flightOf, fly, halfTurn, onCurve, runUp, withShot, type Numbers, type PlayItem, type Shot } from "./play";
+import { atRest, band, braking, drift, Firing, fireOf, flightOf, fly, halfTurn, onCurve, runUp, withShot, type Numbers, type PlayItem, type Shot } from "./play";
 
 const gun = (values: Numbers, shot: Partial<Shot>): PlayItem => ({ macro: "g", class: "weapon", values, shot: { macro: "b", missile: false, attached: false, ...shot } });
 const heat = (coolrate: number, cooldelay = 1, reenable = 8000): Numbers => ({ overheat: 10000, cooldelay, overheat_cooldelay: 2, coolrate, reenable });
@@ -83,7 +83,7 @@ describe("flight", () => {
     expect(stop.time).toBeCloseTo(f.speed / f.braking, 1);
     expect(braking(f, f.travel).distance).toBeGreaterThan(stop.distance);
   });
-  it("boosts until the store is empty, and travels after charging", () => {
+  it("boosts until the store is empty, and travels at once", () => {
     let m = atRest(f);
     const on = { throttle: 1, yaw: 0, pitch: 0, roll: 0 };
     for (let i = 0; i < 500; ++i) m = fly(f, m, { ...on, boost: true }, 0.01);
@@ -91,10 +91,16 @@ describe("flight", () => {
     for (let i = 0; i < 800; ++i) m = fly(f, m, { ...on, boost: true }, 0.01);
     expect(m.boosting).toBe(false);
     m = atRest(f);
-    for (let i = 0; i < 590; ++i) m = fly(f, m, { ...on, travel: true }, 0.01);
-    expect(m.travelling).toBe(false);
-    for (let i = 0; i < 4200; ++i) m = fly(f, m, { ...on, travel: true }, 0.01);
-    expect(m.speed).toBeCloseTo(f.travel, 0);
+    const travel = (seconds: number) => {
+      for (let i = 0; i < seconds * 100; ++i) m = fly(f, m, { ...on, throttle: 0, travel: true }, 0.01);
+      return m.speed;
+    };
+    // faster from the first moment, without a rest at the usual top speed, and there after charge + attack
+    expect(travel(1)).toBeGreaterThan(0);
+    const early = travel(4);
+    expect(early).toBeLessThan(travel(1));
+    expect(travel(f.travelCharge + f.travelAttack - 7)).toBeLessThan(f.travel);
+    expect(travel(1.5)).toBeCloseTo(f.travel, 0);
   });
   it("turns", () => {
     expect(halfTurn(60, 1e9)).toBeCloseTo(3, 2);
@@ -105,4 +111,12 @@ describe("flight", () => {
     expect(onCurve([[1, 1], [2, 3]], 1.5)).toBe(2);
     expect(onCurve([], 5)).toBe(1);
   });
+});
+
+it("the dust passes no faster than the eye can follow", () => {
+  expect(drift(0, 327, 20)).toBe(0);
+  expect(drift(327, 327, 20)).toBe(16);
+  expect(drift(4 * 327, 327, 20)).toBe(32);  // boost: more, but not four times
+  expect(drift(-100, 327, 20)).toBeCloseTo(-4.9, 1);
+  expect(drift(50, 100, 300)).toBe(50);  // a large ship: as it is
 });

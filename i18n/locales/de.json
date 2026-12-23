@@ -3531,11 +3531,13 @@
   "Add a place": "Platz hinzufügen",
   "Click the spot on the hull in the 3D view.": "Klicke in der 3D-Ansicht auf die Stelle am Rumpf.",
   "Remove this place": "Diesen Platz entfernen",
-  "After saving, the 3D view can show equipment there.": "Nach dem Speichern kann die 3D-Ansicht dort Ausrüstung zeigen.",
   "Fitted together with": "Zusammen ausgerüstet mit",
   "On large ships the game fits the places of a group together: all get the same equipment.": "Auf großen Schiffen rüstet das Spiel die Plätze einer Gruppe zusammen aus: Alle bekommen dieselbe Ausrüstung.",
   "nothing, on its own": "nichts, für sich allein",
   "new": "neu",
   "Each place's turn, pitch and roll in degrees, and new places. All variants of the ship with the same hull share them.": "Drehung, Neigung und Rollen jedes Platzes in Grad, und neue Plätze. Alle Varianten des Schiffs mit demselben Rumpf teilen sie.",
-  "X4Kit is free software: its source code is public. Mods made with it are yours. Parts of the interface come from CDKit, by Daebak and Dofo7777.": "X4Kit ist freie Software: Der Quellcode ist öffentlich. Mods, die du damit machst, gehören dir. Teile der Oberfläche stammen aus CDKit, von Daebak und Dofo7777."
+  "X4Kit is free software: its source code is public. Mods made with it are yours. Parts of the interface come from CDKit, by Daebak and Dofo7777.": "X4Kit ist freie Software: Der Quellcode ist öffentlich. Mods, die du damit machst, gehören dir. Teile der Oberfläche stammen aus CDKit, von Daebak und Dofo7777.",
+  "Move the place": "Platz verschieben",
+  "Turn the place": "Platz drehen",
+  "%1 % of its top speed": "%1 % des Reisetempos"
 }

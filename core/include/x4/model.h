@@ -45,8 +45,18 @@ struct ModelPart {
     std::string error;       // why it is not in the export (missing file, parse error, unresolved parent)
     std::string slot;        // where its component is attached: "con_engine_01", nested "con_a/con_b"; empty for the
                              // model's own parts (ModelOptions::connected adds the others, after them)
+    std::array<float, 3> slot_at{0, 0, 0};       // and where it is
     std::array<float, 4> slot_turn{0, 0, 0, 1};  // the rotation of the root component's connection that slot begins at
 };
+
+// A place for equipment that is not in the game's files yet, or differs there: an unsaved one (docs/ENTITIES.md, "New places")
+struct ModelPlace {
+    std::string name, tags, group;
+    std::array<float, 3> at{0, 0, 0};
+    std::array<float, 4> turn{0, 0, 0, 1};
+};
+// the names of all places X4Kit makes start with this
+inline constexpr std::string_view kOwnPlace = "con_x4kit_";
 
 struct ModelOptions {
     int lod = 0;
@@ -63,6 +73,8 @@ struct ModelOptions {
     // when not empty: only what hangs on these connections of the model, without its own parts (a view that swaps one
     // slot of a big ship)
     std::set<std::string> only;
+    // when set: X4Kit's own places are these, whatever the game's files say (a name without kOwnPlace throws Error)
+    std::optional<std::vector<ModelPlace>> places;
 };
 
 // a macro attached to the model (ModelOptions::connected)
@@ -114,7 +126,8 @@ struct EquipmentSlots {
 };
 
 // the slots of a ship (any macro); throws Error for an unknown one
-EquipmentSlots equipment_slots(const GameFs& fs, const AssetIndex& index, std::string_view macro, const std::string& loadout = {});
+EquipmentSlots equipment_slots(const GameFs& fs, const AssetIndex& index, std::string_view macro, const std::string& loadout = {},
+                               std::optional<std::vector<ModelPlace>> places = {});
 
 // How far a weapon's parts turn, by the <restrictions> of its component's connections: degrees from ahead, up and to the
 // right positive. A range that is not there is all around

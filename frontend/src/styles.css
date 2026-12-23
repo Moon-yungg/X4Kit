@@ -89,6 +89,7 @@ h2 { font-size: var(--size); color: var(--text-dim); margin: 12px 0 6px; }
   --model-grid: #2d2f35;
   --model-grid-axis: #4a4d56;
   --model-side-width: 280px;
+  --model-mark: #ffc83d;
   --model-range: #4dc3ff;
   --model-range-blocked: #ff3b3b;
   --model-dust: #9aa3b5;
