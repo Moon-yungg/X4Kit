@@ -19,6 +19,13 @@ same commit built is not built anew.
 The release's number (`X4KIT_BUILD_NUMBER`) is one more than the newest release's; editor and feed must carry the same one.
 A build of one's own has 0: it can look, but never offers an update to itself.
 
+## Nexus Mods
+
+Nexus takes no program that updates itself ("auto update" does not count as crucial, File Submission Guidelines, read 23 Dec
+2026). `python scripts/deploy.py --nexus` builds without it (`-DX4KIT_UPDATES=OFF`: `host/updater_none.cpp` in place of
+`updater.cpp`, no WinHTTP, no update section in the settings), checks that nothing of it is left, and writes
+`build/deploy/nexus/X4Kit-X.Y.Z.zip`. It is uploaded by hand. The page has to carry the tag "AI-Generated Content".
+
 ## How X4Kit updates
 
 `host/updater.*` (WinHTTP, a worker thread), `host/update_feed.*` (what is accepted), `host/update_install.*` (the files);

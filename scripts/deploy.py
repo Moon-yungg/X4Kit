@@ -3,6 +3,8 @@
     python scripts/deploy.py --dry-run     everything but the publishing: build/deploy/vX.Y.Z/
     python scripts/deploy.py               also publishes it in Moon-yungg/X4Kit-Releases
       [--no-verify]                        without checking the installed game
+    python scripts/deploy.py --nexus       the package for Nexus Mods, which takes no program that updates itself:
+                                           build/deploy/nexus/X4Kit-X.Y.Z.zip, to be uploaded by hand
 
 After CDKit's scripts/deploy.py. A release has a folder of its own for the build, so the X4Kit one works with stays.
 """
@@ -93,10 +95,10 @@ def identity(dry):
     return version, tag, number_of_next(there), notes[1].strip()
 
 
-def build(number, out):
+def build(number, out, updates=True):
     script = out / "build.bat"
     script.write_text(f'@echo off\r\ncall "{VCVARS}" >nul || exit /b 1\r\ncd /d "{ROOT}"\r\n'
-                      f'cmake -S . -B "{BUILD}" -G Ninja -DCMAKE_CXX_COMPILER=cl -DCMAKE_BUILD_TYPE=Release -DX4KIT_BUILD_NUMBER={number} || exit /b 1\r\n'
+                      f'cmake -S . -B "{BUILD}" -G Ninja -DCMAKE_CXX_COMPILER=cl -DCMAKE_BUILD_TYPE=Release -DX4KIT_BUILD_NUMBER={number} -DX4KIT_UPDATES={"ON" if updates else "OFF"} || exit /b 1\r\n'
                       f'cmake --build "{BUILD}" || exit /b 1\r\nctest --test-dir "{BUILD}" --output-on-failure || exit /b 1\r\n', encoding="ascii")
     log = out / "build.log"
     checks = [subprocess.Popen(["cmd", "/c", "npm", "run", "-s", c], cwd=ROOT / "frontend", stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for c in ("typecheck", "test")] if (ROOT / "frontend/node_modules").exists() else []
@@ -111,17 +113,20 @@ def build(number, out):
             sys.exit(f"the build or its tests failed: {log}\n" + log.read_text(encoding="utf-8", errors="replace")[-3000:])
 
 
-def pack(out):
+def pack(out, name="X4Kit.zip"):
     where = BUILD / "bin"
     files = [where / p for p in PROGRAMS] + sorted(f for f in (where / "web").rglob("*") if f.is_file())
     for needed in PROGRAMS + ["web/index.html", "web/licenses.json", "web/locales/de.json"]:
         if not (where / needed).exists():
             sys.exit(f"the build has no {needed}")
-    archive = out / "X4Kit.zip"
+    archive = out / name
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for f in files:
             z.write(f, f.relative_to(where).as_posix())
-        z.write(ROOT / "CHANGELOG.md", "CHANGELOG.md")
+        said = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        if BUILD.name == "build-nexus":  # (says nothing of an updater this one does not have)
+            said = "".join(l for l in said.splitlines(True) if "looks for its own new versions" not in l and "deploy.py" not in l and "the release notes, and X4Kit" not in l)
+        z.writestr("CHANGELOG.md", said)
     # nobody's own paths in what is given away: MSVC writes the source folder into __FILE__ and the .pdb's name
     for f in files:
         if f.suffix in (".exe", ".js", ".json", ".html", ".css") and re.search(rb"(?i)[a-z]:[\\/]+users[\\/]", f.read_bytes()):
@@ -162,11 +167,32 @@ def publish(tag, version, files, notes):
     print(f"  {PAGE}/tag/{tag}")
 
 
+def nexus():
+    global BUILD
+    BUILD = ROOT / "build" / "deploy" / "build-nexus"
+    version = re.search(r"project\(X4Kit VERSION ([\d.]+)", (ROOT / "CMakeLists.txt").read_text(encoding="utf-8"))[1]
+    out = ROOT / "build" / "deploy" / "nexus"
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    step("build and tests, without the updater")
+    build(0, out, updates=False)
+    for p in PROGRAMS:
+        data = (BUILD / "bin" / p).read_bytes().lower()
+        if b"winhttp" in data or b"latest.json" in data:
+            sys.exit(f"{p} still holds the updater")
+    step("package")
+    pack(out, f"X4Kit-{version}.zip")
+    print(f"  {out}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--no-verify", action="store_true")
+    ap.add_argument("--nexus", action="store_true")
     args = ap.parse_args()
+    if args.nexus:
+        return nexus()
     step("identity")
     version, tag, number, notes = identity(args.dry_run)
     print(f"  {tag}, number {number}")

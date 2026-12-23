@@ -11,7 +11,7 @@ import { openDocument } from "./workbench";
 import { dirtyDocs, unfinishedDocs } from "../entities/drafts";
 
 export interface UpdateState {
-  state: "idle" | "checking" | "upToDate" | "ownBuild" | "available" | "downloading" | "ready" | "failed";
+  state: "none" | "idle" | "checking" | "upToDate" | "ownBuild" | "available" | "downloading" | "ready" | "failed";
   version: string;
   build: number;  // 0: built by oneself, never updates
   error: string;
@@ -122,9 +122,9 @@ export function UpdateCard({ settings }: { settings: Settings | null }) {
 
 export function UpdateSection({ settings, busy }: { settings: Settings; busy: boolean }) {
   const u = useUpdate();
-  if (!u) return null;
+  if (!u || u.state === "none") return null;  // (a build for a place that allows no updater: host/updater_none.cpp)
   const said: Record<UpdateState["state"], string> = {
-    idle: "", available: headline(u), ready: headline(u), downloading: t("Downloading X4Kit %1", u.offer.version), checking: t("Asking GitHub \u2026"),
+    none: "", idle: "", available: headline(u), ready: headline(u), downloading: t("Downloading X4Kit %1", u.offer.version), checking: t("Asking GitHub \u2026"),
     upToDate: t("This is the newest version."), failed: t(u.error),
     ownBuild: t("The newest release is %1. A version you built yourself does not update itself.", u.offer.version),
   };

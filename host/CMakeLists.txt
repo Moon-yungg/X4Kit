@@ -16,6 +16,11 @@ if(NOT EXISTS ${CMAKE_SOURCE_DIR}/third_party/json/single_include/nlohmann/json.
 endif()
 
 # every request of the editor and the MCP server over them: the editor and x4kit-cli share it
+option(X4KIT_UPDATES "X4Kit looks for its own new versions" ON)  # OFF: Nexus Mods (docs/RELEASING.md)
+set(X4KIT_UPDATER updater.cpp)
+if(NOT X4KIT_UPDATES)
+    set(X4KIT_UPDATER updater_none.cpp)
+endif()
 add_library(x4_backend STATIC
     backend.cpp
     editor_pipe.cpp
@@ -24,7 +29,7 @@ add_library(x4_backend STATIC
     settings.cpp
     update_feed.cpp
     update_install.cpp
-    updater.cpp
+    ${X4KIT_UPDATER}
     icons.cpp
     entities.cpp
     interface.cpp
@@ -42,7 +47,10 @@ target_include_directories(x4_backend PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${WEBVI
 target_include_directories(x4_backend SYSTEM PUBLIC ${CMAKE_SOURCE_DIR}/third_party/json/single_include)
 target_compile_options(x4_backend PRIVATE ${X4K_WARNINGS})
 target_compile_definitions(x4_backend PRIVATE X4KIT_VERSION="${PROJECT_VERSION}")
-target_link_libraries(x4_backend PUBLIC x4_core shlwapi shell32 ole32 user32 gdi32 advapi32 winhttp bcrypt)
+target_link_libraries(x4_backend PUBLIC x4_core shlwapi shell32 ole32 user32 gdi32 advapi32 bcrypt)
+if(X4KIT_UPDATES)
+    target_link_libraries(x4_backend PUBLIC winhttp)
+endif()
 # the running number of a release, given by scripts/deploy.py; 0: a build of one's own, which never updates itself
 set(X4KIT_BUILD_NUMBER 0 CACHE STRING "number of the release (docs/RELEASING.md)")
 set_source_files_properties(updater.cpp PROPERTIES COMPILE_DEFINITIONS X4KIT_BUILD_NUMBER=${X4KIT_BUILD_NUMBER})
