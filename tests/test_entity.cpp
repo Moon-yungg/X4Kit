@@ -1,5 +1,6 @@
 // entities as forms: values from the merged game, edits back into documents, the patch they make
 #include <set>
+#include <cmath>
 #include <algorithm>
 #include <fstream>
 #include <functional>
