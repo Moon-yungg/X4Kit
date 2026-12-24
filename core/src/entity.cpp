@@ -1727,6 +1727,39 @@ void settle_limits(pugi::xml_node component, const std::vector<EntityChange>& ch
 
 }  // namespace
 
+// Turrets get their targets from the script of the ship's defence officer, and a ship has one when a connection says
+// "defence": its own or one of its class in defaults.xml, where ships of size S have none
+bool EntityStore::lacks_officer(const pugi::xml_node& component, const std::string& ship_class) const {
+    constexpr const char* kDefaults = "libraries/defaults.xml";
+    auto any = [](const pugi::xml_node& connections, const char* tag) {
+        for (auto c : connections.children("connection")) {
+            std::istringstream words(c.attribute("tags").value());
+            bool found = false, part = false;
+            for (std::string w; words >> w;) found |= w == tag, part |= w == "part";
+            if (found && !part) return true;
+        }
+        return false;
+    };
+    const auto own = component.child("connections");
+    if (!ship_class.starts_with("ship_") || !any(own, "turret") || any(own, "defence") || !exists(kDefaults)) return false;
+    const auto defaults = document(kDefaults);
+    const auto of_class = defaults->document_element().find_child_by_attribute("dataset", "class", ship_class.c_str());
+    return of_class && !any(of_class.child("connections"), "defence");
+}
+
+bool EntityStore::turrets_without_officer(const EntityKind& kind, std::string_view id) const {
+    const auto rows = document(kind.file);
+    std::string name;
+    const auto file = macro_path(kind, find_row(*rows, kind, id), &name);
+    if (file.empty()) return false;
+    const auto macros = document(file);
+    const auto macro = macro_element(*macros, name);
+    const auto path = component_path(macro);
+    if (path.empty()) return false;
+    const auto components = document(path);
+    return lacks_officer(find_component(*components, macro.child("component").attribute("ref").value()), macro.attribute("class").value());
+}
+
 EditedFiles EntityStore::edit(const EntityKind& kind, std::string_view id, const std::vector<EntityChange>& changes, int lang) const {
     EditedFiles files;
     edit_into(files, kind, id, changes, lang);
@@ -1780,8 +1813,16 @@ void EntityStore::edit_into(EditedFiles& files, const EntityKind& kind, std::str
                     base_component = find_component(*base_component_doc, component.attribute("name").value());
                 }
             }
-            if (f->type == FieldType::Rows) set_fixed_rows(component, base_component, *f, change.value, kind);
-            else {
+            if (f->type == FieldType::Rows) {
+                set_fixed_rows(component, base_component, *f, change.value, kind);  // (the officer's place, a name of X4Kit's own, went with it)
+                const auto macro = macro_element(files.contains(macro_file) ? *files.at(macro_file) : *document(macro_file), macro_name);
+                if (!f->own_rows.empty() && lacks_officer(component, macro.attribute("class").value())) {
+                    auto place = component.child("connections").append_child("connection");
+                    place.append_attribute("name").set_value((f->own_rows + "defence").c_str());
+                    place.append_attribute("tags").set_value("defence");
+                    place.append_attribute("value").set_value("-1");
+                }
+            } else {
                 check_value(*f, change.value);
                 if (base_component && same_input(change.value, value_of(*f, base_component, lang))) restore(component, base_component, *f, kind);
                 else {
@@ -2162,7 +2203,9 @@ std::vector<EntityStore::Contradiction> EntityStore::contradictions(int lang) co
             for (auto& f : s.fields) {
                 if (f.type != FieldType::Rows) continue;
                 const auto game = d->game_values.find(f.key);
-                for (auto& row : d->values.at(f.key).rows)
+                const auto now = d->values.find(f.key);
+                if (now == d->values.end()) continue;  // (a list the entity has not, as an imported ship)
+                for (auto& row : now->second.rows)
                     check(f.columns, row, [&](auto&) { return game != d->game_values.end() && std::find(game->second.rows.begin(), game->second.rows.end(), row) != game->second.rows.end(); });
             }
         }

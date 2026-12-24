@@ -1,5 +1,6 @@
 // An imported character: its look, its name, where it appears; read again from its file, or out of the mod
 import { lazy, Suspense, useEffect, useState } from "react";
+import { openInBlender } from "../blender";
 import { request } from "../bridge";
 import { discard, endStep, forgetSaved, isDirty, justSaved, myCharacterDoc, redo, setField, undo, useDraft, useSaving } from "../entities/drafts";
 import { textValue, type Value } from "../entities/model";
@@ -99,6 +100,7 @@ export function MyCharacterDocument({ id }: { id: string }) {
         <IconButton icon={Glyph.Redo} label={t("Redo")} disabled={!draft.future.length} onClick={() => redo(doc)} />
         <ToolbarSpacer />
         {!c.variant && <Button icon={Glyph.Refresh} variant="quiet" disabled={busy || dirty || c.state === "missing" || c.state === "unknown"} title={c.source} onClick={() => void read()}>{t("Read the model again")}</Button>}
+        {!c.variant && <Button icon={Glyph.Cube} variant="quiet" disabled={busy || dirty || c.state === "missing" || c.state === "unknown"} title={t("Every save there shows here at once")} onClick={() => void openInBlender(c.source).catch(fail)}>{t("Open in Blender")}</Button>}
         {!c.variant && <Button icon={Glyph.PersonEdit} variant="quiet" disabled={busy || dirty}
           onClick={() => {
             startImport(c);

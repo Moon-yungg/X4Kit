@@ -40,6 +40,7 @@ add_library(x4_backend STATIC
     entities.cpp
     interface.cpp
     gametest.cpp
+    blender.cpp
     models.cpp
     missions.cpp
     scripts.cpp

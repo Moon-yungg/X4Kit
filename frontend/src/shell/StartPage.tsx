@@ -9,6 +9,7 @@ import { Glyph, glyph } from "../icons";
 import { pickFolder } from "../project";
 import { changeSettings, useSettings } from "../settings";
 import { Banner, Button, Spinner } from "../ui";
+import { NotLoadedNote } from "./NotLoadedNote";
 import { newMod, openMod, OpeningNote, useOpening } from "./ModDialogs";
 import { openDocument, setWorkbench } from "./workbench";
 
@@ -67,6 +68,7 @@ export function StartPage() {
         <h1>{game.project ? t("Mod: %1", game.project.name || game.project.id) : t("What do you want to change in X4?")}</h1>
         <p className="start-lead">{t("Pick something, edit it like a form, save. X4Kit writes the mod files for you.")}</p>
         {game.state === "error" && game.noGame && <FindGame />}
+        <NotLoadedNote />
         <UpdateCard settings={settings} />
         <Contact />
         <div className="start-topics">

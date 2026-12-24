@@ -22,9 +22,7 @@ namespace x4 {
 // the X4 folder: X4KIT_GAME, else the Steam libraries (app 392160); empty when not found
 std::filesystem::path find_game_folder();
 std::filesystem::path find_steam_folder();  // the installed Steam (registry; on Linux its usual folders), empty when there is none
-#ifndef _WIN32
-std::vector<std::filesystem::path> steam_library_folders();  // every library of every Steam here (the system's, Flatpak's, Snap's)
-#endif
+std::vector<std::filesystem::path> steam_library_folders();  // every library of every Steam here (on Linux the system's, Flatpak's, Snap's)
 // the X4 folder a player means by `p`: itself, one inside it or above it (a Steam library, "common", "extensions", X4.exe);
 // empty: there is none
 std::filesystem::path game_folder_near(const std::filesystem::path& p);
@@ -168,7 +166,7 @@ public:
     std::string game_version() const;  // version.dat, e.g. "800"
     const std::vector<Extension>& extensions() const { return all_; }     // every one found
     const std::vector<Extension>& load_order() const { return active_; }  // the active ones, in load order
-    const LeftOutMap& left_out() const { return left_out_; }  // switched on, and yet not in load_order()
+    const LeftOutMap& left_out() const { return left_out_; }  // switched on, and yet not loaded by the game: not in load_order(), but for the open project
     const std::vector<std::string>& warnings() const { return warnings_; }
     std::size_t catalog_count() const;
     std::size_t tombstones() const { return tombstones_; }  // base files deleted by a later 0-byte entry

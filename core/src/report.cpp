@@ -574,6 +574,11 @@ std::vector<Finding> find_gaps(const EntityStore& store, int lang) {
             if (auto tags = d->values.find("tags"); tags != d->values.end() && added && (" " + tags->second.text + " ").find(" noplayerblueprint ") != std::string::npos)
                 tell(false, {L("Players cannot get a blueprint of it."), {}}, L("Tags"));
         }
+        if (kind->id == "ship") try {
+            if (store.turrets_without_officer(*kind, change.id))
+                tell(true, {L("Its turrets never fire: ships of this size have no defence officer to give them targets. Move one of its turrets a little and save: X4Kit then adds the officer."), {}}, L("Places for equipment"));
+        } catch (const Error&) {  // (a file that cannot be read is told elsewhere)
+        }
         if (auto price = d->values.find("price_average"); price != d->values.end() && added && kind->id != "research" && number(price->second.text).value_or(0) <= 0)
             tell(false, {L("It has no price."), {}}, L("Price"));
         auto unset = [&](const char* key) {

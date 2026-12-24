@@ -124,7 +124,7 @@ json options_json(const x4::ShipImportOptions& o) {
 
 json parts_json(const std::vector<x4::WeaponPart>& parts) {
     json out = json::array();
-    for (auto& p : parts) out.push_back({{"name", p.name}, {"role", x4::to_string(p.role)}, {"parent", p.parent}});
+    for (auto& p : parts) out.push_back({{"name", p.name}, {"role", x4::to_string(p.role)}, {"parent", p.parent}, {"motion", p.motion}});
     return out;
 }
 
@@ -335,6 +335,7 @@ json Ships::handle(const ShipContext& ctx, const std::string& method, const json
             std::string state = "missing";
             if (const auto [size, time] = file_stamp(x4::utf8_path(s.source)); size) state = size == s.source_size && time == s.source_time ? "same" : "changed";
             out.push_back({{"id", s.id}, {"ware", s.ware}, {"like", s.like}, {"source", s.source}, {"state", state}, {"triangles", s.triangles},
+                           {"edited", x4::component_edited(ctx.project->folder, s)},
                            {"options", options_json(s.options)}});
         }
         return out;
@@ -378,6 +379,7 @@ json Ships::handle(const ShipContext& ctx, const std::string& method, const json
             for (auto& s : x4::project_ships(project.folder, kind))
                 if (s.id == params.value("id", std::string())) o = s.options, source = s.source;
             if (source.empty()) throw x4::Error("no such import");
+            if (const auto now = params.value("path", std::string()); !now.empty()) source = now;  // (what Blender wrote from it)
         }
         tell("read");
         const auto stamp = file_stamp(x4::utf8_path(source));

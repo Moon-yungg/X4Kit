@@ -127,7 +127,7 @@ const std::vector<McpMethod>& mcp_methods() {
         {"ship.template", "{kind, ware, glb?: false, seat?: false}", "a template's points and parts, and which of them can give way (shell)"},
         {"ship.preview", "{kind, path, options}", "how a model fits its template: points, checks, notes; not written"},
         {"ship.import", "{kind, path, options: {id, like, name, description, forward, up, fit, scale, points?, pieces?, bullet?, factions?, shell?, cockpit?, ships?}, again?, lang}", "an own .glb, .gltf, .fbx or .obj as a ship, station module, weapon, bridge, cockpit or room", true},
-        {"ship.reimport", "{kind, id, lang}", "reads the model again", true},
+        {"ship.reimport", "{kind, id, path?, lang}", "reads the model again, or another file for it from now on", true},
         {"ship.list", "{kind}", "the mod's imported ones"},
         {"ship.export", "{kind, ware, folder}", "one of the game's as a new .glb with its points", true},
         {"ship.remove", "{kind, id}", "takes an imported one out", true},

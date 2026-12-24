@@ -3,6 +3,7 @@
 // docs/formats/extensions.md
 #include <filesystem>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -41,12 +42,14 @@ std::vector<Extension> scan_extensions(const std::filesystem::path& dir, std::ve
 // upper case), each as soon as its dependencies are loaded. An extension whose required dependency is not active, or that
 // is part of a ring of dependencies or waits for one, is dropped with a warning; `left_out` says so by id. A version that
 // does not fit, of an extension or of the game (`game_version`, 900 = 9.00; 0: not known), only gives a warning.
+// Those in `keep` (ids as normalize_path gives them: the mod that is open) stay in all the same; `left_out` still says why
+// the game drops them.
 struct LeftOut {
     enum Why { Missing, Ring, Unreadable } why;
     std::string detail;  // Missing: the id it needs; Unreadable: the error
 };
 using LeftOutMap = std::map<std::string, LeftOut>;  // by Extension::id
 std::vector<Extension> load_order(std::vector<Extension> active, std::vector<std::string>& warnings, LeftOutMap* left_out = nullptr,
-                                  int game_version = 0);
+                                  int game_version = 0, const std::set<std::string>& keep = {});
 
 }  // namespace x4

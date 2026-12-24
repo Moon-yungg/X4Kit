@@ -95,7 +95,9 @@ bool id_fits_folder(const Extension& e) {
     return dir.empty() || id == dir || (!id.starts_with("ego_") && !dir.starts_with("ego_"));
 }
 
-std::vector<Extension> load_order(std::vector<Extension> active, std::vector<std::string>& warnings, LeftOutMap* left_out, int game_version) {
+std::vector<Extension> load_order(std::vector<Extension> active, std::vector<std::string>& warnings, LeftOutMap* left_out, int game_version,
+                                  const std::set<std::string>& keep) {
+    std::set<std::string> kept;  // told once
     // drop extensions missing a required dependency until nothing changes (a drop can orphan another)
     for (bool changed = true; changed;) {
         changed = false;
@@ -104,8 +106,11 @@ std::vector<Extension> load_order(std::vector<Extension> active, std::vector<std
         for (auto it = active.begin(); it != active.end(); ++it) {
             for (auto& d : it->dependencies) {
                 if (d.id.empty() || d.optional || ids.contains(normalize_path(d.id))) continue;
-                warnings.push_back(it->id + ": required dependency " + d.id + " is not active; not loaded");
+                const bool stays = keep.contains(normalize_path(it->id));
+                if (stays && !kept.insert(normalize_path(it->id)).second) break;
+                warnings.push_back(it->id + ": required dependency " + d.id + " is not active; " + (stays ? "the game does not load it" : "not loaded"));
                 if (left_out) (*left_out)[it->id] = {LeftOut::Missing, d.id};
+                if (stays) break;
                 active.erase(it);
                 changed = true;
                 break;
@@ -157,6 +162,19 @@ std::vector<Extension> load_order(std::vector<Extension> active, std::vector<std
                 loaded = true;
             }
             open = std::move(later);
+            if (loaded) continue;
+            // nothing moves any more: the open project goes on without what it waits for
+            for (auto it = open.begin(); it != open.end(); ++it) {
+                const auto id = normalize_path((*it)->id);
+                if (!keep.contains(id)) continue;
+                warnings.push_back((*it)->id + ": its dependencies go round in a circle or wait for one that does; the game does not load it");
+                if (left_out) (*left_out)[(*it)->id] = {LeftOut::Ring, ""};
+                done.insert(id);
+                out.push_back(**it);
+                open.erase(it);
+                loaded = true;
+                break;
+            }
         }
         for (auto* e : open) {
             if (left_out) (*left_out)[e->id] = {LeftOut::Ring, ""};

@@ -51,6 +51,20 @@ TEST(load_order_drops_missing_required_and_keeps_missing_optional) {
 }
 
 // X4.exe: a ring never becomes free, and neither does what waits for it; both stay out
+// the mod that is open is shown although the game leaves it out
+TEST(load_order_keeps_the_open_project) {
+    std::vector<std::string> w;
+    x4::LeftOutMap left;
+    auto order = x4::load_order({ext("Mine", {{"gone", false}, {"gone_too", false}}), ext("needs_mine", {{"mine", false}}), ext("b", {{"gone", false}})}, w, &left, 0, {"mine"});
+    CHECK_EQ(ids(order), std::string("Mine needs_mine "));
+    CHECK_EQ(w.size(), std::size_t(2));
+    CHECK(left.size() == 2 && left.at("Mine").why == x4::LeftOut::Missing && left.at("Mine").detail == "gone");
+    left.clear(), w.clear();
+    order = x4::load_order({ext("a", {{"mine", false}}), ext("mine", {{"a", false}}), ext("x", {{"y", false}}), ext("y", {{"x", false}})}, w, &left, 0, {"mine"});
+    CHECK_EQ(ids(order), std::string("mine a "));
+    CHECK(w.size() == 3 && left.size() == 3 && left.at("mine").why == x4::LeftOut::Ring && !left.contains("a"));
+}
+
 TEST(load_order_leaves_out_rings) {
     std::vector<std::string> w;
     auto order = x4::load_order({ext("a", {{"b", false}}), ext("b", {{"a", false}}), ext("c", {{"a", true}}), ext("d", {{"d", false}})}, w);

@@ -13,6 +13,7 @@ import { gameLanguage, useGame, useGeneration } from "../game";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { closeProject, installProject, packProject, pickFolder, unpackProject } from "../project";
+import { NotLoadedNote } from "./NotLoadedNote";
 import { Banner, Button, cx, EmptyState, EntityLink, IconButton, Skeleton, Spinner, toast } from "../ui";
 import { useViewState } from "../services/viewState";
 import { GameText, hasGameMarkup, plainText } from "../ui/GameText";
@@ -270,6 +271,7 @@ export function ModNavigator() {
           <IconButton icon={Glyph.Power} label={t("Close mod")} onClick={() => void guardDrafts().then((on) => on && closeProject()).catch(fail)} />
         </div>
       </div>
+      <NotLoadedNote className="mod-packed" />
       {project.packed && <PackedNote />}
       <div className={cx("section-title", "nav-section")}>{t("Changes")}{working && <> <Spinner /></>}</div>
       {!changes ? <Skeleton /> : changes.length ? <ChangeList changes={changes} /> : <EmptyState title={t("Nothing changed yet")} text={t("What you save shows up here.")} />}

@@ -3,6 +3,21 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.11]
+
+- Turrets on small (S) ships can fire. The game gives ships of that size no defence officer, and only that officer gives turrets
+  their targets: a turret added there folded out and never fired. X4Kit now adds the officer when you save a small ship with a
+  turret. The mod check names such ships made before: move one of the turrets a little and save.
+- Imported ships can keep moving parts: landing gear, canopy, ladder, docking and turret hatches. Choose under "Moving parts" which
+  piece of your model takes over which part of the template, or name the objects like the parts in your 3D program. Exporting a ship
+  of the game gives you its parts with the right names and joints.
+- Open in Blender: on the import pages, in the lists of your imported models and on your imported NPCs. Every save in Blender
+  (Ctrl+S) shows in X4Kit at once, on the import page as well as in your mod. "Rework it in Blender" starts from the ship, module or
+  weapon of the game you chose as the template. Your own file is never changed; Blender's files lie beside it as `<name>_x4kit`.
+- Fixed: `x4kit-cli check` stopped with an error for mods with an imported ship.
+- A mod you open is shown even when it needs an extension that is not installed. Until now nothing of it appeared, not even its
+  ships. The start page, "My mod" and the check now say what is missing, and that X4 does not load the mod without it.
+
 ## [0.9.10]
 
 - Every field now says what it does in the game, what a higher value changes and what happens when it is empty: rest the mouse on its

@@ -1,6 +1,7 @@
 // "Import an NPC": a .glb of one's own onto a game skeleton. One page: the file, whose body it gets, how it will
 // look beside the game's, only the bones that need a decision, its pictures, and where it appears.
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { openInBlender, useBlender } from "../blender";
 import { request } from "../bridge";
 import { gameLanguage, gameState } from "../game";
 import { t } from "../i18n";
@@ -95,7 +96,12 @@ export function ImportDocument({ id: page }: { id: string }) {
   useEffect(() => setTyped(c.source), [c.source]);
 
   const asked = useRef(0);  // an answer to an older question is dropped
-  const question = JSON.stringify([c.source, like, c.bones, c.rigidBone, c.bodyOnly && c.gameHead]);
+  const [saves, setSaves] = useState(0);  // how often Blender has written the file since
+  useBlender(c.source, (source) => {
+    change({ source });  // (the same model: the bones chosen for it stay)
+    setSaves((n) => n + 1);
+  });
+  const question = JSON.stringify([saves, c.source, like, c.bones, c.rigidBone, c.bodyOnly && c.gameHead]);
   useEffect(() => {
     const mine = ++asked.current;
     if (!c.source) {
@@ -215,6 +221,7 @@ export function ImportDocument({ id: page }: { id: string }) {
               <TextField value={typed} onChange={setTyped} ariaLabel={t("File")} placeholder={t("a .glb file")}
                 onBlur={() => choose(typed.trim())} onKeyDown={(e) => e.key === "Enter" && choose(typed.trim())} />
               <Button icon={Glyph.Folder} onClick={() => void pick().catch(fail)}>{t("Choose\u2026")}</Button>
+              <Button icon={Glyph.Cube} disabled={!c.source} title={t("Every save there shows here at once")} onClick={() => void openInBlender(c.source).catch(fail)}>{t("Open in Blender")}</Button>
             </div></div>
             <div className="form-row"><span className="form-label">{t("Name")}</span><div className="form-control">
               <TextField value={c.title} onChange={(title) => change({ title })} ariaLabel={t("Name")} placeholder={t("e.g. Stormtrooper")} />

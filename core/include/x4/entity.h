@@ -303,6 +303,9 @@ public:
     };
     std::vector<Contradiction> contradictions(int lang) const;
 
+    // a ship whose turrets fold out and never fire: it has nobody to give them targets (docs/ENTITIES.md, "Who fires the turrets")
+    bool turrets_without_officer(const EntityKind& kind, std::string_view id) const;
+
     // a {page,id} value as the player reads it; any other text as it is
     std::string readable(std::string_view raw, int lang, bool forms = false) const;  // forms: keep those by gender
 
@@ -345,6 +348,7 @@ private:
     std::string component_path(const pugi::xml_node& macro) const;
     std::string shot_path(const pugi::xml_node& macro, std::string* shot) const;
     pugi::xml_node shot_to_edit(EditedFiles& files, const std::string& macro_file, const std::string& macro) const;
+    bool lacks_officer(const pugi::xml_node& component, const std::string& ship_class) const;
     pugi::xml_node component_to_edit(EditedFiles& files, const std::string& macro_file, const std::string& macro) const;
     const char* group_of_macro(const EntityKind& kind, const pugi::xml_node& row) const;  // size group by macro class or component tags
     std::string icon_of(const EntityKind& kind, const pugi::xml_node& row) const;

@@ -50,16 +50,18 @@ struct ShipPoint {
     std::string partner;     // that partner's name
 };
 
-// one part of a weapon that a new one has as well: what stands still, turns, tilts or recoils
+// one part of a weapon that a new one has as well: what stands still, turns, tilts or recoils; of a ship: what an animation moves
+// (landing gear, canopy, hatches), behind the hull itself
 struct WeaponPart {
-    enum class Role { Still, Turns, Tilts, Recoils };
+    enum class Role { Still, Turns, Tilts, Recoils, Moves };
     std::string name;        // the part, "part_gun"
     std::string connection;  // the template's connection that holds it; empty: the template has no still part
     std::string parent;      // the WeaponPart it hangs on; empty: the component
     Role role = Role::Still;
-    Transform place;         // in the component, as the weapon stands when it is ready to fire
+    Transform place;         // in the component, as the weapon stands when it is ready to fire and the ship when it flies
+    std::string motion;      // Moves: its animation without the state, "landinggears", "cockpit", "dockingbay"
 };
-const char* to_string(WeaponPart::Role r);  // "still", "turns", "tilts", "recoils"
+const char* to_string(WeaponPart::Role r);  // "still", "turns", "tilts", "recoils", "moves"
 
 // what becomes of a part of a template that works by its own parts
 enum class ShellFate {
@@ -101,8 +103,8 @@ struct ShipTemplate {
     Bounds bounds;     // of `hull`
     std::vector<ShipPoint> points;
     bool points_stay = false;  // a pier: its arms are other components and stay, so its points do too
-    std::vector<WeaponPart> parts;     // of a weapon, parents first; the first is the still one
-    std::vector<AniTrack> animations;  // of a weapon's parts
+    std::vector<WeaponPart> parts;     // of a weapon or a ship with moving parts, parents first; the first is the still one
+    std::vector<AniTrack> animations;  // of these parts
     std::string bullet;                // of a weapon: the macro it fires
     std::vector<std::pair<std::string, Bounds>> boxes;  // invisible boxes a pier marks its room with: part, in the part
     // a template that keeps its working parts: `hull` is then only what gives way by default, and points stay
@@ -155,7 +157,7 @@ struct ShipImportOptions {
     bool allow_outside = false;  // the model may read files outside its folder (x4/scene.h)
     // the ship's picture in the menus (PNG, JPEG), e.g. rendered from the editor's 3D view; empty: the template's
     std::vector<std::uint8_t> picture;
-    // a weapon: which moving part a piece of the model (a node's name) belongs to; others by their names, see fit_ship
+    // a weapon or ship: which moving part a piece of the model (a node's name) belongs to; others by their names, see fit_ship
     std::map<std::string, std::string> pieces;
     std::string bullet;    // a weapon: another projectile (weapon_bullet); empty: the template's
     // a module: the factions that build the template build it, too (libraries/modules.xml); a room: stations have it
@@ -170,7 +172,7 @@ struct ShipImportOptions {
 struct ShipFit {
     Mesh hull;                       // game space, groups by the model's materials
     std::vector<int> group_material; // per hull group: index into the model's materials, -1 none
-    std::vector<std::string> group_part;  // per hull group: the WeaponPart it belongs to; empty for ships and modules
+    std::vector<std::string> group_part;  // per hull group: the WeaponPart it belongs to; empty when nothing moves
     Bounds bounds;
     float scale = 1;                 // from the file's units to metres in the game
     std::array<float, 3> move{};     // then moved by this, metres
@@ -178,19 +180,19 @@ struct ShipFit {
     std::vector<Message> checks;     // in plain words: what may go wrong in the game
     std::vector<Message> notes;      // what reading the model left out
     std::size_t triangles = 0;
-    std::vector<WeaponPart> parts;  // of a weapon: the template's, with their places on the new one
+    std::vector<WeaponPart> parts;  // of a weapon or ship: the template's, with their places on the new one
     struct Piece {
         std::string name, part;
         std::size_t triangles = 0;
     };
-    std::vector<Piece> pieces;      // of a weapon: the model's nodes with meshes and the part each belongs to
+    std::vector<Piece> pieces;      // with parts: the model's nodes with meshes and the part each belongs to
     bool on_template = false;       // the model holds the exported template: its own size and place count
 };
 // the node an export gathers what stays of an `around` template under; an import leaves out what is below it
 inline constexpr const char* kReferenceNode = "x4kit_reference";
 // Fits a model read by read_scene to a template; throws MessageError for a model without triangles. A weapon's pieces go
 // to the parts of the same name (also ".001" behind it, or below a node of that name); the others stand still, but
-// when no piece has such a name, the model tilts and turns as a whole (a turret's only turns)
+// when no piece has such a name, the model tilts and turns as a whole (a turret's only turns). A ship's stay in the hull then
 ShipFit fit_ship(const GltfFile& model, const ShipTemplate& like, const ShipImportOptions& options);
 
 // where a point the model places itself (an empty node named like the connection, at `model` in the file's own space)
@@ -221,7 +223,11 @@ struct ProjectShip {
     std::int64_t source_time = 0;
     ShipImportOptions options;
     std::size_t triangles = 0;
+    std::string written;  // MD5 of the component file as the import wrote it; empty in notes before 0.9.11
 };
+// whether the component is no longer the one the import wrote (places moved or added on its page), which reading the
+// model again would replace; also when that is not known
+bool component_edited(const std::filesystem::path& project, const ProjectShip& s);
 std::vector<ProjectShip> project_ships(const std::filesystem::path& project, OwnKind kind = OwnKind::Ship);
 std::vector<ProjectShip> project_models(const std::filesystem::path& project);  // of every kind
 

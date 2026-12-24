@@ -44,7 +44,8 @@
 - **Reasons not to load** (**code**; the numbers are the game's): 1 dependency missing, 2 disabled, 3 faulty or a ring, 4 dependency
   too old, 5 game too old (`<dependency version>` without id), 8 / 9 dependency / game newer than `maxversion`, 7 Workshop error. An
   optional dependency may be missing, off or faulty, but a wrong version of it still counts. X4Kit leaves out 1-3 and
-  only warns of the versions (4, 5, 8, 9): somebody may want to bring just that mod up to date.
+  only warns of the versions (4, 5, 8, 9): somebody may want to bring just that mod up to date. The mod that is open stays in
+  whatever the reason, and the page says that the game leaves it out.
 - Language ids are telephone country codes (44 English, 49 German, 7 Russian, 33 French, 34 Spanish, 39 Italian, 42
   Czech, 48 Polish, 55 Portuguese, 81 Japanese, 82 Korean, 86 / 88 Chinese simplified / traditional).
 

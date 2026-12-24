@@ -3,6 +3,7 @@
 // a 3D view beside the template with the points to drag, a weapon's moving parts, checks in plain words, and the name.
 // host ship.* (docs/SHIPS.md, docs/MODELS.md)
 import { useEffect, useMemo, useRef, useState } from "react";
+import { openInBlender, useBlender } from "../blender";
 import { on, request } from "../bridge";
 import { entityDoc, setUnfinished } from "../entities/drafts";
 import { gameLanguage, gameState } from "../game";
@@ -38,7 +39,8 @@ interface Template {
 }
 interface Part {
   name: string;
-  role: "still" | "turns" | "tilts" | "recoils";
+  role: "still" | "turns" | "tilts" | "recoils" | "moves";
+  motion?: string;  // moves: with which animation
 }
 interface Preview {
   pieces?: { name: string; part: string; triangles: number }[];
@@ -138,7 +140,8 @@ const classLabel = (x: Template) => ({
 const kindOfTemplate = (kind: OwnKind, x: Template) => [kind === "ship" ? "" : classLabel(x), kind === "module" ? "" : x.size === "int" ? "" : t(sizes[x.size] ?? x.size)].filter(Boolean).join(" \u00B7 ");
 const whatLabel = (w: ShellPart["what"]) => ({ skin: t("Hull"), paint: t("Paint and signs"), glass: t("Glass"), screen: t("Screen"), light: t("Light effect"), moving: t("Moves") })[w];
 const zoneLabel = (z: ShipZone["kind"]) => ({ pad: t("Landing place"), approach: t("Way to it"), bay: t("Building place"), person: t("Someone stands or sits here"), eye: t("The pilot looks from here") })[z];
-const roleLabel = (r: Part["role"]) => ({ still: t("stands still"), turns: t("turns sideways"), tilts: t("tilts up and down"), recoils: t("recoils when firing") })[r];
+const motionLabel = (motion = "") => ({ landinggears: t("Landing gear"), cockpit: t("Way into the cockpit"), dockingbay: t("Docking hatch"), turrethatch: t("Turret hatch") } as Record<string, string>)[motion] ?? t("moves");
+const roleLabel = (r: Exclude<Part["role"], "moves">) => ({ still: t("stands still"), turns: t("turns sideways"), tilts: t("tilts up and down"), recoils: t("recoils when firing") })[r];
 const missiles = (x?: Template) => x?.class === "missilelauncher" || x?.class === "missileturret";
 // the way a connection point looks, as the rotation that turns the game's +z there (x4::looking_along)
 const h = Math.SQRT1_2;
@@ -272,7 +275,13 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
 
   // the preview after every change (points moved by hand included), the newest answer only
   const asked = useRef(0);
-  const question = JSON.stringify([source, o.like, o.forward, o.up, o.fit, o.scale, o.centre, o.points, o.allowOutside, o.pieces, o.shell, o.cockpit]);
+  const [saves, setSaves] = useState(0);  // how often Blender has written the file since
+  useBlender(source, (file) => {
+    setSource(file);
+    setTyped(file);
+    setSaves((n) => n + 1);
+  });
+  const question = JSON.stringify([saves, source, o.like, o.forward, o.up, o.fit, o.scale, o.centre, o.points, o.allowOutside, o.pieces, o.shell, o.cockpit]);
   useEffect(() => {
     const mine = ++asked.current;
     if (!source) {
@@ -343,9 +352,18 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
   };
   const save = async () => {
     const folder = await request<string | null>("dialog.pickFolder", { title: t("Where should the model go?") });
-    if (!folder) return;
+    if (!folder) return "";
     const r = await request<{ file: string }>("ship.export", { kind, ware: o.like, folder });
     toast(t("Saved: %1", r.file), { severity: "success", duration: 0 });
+    return r.file;
+  };
+  // the template itself as the model, open in Blender
+  const reshape = async () => {
+    const file = await save();
+    if (!file) return;
+    choose(file);
+    change({ fit: false, scale: 1, centre: false });  // (its size and place are right already: a longer nose must not shrink the rest)
+    await openInBlender(file);
   };
   const run = async () => {
     if (!gameState().project && !(await askForMod())) return;
@@ -392,6 +410,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
               <TextField value={typed} onChange={setTyped} ariaLabel={t("File")} placeholder={t("a .glb, .gltf, .fbx or .obj file")} disabled={again}
                 onBlur={() => choose(typed.trim())} onKeyDown={(e) => e.key === "Enter" && choose(typed.trim())} />
               {!again && <Button icon={Glyph.Folder} onClick={() => void pick().catch(fail)}>{t("Choose\u2026")}</Button>}
+              <Button icon={Glyph.Cube} disabled={!source} title={t("Every save there shows here at once")} onClick={() => void openInBlender(source).catch(fail)}>{t("Open in Blender")}</Button>
             </div></div>
             <div className="form-row"><span className="form-label">{t("Name")}</span><div className="form-control">
               <TextField value={o.name} onChange={(name) => change({ name })} ariaLabel={t("Name")} placeholder={text.example} disabled={again} />
@@ -415,6 +434,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
                 <div className="form-note">{like ? kindOfTemplate(kind, like) : ""}</div>
               </div>
               <Button icon={Glyph.Save} variant="quiet" title={t("To build your model around it in your 3D program")} onClick={() => void save().catch(fail)}>{t("Save as a 3D model\u2026")}</Button>
+              {!again && <Button icon={Glyph.Cube} variant="quiet" title={t("Saves the template as your model and opens it: change its hull instead of beginning from nothing")} onClick={() => void reshape().catch(fail)}>{t("Rework it in Blender\u2026")}</Button>}
               <Button onClick={() => setPicking("like")} disabled={again}>{t("Choose another")}</Button>
             </div>
             {kind === "ship" && view?.hasCockpit && (
@@ -510,12 +530,12 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
           )}
           {parts.length > 1 && !!preview?.pieces?.length && (
             <Section title={t("Moving parts")} className="entity-section entity-section-wide"
-              hint={t("Which part of the weapon each piece of your model belongs to. Objects named like a part go there by themselves and turn about their own origin.")}>
+              hint={kind === "ship" ? t("Which moving part of the template each piece of your model takes over. Objects named like a part go there by themselves and turn about their own origin. Build them as they are in flight: landing gear in, hatches closed.") : t("Which part of the weapon each piece of your model belongs to. Objects named like a part go there by themselves and turn about their own origin.")}>
               <div className="ship-pieces">
                 {preview.pieces.map((p) => (
                   <div key={p.name} className="form-row"><span className="form-label" title={p.name}>{p.name || t("without a name")}</span><div className="form-control">
                     <SelectField ariaLabel={t("Part of %1", p.name)} value={p.part} onChange={(part) => change({ pieces: { ...o.pieces, [p.name]: part } })}
-                      options={parts.map((x) => ({ value: x.name, label: `${x.name} (${roleLabel(x.role)})` }))} />
+                      options={parts.map((x) => ({ value: x.name, label: `${x.name} (${x.role === "moves" ? motionLabel(x.motion) : roleLabel(x.role)})` }))} />
                     <span className="form-note">{t("%1 triangles", p.triangles.toLocaleString(document.documentElement.lang || undefined))}</span>
                     {o.pieces[p.name] && (
                       <IconButton icon={Glyph.Reset} label={t("Choose by the name again")} onClick={() => {

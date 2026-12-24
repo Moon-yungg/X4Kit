@@ -15,6 +15,8 @@ namespace x4host {
 std::filesystem::path data_folder();
 void set_data_folder(std::filesystem::path folder);  // before the window opens; not thread-safe
 
+std::filesystem::path chosen_blender(const nlohmann::json& settings);  // the folder of Blender the user chose, or empty
+
 // callers serialise these two
 nlohmann::json read_settings();  // {} when missing or broken
 void keep_settings();            // from now on nothing is written: an MCP server beside the editor leaves its choices alone
@@ -29,7 +31,7 @@ bool mcp_allowed(const nlohmann::json& settings);
 x4::GameFsOptions with_settings(const x4::GameFsOptions& command_line, const nlohmann::json& settings);
 
 // `settings` changed by `values` (null: back to "find it"). Returns "" or what was refused, then nothing changed:
-// "game" (no X4 folder), "user" (no player's folder), "folder" (no such folder). Throws x4::Error on an unknown key or type
+// "game" (no X4 folder), "user" (no player's folder), "blender" (none in it), "folder" (no such folder). Throws x4::Error on an unknown key or type
 std::string change_settings(nlohmann::json& settings, const nlohmann::json& values);
 
 // settings plus "game" and "user": {"folder", "by": "commandLine" | "setting" | "found" | ""}, "workshop" always given

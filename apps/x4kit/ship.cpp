@@ -272,7 +272,7 @@ void print_points(const std::vector<x4::ShipPoint>& points) {
                                  p.partner.empty() ? "" : "  pairs with " + p.partner);
 }
 void print_parts(const std::vector<x4::WeaponPart>& parts) {
-    for (auto& p : parts) std::cout << std::format("  part     {:<34} {}{}\n", p.name, x4::to_string(p.role), p.parent.empty() ? "" : ", on " + p.parent);
+    for (auto& p : parts) std::cout << std::format("  part     {:<34} {}{}\n", p.name, x4::to_string(p.role) + (p.motion.empty() ? std::string() : " with " + p.motion), p.parent.empty() ? "" : ", on " + p.parent);
 }
 
 // of a template that keeps its working parts: what may give way, how many always stay, and what the checks keep free
@@ -334,7 +334,7 @@ x4::ShipImportOptions import_options(const CommandLine& a, const std::string& id
     }
     for (auto& p : option_values(a, "piece")) {  // node=part
         const auto eq = p.rfind('=');
-        if (eq == p.npos) throw x4::Error("--piece <object of the model>=<part of the weapon>");
+        if (eq == p.npos) throw x4::Error("--piece <object of the model>=<moving part of the template>");
         o.pieces[p.substr(0, eq)] = p.substr(eq + 1);
     }
     o.bullet = a.get("bullet");

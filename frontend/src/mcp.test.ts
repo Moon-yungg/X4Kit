@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 const host = join(__dirname, "../../host");
 // what makes no sense without the page or belongs to the user alone
 const left = ["dialog.pickFile", "dialog.pickFolder", "capture.allow", "capture.export", "film.open", "files.icon", "settings.set", "settings.systemAccent",
-  "update.state", "update.check", "update.download", "update.cancel", "update.prepare"];
+  "blender.open", "blender.look", "update.state", "update.check", "update.download", "update.cancel", "update.prepare"];
 
 describe("requests for AI programs", () => {
   it("lists every request of the host", () => {

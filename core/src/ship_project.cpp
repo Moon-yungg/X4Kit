@@ -23,6 +23,7 @@
 #include "x4/gamefs.h"
 #include "x4/image.h"
 #include "x4/index.h"
+#include "x4/md5.h"
 #include "x4/ship.h"
 #include "x4/texture.h"
 #include "x4/xmf.h"
@@ -207,15 +208,17 @@ json to_json(const ProjectShip& s) {
             {"lods", o.lods}, {"triangles", s.triangles}};
     if (s.kind != OwnKind::Ship) {
         out["kind"] = to_string(s.kind), out["folder"] = s.folder;
-        if (s.kind == OwnKind::Weapon) out["pieces"] = o.pieces, out["bullet"] = o.bullet;
+        if (s.kind == OwnKind::Weapon) out["bullet"] = o.bullet;
         else out["factions"] = o.factions;
     }
+    if (s.kind == OwnKind::Weapon || !o.pieces.empty()) out["pieces"] = o.pieces;
     if (!o.shell.empty()) {
         json shell = json::object();
         for (auto& [part, fate] : o.shell) shell[part] = to_string(fate);
         out["shell"] = shell;
     }
     if (o.cockpit) out["cockpit"] = true;
+    if (!s.written.empty()) out["written"] = s.written;
     if (s.kind == OwnKind::Cockpit) out["component"] = s.component, out["ships"] = o.ships;
     return out;
 }
@@ -228,6 +231,7 @@ ProjectShip from_json(const json& j) {
     s.source = j.value("source", std::string());
     s.source_size = j.value("sourceSize", std::uint64_t(0));
     s.source_time = j.value("sourceTime", std::int64_t(0));
+    s.written = j.value("written", std::string());
     auto& o = s.options;
     o.id = s.id, o.like = s.like;
     o.forward = parse_axis(j.value("forward", std::string("+z")));
@@ -328,7 +332,7 @@ Mesh box_mesh(const Bounds& b) {
     return m;
 }
 
-// the groups of a weapon's hull that belong to one part, in the part's own space, and which materials they wear
+// the groups of a hull that belong to one part, in the part's own space, and which materials they wear
 Mesh part_mesh(const ShipFit& fit, const WeaponPart& part, const std::vector<std::string>& materials, std::vector<std::string>& used) {
     Mesh out;
     const Transform to = part.place.inverse();
@@ -357,7 +361,8 @@ Mesh part_mesh(const ShipFit& fit, const WeaponPart& part, const std::vector<std
 
 // the component: the template's, without its hull's parts and lights, with one part for the new hull
 void build_component(pugi::xml_node comp, const ShipTemplate& like, const ShipFit& fit, const std::string& name, const std::string& geometry,
-                     const std::vector<std::string>& materials, std::size_t lods) {
+                     const std::vector<std::string>& materials, std::size_t lods, const Bounds& box, const std::string& hull_name, const std::vector<WeaponPart>& moving) {
+    const auto carriers = moving_carriers(comp, moving);  // (read before the parts go)
     comp.attribute("name").set_value(name.c_str());
     comp.child("source").attribute("geometry").set_value(backslashes(geometry).c_str());
     std::map<std::string, Transform> placed;
@@ -382,9 +387,15 @@ void build_component(pugi::xml_node comp, const ShipTemplate& like, const ShipFi
             connections.remove_child(c);
         } else {
             const std::string parent = c.attribute("parent").value();
-            if (!parent.empty() && removed.contains(parent)) c.remove_attribute("parent");
+            const WeaponPart* on = nullptr;  // the moving part it goes with
+            if (const auto by = carriers.find(parent); by != carriers.end())
+                for (auto& p : moving)
+                    if (p.name == by->second) on = &p;
+            if (on) c.attribute("parent").set_value(on->name.c_str());
+            else if (!parent.empty() && removed.contains(parent)) c.remove_attribute("parent");
             c.remove_child("animations");
             if (auto it = placed.find(c.attribute("name").value()); it != placed.end()) {
+                if (on) it->second = on->place.inverse() * it->second;
                 c.remove_child("offset");
                 auto o = c.prepend_child("offset");
                 auto pos = o.append_child("position");
@@ -407,8 +418,8 @@ void build_component(pugi::xml_node comp, const ShipTemplate& like, const ShipFi
     hull.append_attribute("tags") = "part ";
     hull.append_child("offset");
     auto part = hull.append_child("parts").append_child("part");
-    part.append_attribute("name") = "part_main";
-    fill_part(part, fit.bounds, materials, lods);
+    part.append_attribute("name") = hull_name.c_str();
+    fill_part(part, box, materials, lods);
     // lights belonged to the template's hull; trails follow the exhaust points
     for (auto layer : comp.child("layers").children("layer")) {
         layer.remove_child("lights");
@@ -524,6 +535,18 @@ std::vector<std::string> ships_like(const EntityStore& store, const std::string&
     });
     std::sort(out.begin(), out.end());
     return out;
+}
+
+namespace {
+std::string component_sum(const std::filesystem::path& project, const std::string& folder, const std::string& ware) {
+    std::ifstream f(in_folder(project, utf8_path(folder + "/" + ware + ".xml")), std::ios::binary);
+    const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(f)), {});
+    return bytes.empty() ? std::string() : md5_hex(bytes);
+}
+}  // namespace
+
+bool component_edited(const std::filesystem::path& project, const ProjectShip& s) {
+    return s.written.empty() || s.written != component_sum(project, s.folder, s.ware);
 }
 
 std::vector<ProjectShip> project_models(const std::filesystem::path& project) {
@@ -806,6 +829,7 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
 
     // the meshes: LOD 0 as fitted, three simpler ones; collision from LOD 0 and 1 as the game's files are made
     const std::string data = data_folder(like.folder, out.ware);
+    const std::string hull_part = fit.parts.empty() ? "part_main" : fit.parts[0].name;  // of a ship
     auto write_part = [&](const std::string& part, const Mesh& mesh, const std::vector<std::string>& materials, std::size_t pieces, bool simplify) {
         std::vector<Mesh> lods = {mesh};
         if (simplify)
@@ -823,7 +847,7 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
         try {
             shape = write_hull_jcs(hulls);
         } catch (const Error&) {  // a flat piece (a sheet, a decal) has no volume: its box, a little thicker, stands in
-            if (like.kind == OwnKind::Ship) throw;
+            if (like.kind == OwnKind::Ship && simplify && part == hull_part) throw;
             Bounds box = bounds(mesh);
             const float thick = 0.01f + 0.01f * std::max({box.max[0] - box.min[0], box.max[1] - box.min[1], box.max[2] - box.min[2]});
             for (std::size_t k = 0; k < 3; ++k)
@@ -839,7 +863,18 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
         std::size_t lods = 1;
         Bounds box;
     };
-    std::map<std::string, Written> parts;  // of a weapon
+    std::map<std::string, Written> parts;  // those that move, and a weapon's
+    // what of a ship moves by itself: landing gear, canopy, hatches
+    const auto moving = like.kind == OwnKind::Ship && !fit.parts.empty() ? kept_moving_parts(fit) : std::vector<WeaponPart>();
+    Bounds hull_box = fit.bounds;
+    std::vector<std::string> hull_materials = material_names;
+    auto stand_in = [&](const std::string& name) {  // hidden, so that what hangs on it still moves
+        Written w;
+        w.box.min = {-0.05f, -0.05f, -0.05f}, w.box.max = {0.05f, 0.05f, 0.05f}, w.box.empty = false;
+        w.materials = {material_names.front()};
+        write_part(name, box_mesh(w.box), w.materials, 1, false);
+        return parts.emplace(name, std::move(w)).first;
+    };
     std::size_t lod_count = 1;
     const std::string hull = out.component + "_hull";
     if (like.kind == OwnKind::Weapon) {
@@ -854,7 +889,23 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
     } else {
         const std::size_t pieces = like.kind == OwnKind::Module ? 24 : cockpit ? 16 : like.size == "s" ? 6 : like.size == "m" ? 10 : like.size == "l" ? 20 : 32;
         step();
-        lod_count = write_part("part_main", fit.hull, material_names, pieces, true);
+        if (moving.empty()) {
+            lod_count = write_part(hull_part, fit.hull, material_names, pieces, true);
+        } else {
+            hull_materials.clear();
+            const Mesh still = part_mesh(fit, WeaponPart{hull_part}, material_names, hull_materials);
+            if (still.indices.empty()) throw MessageError({L("Every piece of the model is a moving part: one at least has to be the hull."), {}});
+            hull_box = bounds(still);
+            lod_count = write_part(hull_part, still, hull_materials, pieces, true);
+            for (auto& p : moving) {
+                Written w;
+                const Mesh m = part_mesh(fit, p, material_names, w.materials);
+                if (m.indices.empty()) continue;
+                w.box = bounds(m);
+                w.lods = write_part(p.name, m, w.materials, 2, true);
+                parts[p.name] = std::move(w);
+            }
+        }
         for (auto& [box_name, box] : like.boxes) write_part(box_name, box_mesh(box), {"p1effects.p1_lightcone_soft"}, 1, false);  // (what the game's own wear)
     }
     step();
@@ -885,13 +936,7 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
         }
         for (auto& p : kept) {
             auto it = parts.find(p.name);
-            if (it == parts.end()) {  // a hidden stand-in, so that what hangs on it still turns
-                Written w;
-                w.box.min = {-0.05f, -0.05f, -0.05f}, w.box.max = {0.05f, 0.05f, 0.05f}, w.box.empty = false;
-                w.materials = {material_names.front()};
-                write_part(p.name, box_mesh(w.box), w.materials, 1, false);
-                it = parts.emplace(p.name, std::move(w)).first;
-            }
+            if (it == parts.end()) it = stand_in(p.name);
             for (auto c : comp.child("connections").children("connection"))
                 if (auto part = c.child("parts").find_child_by_attribute("part", "name", p.name.c_str())) fill_part(part, it->second.box, it->second.materials, it->second.lods);
         }
@@ -901,7 +946,20 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
         if (like.around) build_shell(comp, like, o, out.component, hull);
         else build_with_cockpit(comp, like, fit, out.component, hull);
     } else {
-        build_component(comp, like, fit, out.component, own + data, material_names, lod_count);
+        build_component(comp, like, fit, out.component, own + data, hull_materials, lod_count, hull_box, hull_part, moving);
+        if (!moving.empty()) {
+            std::set<std::string> filled;
+            for (auto& [part_name, w] : parts) filled.insert(part_name);
+            build_moving_connections(comp, find_component(*template_doc, like.component), moving, like.animations, filled);
+            for (auto& p : moving) {
+                auto it = parts.find(p.name);
+                if (it == parts.end()) it = stand_in(p.name);
+                for (auto c : comp.child("connections").children("connection"))
+                    if (auto part = c.child("parts").find_child_by_attribute("part", "name", p.name.c_str())) fill_part(part, it->second.box, it->second.materials, it->second.lods);
+            }
+            const float before = like.bounds.max[2] - like.bounds.min[2], after = fit.bounds.max[2] - fit.bounds.min[2];
+            out.files.push_back({data + ".ani", write_ani(build_moving_animations(like.animations, moving, before > 0 ? after / before : 1.0f))});
+        }
     }
     const std::string comp_path = own + like.folder + "/" + out.component + ".xml";
     out.documents[comp_path] = std::move(comp_doc);
@@ -936,6 +994,8 @@ std::vector<std::string> write_ship(const GameFs& base, const std::filesystem::p
         if (w.ops) patched.push_back(w.path);
     written.insert(written.begin(), patched.begin(), patched.end());
     std::error_code ec;
+    note.written = component_sum(project, files.folder, files.component);  // (known only now: the notes once more)
+    write_file(notes_folder(project, files.kind) / utf8_path(notes.id + ".json"), to_json(note).dump(2) + "\n");
     // what an earlier import of this ship wrote, and this one does not
     std::set<std::string> now;
     for (auto& [path, bytes] : files.files) now.insert(path);

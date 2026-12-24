@@ -10,6 +10,7 @@ import { checkProject, type CheckResult } from "../project";
 import { Banner, Button, EmptyState, EntityLink, ErrorState, Section, Skeleton } from "../ui";
 import { ClashCard, clashKey } from "../reports/ClashCard";
 import { FileIcon } from "../FileIcon";
+import { NotLoadedNote } from "./NotLoadedNote";
 import { openDocument } from "./workbench";
 
 const File = ({ path }: { path: string }) => (
@@ -93,6 +94,7 @@ export function CheckPage() {
     <div className="start check">
       <div className="start-inner">
         <h1>{t("Check: %1", project.name || project.id)}</h1>
+        <NotLoadedNote />
         <Banner severity={broken ? "danger" : unsure ? "warning" : files ? "success" : "info"}>
           {unsure ? t("All changes reach the game, but something here needs a look.") : broken ? (result.errors || result.problems.length > contradictions.length ? t("Some changes do not reach the game.") : t("Values that contradict each other"))
             : files ? t("Everything fits: all changes find their place in the game.") : t("Nothing changed yet")}

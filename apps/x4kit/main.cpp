@@ -19,6 +19,7 @@
 
 #include "commands.h"
 #include "x4/mission.h"
+#include "x4/blender.h"
 #include "x4/summary.h"
 #include "x4/entity.h"
 #include "x4/error.h"
@@ -253,6 +254,8 @@ game log
   log [file] --mod <mod folder> [--all]
                                      what the game said about that mod; file: a log or the player's uidata.xml (default:
                                      the log of `start`)
+  blender <model> [--blender <folder>]
+                                     opens a model in Blender; every save there writes <name>_x4kit.glb
   start                              starts X4 with a log, x4kit_test.txt in the player's folder
 
 projects (an extension in source form: content.xml + files at their game paths, docs/PROJECTS.md)
@@ -724,6 +727,19 @@ int cmd_start(const Args&) {
     if (x4::game_running()) throw x4::Error("X4 is running already");
     x4::start_game(s);
     std::cout << "started " << (s.steam ? "through Steam" : s.program.string()) << "; the log: " << (g_fs_options.user_folder / x4::kTestLog).string() << "\n";
+    return 0;
+}
+
+// a model in Blender, which writes it again on every save; --background "<python>": without a window, for tests
+int cmd_blender(const Args& a) {
+    if (a.pos.size() < 2) throw x4::Error("usage: blender <model> [--blender <folder>]");
+    const auto blender = x4::find_blender(a.has("blender") ? x4::utf8_path(a.get("blender")) : std::filesystem::path());
+    if (blender.empty()) throw x4::Error("Blender was not found: --blender <folder>");
+    const auto files = x4::blender_files(std::filesystem::absolute(x4::utf8_path(a.pos[1])));
+    std::vector<std::string> before, then;
+    if (a.has("background")) before = {"--background"}, then = {"--python-expr", a.get("background")};
+    x4::start_program(x4::blender_start(blender, files, before, then));
+    std::cout << "started " << blender.string() << "; every save there writes " << files.model.string() << "\n";
     return 0;
 }
 
@@ -2252,6 +2268,7 @@ int main(int argc, char** argv) {
             else if (s == "--forward" || s == "--up" || s == "--scale" || s == "--picture") a.opt[s.substr(2)] = value();  // ship import
             else if (s == "--point" || s == "--piece" || s == "--part" || s == "--for") a.opt[s.substr(2)] += value() + "\n";  // repeatable
             else if (s == "--bullet" || s == "--kind") a.opt[s.substr(2)] = value();
+            else if (s == "--blender" || s == "--background") a.opt[s.substr(2)] = value();
             else if (s == "--clip" || s == "--speed" || s == "--loop" || s == "--way" || s == "--glow") a.opt[s.substr(2)] = value();
             else if (s == "--duplicate" || s == "--table" || s == "--sort" || s == "--references" || s == "--describe" || s == "--from" || s == "--data") a.opt[s.substr(2)] = value();
             else if (s == "--lang" || s == "--resolve" || s == "--find") a.opt[s.substr(2)] = value();
@@ -2306,6 +2323,7 @@ int main(int argc, char** argv) {
         if (c == "install") return cmd_install(a);
         if (c == "log") return cmd_log(a);
         if (c == "start") return cmd_start(a);
+        if (c == "blender") return cmd_blender(a);
         if (c == "icon") return cmd_icon(a);
         if (c == "texture") return cmd_texture(a);
         if (c == "uninstall") return cmd_uninstall(a);

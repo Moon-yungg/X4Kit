@@ -24,6 +24,7 @@ add_library(x4_core STATIC
     src/gamefs.cpp
     src/gamelog.cpp
     src/gametest.cpp
+    src/blender.cpp
     src/icons.cpp
     src/index.cpp
     src/inflate.cpp

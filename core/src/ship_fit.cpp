@@ -317,7 +317,8 @@ GltfFile export_ship(const GameFs& fs, const AssetIndex& index, std::string_view
     std::map<std::string, Transform> pose;
     std::map<std::string, std::size_t> gathered;  // WeaponPart -> its mesh
     std::map<std::string, std::string> parent_of;
-    if (kind == OwnKind::Weapon) pose = weapon_pose(model, t.animations);
+    const bool jointed = !t.parts.empty();  // a weapon, or a ship with parts that move
+    if (jointed) pose = kind == OwnKind::Weapon ? weapon_pose(model, t.animations) : weapon_pose(model, t.animations, rest_pose);
     for (auto& p : model.parts)
         if (p.slot.empty()) parent_of[p.name] = p.parent;
     auto weapon_part = [&](std::string part) -> const WeaponPart& {
@@ -336,8 +337,7 @@ GltfFile export_ship(const GameFs& fs, const AssetIndex& index, std::string_view
         if (!p.slot.empty() || (kind != OwnKind::Weapon && !p.ref.empty()) || p.invisible || m.indices.empty() || is_effect(m, effects)) continue;
         Transform placed = p.world;
         std::string part;
-        if (kind == OwnKind::Weapon) {
-            const auto& w = weapon_part(p.name);
+        if (const auto& w = jointed ? weapon_part(p.name) : WeaponPart{}; jointed && (kind == OwnKind::Weapon || w.role != WeaponPart::Role::Still)) {
             part = w.name;
             placed = Transform{w.place.pos, {0, 0, 0, 1}}.inverse() * pose.at(p.name) * p.pivot;  // (moved to its origin, not turned)
         }
@@ -650,6 +650,7 @@ ShipTemplate read_ship_template(const GameFs& fs, const AssetIndex& index, std::
         t.animations = weapon_animations(fs, model);
         pose = weapon_pose(model, t.animations);
     }
+    std::set<std::string> seen;  // a ship's own parts that are drawn
     for (std::size_t i = 0; i < model.parts.size(); ++i) {
         const auto& p = model.parts[i];
         // (the room a pier marks for the ships at its arms: written again with it, as the box it is)
@@ -657,6 +658,7 @@ ShipTemplate read_ship_template(const GameFs& fs, const AssetIndex& index, std::
             t.boxes.push_back({p.name, bounds(model.meshes[i])});
         if (!p.slot.empty() || (!weapon && !p.ref.empty()) || p.invisible || model.meshes[i].indices.empty() || is_effect(model.meshes[i], effects)) continue;
         if (t.around && stays.contains(p.name)) continue;
+        seen.insert(p.name);
         Mesh solid = model.meshes[i];
         std::vector<std::uint32_t> keep;
         for (auto& g : solid.groups)
@@ -701,6 +703,10 @@ ShipTemplate read_ship_template(const GameFs& fs, const AssetIndex& index, std::
         const auto pw = part_world.find(parent);
         pt.place = parent.empty() || pw == part_world.end() ? read_offset(c) : pw->second * read_offset(c);
         t.points.push_back(std::move(pt));
+    }
+    if (ship) {
+        t.animations = weapon_animations(fs, model);
+        t.parts = moving_parts(comp, weapon_pose(model, t.animations, rest_pose), t.animations, seen);
     }
     for (std::size_t i = 1; i < t.parts.size(); ++i) {  // (the still part turns about nothing)
         ShipPoint pt;
@@ -755,9 +761,9 @@ ShipFit fit_ship(const GltfFile& model, const ShipTemplate& like, const ShipImpo
     ShipFit fit;
     fit.notes = model.notes;
     const auto global = gltf_global(model);
-    // a weapon's pieces: which part each node with a mesh belongs to
+    // the pieces: which part each node with a mesh belongs to. (With the template's cockpit the hull is a component of its own, in one part)
     std::vector<std::string> part_of(model.nodes.size());
-    if (!like.parts.empty()) {
+    if (!like.parts.empty() && !(o.cockpit && like.has_cockpit)) {
         fit.parts = like.parts;
         std::vector<char> by_name(model.nodes.size(), 0);
         bool any = false;
@@ -774,7 +780,7 @@ ShipFit fit_ship(const GltfFile& model, const ShipTemplate& like, const ShipImpo
         // no piece is named like a part: the whole model moves as one, a turret's only sideways (its base is part of it)
         const auto wanted = like.cls.ends_with("turret") ? WeaponPart::Role::Turns : WeaponPart::Role::Tilts;
         std::string rest = like.parts[0].name;
-        if (!any)
+        if (!any && like.kind == OwnKind::Weapon)
             for (auto& p : like.parts)
                 if (p.role == wanted) rest = p.name;
         std::map<std::string, std::size_t> listed;
@@ -932,6 +938,12 @@ ShipFit fit_ship(const GltfFile& model, const ShipTemplate& like, const ShipImpo
             for (auto& part : fit.parts)
                 if ("part:" + part.name == p.name) part.place = p.place;
         fit.points.push_back(std::move(p));
+    }
+    if (like.kind == OwnKind::Ship) {  // (joints of parts the model does not have say nothing)
+        const auto kept = fit.parts.empty() ? std::vector<WeaponPart>() : kept_moving_parts(fit);
+        std::erase_if(fit.points, [&](auto& p) { return p.kind == ShipPointKind::Joint && std::none_of(kept.begin(), kept.end(), [&](auto& k) { return "part:" + k.name == p.name; }); });
+        if (!fit.parts.empty() && std::find(fit.group_part.begin(), fit.group_part.end(), fit.parts[0].name) == fit.group_part.end())
+            fit.checks.push_back({L("Every piece of the model is a moving part: one at least has to be the hull."), {}});
     }
 
     // checks in words

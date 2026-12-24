@@ -64,6 +64,7 @@ pefile capstone numpy` and `X4EXE=<a copy of X4.exe>`; addresses are RVAs of tha
 | script state of a scene, of `menus` | `b1cb30`, `b14cd0` | "GetPlayerSpeed" |
 | game start: new game, `player/property` read and made, bay for the ship | `abbab0`, `a06280`, `ab9930`, `4141c0` | "Unable to find dockingbay" |
 | mission script: script, cue, its actions and delays | `11200c0`, `1110290`, `1115eb0` | "Duplicate actions node without preceding delay" |
+| posts of a ship: made from its connections, script of the defence officer | `464780`, `448a60`; `11a54e0`, `7cf0d0` | "fight.attack.object.medium" |
 | character: attributes of `<animation>` | `3758d0` | |
 | character: sequence, tentacles, lip sync | `37b7d0`, `380ef0`, `37c760` | |
 | character: made, skin, models attached | `12a1190`, `12a41e0`, `12a07d0` | |

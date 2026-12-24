@@ -2,7 +2,9 @@
 #include "weapon_parts.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
 #include <functional>
 #include <set>
 
@@ -50,7 +52,7 @@ void set_offset(pugi::xml_node connection, const Transform& t) {
 bool ready_pose(std::string_view animation) { return animation == "turret_active" || animation == "turretloop_active"; }
 
 const char* to_string(WeaponPart::Role r) {
-    static const char* n[] = {"still", "turns", "tilts", "recoils"};
+    static const char* n[] = {"still", "turns", "tilts", "recoils", "moves"};
     return n[static_cast<int>(r)];
 }
 
@@ -64,13 +66,13 @@ std::vector<AniTrack> weapon_animations(const GameFs& fs, const Model& model) {
     }
 }
 
-std::map<std::string, Transform> weapon_pose(const Model& model, const std::vector<AniTrack>& animations) {
+std::map<std::string, Transform> weapon_pose(const Model& model, const std::vector<AniTrack>& animations, bool (*stands)(std::string_view)) {
     std::map<std::string, const ModelPart*> by_name;
     for (auto& p : model.parts)
         if (p.slot.empty()) by_name.try_emplace(p.name, &p);
     std::map<std::string, Transform> moves;
     for (auto& a : animations)
-        if (ready_pose(a.animation)) moves.try_emplace(a.part, ani_pose(a));
+        if (stands(a.animation)) moves.try_emplace(a.part, ani_pose(a));
     std::map<std::string, Transform> out;
     std::function<Transform(const ModelPart&, int)> world = [&](const ModelPart& p, int depth) -> Transform {
         if (auto it = out.find(p.name); it != out.end()) return it->second;
@@ -293,6 +295,161 @@ std::vector<AniTrack> build_weapon_animations(const ShipTemplate& like, const st
             }
             out.push_back(std::move(t));
         }
+    return out;
+}
+
+// ---- ships ----
+
+bool rest_pose(std::string_view animation) { return animation.ends_with("_inactive") || animation.ends_with("_closed") || animation == "deactivated"; }
+
+namespace {
+
+bool moves(const AniTrack& t) {
+    if (t.animation.starts_with("loop") || t.animation.starts_with("flaps")) return false;  // (pictures that run; what the pilot's stick steers)
+    for (auto& keys : t.keys)
+        for (auto& k : keys)
+            for (std::size_t i = 0; i < 3; ++i)
+                if (std::abs(k.value[i] - keys[0].value[i]) > 1e-4f) return true;
+    return false;
+}
+
+constexpr std::array<const char*, 7> kInside = {"door", "elevator", "elevator_button", "trigger_interact", "ui", "fx", "engineeffect"};
+
+struct Holder {
+    pugi::xml_node connection;
+    std::string parent;
+};
+std::map<std::string, Holder> holders(const pugi::xml_node& component) {  // own parts -> their connections
+    std::map<std::string, Holder> out;
+    for (auto c : component.child("connections").children("connection"))
+        for (auto p : c.child("parts").children("part"))
+            if (!p.attribute("ref")) out.try_emplace(p.attribute("name").value(), Holder{c, c.attribute("parent").value()});
+    return out;
+}
+
+}  // namespace
+
+std::vector<WeaponPart> moving_parts(const pugi::xml_node& component, const std::map<std::string, Transform>& pose, const std::vector<AniTrack>& animations,
+                                     const std::set<std::string>& seen) {
+    const auto held = holders(component);
+    std::map<std::string, std::string> motion;  // part -> what moves it
+    for (auto& t : animations) {
+        const auto it = held.find(t.part);
+        if (it == held.end() || motion.contains(t.part) || !moves(t)) continue;
+        const std::string tags = it->second.connection.attribute("tags").value();
+        // (what belongs to the inside, which a new hull does not bring)
+        if (std::any_of(kInside.begin(), kInside.end(), [&](auto w) { return has_word(tags, w); })) continue;
+        const auto end = t.animation.rfind('_');
+        motion[t.part] = end == t.animation.npos ? std::string() : t.animation.substr(0, end);
+    }
+    auto up = [&](const std::string& name) {
+        const auto it = held.find(name);
+        return it == held.end() ? std::string() : it->second.parent;
+    };
+    std::set<std::string> wanted;
+    for (auto& name : seen) {
+        std::string at = name;
+        for (int depth = 0; depth < 32 && !at.empty(); ++depth, at = up(at))
+            if (motion.contains(at)) wanted.insert(at);
+    }
+    if (wanted.empty()) return {};
+    std::vector<std::pair<std::size_t, WeaponPart>> found;
+    for (auto& name : wanted) {
+        WeaponPart p;
+        p.name = name, p.role = WeaponPart::Role::Moves, p.motion = motion.at(name);
+        p.connection = held.at(name).connection.attribute("name").value();
+        std::size_t depth = 0;
+        for (auto at = up(name); depth < 32 && !at.empty(); ++depth, at = up(at))
+            if (p.parent.empty() && wanted.contains(at)) p.parent = at;
+        if (auto at = pose.find(name); at != pose.end()) p.place = at->second;
+        found.push_back({depth, std::move(p)});
+    }
+    std::stable_sort(found.begin(), found.end(), [](auto& a, auto& b) { return a.first < b.first; });
+    std::vector<WeaponPart> out(1);
+    out[0].name = wanted.contains("part_main") ? "part_hull_x4kit" : "part_main";
+    for (auto& [depth, p] : found) out.push_back(std::move(p));
+    return out;
+}
+
+std::vector<WeaponPart> kept_moving_parts(const ShipFit& fit) {
+    std::set<std::string> kept;
+    for (auto& g : fit.group_part)
+        for (std::string at = g; !at.empty() && at != fit.parts.front().name && kept.insert(at).second;) {
+            const auto p = std::find_if(fit.parts.begin(), fit.parts.end(), [&](auto& x) { return x.name == at; });
+            at = p == fit.parts.end() ? std::string() : p->parent;
+        }
+    std::vector<WeaponPart> out;
+    for (auto& p : fit.parts)
+        if (kept.contains(p.name)) out.push_back(p);
+    return out;
+}
+
+std::map<std::string, std::string> moving_carriers(const pugi::xml_node& component, const std::vector<WeaponPart>& kept) {
+    const auto held = holders(component);
+    std::map<std::string, std::string> out;
+    for (auto& [name, h] : held) {
+        std::string at = name;
+        for (int depth = 0; depth < 32 && !at.empty(); ++depth) {
+            if (std::any_of(kept.begin(), kept.end(), [&](auto& p) { return p.name == at; })) {
+                out[name] = at;
+                break;
+            }
+            const auto it = held.find(at);
+            at = it == held.end() ? std::string() : it->second.parent;
+        }
+    }
+    return out;
+}
+
+void build_moving_connections(pugi::xml_node component, const pugi::xml_node& from, const std::vector<WeaponPart>& kept, const std::vector<AniTrack>& animations,
+                              const std::set<std::string>& filled) {
+    const auto held = holders(from);
+    auto connections = component.child("connections");
+    for (auto& p : kept) {
+        auto c = connections.append_copy(held.at(p.name).connection);
+        for (auto child : {"parts", "animations", "waypoints"}) c.remove_child(child);
+        std::string tags;  // drawn from afar like the hull it now is part of
+        for (auto& w : words(c.attribute("tags").value()))
+            if (w != "textureanimation" && w != "animation" && !w.starts_with("detail_")) tags += w + " ";
+        if (!c.attribute("tags")) c.append_attribute("tags");
+        c.attribute("tags").set_value((tags + "animation ").c_str());
+        c.remove_attribute("hidden");
+        if (!filled.contains(p.name)) c.append_attribute("hidden") = "true";
+        c.remove_attribute("parent");
+        const auto above = std::find_if(kept.begin(), kept.end(), [&](auto& x) { return x.name == p.parent; });
+        if (above != kept.end()) c.append_attribute("parent") = p.parent.c_str();
+        set_offset(c, above == kept.end() ? p.place : above->place.inverse() * p.place);
+        // An animation is named where the template names it, at the part or at one above it (landing gears: "anim_main"). What
+        // was named at one that is gone is named here
+        auto list = c.append_child("animations");
+        std::string at = p.name;
+        for (int depth = 0; depth < 32 && held.contains(at) && (at == p.name || above == kept.end() || at != p.parent); ++depth, at = held.at(at).parent)
+            for (auto a : held.at(at).connection.child("animations").children("animation")) {
+                const std::string name = a.attribute("name").value();
+                if (list.find_child_by_attribute("animation", "name", name.c_str())) continue;
+                if (std::any_of(animations.begin(), animations.end(), [&](auto& t) { return t.part == p.name && lower(t.animation) == lower(name); })) list.append_copy(a);
+            }
+        if (!list.first_child()) c.remove_child(list);
+        c.append_child("parts").append_child("part").append_attribute("name") = p.name.c_str();
+    }
+}
+
+std::vector<AniTrack> build_moving_animations(const std::vector<AniTrack>& animations, const std::vector<WeaponPart>& kept, float scale) {
+    std::vector<AniTrack> out;
+    for (auto& t : animations) {
+        if (std::none_of(kept.begin(), kept.end(), [&](auto& p) { return p.name == t.part; })) continue;
+        out.push_back(t);
+        for (auto& k : out.back().keys[0]) {
+            for (auto& v : k.value) v *= scale;
+            for (std::size_t axis = 0; axis < 3; ++axis)
+                for (const std::size_t at : {axis * 16 + 4, axis * 16 + 12}) {  // the handles' values (docs/formats/ani.md; `rest` begins at byte 28)
+                    float v;
+                    std::memcpy(&v, k.rest.data() + at, 4);
+                    v *= scale;
+                    std::memcpy(k.rest.data() + at, &v, 4);
+                }
+        }
+    }
     return out;
 }
 

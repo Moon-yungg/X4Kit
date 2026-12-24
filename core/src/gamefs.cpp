@@ -141,7 +141,9 @@ bool is_game_folder(const std::filesystem::path& p) {
 
 std::filesystem::path find_steam_folder() { return steam_path(); }
 
-#ifndef _WIN32
+#ifdef _WIN32
+std::vector<std::filesystem::path> steam_library_folders() { return steam_libraries(steam_path()); }
+#else
 std::vector<std::filesystem::path> steam_library_folders() {
     std::vector<std::filesystem::path> out;
     std::set<std::filesystem::path> seen;
@@ -365,7 +367,7 @@ std::unique_ptr<GameFs> GameFs::open(const GameFsOptions& options, const GameFs*
                   (options.select == ExtensionSelect::List && wanted.contains(key));
         if (on) active.push_back(e);
     }
-    fs->active_ = x4::load_order(std::move(active), fs->warnings_, &fs->left_out_, version_number(fs->game_version()));
+    fs->active_ = x4::load_order(std::move(active), fs->warnings_, &fs->left_out_, version_number(fs->game_version()), fs->projects_);
 
     if (without && fs->lay_over(*without)) return fs;
 

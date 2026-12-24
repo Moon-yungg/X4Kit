@@ -11,6 +11,7 @@
 #include <fstream>
 
 #include "json_text.h"
+#include "x4/blender.h"
 #include "x4/catalog.h"
 #include "x4/error.h"
 #include "x4/files.h"
@@ -78,6 +79,8 @@ std::filesystem::path data_folder() {
 
 void keep_settings() { g_keep = true; }
 
+std::filesystem::path chosen_blender(const json& settings) { return folder_of(settings, "blenderFolder"); }
+
 void set_data_folder(std::filesystem::path folder) { g_data = std::filesystem::absolute(folder); }
 
 json read_settings() {
@@ -125,7 +128,7 @@ x4::GameFsOptions with_settings(const x4::GameFsOptions& command_line, const jso
 std::string change_settings(json& settings, const json& values) {
     auto next = settings;
     for (auto& [key, value] : values.items()) {
-        const bool folder = key == "gameFolder" || key == "userFolder" || key == "modFolder";
+        const bool folder = key == "gameFolder" || key == "userFolder" || key == "modFolder" || key == "blenderFolder";
         if (!folder && key != "author" && key != "workshop" && key != "mcp" && key != "updates" && key != "recentProjects" && key != "extensions") throw x4::Error("unknown setting " + key);
         if (value.is_null() || value == "") {
             next.erase(key);
@@ -146,6 +149,9 @@ std::string change_settings(json& settings, const json& values) {
                 if (path.empty()) return "game";
             } else if (key == "userFolder") {
                 if (!is_user_folder(path)) return "user";
+            } else if (key == "blenderFolder") {
+                path = x4::find_blender(path).parent_path();
+                if (path.empty()) return "blender";
             } else if (!std::filesystem::is_directory(path, ec)) {
                 return "folder";
             }
@@ -176,6 +182,8 @@ json describe_settings(const x4::GameFsOptions& command_line, const json& settin
         return json{{"folder", utf8(folder)}, {"by", by}};
     };
     out["game"] = place(command_line.game, "gameFolder", used.game.empty() ? x4::find_game_folder() : used.game);
+    const auto chosen = chosen_blender(settings);
+    out["blender"] = place({}, "blenderFolder", !chosen.empty() && !x4::find_blender(chosen).empty() ? chosen : x4::find_blender().parent_path());
     out["user"] = place(command_line.user_folder, "userFolder", used.user_folder);
     return out;
 }

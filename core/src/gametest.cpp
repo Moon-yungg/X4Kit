@@ -6,6 +6,7 @@
 #include <regex>
 #include <unordered_map>
 
+#include "x4/blender.h"
 #include "x4/catalog.h"
 #include "x4/entity.h"
 #include "x4/gamefs.h"
@@ -16,11 +17,6 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <tlhelp32.h>
-#else
-#include <cerrno>
-#include <fcntl.h>
-#include <sys/wait.h>
-#include <unistd.h>
 #endif
 
 namespace x4 {
@@ -138,19 +134,9 @@ GameStart game_start(const std::filesystem::path& game, const std::filesystem::p
     return s;
 }
 
-#ifdef _WIN32
-void start_game(const GameStart& s) {
-    std::wstring line = L"\"" + s.program.wstring() + L"\"";
-    for (auto& a : s.arguments) line += L" " + std::wstring(a.begin(), a.end());  // (fixed words without spaces)
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(s.program.c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, s.program.parent_path().c_str(), &si, &pi))
-        throw MessageError({L("%1 could not be started."), {utf8_text(s.program)}});
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-}
+void start_game(const GameStart& s) { start_program({s.program, s.arguments}); }
 
+#ifdef _WIN32
 bool game_running() {
     const HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (all == INVALID_HANDLE_VALUE) return false;
@@ -162,37 +148,6 @@ bool game_running() {
     return found;
 }
 #else
-void start_game(const GameStart& s) {
-    std::vector<std::string> words{s.program.string()};
-    words.insert(words.end(), s.arguments.begin(), s.arguments.end());
-    std::vector<char*> argv;
-    for (auto& w : words) argv.push_back(w.data());
-    argv.push_back(nullptr);
-    const auto folder = s.program.parent_path().string();
-    int said[2];  // closed by a program that starts; holds the error of one that does not
-    if (pipe2(said, O_CLOEXEC) != 0) throw MessageError({L("%1 could not be started."), {utf8_text(s.program)}});
-    const pid_t first = fork();
-    if (first == 0) {  // (twice, so that the game is nobody's child here: it outlives X4Kit and leaves no zombie)
-        if (fork() != 0) _exit(0);
-        setsid();
-        // X4Kit's own libraries (an AppImage's) are not the game's
-        for (auto name : {"LD_LIBRARY_PATH", "LD_PRELOAD", "ELECTRON_RUN_AS_NODE"}) unsetenv(name);
-        if (const int nothing = open("/dev/null", O_RDWR); nothing >= 0) dup2(nothing, 0), dup2(nothing, 1), dup2(nothing, 2);
-        if (chdir(folder.c_str()) == 0) execv(argv[0], argv.data());
-        const int code = errno;
-        (void)!write(said[1], &code, sizeof code);
-        _exit(1);
-    }
-    close(said[1]);
-    int code = first < 0 ? errno : 0;
-    if (first > 0) {
-        waitpid(first, nullptr, 0);
-        if (read(said[0], &code, sizeof code) != sizeof code) code = 0;
-    }
-    close(said[0]);
-    if (code) throw MessageError({L("%1 could not be started."), {utf8_text(s.program)}});
-}
-
 bool game_running() {
     std::error_code ec;
     for (auto it = std::filesystem::directory_iterator("/proc", ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {

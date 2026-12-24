@@ -48,6 +48,28 @@ material with one missing texture is not drawn at all (formats/texture.md, "Miss
 A blueprint is no entry of its own: the player's blueprint is the ware. Who sells it follows from the ware's owners and
 licence, which are the template's until changed on the module's page.
 
+## Live with Blender
+
+"Open in Blender" (`core/src/blender.cpp`, `host/blender.cpp`, `frontend/src/blender.ts`) on the import pages of ships, modules,
+weapons, cockpits and NPCs, in the lists of the imported ones and on an imported NPC's page:
+
+- X4Kit starts Blender with a script of its own (`x4kit_blender.py` in the temporary files; on Linux in `~/.cache/x4kit`). It
+  brings the model in, saves it as `<name>_x4kit.blend` beside the source and writes `<name>_x4kit.glb` on every save:
+  the whole scene with modifiers applied (not when a mesh has shape keys), under another name first and then
+  put in place, so that X4Kit never reads half a file. The source itself is never written.
+- Opened again, a `_x4kit.glb` leads back to its `.blend`. Any other source with such a pair beside it gets `_x4kit_2`.
+- "Live" means every save, not every movement. The page asks once a second whether the file has changed. An open import
+  page tries the new model on; without one, the imports whose source it is are read again in the open mod.
+  What was moved by hand in an import's component since (MD5 in its notes, `written`) is not replaced unasked.
+- "Rework it in Blender" saves the template (`ship.export`) and opens it, with size and place taken as they are: names and
+  empties lead every part and point back to where it was.
+- Blender is looked for in `Program Files`, `PATH`, the Steam libraries, the Microsoft Store's alias, Snap and Flatpak, the newest version
+  first; Settings, "3D program" takes another folder.
+
+Checked with Blender 5.3 without a window, 2026-12-24: the Nova out and back unchanged, all points, pieces and triangle counts the same;
+saving out of edit mode; a folder with spaces and umlauts; the page following a save, on the import page and in the mod. **Not
+tried**: Blender's window itself (the view set to the ship's size), other versions, `.fbx`/`.obj` through it, Linux.
+
 ## Which modules
 
 320 wares are modules, each with a component. By class (`ship templates --kind module` lists 281):
@@ -172,7 +194,7 @@ That ships land, are built and leave; that people walk on unseen floors (the wal
 static module's skin from another component collides; that a component may lie elsewhere than its geometry folder; how another
 bridge looks in a hull it was not made for.
 
-Not built: own moving parts for docks and rooms; two docks for ventures and the venture platform.
+Not built: own moving parts for docks and rooms (weapons below, ships in SHIPS.md have them); two docks for ventures and the venture platform.
 
 ## Weapons
 

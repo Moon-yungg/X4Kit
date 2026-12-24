@@ -144,7 +144,8 @@ geometry is 106 MB; as text in a message it took about 1.3 s longer to show (23 
 | `text.resolve` | `{values[], lang}` | each `{page,id}` value as the player reads it (English fallback), null for non-references |
 | `text.search` | `{query, lang, limit?}` | `{total, results:[{page,id,text}]}`: resolved texts containing the query, or the exact `{page,id}` |
 | `settings.get` | | the settings (`recentProjects`: newest first, at most 10) plus the folders in use: `game`, `user` `{folder, by: commandLine|setting|found|""}` |
-| `settings.set` | `{values}`, null: back to the default | as `settings.get`, after the game was read again if that was needed; or `{refused: game|user|folder}`, nothing changed |
+| `blender.open`, `blender.look` | `{path}` / `{files[]}` | `{file, stamp}`, what Blender will write, or `{missing: true}`; per file its size and time, empty when it is not there (MODELS.md, "Live with Blender") |
+| `settings.set` | `{values}`, null: back to the default | as `settings.get`, after the game was read again if that was needed; or `{refused: game|user|blender|folder}`, nothing changed |
 | `settings.systemAccent` | | `"#rrggbb"` or null (event `systemAccent` when Windows changes it) |
 | `project.install` | `{to}` | `{folder, files}`: packs into `%LOCALAPPDATA%\X4Kit\builds`, then installs into the picked extensions folder (replacing only a folder X4Kit installed) |
 | `entity.kinds` | | the kinds with their sections and fields |
@@ -364,7 +365,7 @@ see-through), every point as a dot coloured by kind (`--ship-point-*` tokens), a
 TransformControls) drags it, both sides together; the points listed by kind with "back to where the template has it";
 checks and notes in words; "Add to my mod" renders the menu picture from the view and imports in a worker with progress
 (`ship` events), then opens the ship's page. Above the ships list: the mod's imported ships, "Read again" when the file
-changed, a pen to change the import. Requests `ship.templates`, `ship.template`, `ship.preview`, `ship.import`,
+changed, "Open in Blender", a pen to change the import. Requests `ship.templates`, `ship.template`, `ship.preview`, `ship.import`,
 `ship.reimport`, `ship.list`, `ship.remove`, `ship.export` (host/ships.cpp); removing the ship from its page or from
 My mod takes all its files out (backend). SHIPS.md.
 

@@ -463,6 +463,7 @@ json Characters::handle(const CharacterContext& ctx, const std::string& method, 
             auto known = x4::project_character(project.folder, id);
             if (!known || known->source.empty()) throw x4::Error("no such character");
             c = std::move(*known);
+            if (const auto now = params.value("path", std::string()); !now.empty()) c.source = now;  // (what Blender wrote from it)
         }
         auto tell = [&](const char* step, std::size_t done = 0, std::size_t all = 0) {
             if (ctx.progress) ctx.progress({{"step", step}, {"done", done}, {"all", all}});

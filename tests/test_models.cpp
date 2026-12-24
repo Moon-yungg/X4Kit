@@ -2,6 +2,7 @@
 // parts and the component they are written to (docs/MODELS.md, docs/formats/ani.md)
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <numbers>
@@ -264,6 +265,97 @@ TEST(weapon_component_and_animations) {
             CHECK(std::abs(t.keys[0][1].value[2] + 0.5f) < 1e-4f);  // half as far as the template's metre
         }
     CHECK_EQ(moving, std::size_t(1));
+}
+
+namespace {
+
+// a ship by hand: a hull that names the landing gear's animation, a dummy that swings the leg, a hatch, a light on the leg
+const char* kGear = R"(<component name="ship_test" class="ship_s"><source geometry="x"/><connections>
+  <connection name="C1" tags="part animation "><animations><animation name="landinggears_inactive" start="1" end="2"/><animation name="landinggears_activating" start="3" end="62"/></animations><parts><part name="anim_main"/></parts></connection>
+  <connection name="C2" tags="part animation detail_xs nocollision " parent="anim_main"><offset><position x="0" y="-1" z="4"/></offset><parts><part name="dummy"/></parts></connection>
+  <connection name="C3" tags="part iklink detail_xl nocollision " parent="dummy"><offset><position x="0" y="-1" z="0"/></offset><parts><part name="leg"/></parts></connection>
+  <connection name="C4" tags="part animation anim_dockdoor "><offset><position x="2" y="0" z="0"/></offset><animations><animation name="dockingbay_opening" start="3" end="63"/></animations><parts><part name="hatch"/></parts></connection>
+  <connection name="C5" tags="part animation door "><animations><animation name="doors_opening" start="3" end="63"/></animations><parts><part name="cabin_door"/></parts></connection>
+  <connection name="con_lamp" tags="lamp" parent="leg"><offset><position x="0" y="0" z="1"/></offset></connection>
+</connections></component>)";
+
+x4::AniTrack slide(const char* part, const char* animation, V3 to) {
+    auto t = x4::ani_track(part, animation, 2);
+    x4::AniKey a, b;
+    b.value = to, b.time = 2;
+    const float handle = to[1];
+    std::memcpy(b.rest.data() + 16 + 12, &handle, 4);  // (y: the value of the handle before the key)
+    t.keys[0] = {a, b};
+    return t;
+}
+
+}  // namespace
+
+TEST(ship_moving_parts) {
+    pugi::xml_document doc;
+    CHECK(doc.load_string(kGear));
+    const auto from = doc.child("component");
+    const x4::Transform dummy{{0, -1, 4}, {0, 0, 0, 1}}, leg{{0, -2, 4}, {0, 0, 0, 1}}, hatch{{2, 0, 0}, {0, 0, 0, 1}};
+    const std::vector<x4::AniTrack> tracks = {x4::ani_track("dummy", "landinggears_inactive", 0), slide("dummy", "landinggears_activating", {0, -1, 0}),
+                                              slide("leg", "landinggears_activating", {0, -2, 0}), slide("hatch", "dockingbay_opening", {1, 0, 0}),
+                                              slide("cabin_door", "doors_opening", {1, 0, 0})};
+    CHECK(x4::moving_parts(from, {}, tracks, {"anim_main"}).empty());  // only the hull is seen: nothing to take over
+    x4::ShipTemplate t;
+    t.kind = x4::OwnKind::Ship, t.cls = "ship_s", t.size = "s";
+    hull(t, {-4, -2, -10}, {4, 2, 10});
+    t.animations = tracks;
+    t.parts = x4::moving_parts(from, {{"dummy", dummy}, {"leg", leg}, {"hatch", hatch}}, tracks, {"anim_main", "leg", "hatch", "cabin_door"});
+    CHECK_EQ(t.parts.size(), std::size_t(4));  // the hull, the dummy the leg hangs on, both that are seen; no door
+    CHECK_EQ(t.parts[0].name, std::string("part_main"));
+    for (std::size_t i = 1; i < t.parts.size(); ++i) t.points.push_back(point("part:" + t.parts[i].name, x4::ShipPointKind::Joint, t.parts[i].place.pos));
+    for (auto& p : t.points) p.place.rot = {0, 0, 0, 1};
+    t.points.push_back(point("con_engine", x4::ShipPointKind::Engine, {0, 0, -10}));
+
+    x4::GltfFile g;  // half as long; its leg's origin is where it hangs
+    piece(g, "Body", {0, 0, 0}, {-2, -1, -5}, {2, 1, 5});
+    piece(g, "Leg.001", {0, -0.5f, 3}, {-.1f, -.4f, -.1f}, {.1f, 0, .1f});
+    x4::ShipImportOptions o;
+    o.fit = false;
+    x4::place_named_points(g, t, o);
+    auto fit = x4::fit_ship(g, t, o);
+    CHECK_EQ(fit.pieces[0].part, std::string("part_main"));
+    CHECK_EQ(fit.pieces[1].part, std::string("leg"));
+    CHECK(fit.checks.empty());
+    CHECK_EQ(fit.points.size(), std::size_t(3));  // the hatch is not there, so its joint is not shown
+    const auto kept = x4::kept_moving_parts(fit);
+    CHECK_EQ(kept.size(), std::size_t(2));
+    CHECK_EQ(kept[0].name, std::string("dummy"));
+    CHECK(near(kept[1].place.pos, {0, -0.5f, 3}));
+
+    const auto by = x4::moving_carriers(from, kept);
+    CHECK_EQ(by.at("leg"), std::string("leg"));
+    CHECK(!by.contains("anim_main") && !by.contains("hatch"));
+    pugi::xml_document made;
+    CHECK(made.load_string("<component><connections/></component>"));
+    auto c = made.child("component");
+    x4::build_moving_connections(c, from, kept, tracks, {"leg"});
+    auto con = [&](const char* name) { return c.child("connections").find_child_by_attribute("connection", "name", name); };
+    CHECK_EQ(std::string(con("C2").attribute("hidden").value()), std::string("true"));
+    CHECK_EQ(std::string(con("C2").attribute("tags").value()), std::string("part nocollision animation "));
+    CHECK(!con("C2").attribute("parent"));
+    CHECK(con("C2").child("animations").find_child_by_attribute("animation", "name", "landinggears_activating"));  // named at the hull before
+    CHECK_EQ(std::string(con("C3").attribute("parent").value()), std::string("dummy"));
+    CHECK(!con("C3").child("animations") && !con("C4"));
+    // where the leg ends up: the dummy's place and the offset below it
+    CHECK(std::abs(con("C2").child("offset").child("position").attribute("y").as_float() + con("C3").child("offset").child("position").attribute("y").as_float() + 0.5f) < 1e-3f);
+    const auto moved = x4::build_moving_animations(tracks, kept, 0.5f);
+    CHECK_EQ(moved.size(), std::size_t(3));
+    CHECK(near(moved[2].keys[0][1].value, {0, -1, 0}));
+    float handle = 0;
+    std::memcpy(&handle, moved[2].keys[0][1].rest.data() + 28, 4);
+    CHECK(std::abs(handle + 1) < 1e-5f);
+
+    // a choice by hand; nothing left for the hull is told; with the template's cockpit the hull stays in one piece
+    o.pieces = {{"Body", "hatch"}};
+    CHECK_EQ(x4::fit_ship(g, t, o).checks.size(), std::size_t(1));
+    t.has_cockpit = true, o.cockpit = true;
+    fit = x4::fit_ship(g, t, o);
+    CHECK(fit.parts.empty() && fit.pieces.empty());
 }
 
 TEST(own_ware_ids) {

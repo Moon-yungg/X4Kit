@@ -94,7 +94,7 @@ x4kit-cli check my_mod
 x4kit-cli pack my_mod out
 ```
 
-The model needs an armature with weights. Names, pose, size, direction and position do not matter for a known rig. In
+"Open in Blender" does the first and last step by itself (MODELS.md, "Live with Blender"). The model needs an armature with weights. Names, pose, size, direction and position do not matter for a known rig. In
 Blender: File > Import > glTF, work on the mesh or bind an own mesh to the armature, File > Export > glTF with the default
 settings (not "Draco compression"). Shape keys come along by name (below); animations are not taken over.
 

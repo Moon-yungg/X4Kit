@@ -141,6 +141,17 @@ dragged the view shows all of them (`onDrag`).
 Not covered: whether the game's ship menu takes such a place everywhere, what happens to ships in a saved game, and
 whether NPC ships fill it (loadouts name groups and counts). That needs a run in the game.
 
+**Who fires the turrets** (**code** and scripts, 9.00). A turret folds out on its own, but its targets come from an AI script
+(`set_turret_targets`), and that runs on the ship's defence officer: `fight.attack.object.capital` on L and XL,
+`fight.attack.object.medium` on every smaller ship (`7cf0d0`). A ship has a post when one of its connections has the post's
+`control` word of `libraries/posts.xml` as a tag (`464780`), its own or one of its class in `libraries/defaults.xml`. There
+`ship_m`, `ship_l` and `ship_xl` have `defence`, `ship_s` and `ship_xs` have not, and no S ship of the game has a turret: one added
+there can be fitted, folds in and out and never fires. The pilot shows that a ship's own connection is enough: S ships have
+that post only through theirs. So a save of `mounts` writes `<connection name="con_x4kit_defence" tags="defence" value="-1"/>`
+into the component of a ship that has turrets and lacks the post (`EntityStore::lacks_officer`), and takes it out with the last
+turret; `report gaps` names ships made elsewhere. **Not tried in the game**: that the turrets then fire, and whether ships
+already in a saved game get the officer.
+
 **What the game does with it.** No turret of the game or its DLCs is limited sideways, so the ship in the way is not in the
 data. For fights the player does not see, `libraries/parameters.xml` lets only a share of turrets fire:
 `moduleturretchance` 0.7, by `parameters.xsd` "simulating the complex geometry of stations blocking line of sight", and

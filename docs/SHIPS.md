@@ -126,6 +126,25 @@ x4kit-cli --project my_mod ship remove kestrel
 
 The ware id is `ship_own_<size>_<id>`: the ships area groups by the third word.
 
+## Moving parts
+
+Landing gear, canopy, ramp and ladder, docking and turret hatches move by the template's animations (`<source geometry>.ani`,
+formats/ani.md). 190 of the game's ship components have such parts, 1775 in all (data, 9.00). `ship points` lists them with
+what moves them ("moves with landinggears"). A piece of the model takes one over:
+
+- An object named like the part (also `anim_canopy.001`, or below such an object) becomes it and turns about its own origin. The page
+  ("Moving parts") and `--piece <object>=<part>` choose otherwise. All other objects are the hull. An object whose origin is the
+  file's gets the template's joint, at its share of the new hull; the point `part:<name>` moves it.
+- Build them as they are in flight: gear in, hatches closed. In rest (`_inactive`, `_closed`, `deactivated`) the game's parts stand
+  where the component has them (1770 of 1775). `ship export` gives them in this pose, named, at their origins: the best start.
+- The part keeps the template's connection (without `detail_*`, so that it does not vanish from afar), its animations' names and
+  lengths; turns stay, ways grow with the ship. A part it hangs on and that moves too, but has no piece, stays as a hidden box of
+  10 cm. An animation the template names higher up (`anim_main` for landing gears) is named at the first part that is left.
+- Engines, lamps and other points that hang on a part go with it.
+- Not offered: doors, lifts, buttons and effects, which belong to the inside. With "Keep the template's cockpit" the hull is a component
+  of its own, in one piece: nothing of it moves then; the kept parts of the template do.
+- **Not tried in the game.**
+
 ## In the editor
 
 Ships area: "Import a ship" (also Start page "Your own ship", command "Import a ship"); below it the mod's imported
@@ -175,7 +194,7 @@ Argon Nova, see the report of 2026-12-21):
 
 ## Open
 
-- Animated parts (landing gear, canopy) and own lights: dropped with the template's parts.
+- Own lights: dropped with the template's parts. Animations of one's own (other ways, other parts than the template's) cannot be made.
 - Paint: masks are 0, so faction paint does not touch an imported hull.
 - Cockpit interiors: without `--keep-cockpit` (page: "Keep the template's cockpit") an S/M ship has the template's virtual
   cockpit only, its chair and airlock parts are dropped (as in the known-working Star Wars hulls); with it they stay

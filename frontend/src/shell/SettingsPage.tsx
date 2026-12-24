@@ -18,6 +18,7 @@ import { UpdateSection } from "./updates";
 function refusal(what: Refused): string {
   if (what === "game") return t("This is not the X4 folder: it holds neither 01.cat nor version.dat. Choose the folder \u201CX4 Foundations\u201D, where the game itself is.");
   if (what === "user") return t("This is not your X4 folder: it holds no config.xml. It is the folder with a number as its name in Documents\\Egosoft\\X4.");
+  if (what === "blender") return t("There is no Blender in this folder.");
   return t("This folder does not exist.");
 }
 
@@ -39,7 +40,7 @@ function Folder({ label, hint, place, option, setting, title, busy, onSet }: {
   hint: string;
   place: Place;
   option?: string;  // the command line's, which wins
-  setting: "gameFolder" | "userFolder";
+  setting: "gameFolder" | "userFolder" | "blenderFolder";
   title: string;
   busy: boolean;
   onSet: (values: SettingValues) => Promise<Refused | null>;
@@ -178,6 +179,9 @@ export function SettingsPage() {
               </Row>
             </Section>
             <Extensions own={settings.extensions ?? {}} busy={busy} onSet={set} />
+            <Section title={t("3D program")}>
+              <Folder label="Blender" hint={t("For \u201COpen in Blender\u201D on the import pages.")} place={settings.blender} setting="blenderFolder" title={t("Choose the folder of Blender")} busy={busy} onSet={set} />
+            </Section>
             <Section title={t("AI programs")} hint={t("X4Kit is an MCP server: Claude, Cursor and others can read the game and work in your mod with it.")}>
               <Row label={t("This window")}>
                 <Switch label={t("AI programs may work in this window")} checked={settings.mcp} disabled={busy} onChange={(on) => void set({ mcp: on }).catch(fail)} />

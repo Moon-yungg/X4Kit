@@ -1,4 +1,5 @@
 // writing files whole or not at all, and paths that must stay in their folder (x4/files.h)
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -11,6 +12,7 @@
 #endif
 
 #include "check.h"
+#include "x4/blender.h"
 #include "x4/catalog.h"
 #include "x4/extension.h"
 #include "x4/files.h"
@@ -228,4 +230,50 @@ TEST(pack_and_install_leave_the_source_alone) {
     }
     CHECK(!std::filesystem::exists(f.root / "o1"));
     CHECK_THROWS(x4::uninstall_extension(f.root / "ext/my_mod", ".."));
+}
+
+// "Open in Blender": the source is never what Blender writes, and work begun there is found again
+TEST(blender_files_never_overwrite_the_source) {
+    const auto root = std::filesystem::temp_directory_path() / "x4kit-blender-files";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root);
+    auto put = [&](const char* name) { std::ofstream(root / name, std::ios::binary) << "x"; };
+    auto names = [&](const char* source) {
+        const auto f = x4::blender_files(root / source);
+        CHECK(f.source == root / source);
+        return f.blend.filename().string() + " " + f.model.filename().string();
+    };
+    put("ship.fbx");
+    CHECK_EQ(names("ship.fbx"), std::string("ship_x4kit.blend ship_x4kit.glb"));
+    put("ship_x4kit.blend");  // opened, not saved yet: goes on
+    std::filesystem::last_write_time(root / "ship_x4kit.blend", std::filesystem::last_write_time(root / "ship.fbx") + std::chrono::seconds(5));
+    CHECK_EQ(names("ship.fbx"), std::string("ship_x4kit.blend ship_x4kit.glb"));
+    std::filesystem::last_write_time(root / "ship.fbx", std::filesystem::last_write_time(root / "ship.fbx") + std::chrono::seconds(9));
+    CHECK_EQ(names("ship.fbx"), std::string("ship_x4kit_2.blend ship_x4kit_2.glb"));  // the model is newer than that work
+    put("ship_x4kit.glb");
+    CHECK_EQ(names("ship.fbx"), std::string("ship_x4kit_2.blend ship_x4kit_2.glb"));
+    CHECK_EQ(names("ship_x4kit.glb"), std::string("ship_x4kit.blend ship_x4kit.glb"));  // Blender's own: its .blend again
+    std::filesystem::remove(root / "ship_x4kit.blend");
+    CHECK_EQ(names("ship_x4kit.glb"), std::string("ship_x4kit_2.blend ship_x4kit_2.glb"));  // without it a new pair
+    bool said = false;
+    try {
+        (void)x4::blender_start("blender", x4::blender_files(root / "gone.glb"));
+    } catch (const x4::MessageError&) {
+        said = true;
+    }
+    CHECK(said);
+    CHECK(x4::find_blender(root).empty());
+    std::filesystem::create_directories(root / "Blender 4.10");
+    std::filesystem::create_directories(root / "Blender 4.9");
+#ifdef _WIN32
+    const char* program = "blender.exe";
+#else
+    const char* program = "blender";
+#endif
+    for (auto v : {"Blender 4.10", "Blender 4.9"}) {
+        std::ofstream(root / v / program) << "x";
+        std::filesystem::permissions(root / v / program, std::filesystem::perms::owner_all);
+    }
+    CHECK(x4::find_blender(root) == root / "Blender 4.10" / program);
+    std::filesystem::remove_all(root);
 }

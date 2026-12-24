@@ -984,6 +984,44 @@ TEST(entity_ship_gets_new_places) {
     CHECK_EQ(rows("ship_a").rows.size(), std::size_t(2));
 }
 
+// a small ship has no defence officer of its class, and without one its turrets get no targets
+TEST(entity_a_small_ship_with_a_turret_gets_an_officer) {
+    World w;
+    add_turrets(w);
+    auto defaults = [&](const char* more) {
+        w.put("src/defaults", std::string("<defaults><dataset class='ship_s'><connections><connection name='trade' tags='tradecomputer'/>") + more + "</connections></dataset></defaults>");
+        x4::write_catalog(w.root / "03.cat", {{"libraries/defaults.xml", w.root / "src/defaults"}});
+        w.reload();
+    };
+    defaults("");
+    w.save(w.store().duplicate(kind("ship"), "ship_a", "ship_b", "Nova II", 44));
+    auto officers = [&](const char* ship) {
+        const auto path = w.store().index().components.resolve(w.store().document(w.store().index().macros.resolve(std::string(ship) + "_macro")->path)->select_node("//component/@ref").attribute().value())->path;
+        return w.store().document(path)->select_nodes("//connection[@tags='defence'][@value='-1'][@name='con_x4kit_defence']").size();
+    };
+    auto told = [&] {
+        for (auto& g : x4::find_gaps(w.store(), 49))
+            if (g.id == "ship_b" && g.message.text.starts_with("Its turrets never fire")) return true;
+        return false;
+    };
+    CHECK(told());
+    auto rows = w.store().read(kind("ship"), "ship_b", 44)->values.at("mounts");
+    rows.rows.push_back({{"name", val("con_x4kit_turret_01")}, {"tags", val("turret medium combat")}, {"group", val("")}, {"x", val("4")}, {"y", val("5")}, {"z", val("6")}, {"turn", val("0 0 0")}});
+    for (const char* x : {"4", "7"}) {  // once, however often it is saved
+        rows.rows.back()["x"] = val(x);
+        w.save(w.store().edit(kind("ship"), "ship_b", {{"mounts", rows}}, 44));
+        CHECK_EQ(officers("ship_b"), std::size_t(1));
+        CHECK_EQ(w.store().read(kind("ship"), "ship_b", 44)->values.at("mounts").rows.size(), std::size_t(3));
+        CHECK(!told());
+    }
+    // a class that brings one needs none; and the ship of the game was left alone
+    defaults("<connection name='defencenpc' tags='defence'/>");
+    rows.rows.back()["x"] = val("8");
+    w.save(w.store().edit(kind("ship"), "ship_b", {{"mounts", rows}}, 44));
+    CHECK_EQ(officers("ship_b"), std::size_t(0));
+    CHECK_EQ(officers("ship_a"), std::size_t(0));
+}
+
 TEST(entity_duplicated_ship_turns_its_own_mounts) {
     World w;
     add_turrets(w);

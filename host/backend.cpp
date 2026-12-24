@@ -3,6 +3,7 @@
 #include <set>
 
 #include "x4/gamelog.h"
+#include "blender.h"
 #include "entities.h"
 #include "gameicons.h"
 #include "gametest.h"
@@ -532,6 +533,7 @@ void Backend::look_for_changes() {
 json Backend::handle(const std::string& method, const json& params) {
     if (method == "app.info") return {{"version", X4KIT_VERSION}};
     if (method == "game.state") return game_state();
+    if (method.starts_with("blender.")) return handle_blender(chosen_blender(read_settings()), method, params);
     if (method == "files.icon") return file_icon(params.value("name", ""), params.value("directory", false));
 
     // projects: an extension in source form, always active on top of the game (docs/PROJECTS.md)
