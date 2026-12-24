@@ -183,6 +183,14 @@ TEST(diff_of_a_long_list_that_changes_on_the_way) {
     }
 }
 
+TEST(pack_refuses_xml_the_game_cannot_load) {
+    Folder f;
+    f.put("m/content.xml", "<content id='m' version='100' name='M'/>");
+    f.put("m/libraries/wares.xml", "<diff><!-- a -- b --></diff>");
+    CHECK(refusal([&] { x4::pack_project(f.root / "m", f.root / "out"); }).contains("wares.xml:1:"));
+    CHECK(!std::filesystem::exists(f.root / "out/m"));
+}
+
 TEST(pack_and_install_leave_the_source_alone) {
     Folder f;
     f.put("src/my_mod/content.xml", "<content id='my_mod'/>");

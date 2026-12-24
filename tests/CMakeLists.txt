@@ -6,6 +6,7 @@ add_executable(x4kit-tests
     test_files.cpp
     test_patch.cpp
     test_diff.cpp
+    test_xml.cpp
     test_entity.cpp
     test_gamestart.cpp
     test_mission.cpp

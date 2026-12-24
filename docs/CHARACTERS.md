@@ -54,19 +54,33 @@ assets/characters/**.gz         the textures (formats/texture.md)
   (a path without `.xac`) or `<select>`s the game picks from; `none` is nothing. `ref="other_macro"` on the macro takes over
   what it does not say itself (316 of 717 macros).
 - Every model file brings its **own copy of the skeleton**. The copies agree in names, not in measures: the hand of one male
-  Argon body is 15 cm higher than that of another. Which one the animations are for is not known.
+  Argon body is 15 cm higher than that of another.
+- **The skeleton of the model in the slot `head` leads.** Only it is animated; every other model is attached and takes over the
+  places of the bones with the same names. A bone without a namesake keeps its own place. Nothing compares the measures, and
+  nothing is logged (`12a07d0`, `15c17a0`, `15c19c0`; **code**, X4.exe 9.00). So a body made on other measures than the head's
+  deforms at the joints. Of the game's 1179 pairs of head and torso 1140 agree within 0.5 cm; the other 39, in 28 macros, differ
+  by up to 7.8 cm (data).
+- **No single body is the one the animations are for.** Each motion carries the measures it was made on, and the game fits it to
+  the lengths of the character's head model; the angles stay (formats/xsm.md, "In the game"; **code**). The eight
+  `anim_idle_a-a_argon_generic_0N` have exactly the measures of the `ch_ar_m_*` family (upper arm 22.9, forearm 21.1 cm),
+  `anim_a_walking_ar_02` those of the women's heads `ch_ar_f_face_*`, `anim_a_walking_ar_01` those of `char_arg_m_dyn_blend_head`
+  (30.4 / 28.8 cm; data). The best base for a male human of one's own is therefore a `ch_ar_m_*` skeleton. The height of the hips
+  is **not** fitted: a body with other leg lengths floats or sinks by the difference.
 - Humans, Teladi, Paranid and Split use 3ds Max's biped names (`Bip01 L UpperArm`); Teladi and Paranid have fewer fingers.
   Borons and robots have rigs of their own.
 - **One model for the whole character goes into the slot `head`**: `character_story_twin1_macro`,
-  `character_argon_female_pilot_01_macro` (`ch_ar_f_complete_swat`) and the Timelines robot do so.
+  `character_argon_female_pilot_01_macro` (`ch_ar_f_complete_swat`) and the Timelines robot do so. It fits that this slot's
+  skeleton leads.
 - Characters use `P1_character.fx` in all 427 materials: always a `normal_map`, 424 a `diffuse_map`, 416 a `smooth_map`, 264 a
   `metal_map`, 40 a `color_glow_map`. With a map the matching strength (`Smoothness`, `Metallness`) is a factor, usually 1.0.
 - **Face shapes** are morph targets of the head, moved by three things, always by name: `<facemods>` (a face's own features:
   `mt_nose_size`, -1 to 1), the component's `<emotions>` and blink animations (`.xpm`: `emote_blink_ar_ma_01` moves
   `arm.emote_blink`), and speech (a target's phoneme bits). The names an animation asks for are spread over the heads of all
   macros of its component, so no single head has them all; female Split heads have none of theirs. Names a head lacks do no
-  harm: 410 of 455 macros with `<facemods>` name some of them, 18 only such.
-- `<bonemods>` scale bones ("Bip01 Head" by 0.9).
+  harm: 410 of 455 macros with `<facemods>` name some of them, 18 only such. A shape that `<facemods>` sets stays as it is:
+  emotions and speech skip it from then on (`12a4960`, `15cc190`; **code**).
+- `<bonemods>` scale bones ("Bip01 Head" by 0.9), evenly, in the rest pose of that one character (`12a4790`; **code**). Another
+  function multiplies a bone's rest position for each axis (`12a4870`; **code**); that `<eyepositions>` uses it is a **guess**.
 
 ## The way
 
@@ -106,12 +120,14 @@ settings (not "Draco compression"). Shape keys come along by name (below); anima
    (`--game-head`: what moves with the head is left out); shapes are never invented.
 6. **Levels of detail.** Three more actors with 66, 34 and 26 % of the triangles (the middle of the game's 111 larger ones,
    formats/xac.md), from 2000 triangles on, by meshoptimizer. Only vertices of the full model are used, so weights, texture
-   seams and shapes stay; edges between two materials do not move. `--no-lods` leaves them out.
+   seams and shapes stay; edges between two materials do not move. `--no-lods` leaves them out. The game (9.00) never shows
+   them (formats/xac.md, "Levels of detail"; **code**), so a character without them loses nothing.
 7. **Materials.** One named like a game material (`collection.material`, as an export has it) uses that and writes no
    textures. Others become `<id>.<name>`: base colour (with its factor) to BC1, or BC3 with see-through parts; normal map to
    BC5, a flat one when there is none; roughness and metalness to a smoothness (1 - roughness) and a metalness map in BC4;
    emission to a glow map. Sides become powers of two, all mip levels, header fields as in the game's own files. A picture over
-   256 pixels gets a `-small.gz` twin with a longer side of 256, as 2225 of the game's 2356 have.
+   256 pixels gets a `-small.gz` twin with a longer side of 256, as 2225 of the game's 2356 have (nothing was found in 9.00
+   that draws it: formats/texture.md).
 8. **Project.** Files under `assets/characters/<id>/`, addressed as `extensions/<mod id>/assets/...`; the three libraries are
    edited as merged documents and their patches written anew, as for every entity (ENTITIES.md). Before that, what an earlier
    import of the id did is taken back: replaced macros get the game's own parts again. `.x4kit/characters/<id>.json` in the
@@ -189,18 +205,22 @@ To be seen only there, in this order:
 3. Textures: colours, normal map up/down, smoothness; `ALPHA8_SINGLE` for see-through materials.
 4. The log has no complaint about missing face shapes, eyes or bones.
 5. Blinking, talking and moods on a model with face shapes.
-6. Many of them on one platform: that the levels of detail are used, and look right from where the game changes them; the
-   "-small" textures at low settings.
+6. Many of them on one platform: the frame rate, since the game does not use the levels of detail.
 7. Exchanged parts that the list calls untested: gaps at the neck and wrists, hair through hats.
 
 `--group argon.marine.male` or `--replace` of a common macro shows it on any Argon station.
 
 ## Open
 
-- At which distances the game changes the level of detail is not in the files; the actor format holds none.
+- What distance does to a character (`382b90`, `129fae0`, `380ef0`; **code**): the pose is worked out for every frame up to 20 m, then
+  every 33 to 100 ms, rising up to 100 m, and every 100 ms beyond; from 150 m on it is not drawn. `blink01` plays by itself only
+  under 8 m. The levels in the actor file are not used at any distance. Not watched in the game.
 - `<facemods>` of an imported or changed NPC cannot be edited yet.
 - A variant whose notes (`.x4kit/`) are lost stays in the mod, but is listed by its file.
 - `extensions/<id>/` paths need the mod's folder to be named by its id. `pack` and `install` always name it so, whatever the
-  project's own folder is called (`tests/test_project.cpp`). A folder renamed by hand, or a Workshop item (`ws_<number>`,
-  formats/extensions.md), is out of X4Kit's hands; how the game resolves the paths then is not known.
-- What happens to characters in a savegame when the mod is taken out again.
+  project's own folder is called (`tests/test_project.cpp`). The game goes by the folder's name, never by the id
+  (formats/extensions.md; **code**): a folder renamed by hand breaks the paths, a Workshop item (id `ws_<number>`) keeps its
+  author's folder and works.
+- A savegame without the mod (`save="0"`, as X4Kit writes it) loads. An NPC with a macro of the mod who stands somewhere is gone,
+  and replaced characters of the game show the game's models again (`9ee8c0`, `8e2fe0`; **code**). Crew are kept as
+  `<person macro=...>` (data): what becomes of one whose macro is gone was not found.

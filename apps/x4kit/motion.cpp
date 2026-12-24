@@ -177,8 +177,7 @@ Person person(const x4::GameFs& fs, const std::string& name) {
     const auto macros = fs.merge_xml("libraries/character_macros.xml");
     const auto m = x4::read_character_macro(*macros.doc, name);
     if (!m) throw x4::Error("no character macro " + name + " (character --find <text> lists them)");
-    std::string where;
-    return {m->name, m->component, x4::load_actor(fs, *macros.doc, name, "", where)};
+    return {m->name, m->component, x4::load_skeleton(fs, *macros.doc, name)};
 }
 
 int list(const CommandLine& a, const x4::GameFs& fs) {
@@ -257,10 +256,14 @@ int do_export(const CommandLine& a, const x4::GameFs& fs) {
         if (!actor.morphs.empty() && !head) head = std::move(actor);
     }
     auto g = x4::join_characters(std::move(parts));
+    const auto all = animations(fs);
     x4::MotionClip whole;
     for (std::size_t i = 2; i < a.pos.size(); ++i) {
         std::string where;
-        auto c = x4::clip_of(x4::read_motion(motion_bytes(fs, a.pos[i], who.component, where)), head ? &*head : nullptr);
+        const auto bytes = motion_bytes(fs, a.pos[i], who.component, where);
+        const auto used = std::find_if(all.begin(), all.end(), [&](auto& x) { return x.path == where; });
+        const bool fitted = used == all.end() || used->fitted(who.component);
+        auto c = x4::clip_of(x4::read_motion(bytes), head ? &*head : nullptr, fitted ? &who.skeleton : nullptr);
         whole.name += (whole.name.empty() ? "" : " + ") + file_name(where).substr(0, file_name(where).rfind('.'));
         whole.duration = std::max(whole.duration, c.duration);
         whole.bones.insert(whole.bones.end(), c.bones.begin(), c.bones.end());
@@ -298,7 +301,7 @@ int roundtrip(const x4::GameFs& fs, const std::string& filter) {
                 if (component.empty()) { ++none; std::cout << "nobody with a body plays " << g.path << "\n"; continue; }
                 who = std::make_unique<Someone>();
                 std::string where;
-                who->skeleton = x4::load_actor(fs, *macros.doc, like[component], "", where);
+                who->skeleton = x4::load_skeleton(fs, *macros.doc, like[component]);
                 who->scene = x4::export_character(who->skeleton, {}, {});
                 who->face = x4::character_face(fs, *macros.doc, like[component]);
                 std::set<std::string> seen;

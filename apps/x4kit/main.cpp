@@ -91,7 +91,7 @@ macros (index/macros.xml + index/components.xml merged: name -> file; docs/forma
 
 entities (wares, ships, factions ... as forms, docs/ENTITIES.md; --lang N names them, default English 44)
   entity --coverage [kind] [--all]   attributes of the game's rows (and macros) that no form field reaches, by rows
-  entity --kinds                     the kinds and the fields each has
+  entity --kinds                     the kinds and the fields each has: key, name, place in the file, what it does
   entity <kind> [--find <text>]      every entity of a kind: id, name, group; * changed, + added by the project
   entity <kind> --table [<field>,...] [--sort [-]<field>]
                                      all of a kind side by side, tab-separated ("" for the usual fields; - sorts down)
@@ -1870,11 +1870,15 @@ std::vector<x4::EntityStore::Contradiction> project_contradictions() { return Pr
 
 int cmd_entity(const Args& a) {
     if (a.has("kinds")) {
+        const std::function<void(const std::vector<x4::Field>&, std::string)> print = [&](const std::vector<x4::Field>& fields, const std::string& before) {
+            for (auto& f : fields) {
+                std::cout << "    " << before << f.key << "\t" << f.label << (f.unit.empty() ? "" : " [" + f.unit + "]") << "\t" << f.path << "\t" << f.help << "\n";
+                print(f.columns, before + f.key + "/");
+            }
+        };
         for (auto& k : x4::entity_kinds()) {
             std::cout << k.id << "\t" << k.plural << "\t" << k.file << "\n";
-            for (auto& s : k.sections)
-                for (auto& f : s.fields)
-                    std::cout << "    " << f.key << "\t" << f.label << (f.unit.empty() ? "" : " [" + f.unit + "]") << "\n";
+            for (auto& s : k.sections) print(s.fields, "");
         }
         return 0;
     }

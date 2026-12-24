@@ -873,6 +873,7 @@ json Backend::handle(const std::string& method, const json& params) {
             const auto text = params.value("text", std::string());
             if (file.extension() == ".xml") {
                 const auto doc = x4::parse_xml(std::string_view(text), "the new file");
+                if (const auto fault = x4::xml_fault(text); !fault.empty()) throw x4::Error("the new file:" + fault);
                 if (std::string_view(doc->document_element().name()) == "diff") throw x4::Error("the game has no " + vpath + " to patch");
             }
             if (method == "patch.preview") return {{"ops", 1}, {"diff", text}, {"created", true}};

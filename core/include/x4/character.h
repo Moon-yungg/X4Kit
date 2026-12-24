@@ -265,6 +265,8 @@ void delete_character(const GameFs& base, const std::filesystem::path& project, 
 
 // the actor a word means: a game path, or a macro's model in `slot` (empty: its torso, else its head). `where`: its path;
 // `choices`: how many the game picks from
+// the model whose skeleton moves the whole character: the one in the slot `head`, all others copy its bones (X4.exe 9.00, 12a07d0)
+XacActor load_skeleton(const GameFs& fs, const pugi::xml_document& macros, const std::string& macro);
 XacActor load_actor(const GameFs& fs, const pugi::xml_document& macros, const std::string& spec, const std::string& slot,
                     std::string& where, std::size_t* choices = nullptr);
 // The faces of a game character: what its animations may move is told by the heads of every macro of its component (the

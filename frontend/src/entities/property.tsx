@@ -29,6 +29,14 @@ function freeId(stem: string, rows: Row[]): string {
 }
 
 // a sector is a macro name: lower case, as the game's files have it
+// what else this start gives the player, to follow or to dock at
+function among(f: Field, self: Row, value: WidgetProps["value"]): Field {
+  const own = (key: string) => (value(key).rows ?? []).filter((r) => r.id?.text && r.id.text !== self.id?.text)
+    .map((r) => ({ value: r.id.text, label: `${r.ship_name?.text || r.name?.text || r.ship?.display || r.plan?.display || r.id.text} (${r.id.text})` }));
+  const choices = [{ value: "", label: "none" }, { value: "playership", label: "The player's ship" }, ...(f.key === "docked_at" ? own("property_stations") : []), ...own("property_ships")];
+  return { ...f, type: "choice", choices };
+}
+
 const cell = (f: Field, v: Value): Value => (f.key === "sector" ? { ...v, text: v.text.toLowerCase() } : v);
 
 function Card({ title, icon, changed, open, onToggle, onRemove, children }: { title: string; icon: React.ReactNode; changed: boolean; open: boolean; onToggle: () => void; onRemove: () => void; children: React.ReactNode }) {
@@ -83,8 +91,8 @@ export function PropertyShips(p: WidgetProps) {
         return (
           <Card key={id + i} title={summary(name, r)} icon={<EntityIcon kind="ship" id={r.ship?.text} />} changed={changed(r)} open={open === id} onToggle={() => setOpen(open === id ? "" : id)} onRemove={() => set(rows.filter((_, k) => k !== i))}>
             <div className="property-fields">
-              {["count", ...place].map((k) => (
-                <FieldRow key={k} field={column(k)} value={r[k] ?? empty} dirty={false} onChange={(v) => change(i, { [k]: cell(column(k), v) })} />
+              {["count", ...place, "commander", "docked_at"].map((k) => (
+                <FieldRow key={k} field={k === "commander" || k === "docked_at" ? among(column(k), r, p.value) : column(k)} value={r[k] ?? empty} dirty={false} onChange={(v) => change(i, { [k]: cell(column(k), v) })} />
               ))}
             </div>
             <ShipWidget {...p} section={{ ...p.section, fields: field.columns! }} value={(k) => r[k] ?? empty} game={() => undefined} dirty={() => false}

@@ -15,15 +15,19 @@
 #include "x4/index.h"
 #include "x4/material.h"
 #include "x4/xmf.h"
+#include "x4/ani.h"
+#include "weapon_parts.h"
 
 namespace x4 {
 namespace {
 
 float attr_f(const pugi::xml_node& n, const char* a, float def) { return n.attribute(a).as_float(def); }
 
-Transform read_offset(const pugi::xml_node& connection) {
+}  // namespace
+
+Transform read_offset(const pugi::xml_node& holder) {
     Transform t;
-    auto off = connection.child("offset");
+    auto off = holder.child("offset");
     if (auto p = off.child("position")) t.pos = {attr_f(p, "x", 0), attr_f(p, "y", 0), attr_f(p, "z", 0)};
     if (auto q = off.child("quaternion")) {
         t.rot = {attr_f(q, "qx", 0), attr_f(q, "qy", 0), attr_f(q, "qz", 0), attr_f(q, "qw", 1)};
@@ -38,6 +42,25 @@ Transform read_offset(const pugi::xml_node& connection) {
     return t;
 }
 
+std::map<std::string, Transform> ready_places(const GameFs& fs, const pugi::xml_node& component) {
+    std::map<std::string, Transform> out;
+    const auto connections = component.child("connections");
+    if (!connections.find_child([](const pugi::xml_node& con) {
+            return static_cast<bool>(con.child("animations").find_child([](const pugi::xml_node& a) { return ready_pose(a.attribute("name").value()); }));
+        }))
+        return out;
+    const auto* vf = fs.find(normalize_path(component.child("source").attribute("geometry").value()) + ".ani");
+    if (!vf) return out;
+    try {
+        for (auto& a : read_ani(fs.read(vf->base ? *vf->base : vf->patches.back())))
+            if (ready_pose(a.animation)) out.try_emplace(normalize_path(a.part), ani_pose(a));
+    } catch (const Error&) {  // (a mod's broken file: the turret then stands as its component says)
+    }
+    return out;
+}
+
+namespace {
+
 struct ComponentDoc {
     XmlDoc doc;
     pugi::xml_node node;
@@ -49,7 +72,15 @@ struct ComponentDoc {
         std::string error;  // unresolved parent
     };
     std::vector<Connection> connections;  // file order
+    std::map<std::string, Transform> ready;  // of a turret: how its parts stand when it may fire (normalized names)
     std::shared_ptr<pugi::xml_document> own;  // of the places that are in no file (use_places)
+
+    // where a part stands in its connection. A key of an animation takes the place of what the part itself says (X4.exe 9.00), and
+    // what a folding turret says is its place inside the hull: turret_arg_m_shotgun_01_mk1 is shown as it fires
+    Transform within(const pugi::xml_node& part) const {
+        const auto it = ready.find(normalize_path(part.attribute("name").as_string()));
+        return it != ready.end() ? it->second : read_offset(part);
+    }
 
     const Connection* find(std::string_view name) const {
         const auto key = normalize_path(name);
@@ -62,33 +93,36 @@ struct ComponentDoc {
 // `parent` names a part; the connection holding that part carries this one. Walked as a chain, not recursively: a
 // hostile file could nest as deep as it likes.
 void place_connections(ComponentDoc& c) {
-    std::map<std::string, std::size_t> by_part;  // part name (normalized) -> its connection
+    std::map<std::string, std::pair<std::size_t, Transform>> by_part;  // part name (normalized) -> its connection, its own offset in it
     for (auto con : c.node.child("connections").children("connection")) {
         for (auto part : con.child("parts").children("part"))
-            by_part[normalize_path(part.attribute("name").as_string())] = c.connections.size();
+            by_part[normalize_path(part.attribute("name").as_string())] = {c.connections.size(), c.within(part)};
         c.connections.push_back({con, read_offset(con), {}});
     }
     std::vector<int> state(c.connections.size(), 0);  // 0 todo, 1 on the chain, 2 placed
     for (std::size_t i = 0; i < c.connections.size(); ++i) {
         std::vector<std::size_t> chain;
+        std::vector<Transform> below;  // for each of the chain: the offset of the part it hangs on
         std::optional<std::size_t> at = i;
         while (at && state[*at] == 0) {
             state[*at] = 1;
             chain.push_back(*at);
+            below.emplace_back();
             const std::string parent = c.connections[*at].node.attribute("parent").as_string();
             at.reset();
             if (parent.empty()) break;
-            if (auto it = by_part.find(normalize_path(parent)); it != by_part.end()) at = it->second;
+            if (auto it = by_part.find(normalize_path(parent)); it != by_part.end()) at = it->second.first, below.back() = it->second.second;
             else c.connections[chain.back()].error = "parent part not found: " + parent;
         }
         if (at && state[*at] == 1) {  // back onto this chain
             c.connections[chain.back()].error = "parent cycle";
             at.reset();
         }
-        for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
-            if (at) c.connections[*it].world = c.connections[*at].world * c.connections[*it].world;
-            state[*it] = 2;
-            at = *it;
+        for (std::size_t k = chain.size(); k-- > 0;) {
+            auto& own = c.connections[chain[k]];
+            if (at) own.world = c.connections[*at].world * below[k] * own.world;
+            state[chain[k]] = 2;
+            at = chain[k];
         }
     }
 }
@@ -103,6 +137,7 @@ ComponentDoc open_component(const GameFs& fs, const AssetIndex& ix, std::string_
     c.node = find_component(*c.doc, name);
     if (!c.node) throw Error(std::format("component {} is not in {}", name, m->path));
     c.geometry = normalize_path(c.node.child("source").attribute("geometry").as_string());
+    c.ready = ready_places(fs, c.node);
     place_connections(c);
     return c;
 }
@@ -300,8 +335,12 @@ struct Loader {
         p.parent = con.node.attribute("parent").as_string();
         p.ref = part.attribute("ref").as_string();
         p.slot = slot;
-        p.local = read_offset(con.node);
-        p.world = base * con.world;
+        // a part may be turned or moved once more within its connection, and its mesh about a pivot (X4.exe 9.00, 8806d0, 889dd0):
+        // the arms of turret_arg_m_shotgun_01_mk1 hang on turned connections and turn themselves back
+        p.within = c.within(part);
+        p.local = read_offset(con.node) * p.within;
+        p.pivot = read_offset(part.child("pivot"));
+        p.world = base * con.world * p.within * p.pivot;
         const auto tags = words(tags_of(con));
         // ("geometryinvisible": 127 parts of game 8.00, bounding boxes, dummies and triggers)
         p.invisible = tags.contains("collisiononly") || tags.contains("geometryinvisible") || normalize_path(p.name).starts_with("triggerpart") ||
@@ -551,7 +590,7 @@ EquipmentSlots equipment_slots(const GameFs& fs, const AssetIndex& ix, std::stri
     return out;
 }
 
-TurningRange turning_range(const pugi::xml_node& component) {
+TurningRange turning_range(const pugi::xml_node& component, const std::map<std::string, Transform>& ready) {
     TurningRange r;
     auto connections = component.child("connections");
     pugi::xml_node pivots[2];  // it turns about the one and tilts about the other, which the first carries round
@@ -569,12 +608,10 @@ TurningRange turning_range(const pugi::xml_node& component) {
     auto place = [&](pugi::xml_node pivot) {
         Transform at;
         for (int depth = 0; pivot && depth < 32; ++depth) {
-            Transform own;
-            auto offset = pivot.child("offset");
-            if (auto p = offset.child("position")) own.pos = {p.attribute("x").as_float(), p.attribute("y").as_float(), p.attribute("z").as_float()};
-            if (auto q = offset.child("quaternion"))
-                own.rot = {q.attribute("qx").as_float(), q.attribute("qy").as_float(), q.attribute("qz").as_float(), q.attribute("qw").as_float(1)};
-            at = own * at;
+            Transform key;
+            for (auto part : pivot.child("parts").children("part"))
+                if (auto it = ready.find(normalize_path(part.attribute("name").value())); it != ready.end()) key = it->second;
+            at = read_offset(pivot) * key * at;
             const std::string parent = pivot.attribute("parent").value();
             pivot = parent.empty() ? pugi::xml_node() : connections.find_child([&](pugi::xml_node c) {
                 return static_cast<bool>(c.child("parts").find_child_by_attribute("part", "name", parent.c_str()));

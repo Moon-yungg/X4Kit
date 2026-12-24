@@ -1,6 +1,7 @@
 // entities as forms: values from the merged game, edits back into documents, the patch they make
 #include <algorithm>
 #include <fstream>
+#include <functional>
 
 #include "check.h"
 #include "x4/catalog.h"
@@ -9,6 +10,7 @@
 #include "x4/error.h"
 #include "x4/map.h"
 #include "x4/map_edit.h"
+#include "x4/mission.h"
 #include "x4/project.h"
 #include "x4/report.h"
 #include "x4/xml_diff.h"
@@ -55,6 +57,8 @@ struct World {
             "<dataset macro='Cluster_01_Sector001_macro'><properties><identification name='{20201,2}'/><area sunlight='1.5' economy='0.5' security='0.25'/></properties></dataset>"
             "<dataset macro='Cluster_02_Sector001_macro'><properties><identification name='{20101,1}'/><area sunlight='1'/></properties></dataset>"
             "<dataset macro='Cluster_02_macro'><properties><area sunlight='3' security='0.75'/></properties></dataset><dataset macro='demo_Cluster_01_macro'/></defaults>");
+        add("libraries/equipmentmods.xml", "<equipmentmods><weapon><damage ware='seta' quality='1' min='1.1' max='1.2'><bonus chance='1' max='1'><!-- one --><cooling min='0.7' max='0.8'/>"
+            "<reload min='0.9' max='2' weight='3'/></bonus></damage></weapon></equipmentmods>");
         add("libraries/region_definitions.xml", "<regions><region name='rocks'><resources><resource ware='ice' yield='low'/></resources></region></regions>");
         add("libraries/god.xml",
             "<god><stations><station id='a' owner='argon'><location class='zone' macro='zone_a_macro'/></station>"
@@ -667,6 +671,35 @@ TEST(entity_save_adds_to_the_mods_own_patch) {
     CHECK_EQ(w.store().read(kind("ware"), "ice", 49)->values.at("transport").text, std::string("solid"));
 }
 
+TEST(entity_odd_patches_of_a_mod) {
+    World w;
+    auto read = [&] {
+        std::ifstream in(w.root / "mod/libraries/wares.xml", std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    auto set = [&](const char* volume) { return w.save(w.store().edit(kind("ware"), "cells", {{"volume", val(volume)}}, 49)); };
+    // an empty one is filled
+    w.put("mod/libraries/wares.xml", "<diff/>");
+    w.reload();
+    set("7");
+    CHECK_EQ(w.store().read(kind("ware"), "cells", 49)->values.at("volume").text, std::string("7"));
+    // a value changed in place keeps the author's silent, and is still one operation; new lines end as the others do
+    w.put("mod/libraries/wares.xml", "<diff>\r\n  <replace sel=\"/wares/ware[@id='cells']/@volume\" silent=\"1\">5</replace>\r\n</diff>\r\n");
+    w.reload();
+    CHECK_EQ(set("8"), std::size_t(1));
+    CHECK(read().find("silent=\"1\">8<") != std::string::npos);
+    w.save(w.store().edit(kind("ware"), "cells", {{"price_average", val("20")}}, 49));
+    for (std::size_t i = 0; (i = read().find('\n', i)) != std::string::npos; ++i) CHECK(read()[i - 1] == '\r');
+    // one the game cannot load does nothing there: the rest of the file is as without it, and it is named, not written over
+    for (const std::string bad : {"<diff><!-- a -- b --><replace sel=\"/wares/ware[@id='cells']/@volume\">9</replace></diff>", "<diff><add sel='/wares'>"}) {
+        w.put("mod/libraries/wares.xml", bad);
+        w.reload();
+        CHECK_EQ(w.store().read(kind("ware"), "cells", 49)->values.at("volume").text, std::string("1"));
+        CHECK_THROWS(set("2"));
+        CHECK_EQ(read(), bad);
+    }
+}
+
 TEST(entity_a_hand_written_patch_outlives_going_back) {
     // back at the game's values, the author's comments and sleeping operations are still theirs
     World w;
@@ -1222,6 +1255,42 @@ TEST(report_what_a_mod_leaves_open) {
     CHECK_EQ(gaps.size(), std::size_t(2));  // (and the method's name, which this small game does not have either)
 }
 
+// rows of any name (`*`), whose name is itself a column: what an equipment modification may bring along
+TEST(entity_effects_of_a_modification) {
+    World w;
+    auto rows = w.store().read(kind("equipmentmod"), "seta", 49)->values.at("bonus");
+    CHECK_EQ(rows.rows.size(), std::size_t(2));
+    CHECK_EQ(rows.rows[1]["effect"].text + rows.rows[1]["weight"].text, std::string("reload3"));
+    rows.rows[0]["max"] = val("0.85");
+    rows.rows[1] = {{"effect", val("mining")}, {"min", val("2")}};
+    CHECK_EQ(w.save(w.store().edit(kind("equipmentmod"), "seta", {{"bonus", rows}}, 49)) > 0, true);
+    auto s = w.store();
+    const auto doc = s.document("libraries/equipmentmods.xml");
+    const auto bonus = doc->select_node("//bonus").node();
+    CHECK(bonus.child("mining").attribute("min").as_int() == 2 && !bonus.child("reload"));
+    CHECK(bonus.child("cooling").attribute("max").as_float() == 0.85f && bonus.attribute("chance"));
+    rows.rows[1]["effect"] = val("a b");
+    CHECK_THROWS(s.edit(kind("equipmentmod"), "seta", {{"bonus", rows}}, 49));
+}
+
+// a mod's own job would fly in the mod's own sectors only
+TEST(entity_a_copied_job_reaches_the_games_sectors) {
+    World w;
+    auto jobs = [&] { return w.store().document("libraries/jobs.xml"); };
+    w.save(w.store().edit(kind("job"), "patrol", {{"location_class", val("galaxy")}}, 49));
+    w.save(w.store().duplicate(kind("job"), "patrol", "patrol_own", "", 49, {}));
+    CHECK_EQ(std::string(jobs()->select_node("//job[@id='patrol_own']/location/@matchextension").attribute().value()), std::string("false"));
+    CHECK(!jobs()->select_node("//job[@id='patrol']/location/@matchextension"));
+    auto told = [&] {
+        for (auto& g : x4::find_gaps(w.store(), 49))
+            if (g.id == "patrol_own" && g.label == "Only where its own mod or DLC is") return true;
+        return false;
+    };
+    CHECK(!told());
+    w.save(w.store().edit(kind("job"), "patrol_own", {{"match_extension", val("")}}, 49));
+    CHECK(told());
+}
+
 TEST(report_versions_of_the_game) {
     World w;
     const auto before = x4::take_snapshot(w.store());
@@ -1263,4 +1332,19 @@ TEST(entity_changes_survive_a_file_that_cannot_be_read) {
     bool told = false, kept = false;
     for (auto& c : w.store().project_changes(49)) told |= c.action == "broken", kept |= c.id == "cells" && c.after == "20";
     CHECK(told && kept);
+}
+
+TEST(every_field_says_what_it_does) {
+    std::string without;
+    const std::function<void(const std::string&, const std::vector<x4::Field>&)> look = [&](const std::string& where, const std::vector<x4::Field>& fields) {
+        for (auto& f : fields) {
+            if (f.help.empty()) without += " " + where + f.key;
+            look(where + f.key + "/", f.columns);
+        }
+    };
+    for (auto& k : x4::entity_kinds())
+        for (auto& s : k.sections) look(k.id + ".", s.fields);
+    for (auto& b : x4::mission_blocks()) look("mission." + std::string(b.id) + ".", b.fields);
+    look("mission.new.", x4::new_mission_fields());
+    CHECK_EQ(without, std::string());
 }

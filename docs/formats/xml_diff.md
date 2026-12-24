@@ -11,7 +11,10 @@
   the 106 files of the active DLC set 434 -> 1 (+4), against 9 in the DLCs' own hand-written 1680 ops
   (`scripts/re/diff/`).
 - Overlaps between extensions: **offline** (below); positional paths make them approximate.
-- What the game does with odd forms: **code** (X4.exe 9.00), "Read in the game's code" below.
+- What the game does with odd forms: **code** (X4.exe 9.00), "Read in the game's code" below. Compared by running: the
+  calls of the game's patch function made on a real libxml2 (2.9.14) and X4Kit's engine give the same document for all
+  717 patches of the DLCs and the Star Wars mod on their base file (6161 ops applied), and for 6000 random patches but 8,
+  those looked at from the layout text named under "What stays different". The patches `make_diff` writes were applied there, too.
 
 ## The format
 
@@ -25,6 +28,7 @@ selectors, plus X4's own extensions:
 | `<add sel="E">payload</add>` | element | payload nodes appended to E |
 | `<add sel="E" pos="prepend\|before\|after">` | element (`before`/`after`: also a comment) | inserted as first children / siblings |
 | `<add sel="E" type="@name">value</add>` | element | attribute set, also when it is there |
+| `<add sel="X">text</add>` | element, text, comment, attribute | text appended to what X holds, whatever `pos` says |
 | `<replace sel="E">nodes</replace>` | element or comment | E replaced by the payload nodes (**one or more**) |
 | `<replace sel=".../@a">value</replace>` | attribute | value replaced |
 | `<replace sel=".../text()">value</replace>` | text | the element's whole content becomes the text |
@@ -60,13 +64,57 @@ X4.exe 9.00, the function with the messages "Invalid pos attribute", "Multiple m
 game does nothing the op is reported as invalid, so that its author hears of it.
 
 - Names of ops and attributes, `pos` and the booleans ignore case. `silent`: `1` / `true` / `yes`; it only mutes the message.
-- `sel` with several matches: skipped. `if` that cannot be evaluated: "Assuming condition true".
+- `sel` with several matches: skipped. `if` that cannot be evaluated: "Assuming condition true". One op that fails does not
+  stop the rest; a file that does not load is skipped as a whole.
 - `pos="append"` is refused, though it reads naturally: the end is where an `add` without `pos` goes.
-- `add type="@x"` overwrites an `x` that is there. An empty text there, or in the replace of an attribute, does **nothing**: a patch
-  cannot set an attribute to `""`. `make_diff` replaces the whole element then, and refuses it on the root.
-- `text()` stands for the element's whole content: replacing or removing it clears the children, too.
-- Comments and CDATA in an op are not inserted. A comment can be replaced and anchor an `add`, but `remove` leaves it.
-- The Star Wars mod relies on the overwriting: 4 of its ops that X4Kit called errors apply.
+- The children of an op are applied one by one: what does not fit is skipped, the others count.
+
+| Case | Game (function) | X4Kit |
+| --- | --- | --- |
+| `add type="@x"`, x is there | overwritten (`12e1d60`) | same |
+| value of an attribute empty | nothing: there is no text to loop over | invalid; `make_diff` replaces the whole element, refuses it on the root |
+| value of spaces or a line break only | set as it is: a leaf's blanks are kept (`12ee6a0`) | same |
+| value in CDATA | nothing (only node type 3 is read) | invalid |
+| value split by a comment | each part is set, the last one stays | same |
+| `add type` without `@`, or empty | as if it were not there | same |
+| `add` of text | joins the text at the end of the element, one node (`12e06e0`, `12ddc60`); `pos`, even a wrong one, is not looked at | same |
+| `add` of text to `text()`, `comment()`, `@a` | appended to its value | same |
+| replace `text()` by text | the whole content of the element goes, children too; the value is read **again** as XML text (`12e0630`, `12db5b0`): "A &amp;amp; B" becomes "A  B", "&amp;amp;lt;" becomes "<" | same; `make_diff` replaces the whole element when the new text holds "&" |
+| replace `text()` or `@a` by an element, an element by text | "Cannot replace a node ..." | invalid |
+| replace or remove a CDATA text | message, or nothing: its node type is another | invalid |
+| replace an element by text and elements | the elements go in, the text is left out | same, with a message |
+| comment: replace, anchor of `add` | works | same |
+| comment: remove | nothing; the Star Wars mod tries it once (`md/diplomacy.xml`) | invalid |
+| root: replace by one element | works | same |
+| root: remove, add beside it, replace by several | goes through, the file is broken after it | refused |
+| `sel`, `pos` ... twice in two spellings | the last one | same |
+
+Selectors are libxml2's XPath 1.0, without a context node and without namespaces (`13579c0`, `1365610`):
+
+- A path that does not begin with `/` finds nothing: `sel="wares/ware"`, also in `if` (`not(wares)` is true). `(//a)[1]` is fine.
+- A prefix (`@xsi:type`) is unknown and the expression fails. `*[name()='x:a']` and, to remove an attribute, `@*[name()='x:a']` work; `make_diff` writes those.
+- `or`, `and`, `div`, `mod` end by themselves: `or.='x'`, `2=2and@a`, `mod2` (`1360060`).
+- `silent` mutes every message about `sel` and `if`. X4Kit still counts an ambiguous or unreadable silent op as an error:
+  the op does nothing, and its author did not mean that.
+
+## What the game does not load
+
+The files are read by `xmlReadFile` with `XML_PARSE_NOBLANKS | XML_PARSE_PEDANTIC` (`1302f00`) and no recovery: anything not well-formed
+costs the whole file. pugixml is more lenient, so `x4::xml_fault(text)` names what the game stumbles over: a bare `&` or
+an entity nobody declared, `--` in a comment, an attribute written twice, `<` in a value, no space between attributes,
+`]]>` in a text, control characters and bytes that are no UTF-8, a second root, anything before `<?xml`. Compared with libxml2 on 20,000
+mutated files: no false alarm, and all it lets through are encodings that do not exist. All files of the game and its
+DLCs pass; `make_diff` checks what it writes with it.
+
+## What stays different
+
+- A line break alone in an element (`<a>\n</a>`: 589 in the game's files) and between text and elements is a text to the game.
+  X4Kit drops it when reading, except as the value of an op. So `text()` over several elements can match more in the game. A text added to such an element stands after the line break there.
+- The game gives each element an op inserts an attribute `xxi` (which extension it is from); `@*` and `count(@*)` see it.
+- Kept when a file is written: comments, CDATA, `<?...?>` and DOCTYPE beside the root, spaces as the only text, attribute order.
+  Not kept: `<?...?>` below the root, blank lines and indents, the kind of line break; the encoding is always UTF-8.
+
+The Star Wars mod relies on the overwriting: 4 of its ops that X4Kit called errors apply.
 
 ## Generating patches
 
@@ -105,7 +153,9 @@ as the game sees it, let X4Kit write the `<diff>`.
 - `--replace-threshold N` replaces an element whole when patching it needs more than N ops (default never, the most
   compatible with other mods).
 - Every generated patch is re-applied to a copy of the original with the real engine and compared semantically
-  (attribute order, comments, whitespace ignored); a mismatch throws instead of writing a wrong patch.
+  (attribute order, comments, whitespace ignored); a mismatch throws instead of writing a wrong patch. What an op cannot
+  carry (the table above: an empty value, "&" in a replaced text, CDATA, a name with a prefix, a carriage return) goes in
+  by replacing the element. `tests/test_xml.cpp` does this for random trees on every run (`X4KIT_LONG=1`: ten minutes).
 
 Open: whether the game really ignores the order of more lists (`/gamestarts/gamestart`, `/groups/group`, ...) before
 adding them to `unordered_lists`; the remaining positions are duplicate siblings that only content (`[. = ...]`) or a

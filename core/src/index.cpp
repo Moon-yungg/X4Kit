@@ -257,7 +257,12 @@ AssetIndex AssetIndex::load(const GameFs& fs) {
         };
         stamp(vf->base->owner);
         for (auto& p : vf->patches) {
-            auto pd = parse_xml(fs.read(p), p.origin() + ":" + path);
+            std::string why;
+            const auto pd = fs.patch_document(p, why);
+            if (!pd) {
+                ++ix.merge_errors;
+                continue;
+            }
             if (is_diff_document(*pd)) {
                 ix.merge_errors += apply_diff(*doc, pd->document_element()).errors();
             } else if (!append_whole(*doc, *pd)) {

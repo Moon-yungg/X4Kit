@@ -101,6 +101,35 @@ TEST(motion_through_gltf_and_back) {
     CHECK(d.turn < 0.01 && d.place < 0.001 && d.missing == 0);
 }
 
+TEST(motion_is_fitted_to_who_plays_it) {
+    const auto a = skeleton();
+    auto m = sample(true);
+    m.bones[1].bind_position = {1, 2, 3};  // made on a body whose head sits there
+    m.bones[1].pose_position = {1, 2, 4};
+    const auto own = x4::clip_of(m), fitted = x4::clip_of(m, nullptr, &a);
+    CHECK(own.bones[0].positions == fitted.bones[0].positions);  // the root goes its own way
+    const auto head = std::find_if(a.nodes.begin(), a.nodes.end(), [](auto& n) { return n.name == "Bip01 Head"; });
+    CHECK(std::abs(fitted.bones[1].positions[1] - head->position[1] * 0.01f) < 1e-6f);
+    CHECK(std::abs(fitted.bones[1].positions[2] - (head->position[2] + 1) * -0.01f) < 1e-6f);
+    CHECK(std::abs(own.bones[1].positions[1] - 0.02f) < 1e-6f);
+}
+
+TEST(sounds_of_speech_share_a_shape) {
+    x4::XacActor head;
+    auto& targets = head.morphs.emplace_back().targets;
+    targets.emplace_back().name = "phon_aa", targets.back().phonemes = 3;
+    targets.emplace_back().name = "blink";
+    x4::Motion m;
+    m.skeletal = false;
+    m.morphs.push_back({"", 1, 0, 1, 0, {{0, 65535, 0}}});
+    m.morphs.push_back({"", 2, 0, 1, 0, {{0, 0, 0}}});
+    m.morphs.push_back({"phon_aa", 0, 0, 1, 0, {{0, 65535, 0}}});
+    m.morphs.push_back({"blink", 0, 0, 1, 0, {{0, 65535, 0}}});
+    const auto c = x4::clip_of(m, &head);
+    CHECK_EQ(c.morphs.size(), 2u);
+    for (auto& x : c.morphs) CHECK(std::abs(x.weights[0] - (x.morph == "blink" ? 1.0f : 0.5f)) < 1e-3f);
+}
+
 TEST(animation_of_another_rig) {
     // the same little body, 20 % larger, with other names, whose left arm swings down: it must swing down in the game, too,
     // and the feet, which stand still, must stay

@@ -39,7 +39,8 @@ line throws `x4::Error` naming the line.
   catalog has it; the start option `-prefersinglefiles` turns that
   round (**code**: the switch goes into the file system when it is set up), unless catalog signatures are checked.
 - `*_sig.cat` / `*_sig.dat` hold signatures (Egosoft's files are signed; unsigned mods work and mark the game as
-  modified). They are not data catalogs and are skipped.
+  modified). They are not data catalogs and are skipped. Without them the game loads
+  the catalog all the same and writes "without a corresponding signature catalog" to its log (`14d3fe0`; **code**).
 
 ## 0-byte entries delete earlier files
 

@@ -127,6 +127,22 @@ void set_values(pugi::xml_node n, const std::map<std::string, std::optional<std:
     }
 }
 
+// Of two action lists in a row without a wait between them the game reads only the first, and of two waits as well
+// (X4.exe 9.00, 1115eb0: "Duplicate actions node without preceding delay"): the lists become one, the later wait goes
+void join_neighbours(pugi::xml_node cue) {
+    for (auto c = cue.first_child(); c;) {
+        const auto next = next_element(c);
+        const std::string_view name = c.type() == pugi::node_element ? c.name() : "";
+        if (!next || name != next.name() || (name != "actions" && name != "delay")) {
+            c = c.next_sibling();
+            continue;
+        }
+        if (name == "actions")
+            while (auto k = next.first_child()) c.append_move(k);
+        cue.remove_child(next);
+    }
+}
+
 }  // namespace
 
 ScriptStore::Applied ScriptStore::apply(std::string_view text, const ScriptOp& op) const {
@@ -181,7 +197,9 @@ ScriptStore::Applied ScriptStore::apply(std::string_view text, const ScriptOp& o
             parent.remove_child(empty);
             selected = parent;
         }
+        if (is_cue(parent)) join_neighbours(parent);
     } else if (op.kind == "duplicate") {
+        if (std::string_view(n.name()) == "delay" && is_cue(n.parent())) throw Error("a step waits once between two lists of actions: set a longer time instead");
         const auto last = last_of_chain(n);
         auto after = last;
         auto taken = names_of_cues(*doc);
@@ -201,6 +219,7 @@ ScriptStore::Applied ScriptStore::apply(std::string_view text, const ScriptOp& o
                 x.node().attribute("name").set_value(fresh.c_str());
                 rename_cue(copy, old, fresh, script);
             }
+        if (std::string_view(n.name()) == "actions" && is_cue(n.parent())) selected = n, join_neighbours(n.parent());
     } else if (op.kind == "move") {
         const bool up = op.by < 0, branch = called(n, {"do_elseif", "do_else"});
         const auto last = branch ? n : last_of_chain(n);

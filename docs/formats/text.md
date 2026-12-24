@@ -66,7 +66,7 @@ What `x4::resolve_text` does, in one left-to-right pass over the raw text:
 | Written | Becomes | Evidence (English file unless noted) |
 | --- | --- | --- |
 | `{page,id}`, also `{page, id}` | the referenced text, itself resolved (in its own page context) | 10 375 texts; 166 with a space |
-| `{,id}` | a text on the same page as the text being resolved; left as written without a page (a value from game data) | 568 texts, e.g. `{10099,2001}` |
+| `{,id}` | in spoken lines (`<page voice="yes">`) a text on the same page; anywhere else it stays as written, and the game's log warns that it is "only supported for voice" (`1263450`, `125da80`; **code**) | 568 texts, all on pages with `voice="yes"`, e.g. `{10099,2001}` |
 | `{1}`, `{8}` ... (no comma) | unchanged: placeholders the game fills | 34 texts on page 10099 |
 | `(...)` unescaped | dropped: a note for translators; runs to the matching `)`, nested pairs allowed | 32 345 texts; 58 nested, e.g. `{1004,97}` |
 | `\(` `\)` | `(` `)` literally | `{1001,509}` `$KEY$ \(Left\)(for left Shift or Ctrl key)` -> `$KEY$ (Left)` |
@@ -91,13 +91,13 @@ so that a changed name keeps both.
 Format strings (`%s`, `%d`, `%%`) and `$NAME$` variables stay as written: the game substitutes them later. A comment
 holding such a variable (`%s($OBJECT_NAME$)`) labels the argument and goes too.
 
-Safety: references nest at most 16 deep (deeper stays as written: a cycle), at most 100 000 references are expanded
+Safety: references nest at most 16 deep, as in the game (**code**, `125da80`: deeper, that is a loop, stays as written, with "Aborting recursive text lookup" in the log), at most 100 000 references are expanded
 per call, and the result is cut at 1 MiB on a UTF-8 boundary. A missing reference becomes `=ReadText<page>-<id>=`.
 With a fallback database (English) a missing id is looked up there; references inside the fallback text still prefer
 the chosen language.
 
 ## Open
 
-- What the game shows for a reference loop. `{,id}` in a shown text: a log message says it is "only supported for voice".
-- `{,id}` resolution inside a referenced text uses the referenced text's page; consistent with the data, not observed.
-- The 30 dangling references, e.g. `{1026,3906}` -> `{1002,21008}`: whether the game shows them as `=ReadText...=`.
+- Mods' own text patches on real data.
+- The 30 dangling references of Egosoft's data, e.g. `{1026,3906}` -> `{1002,21008}`, come out as `=ReadText...=` by the code
+  (`125e4a0`); not looked at in the game.

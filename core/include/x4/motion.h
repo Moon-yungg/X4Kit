@@ -108,7 +108,9 @@ struct MotionClip {
 };
 
 // `head`: whose shapes the sounds of speech move, which a motion names by a number only (null: they are left out)
-MotionClip clip_of(const Motion& m, const XacActor* head = nullptr);
+// `body`: who plays it. The game fits a motion's bone lengths to them, each bone moved by its rest there less the rest the
+// motion was made on (X4.exe 9.00, 15b9040); null, or retargetanim="false" in the game: the motion's own lengths
+MotionClip clip_of(const Motion& m, const XacActor* head = nullptr, const XacActor* body = nullptr);
 
 // Back into the game's space. `skeleton`: the bones' resting places. `only`: write these bones alone (lower case); empty:
 // every bone of the skeleton that carries weights or stands above one that does, resting ones too, as the game's own do

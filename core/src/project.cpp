@@ -279,7 +279,12 @@ PackResult pack_project(const std::filesystem::path& project, const std::filesys
     // a broken XML file would only show as a game log line; refuse to build it
     for (auto* group : {&files.ext, &files.subst, &files.loose})
         for (auto& f : *group)
-            if (normalize_path(f.path).ends_with(".xml")) load_xml_file(f.source);
+            if (normalize_path(f.path).ends_with(".xml")) {
+                load_xml_file(f.source);
+                std::ifstream in(f.source, std::ios::binary);
+                const std::string text((std::istreambuf_iterator<char>(in)), {});
+                if (const auto fault = xml_fault(text); !fault.empty()) throw Error(generic_utf8(f.source) + ":" + fault);
+            }
 
     PackResult r;
     r.folder = out / folder_for(ext);

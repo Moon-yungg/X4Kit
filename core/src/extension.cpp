@@ -67,6 +67,7 @@ Extension parse_extension(const std::filesystem::path& folder) {
         dep.version = d.attribute("version").value();
         dep.optional = attr_true(d, "optional", false);
         dep.name = d.attribute("name").value();
+        dep.max_version = d.attribute("maxversion").value();
         e.dependencies.push_back(std::move(dep));
     }
     return e;
@@ -94,7 +95,7 @@ bool id_fits_folder(const Extension& e) {
     return dir.empty() || id == dir || (!id.starts_with("ego_") && !dir.starts_with("ego_"));
 }
 
-std::vector<Extension> load_order(std::vector<Extension> active, std::vector<std::string>& warnings, LeftOutMap* left_out) {
+std::vector<Extension> load_order(std::vector<Extension> active, std::vector<std::string>& warnings, LeftOutMap* left_out, int game_version) {
     // drop extensions missing a required dependency until nothing changes (a drop can orphan another)
     for (bool changed = true; changed;) {
         changed = false;
@@ -165,10 +166,19 @@ std::vector<Extension> load_order(std::vector<Extension> active, std::vector<std
     // a number the game compares; it leaves such an extension out, X4Kit keeps it open and says so
     for (auto& e : out)
         for (auto& d : e.dependencies) {
-            int needs = 0, has = 0;
-            auto it = there.find(normalize_path(d.id));
-            if (d.id.empty() || it == there.end() || !parse_int(d.version, needs) || !parse_int(it->second->version, has) || has >= needs) continue;
-            warnings.push_back(e.id + ": needs " + d.id + " " + d.version + ", " + it->second->version + " is there; the game does not load it");
+            int has = game_version, limit = 0;
+            std::string who = "the game";
+            if (!d.id.empty()) {
+                auto it = there.find(normalize_path(d.id));
+                if (it == there.end() || !parse_int(it->second->version, has)) continue;
+                who = d.id;
+            } else if (!game_version) {
+                continue;
+            }
+            if (parse_int(d.version, limit) && has < limit)
+                warnings.push_back(e.id + ": needs " + who + " " + d.version + ", " + std::to_string(has) + " is there; the game does not load it");
+            else if (parse_int(d.max_version, limit) && has > limit)
+                warnings.push_back(e.id + ": takes " + who + " up to " + d.max_version + ", " + std::to_string(has) + " is there; the game does not load it");
         }
     return out;
 }

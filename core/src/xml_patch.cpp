@@ -1,11 +1,12 @@
 #include "x4/xml_patch.h"
 
+#include "x4/error.h"
 #include "x4/xml.h"
 
 #include <algorithm>
 #include <memory>
-#include <regex>
 #include <string_view>
+#include <vector>
 
 namespace x4 {
 
@@ -53,140 +54,204 @@ bool same(std::string_view a, std::string_view b) {
 }
 
 pugi::xml_attribute attr(const pugi::xml_node& op, std::string_view name) {
+    pugi::xml_attribute found;  // (sel and Sel on one op: the game keeps the last it reads)
     for (auto a : op.attributes())
-        if (same(a.name(), name)) return a;
-    return {};
+        if (same(a.name(), name)) found = a;
+    return found;
 }
 
 bool truthy(const pugi::xml_attribute& a) {
     return same(a.value(), "true") || same(a.value(), "1") || same(a.value(), "yes");
 }
 
-// comments and CDATA of a patch never reach the target
-bool is_payload(const pugi::xml_node& n) { return n.type() == pugi::node_element || n.type() == pugi::node_pcdata; }
+bool is_text(const pugi::xml_node& n) { return n.type() == pugi::node_pcdata || n.type() == pugi::node_cdata; }
 
 void refuse(OpResult& r, std::string why) {
     r.status = OpStatus::Invalid;
     r.message = std::move(why);
 }
 
+// Adds text to the end of what a node holds; text that stands there already goes on, it does not become a second node
+void append_text(pugi::xml_node to, const char* text) {
+    auto last = to.last_child();
+    const std::string_view t = text;
+    if (last.type() == pugi::node_pcdata) last.set_value((std::string(last.value()) + text).c_str());
+    // (line breaks alone are layout within an element, as parse_xml has it)
+    else if (t.find_first_not_of(" \t\r\n") != t.npos || t.find_first_of("\r\n") == t.npos) to.append_child(pugi::node_pcdata).set_value(text);
+}
+
+// The new text of an element: the game reads the value of the op once more as if it were written in a file (libxml2's
+// xmlNodeSetContent), so that an "&" in it opens a reference: "A & B" loses its "&", "&lt;" becomes "<"
+std::string read_again(std::string_view s) {
+    std::string out;
+    while (!s.empty()) {
+        const auto amp = s.find('&');
+        out += s.substr(0, amp);
+        if (amp == s.npos) break;
+        s.remove_prefix(amp + 1);
+        if (s.starts_with('#')) {
+            const bool hex = s.starts_with("#x");
+            s.remove_prefix(hex ? 2 : 1);
+            unsigned code = 0;
+            for (; !s.empty() && s[0] != ';'; s.remove_prefix(1)) {
+                const char c = s[0];
+                const int digit = c >= '0' && c <= '9' ? c - '0' : hex && c >= 'a' && c <= 'f' ? c - 'a' + 10 : hex && c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+                if (digit < 0) { code = 0; break; }
+                code = std::min(code * (hex ? 16u : 10u) + static_cast<unsigned>(digit), 0x110000u);
+            }
+            if (s.starts_with(';')) s.remove_prefix(1);
+            if (code >= 0x110000u) code = 0xfffd;
+            if (!code) continue;
+            if (code < 0x80) out += static_cast<char>(code);
+            else {
+                const int more = code < 0x800 ? 1 : code < 0x10000 ? 2 : 3;
+                out += static_cast<char>((more == 1 ? 0xc0u : more == 2 ? 0xe0u : 0xf0u) | code >> 6 * more);
+                for (int i = more; i-- > 0;) out += static_cast<char>(0x80 | (code >> 6 * i & 0x3f));
+            }
+            continue;
+        }
+        const auto end = s.find(';');
+        if (end == s.npos) continue;  // no reference after all: only the "&" is gone
+        const auto name = s.substr(0, end);
+        if (name == "amp") out += '&';
+        else if (name == "lt") out += '<';
+        else if (name == "gt") out += '>';
+        else if (name == "quot") out += '"';
+        else if (name == "apos") out += '\'';
+        // (any other becomes a reference to nothing, which reads as no text)
+        s.remove_prefix(end + 1);
+    }
+    return out;
+}
+
+// Each child of an op is applied by itself, as in the game: one that does not fit is skipped, the others count
+struct Tally {
+    bool done = false;
+    std::string why;  // the first refusal
+    void refuse(std::string w) { if (why.empty()) why = std::move(w); }
+    void into(OpResult& r, const char* nothing) {
+        r.status = done ? OpStatus::Applied : OpStatus::Invalid;
+        if (why.empty() && !done) why = nothing;
+        if (!why.empty()) r.message = done ? "only a part applies: " + why : why;
+    }
+};
+
 void apply_add(OpResult& r, const pugi::xml_node& op, const pugi::xpath_node& hit) {
     auto target = hit.node();
     const std::string_view pos = attr(op, "pos").value();  // empty: at the end; "append" itself is no word the game knows
     // before/after may anchor on any node (the DLCs anchor on comment "patchmarkers"); at the end or start needs an element
     const bool before = same(pos, "before"), prepend = same(pos, "prepend"), sibling = before || same(pos, "after");
-    if (hit.attribute() || !target || (target.type() != pugi::node_element && !(sibling && target.parent()))) {
-        r.status = OpStatus::Invalid;
-        r.message = "add needs an element as sel";
-        return;
-    }
-    if (auto type = attr(op, "type")) {
-        if (target.type() != pugi::node_element) {
-            r.status = OpStatus::Invalid;
-            r.message = "add type=@... needs an element as sel";
-            return;
+    const bool element = target.type() == pugi::node_element;
+    const std::string_view type = attr(op, "type").value();
+    Tally t;
+
+    if (type.starts_with('@')) {
+        const std::string name(type.substr(1));
+        if (!element) return refuse(r, "add type=@... needs an element as sel");
+        if (name.empty()) return refuse(r, "add type=\"@\" names no attribute");
+        for (auto c : op.children()) {
+            if (c.type() == pugi::node_element) t.refuse("add type=@... takes text, not an element");
+            else if (c.type() == pugi::node_cdata) t.refuse("the game does not read CDATA in an op");
+            if (c.type() != pugi::node_pcdata || !*c.value()) continue;
+            auto a = target.attribute(name.c_str());  // one that is there is overwritten
+            (a ? a : target.append_attribute(name.c_str())).set_value(c.value());
+            t.done = true;
         }
-        std::string_view t = type.value();
-        if (t.size() < 2 || t[0] != '@') {
-            r.status = OpStatus::Invalid;
-            r.message = "unsupported add type '" + std::string(t) + "'";
-            return;
-        }
-        std::string name(t.substr(1));
-        for (auto c : op.children())
-            if (c.type() == pugi::node_element) return refuse(r, "add type=@... takes text, not an element");
-        if (!*op.child_value()) return refuse(r, "the game ignores an empty value for an attribute");
-        auto a = target.attribute(name.c_str());  // one that is there is overwritten
-        (a ? a : target.append_attribute(name.c_str())).set_value(op.child_value());
-        r.status = OpStatus::Applied;
-        return;
+        return t.into(r, "the game ignores an empty value for an attribute");
     }
-    if (sibling && target.type() == pugi::node_element && target.parent().type() == pugi::node_document) {
-        r.status = OpStatus::Invalid;
-        r.message = "cannot add a sibling of the root element";
-        return;
-    }
+
     // operation on operation could nest past what parse_xml lets in, and pugixml frees a tree by recursion
     std::size_t depth = 0;
     for (auto n = target; n; n = n.parent()) ++depth;
-    if (depth > kMaxXmlDepth) {
-        r.status = OpStatus::Invalid;
-        r.message = "nested deeper than " + std::to_string(kMaxXmlDepth) + " elements";
-        return;
-    }
-    if (!pos.empty() && !sibling && !prepend)
-        return refuse(r, "unknown pos '" + std::string(pos) + "' (the end is where it goes without pos)");
-    pugi::xml_node anchor;  // the last inserted node, so several payload nodes keep their order
+    if (depth > kMaxXmlDepth) return refuse(r, "nested deeper than " + std::to_string(kMaxXmlDepth) + " elements");
+
+    std::string misfit;  // why no element can go there
+    if (!pos.empty() && !sibling && !prepend) misfit = "unknown pos '" + std::string(pos) + "' (the end is where it goes without pos)";
+    else if (hit.attribute() || !target || (!element && !(sibling && target.parent()))) misfit = "add needs an element as sel";
+    else if (sibling && target.parent().type() == pugi::node_document) misfit = "cannot add a sibling of the root element";
+    pugi::xml_node anchor;  // the last inserted element, so several keep their order
+    bool any = false;
     for (auto c : op.children()) {
-        if (!is_payload(c)) continue;
+        if (c.type() == pugi::node_cdata) t.refuse("the game does not read CDATA in an op");
+        if (c.type() == pugi::node_pcdata) {  // text goes to the end of what is selected, whatever pos says
+            any = true;
+            if (auto a = hit.attribute()) a.set_value((std::string(a.value()) + c.value()).c_str());
+            else if (element) append_text(target, c.value());
+            else if (is_text(target) || target.type() == pugi::node_comment) target.set_value((std::string(target.value()) + c.value()).c_str());
+            else { t.refuse("add needs an element as sel"); continue; }
+            t.done = true;
+        }
+        if (c.type() != pugi::node_element) continue;
+        any = true;
+        if (!misfit.empty()) { t.refuse(misfit); continue; }
         if (anchor) anchor = anchor.parent().insert_copy_after(c, anchor);
         else if (pos.empty()) anchor = target.append_copy(c);
         else if (prepend) anchor = target.prepend_copy(c);
         else if (before) anchor = target.parent().insert_copy_before(c, target);
         else anchor = target.parent().insert_copy_after(c, target);
+        t.done = true;
     }
-    r.status = OpStatus::Applied;
+    if (!any && t.why.empty()) misfit.empty() ? void(t.done = true) : t.refuse(misfit);  // nothing to add is no mistake
+    t.into(r, "");
 }
 
 void apply_replace(OpResult& r, const pugi::xml_node& op, const pugi::xpath_node& hit) {
-    if (auto a = hit.attribute()) {
-        if (!*op.child_value()) return refuse(r, "the game ignores an empty value for an attribute");
-        a.set_value(op.child_value());
-        r.status = OpStatus::Applied;
-        return;
-    }
     auto target = hit.node();
-    int elements = 0;
-    for (auto c : op.children()) elements += c.type() == pugi::node_element;
-    const bool text_target = target.type() == pugi::node_pcdata || target.type() == pugi::node_cdata;
-    if (text_target && elements == 0) {
-        // the game sets the content of the element around it, whatever else is in there
-        auto around = target.parent();
-        around.remove_children();
-        around.append_child(pugi::node_pcdata).set_value(op.child_value());
-        r.status = OpStatus::Applied;
-        return;
+    auto a = hit.attribute();
+    Tally t;
+    if (a || target.type() == pugi::node_pcdata) {
+        for (auto c : op.children()) {
+            if (c.type() == pugi::node_element) t.refuse("an attribute or text is replaced by text, not by an element");
+            else if (c.type() == pugi::node_cdata) t.refuse("the game does not read CDATA in an op");
+            if (c.type() != pugi::node_pcdata) continue;
+            if (a) a.set_value(c.value());
+            else {
+                // the game sets the content of the element around it, whatever else is in there
+                auto around = target.parent();
+                around.remove_children();
+                if (const auto text = read_again(c.value()); !text.empty()) append_text(around, text.c_str());
+            }
+            t.done = true;
+            if (!a) break;  // the text that was selected is gone
+        }
+        return t.into(r, a ? "the game ignores an empty value for an attribute" : "the game ignores an empty text (remove it instead)");
     }
-    if (target.type() != pugi::node_element && target.type() != pugi::node_comment && !text_target) {
-        r.status = OpStatus::Invalid;
-        r.message = "replace cannot target this node type";
-        return;
-    }
+    if (target.type() == pugi::node_cdata) return refuse(r, "the game does not replace CDATA");
+    if (target.type() != pugi::node_element && target.type() != pugi::node_comment) return refuse(r, "replace cannot target this node type");
     // X4 goes beyond RFC 5261 here: one node may be replaced by several (the DLCs do it for elements and comments)
-    if (elements == 0) {
-        r.status = OpStatus::Invalid;
-        r.message = "replace of an element needs an element";
-        return;
+    std::size_t elements = 0;
+    for (auto c : op.children()) {
+        elements += c.type() == pugi::node_element;
+        if (is_text(c)) t.refuse("an element is replaced by elements, text is left out");
     }
-    if (elements > 1 && target.parent().type() == pugi::node_document) {
-        r.status = OpStatus::Invalid;
-        r.message = "the root element can only be replaced by one element";
-        return;
-    }
+    if (elements == 0) return refuse(r, "replace of an element needs an element");
     auto parent = target.parent();
+    if (parent.type() == pugi::node_document && (elements > 1 || target.type() != pugi::node_element))
+        return refuse(r, "the root element can only be replaced by one element");
     pugi::xml_node anchor = target;
     for (auto c : op.children())
-        if (is_payload(c)) anchor = parent.insert_copy_after(c, anchor);
+        if (c.type() == pugi::node_element) anchor = parent.insert_copy_after(c, anchor);
     parent.remove_child(target);
-    r.status = OpStatus::Applied;
+    t.done = true;
+    t.into(r, "");
 }
 
 void apply_remove(OpResult& r, const pugi::xpath_node& hit) {
+    r.status = OpStatus::Applied;
     if (auto a = hit.attribute()) {
         hit.parent().remove_attribute(a);
-        r.status = OpStatus::Applied;
         return;
     }
     auto target = hit.node();
-    if (target.parent().type() == pugi::node_document && target.type() == pugi::node_element) {
-        r.status = OpStatus::Invalid;
-        r.message = "cannot remove the root element";
-        return;
+    if (target.type() == pugi::node_element) {
+        if (target.parent().type() == pugi::node_document) return refuse(r, "cannot remove the root element");
+        target.parent().remove_child(target);
+    } else if (target.type() == pugi::node_pcdata) {
+        target.parent().remove_children();  // all of it
+    } else {
+        refuse(r, target.type() == pugi::node_comment ? "the game does not remove comments"
+                  : target.type() == pugi::node_cdata ? "the game does not remove CDATA" : "remove cannot target this node type");
     }
-    if (target.type() == pugi::node_comment) return refuse(r, "the game does not remove comments");
-    if (target.type() == pugi::node_pcdata || target.type() == pugi::node_cdata) target.parent().remove_children();  // all of it
-    else target.parent().remove_child(target);
-    r.status = OpStatus::Applied;
 }
 
 // records what the op is about to change (before the change, while the paths still name the old nodes)
@@ -229,19 +294,95 @@ void describe_touch(OpResult& r, const pugi::xml_node& op, const pugi::xpath_nod
         r.ancestors.push_back(node_path(element));
 }
 
-// Compiles an XPath. The game's parser is more lenient than XPath 1.0: an Egosoft DLC writes `or.='x'` (no space
-// between the operator and the context node), which a strict parser reads as a name `or.`. On a parse error we retry
-// once with a space after such operators and say so in `note`.
-std::unique_ptr<pugi::xpath_query> compile(const std::string& expr, std::string& note) {
+// The selector as pugixml has to read it to find what the game finds (libxml2's XPath without a context node and without
+// namespaces). Three differences:
+// - `or`, `and`, `div` and `mod` end by themselves: an Egosoft DLC writes `or.='x'`, which pugixml reads as a name `or.`
+// - a path that does not begin with "/" begins nowhere and finds nothing: `wares/ware` becomes `/../wares/ware`
+// - a prefix (`@xsi:type`) is bound to nothing: the whole expression fails
+std::string as_the_game_reads(std::string_view x, std::string& note) {
+    auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || static_cast<unsigned char>(c) >= 0x80; };
+    auto digit = [](char c) { return c >= '0' && c <= '9'; };
+    auto space = [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; };
+    std::string out;
+    bool operand = false;  // the last token ends a value: a name now is an operator
+    bool path = false;     // ... or is within a path: what follows goes on from there
+    int predicates = 0;    // in [...] a path begins at the element
+    auto begins = [&] {
+        if (!path && predicates == 0) out += "/../";
+    };
+    for (std::size_t i = 0; i < x.size();) {
+        const char c = x[i];
+        std::size_t n = 1;
+        if (space(c)) { out += c; ++i; continue; }
+        if (c == '\'' || c == '"') {
+            const auto end = x.find(c, i + 1);
+            n = end == x.npos ? x.size() - i : end + 1 - i;
+            operand = true, path = false;
+        } else if (digit(c) || (c == '.' && i + 1 < x.size() && digit(x[i + 1]))) {
+            while (i + n < x.size() && (digit(x[i + n]) || x[i + n] == '.')) ++n;
+            operand = true, path = false;
+        } else if (letter(c)) {
+            while (i + n < x.size() && (letter(x[i + n]) || digit(x[i + n]) || x[i + n] == '.' || x[i + n] == '-')) ++n;
+            const auto name = x.substr(i, n);
+            if (operand) {
+                std::string_view op;
+                for (std::string_view o : {"or", "and", "div", "mod"})
+                    if (name.starts_with(o)) op = o;
+                if (!op.empty()) n = op.size();
+                const bool tight = !op.empty() && (n < name.size() || (i && !space(x[i - 1])));
+                if (tight) out += ' ';
+                out += x.substr(i, n);
+                if (tight) out += ' ';
+                if (n < name.size() && !op.empty()) note = "lenient XPath";
+                operand = path = false;
+                i += n;
+                continue;
+            }
+            auto next = i + n;
+            while (next < x.size() && space(x[next])) ++next;
+            const bool axis = x.substr(next).starts_with("::");
+            if (!axis && next < x.size() && x[next] == ':' && name != "xml")
+                throw Error("the prefix " + std::string(name) + ": is not known in a selector; the game cannot read it");
+            const bool call = next < x.size() && x[next] == '(' && name != "node" && name != "text" && name != "comment" && name != "processing-instruction";
+            if (!call) begins();
+            operand = !axis && !call, path = true;
+            if (call) path = false;
+        } else if (c == '.' || c == '@' || (c == '*' && !operand)) {
+            begins();
+            if (x.substr(i).starts_with("..")) n = 2;
+            operand = c != '@', path = true;
+        } else if (c == '/' || c == ':') {
+            operand = false, path = true;
+        } else if (c == '$') {  // no variable is known: pugixml says so
+            while (i + n < x.size() && (letter(x[i + n]) || digit(x[i + n]))) ++n;
+            operand = true, path = false;
+        } else if (c == '[') {
+            ++predicates, operand = path = false;
+        } else if (c == ']') {
+            --predicates, operand = true, path = false;
+        } else if (c == ')') {
+            operand = true, path = false;
+        } else {  // ( , | + - = ! < > and the * of a product
+            operand = path = false;
+        }
+        out += x.substr(i, n);
+        i += n;
+    }
+    if (!note.empty()) note += ": read as \"" + out + "\"";
+    return out;
+}
+
+struct Unreadable {
+    std::string why;
+};
+
+pugi::xpath_query compile(const char* expr, std::string& note) {
     try {
-        return std::make_unique<pugi::xpath_query>(expr.c_str());
-    } catch (const pugi::xpath_exception&) {
-        static const std::regex lenient(R"(([\s\]\)'"])(or|and)\.)");
-        std::string fixed = std::regex_replace(expr, lenient, "$1$2 .");
-        if (fixed == expr) throw;
-        auto q = std::make_unique<pugi::xpath_query>(fixed.c_str());  // throws the second error if still bad
-        note = "lenient XPath: read as \"" + fixed + "\"";
-        return q;
+        return pugi::xpath_query(as_the_game_reads(expr, note).c_str());
+    } catch (const pugi::xpath_exception& e) {
+        throw Unreadable{e.what()};
+    } catch (const Error& e) {
+        throw Unreadable{e.what()};
     }
 }
 
@@ -252,10 +393,13 @@ bool is_diff_document(const pugi::xml_document& doc) { return same(doc.document_
 bool append_whole(pugi::xml_document& target, const pugi::xml_document& whole) {
     auto root = target.document_element(), from = whole.document_element();
     if (!same(root.name(), from.name())) return false;
-    for (auto a : from.attributes())
-        if (!root.attribute(a.name())) root.append_attribute(a.name()).set_value(a.value());
-    for (auto c : from.children())
-        if (c.type() != pugi::node_comment) root.append_copy(c);
+    for (auto a : from.attributes())  // (xsi:... stays behind: the game takes only those without a namespace)
+        if (!root.attribute(a.name()) && std::string_view(a.name()).find(':') == std::string_view::npos && !is_namespace_decl(a))
+            root.append_attribute(a.name()).set_value(a.value());
+    for (auto c : from.children()) {
+        if (c.type() == pugi::node_element) root.append_copy(c);
+        else if (c.type() == pugi::node_pcdata) append_text(root, c.value());
+    }
     return true;
 }
 
@@ -288,9 +432,9 @@ PatchReport apply_diff(pugi::xml_document& target, const pugi::xml_node& diff_ro
             if (auto cond = attr(op, "if")) {
                 bool holds = true;  // "Assuming condition true" when it cannot be read
                 try {
-                    holds = compile(cond.value(), r.message)->evaluate_boolean(target);
-                } catch (const pugi::xpath_exception& e) {
-                    r.message = std::string("if cannot be read, the game takes it as true: ") + e.what();
+                    holds = compile(cond.value(), r.message).evaluate_boolean(target);
+                } catch (const Unreadable& e) {
+                    r.message = "if cannot be read, the game takes it as true: " + e.why;
                 }
                 if (!holds) {
                     r.status = OpStatus::SkippedByIf;
@@ -298,13 +442,13 @@ PatchReport apply_diff(pugi::xml_document& target, const pugi::xml_node& diff_ro
                     continue;
                 }
             }
-            auto q = compile(r.sel, r.message);
-            if (q->return_type() != pugi::xpath_type_node_set) {
+            auto q = compile(r.sel.c_str(), r.message);
+            if (q.return_type() != pugi::xpath_type_node_set) {
                 r.message = "sel is not a node-set expression";
                 rep.ops.push_back(std::move(r));
                 continue;
             }
-            auto hits = q->evaluate_node_set(target);
+            auto hits = q.evaluate_node_set(target);
             if (hits.empty()) {
                 r.status = OpStatus::NotFound;
             } else if (hits.size() > 1) {
@@ -321,9 +465,9 @@ PatchReport apply_diff(pugi::xml_document& target, const pugi::xml_node& diff_ro
                     r.ancestors.clear();
                 }
             }
-        } catch (const pugi::xpath_exception& e) {
+        } catch (const Unreadable& e) {
             r.status = OpStatus::Invalid;
-            r.message = std::string("XPath: ") + e.what();
+            r.message = "XPath: " + e.why;
         }
         rep.ops.push_back(std::move(r));
     }

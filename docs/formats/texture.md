@@ -19,8 +19,14 @@ Reader: `core/src/texture.cpp`, `core/src/icons.cpp`; tests `tests/test_texture.
 - `.gz`: one gzip member (flags 0, no file name) around one DDS. A few textures are plain `.dds` (fonts, dynamic and
   system textures). There is no `.tga` or `.png` texture in the game, whatever names the XML uses; `.jpg` occurs only
   for 18 loading screens (not read by X4Kit).
-- `<name>-small.gz` beside `<name>.gz` is a lower resolution twin (4577 of them), presumably for the low texture quality
-  setting. X4Kit always takes the full one.
+- `<name>-small.gz` beside `<name>.gz` is a lower resolution twin (4577 of them), which the game looks for beside every
+  material texture (`f57db0`; **code**). It keeps a handle on both, but in 9.00 nothing was found that draws the twin: every reader
+  found takes the full one (`f5b110`, `104d580`, `faca40`; that nobody at all does rests on a search, not on a run). So who replaces
+  a texture need not replace its twin; doing it does no harm. X4Kit always shows the full one.
+- **Texture quality** (the player's option) leaves out the largest mip while loading, by the end of the name (`1030c90`; **code**):
+  low `_normal`, `_bump`, `_metal`, `_smooth`, `_glow`; medium `_metal`, `_smooth`, `_glow`; high none. Never names with `gui`, never the
+  only mip left. Colour textures always load in full.
+- **Streaming** goes by whole textures: memory, frames since the last use, size on the screen (`104ead0`, `104d580`; **code**).
 - An extension's file at a base path does not replace the texture (**code**, [extensions.md](extensions.md)); a `subst_` catalog does.
 
 ## DDS as the game uses it
@@ -75,7 +81,20 @@ for the encyclopedia, not an icon.) The merged `libraries/icons.xml` maps the na
 - The UI's Lua asks `C.IsIconValid(name)` and falls back to `ship_notfound`, `module_notfound` or `upgrade_notfound` for
   the macro pictures (files `notfound.gz` in those folders) and to `solid` (a plain square) nearly everywhere else.
 - A ware without its own `<icon>` has the one in wares.xml `<defaults>`: `ware_default`.
-- What it draws for a valid name whose file is missing is open.
+- `IsIconValid` only looks the name up (`1b2ea0`, `f56bf0`; **code**; names ignore case). A name whose file is missing counts as valid, so no
+  stand-in is asked for, and **nothing** is drawn: an icon is a copy of an icon material with its texture swapped (`f56b50`, `f5a230`;
+  **code**).
+
+### Missing files of materials
+
+**Code** (X4.exe 9.00):
+
+- A texture is looked for as gz, dds, png, tga, jpg, gif, bmp (`10059b0`). When there is none the log says "Texture load error: missing or
+  inaccessible file", and it is not tried again. A material draws only when all its textures are loaded (`101a4b0`, `f5b110`): **one
+  missing texture makes every face of that material invisible**, without a stand-in. Whether passes with a material of their own
+  (shadows) still draw it was not followed.
+- An empty texture value leaves out that layer only ("using dummy for this layer", `f57db0`).
+- An unknown material name becomes `dummy.dummy` (`f57b00`), an unknown shader a dummy shader (`f57c10`).
 
 ### Names without a file
 

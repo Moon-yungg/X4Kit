@@ -21,17 +21,18 @@ x4::TextDb sample_db() {
     <t id="11705">Ejection \'si possible\)</t>
     <t id="40000">(open comment）text</t>
   </page>
-  <page id="20201">
+  <page id="20201" voice="yes">
     <t id="1501">Hull Parts</t>
     <t id="1502">{,1501} and {20101,10101}</t>
   </page>
-  <page id="20101">
+  <page id="20101" voice="yes">
     <t id="10101">(Argon Fighter)Elite {20101,10102}</t>
     <t id="10102">Vanguard</t>
     <t id="2001">{,3001} {1}{2} {8}</t>
     <t id="3001">Pay</t>
   </page>
   <page id="1"><t id="1">loop {1,2}</t><t id="2">back {1,1}</t></page>
+  <page id="2"><t id="1">see {,2}</t><t id="2">not me</t></page>
 </language>
 )~"), "sample");
     x4::TextDb db;
@@ -44,7 +45,7 @@ x4::TextDb sample_db() {
 TEST(text_load_and_lookup) {
     auto db = sample_db();
     CHECK_EQ(db.language(), 44);
-    CHECK_EQ(db.size(), std::size_t(17));
+    CHECK_EQ(db.size(), std::size_t(19));
     CHECK(db.raw({1001, 9}) != nullptr);
     CHECK_EQ(*db.raw({1001, 9}), std::string("(Storage)None"));
     CHECK(db.raw({1001, 10}) == nullptr);
@@ -67,6 +68,8 @@ TEST(text_resolve_references_comments_escapes) {
     CHECK_EQ(x4::text(db, {1001, 40000}), std::string());
     // {,id} takes the page of the text it is in, also inside a referenced text
     CHECK_EQ(x4::text(db, {20201, 1502}), std::string("Hull Parts and Elite Vanguard"));
+    // only in spoken lines: elsewhere the game leaves it as written and warns in its log
+    CHECK_EQ(x4::text(db, {2, 1}), std::string("see {,2}"));
     // {1} {8}: placeholders, not references
     CHECK_EQ(x4::text(db, {20101, 2001}), std::string("Pay {1}{2} {8}"));
     // a value from game data (wares.xml name="{20101,10101}") has no page context

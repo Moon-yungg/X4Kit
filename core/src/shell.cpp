@@ -47,15 +47,6 @@ void add_tags(pugi::xml_node connection, std::initializer_list<const char*> more
     connection.attribute("tags").set_value(t.c_str());
 }
 
-Transform offset_of(const pugi::xml_node& c) {
-    Transform t;
-    const auto o = c.child("offset");
-    if (auto p = o.child("position")) t.pos = {p.attribute("x").as_float(), p.attribute("y").as_float(), p.attribute("z").as_float()};
-    if (auto q = o.child("quaternion"))
-        t.rot = {q.attribute("qx").as_float(), q.attribute("qy").as_float(), q.attribute("qz").as_float(), q.attribute("qw").as_float(1)};
-    return t;
-}
-
 using Holders = std::map<std::string, pugi::xml_node>;  // part -> the connection that holds it
 Holders holders(const pugi::xml_node& component) {
     Holders out;
@@ -64,12 +55,11 @@ Holders holders(const pugi::xml_node& component) {
     return out;
 }
 Transform place_in(const Holders& at, pugi::xml_node c) {
-    Transform t = offset_of(c);
+    Transform t = read_offset(c);
     for (int depth = 0; depth < 64; ++depth) {
         const auto it = at.find(c.attribute("parent").value());
         if (it == at.end()) break;
-        c = it->second;
-        t = offset_of(c) * t;
+        t = read_offset(c = it->second) * read_offset(c.child("parts").find_child_by_attribute("part", "name", it->first.c_str())) * t;
     }
     return t;
 }
@@ -611,7 +601,7 @@ void build_with_cockpit(pugi::xml_node comp, const ShipTemplate& like, const Shi
             bool ours = false;
             for (auto p : c.child("parts").children("part")) ours |= seat.contains(p.attribute("name").value());
             if (!ours || with_seat) continue;
-            auto t = offset_of(c);
+            auto t = read_offset(c);
             t.pos = add(t.pos, moved);
             put(c, t);
         } else if (!with_seat) {
@@ -644,7 +634,7 @@ void build_with_cockpit(pugi::xml_node comp, const ShipTemplate& like, const Shi
         auto lights = layer.child("lights");
         for (auto l = lights.first_child(); l;) {
             const auto next = l.next_sibling();
-            auto t = offset_of(l);
+            auto t = read_offset(l);
             bool near = !room.empty && static_cast<bool>(l.child("offset"));
             for (std::size_t k = 0; k < 3; ++k) near &= t.pos[k] > room.min[k] - 0.5f && t.pos[k] < room.max[k] + 0.5f;
             if (near) {

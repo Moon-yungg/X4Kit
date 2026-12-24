@@ -62,9 +62,13 @@ An extension's `ui.xml` (`<addon name>`, schema `ui/core/addon.xsd`) names Lua f
   mod ships readable `.lua`; the claim on some web pages that `.xpl` is needed is wrong.
 - **Protected UI Mode** (option `uisafemode`, on by default) limits it: `require` gives `ffi` and `utf8` only (hook
   0xabf970), and `ffi.C` only the 2297 interface functions of X4.exe out of its 3742 exports (hook 0xabf820): no files,
-  no other libraries. Every function X4Kit's menus call is on that list.
-- The game lists extensions that replace one of its own interface files (`GetModifiedBasegameUIFilesExtensions`) and warns
-  that they may not work. X4Kit never does that.
+  no other libraries. Every function X4Kit's menus call is on that list. In 9.00 (**code**, `af73c0`, `af7e90`) `package` is gone,
+  too, and libraries must be signed; with the mode off, `require` may load DLLs. `debug` is gone in both. The mode does **not**
+  look at replaced interface files: those load either way (`af6880`). Switching it reloads the interface by itself, without a
+  restart (`2d5c00`).
+- The game lists every extension that has a file under the base path `ui\` (`GetModifiedBasegameUIFilesExtensions`; `23d340`,
+  **code**) and warns that it may not work. Of what X4Kit makes, that is a mod with a moved radar (it replaces `monitors.xpl`);
+  menus and panels are addons of their own and are not in the list.
 
 ## Own menus
 
@@ -101,7 +105,14 @@ Left out: switches and sliders. They would store a value that nothing reads, unl
 
 Two test mods (`scripts/re/ui/free_layout/`), checked outside the game with 8.00 and 9.00. In the running game (9.00, 2026-12-23,
 Protected UI Mode off) the radar moved as computed; the panel stands where the design says, turned the right way, with live values
-(sector, money, hull, shield), in flight and over menus. Open: Protected UI Mode on, external view, other screen shapes.
+(sector, money, hull, shield), in flight and over menus. Not tried: Protected UI Mode on, other screen shapes, external view.
+
+- **Protected UI Mode on**: panel and radar need only `require("ffi")`, and replaced files load in both modes, so both should
+  work (**code**, "Own Lua").
+- **Other screen shapes** (data): `monitors.lua` scales by 1080 / height x 0.907 and shifts by up to 112.5 on screens narrower than
+  3:2, no further below 4:3; X4Kit's block wraps `initScale` and keeps that. The widget scene is scaled by 4/3 / ratio below 4:3
+  (`widget_fullscreen.lua`), and the panel hangs under it. Wider than 16:9 has no special case. So both should hold.
+- **External view**: nothing decidable was found.
 
 - **A panel of its own** (`panel.lua`): an addon reaches the widget script's functions with `getfenv(GetWidgetSystemSize)`
   and clones `table_cell`, which holds a text and a coloured box. No game file is replaced. In flight the game shows only
@@ -123,8 +134,9 @@ Protected UI Mode off) the radar moved as computed; the panel stands where the d
   back to front, `flight` / `foot` / `menus` for when it shows, `side` for the edge it keeps its distance to on other
   screen shapes. All panels go into one addon script, `ui/x4kit_panels.lua`; its texts into the mod's own page of `t/`.
 - What a part can show (`ui values`): hull and shield of the ship or the target, speed, names, money, sector, relation to a
-  faction, time played. A value the game does not give hides its part. `GetPlayerSpeed` may be missing in an addon's
-  environment: open.
+  faction, time played. A value the game does not give hides its part. `GetPlayerSpeed` is there for an addon: it is put into
+  the script state of every scene, and the environment `menus` is the state of the widget scene (`b1cb30`, `b14cd0`; **code**).
+  Its third value is the speed in m/s (data, `crosshair handling.lua`).
 - The HUD is `.x4kit/hud.json` (radar, messages, target information: moved by x, y pixels, scaled around its middle). It
   becomes `subst/ui/core/lua/monitors.xpl` and `.lua`: the game's own script plus a block. The note keeps the md5 of the
   script it was made from; another one in the game means "make it again". Two mods that replace this script exclude each
@@ -147,4 +159,7 @@ Protected UI Mode off) the radar moved as computed; the panel stands where the d
 - Try the two mods of "Free layout" in the game, with Protected UI Mode off and on.
 - Try it in the game: a changed colour in a menu, on the HUD and on the map; an own picture; an own menu from the bar
   with each kind of button, before and after loading a savegame.
-- Whether a changed colour needs a restart of the game.
+
+A changed colour needs a **restart** of the game (**code**): `libraries/colors.xml` is read at the start (`1223e50`, `12361a0`) and again
+when the player changes the colour-blind mode, its strength or a colour profile, but not by `reloadui` (`ab1d60`). Whether that second
+reading sees a file changed meanwhile probably depends on its being loose (**guess**).

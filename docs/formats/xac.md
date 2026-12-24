@@ -28,8 +28,8 @@ Then chunks until the end of the file, each `int32 type, uint32 length, int32 ve
 
 | Type | Name | Version seen | Body |
 | --- | --- | --- | --- |
-| 7 | info | 2 | `uint32 repositioning mask` (1), `int32 repositioning node` (-1), 2 bytes exporter version (3.28), 2 unset, `float retarget root offset`, then 4 strings: source application, original file, export date, actor name |
-| 11 | nodes | 1 | `uint32 count`, `uint32 root count`, per node: rotation quaternion (x y z w), scale rotation (16), position (12), scale (12), shear (12, always -1), 8 (LOD masks, all bits set), `int32 parent` (-1 at a root; parents always come first), `uint32 children`, `uint32 flags` (1: counts for the bounds), 64 node box (below), `float importance` (1), name |
+| 7 | info | 2 | `uint32 repositioning mask` (1), `int32 repositioning node` (-1), 2 bytes exporter version (3.28), 2 unset, `float retarget root offset` (0 in all 601), then 4 strings: source application, original file, export date, actor name |
+| 11 | nodes | 1 | `uint32 count`, `uint32 root count`, per node: rotation quaternion (x y z w), scale rotation (16), position (12), scale (12), shear (12, always -1), 2 x uint32 level masks (below), `int32 parent` (-1 at a root; parents always come first), `uint32 children`, `uint32 flags` (1: counts for the bounds), 64 node box (below), `float importance` (1), name |
 | 13 | material totals | 1 | `int32 total`, 8 bytes (standard / fx counts) |
 | 3 | material | 2 | ambient, diffuse, specular, emissive (4 floats each), shine, shine strength, opacity, IOR, `uint8 double sided, wireframe, transparency` ('F'), `uint8 layers`, name; then per layer 6 floats (amount, u/v offset, u/v tiling, rotation), `uint16` index of this material, `uint8 map type` (2 diffuse, 4 opacity), `uint8 blend`, texture name |
 | 1 | mesh | 1 | `uint32 node, original vertices, vertices, indices, submeshes, layers`, `uint8 collision`, 3 pad; per layer `uint32 type, size per vertex`, `uint8 deforms, is scale`, 2 unset + vertices x size bytes; per submesh `uint32 indices, vertices, material, bones`, indices (uint32, relative to the submesh's first vertex), bone ids |
@@ -50,6 +50,13 @@ Vertex layers by type: 0 position (float3), 1 normal (float3), 2 tangent (float4
 colour, 5 original vertex (uint32), 6 128-bit colour. 1501 of about 1600 meshes have exactly 5, 0, 1, 3, 2 in this order.
 A mesh's vertices are the submeshes' vertices back to back; triangles are the submeshes' indices plus each submesh's start.
 
+- **Info**: the game does not use the repositioning mask and node. After loading it takes the root with the most descendants itself
+  (`12a0c40`, `159a670`; **code**, X4.exe 9.00).
+- **Level masks** of a node: bit n says that the bone takes part at level n (`15a9470`; **code**). 90333 nodes have all bits set in
+  both words, 4176 have not: (1, 1), (1, all), (7, 7), (1, 7), (3, 7), (3, 3); bit 0 is always set (data). The second is tested
+  against the motion level of the character, which is 0 and was never seen written, so only bit 0 matters (`15b9040`, `1593ab0`;
+  **code**). The first is probably the level of the skeleton (EMotionFX's naming, **guess**).
+- **Importance** of a node reduces nothing: the threshold it is held against starts at -1 (**code**).
 - **Original vertex**: a vertex split at a UV seam or hard edge is one to the skin and to morph targets. The ids are the
   distinct positions of the mesh; the skin's range table has one entry for each.
 - **Weights**: at most 4 per vertex in every file; they sum to 1 in all but 7 of 601. A skin finds its mesh by node and collision flag.
@@ -62,9 +69,14 @@ A mesh's vertices are the submeshes' vertices back to back; triangles are the su
 - **Levels of detail**: 116 files counted here (three per file, one has two), nearly all bodies; heads have none but the twins',
   whose levels keep all 17 targets. Each level has the full skeleton and the same meshes. Share of the triangles, middle
   half of the 111 files over 500: level 1 37 to 68 % (median 62), level 2 28 to 38 % (34), level 3 22 to 29 % (27); many files repeat
-  level 2 as level 3. No distance is stored.
+  level 2 as level 3. No distance is stored. **The game (9.00) never shows levels 1 to 3**: when a character is made, the meshes of
+  one level are taken, the smaller of the last level and a global number that is 0 and that nothing in the exe writes (`12a1190`;
+  **code**). It does work out a level for the whole person by the size on the screen (`382b90`, rule `npc_lodtag`; xmf.md, "Which
+  LOD"), which body parts and tools take over, but there are no other meshes of the actor to change to.
 - **At most 50 bones in a submesh**: 45 submeshes have exactly 50, none has more, and large bodies are cut into several
-  submeshes of one material for it. X4Kit's import keeps to it. (The list names the node indices its vertices use.)
+  submeshes of one material for it. X4Kit's import keeps to it. (The list names the node indices its vertices use.) The game does
+  **not check** this, nor the 4 weights a vertex: more of either overruns its memory (`12a1190`, `12a41e0`; **code**). It has room
+  for 16 submeshes a mesh (the files have at most 4: data) and takes files under 4 GB.
 - **Rigid meshes**: a skinned mesh's vertices are in the actor's space; a mesh **without** a skin has them in its node's
   space (eyeballs around the origin with the node at the eye, a jetpack under `Bip01 Spine2`); 17 actors mix both.
 
@@ -101,8 +113,8 @@ Collision meshes only with `--collision`. For a skeleton, weights and textures u
 
 ## Open
 
-- When the game switches to a level of detail, and whether characters without one cost noticeably more.
-- Whether the game takes bone placements from the actor, the motion (`.xsm`) or both; the import assumes that an actor made
-  for a skeleton must have that skeleton's bind pose.
-- What the two all-bits-set words of a node do beyond the first being EMotionFX's skeletal LOD mask.
-- Motions: formats/xsm.md.
+- Whether the unused levels of detail stay in memory.
+- What the first level mask of a node is for.
+
+Where the bones of a moving character stand (actor, motion or both) is in formats/xsm.md, "In the game"; which of its models leads,
+in docs/CHARACTERS.md.

@@ -6,6 +6,7 @@
 #include "mission_script.h"
 #include "script_parts.h"
 #include "x4/error.h"
+#include "xml_read.h"
 
 namespace x4 {
 
@@ -186,7 +187,7 @@ pugi::xml_node element_at(const pugi::xml_document& doc, std::string_view at) {
 
 XmlDoc parse(std::string_view text, ScriptProblem& problem) {
     auto doc = std::make_unique<pugi::xml_document>();
-    const auto r = doc->load_buffer(text.data(), text.size(), pugi::parse_default | pugi::parse_declaration | pugi::parse_comments, pugi::encoding_utf8);
+    const auto r = doc->load_buffer(text.data(), text.size(), kXmlFlags, pugi::encoding_utf8);
     const Lines lines(text);
     problem.length = 1;
     if (!r) {
@@ -221,6 +222,7 @@ XmlDoc parse(std::string_view text, ScriptProblem& problem) {
         }
         n = n.next_sibling();
     }
+    drop_layout(*doc);
     return doc;
 }
 

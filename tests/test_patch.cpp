@@ -156,13 +156,13 @@ TEST(patch_x4_dialect_replace_many_comment_markers_lenient_xpath) {
     CHECK(!r.rep.ops[3].message.empty());  // says it read the XPath leniently
 }
 
-TEST(patch_add_with_an_empty_type_is_refused_not_thrown) {
+TEST(patch_add_with_an_empty_type_does_not_throw) {
     // found by x4kit-fuzz: type="" made the trace throw std::out_of_range before the op was checked
     auto r = patch(R"~(<diff>
       <add sel="//ware[@id='water']" type="">x</add>
       <add sel="//ware[@id='water']" type="@">x</add>
     </diff>)~");
-    CHECK(r.rep.ops[0].status == x4::OpStatus::Invalid);
+    CHECK(r.rep.ops[0].status == x4::OpStatus::Applied);  // no type at all to the game: text beside elements, which says nothing
     CHECK(r.rep.ops[1].status == x4::OpStatus::Invalid);
     auto orig = x4::parse_xml(std::string_view(kWares), "base");
     CHECK(x4::xml_equal(*r.doc, *orig));

@@ -23,6 +23,7 @@ struct AnimationUse {
     std::string component, name;
     bool emotion = false;  // <emotion>: laid over what the body does, by scripts and spoken lines
     bool mix = false;      // moves only the bones it has
+    bool fitted = true;    // the game fits its bone lengths to the character (retargetanim, on unless said otherwise)
     // <sequence>s that play it: type ("idle"), behavior ("stand"). This is what the game and scripts ask for
     std::vector<std::pair<std::string, std::string>> sequences;
 };
@@ -33,6 +34,7 @@ struct GameAnimation {
     std::string group;
     std::vector<AnimationUse> uses;
     bool mix() const;  // laid over other animations wherever it is used
+    bool fitted(std::string_view component) const;  // (a file no component names: yes)
 };
 // every animation some component names, by path; `exists` tells whether a virtual file is there. A missing file is left out
 std::vector<GameAnimation> game_animations(const pugi::xml_document& components, const std::function<bool(const std::string&)>& exists);

@@ -183,6 +183,10 @@ public:
     // `overlaps`: trace every op and report where extensions change the same parts (slower: a path per op)
     MergeResult merge_xml(std::string_view path, NonDiffMode mode = NonDiffMode::Append, bool overlaps = false) const;
 
+    // an extension's file for a merge; null when the game cannot load it: it skips this one file and merges the others
+    // (X4.exe 9.00, 123b6e0). `why` then says what is wrong
+    XmlDoc patch_document(const FileRef& p, std::string& why) const;
+
 private:
     struct Layer {
         std::string owner;

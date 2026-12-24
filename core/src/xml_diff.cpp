@@ -78,6 +78,12 @@ void canon(const pugi::xml_node& n, std::string& out) {
 }
 
 
+// a value that reaches the game from an op as it is: not empty, no line breaks only (parse_xml drops them), and none of
+// the characters that a text cannot hold
+bool fits_an_op(std::string_view v) {
+    return v.find_first_not_of(" \t\n") != v.npos ? v.find('\r') == v.npos : !v.empty() && v.find('\n') == v.npos && v.find('\r') == v.npos;
+}
+
 // longest common subsequence of two key sequences as matched index pairs, increasing in both
 std::vector<std::pair<std::size_t, std::size_t>> match_sequences(const std::vector<std::string>& a,
                                                                  const std::vector<std::string>& b) {
@@ -160,14 +166,26 @@ public:
             return replace_whole(w, b);
         }
 
-        // what the game would not do: set an attribute to nothing, or change a text beside elements (it clears them all)
-        const bool emptied = std::any_of(b.attributes_begin(), b.attributes_end(), [&](const pugi::xml_attribute& a) {
-            return !*a.value() && !is_namespace_decl(a) && (!w.attribute(a.name()) || *w.attribute(a.name()).value());
-        });
-        if (emptied || (tw != tb && wt > 0 && has_element_child(w))) {
+        // what the game would not do: set an attribute to nothing or to layout, set one with a prefix, change CDATA, or
+        // change a text beside elements (it clears them all)
+        bool attribute = false;
+        for (auto a : b.attributes())
+            if (!is_namespace_decl(a) && (!w.attribute(a.name()) || std::string_view(w.attribute(a.name()).value()) != a.value()))
+                attribute = attribute || !fits_an_op(a.value()) || std::string_view(a.name()).find(':') != std::string_view::npos;
+        pugi::xml_node text;  // the only one, see above
+        for (auto c : w.children())
+            if (c.type() == pugi::node_pcdata || c.type() == pugi::node_cdata) text = c;
+        // (text beside elements says nothing, until the last of them goes)
+        const bool beside = wt > 0 && has_element_child(w) && (tw != tb || !has_element_child(b));
+        const bool unfit = tw != tb && (text.type() == pugi::node_cdata || (!tb.empty() && !fits_an_op(tb)) ||
+                                         (!is_root && wt > 0 && tb.find('&') != tb.npos) ||  // (see below)
+                                         // a comment beside the text: the game keeps the line break after it as a second text()
+                                         (!is_root && (text.next_sibling() || text.previous_sibling())));
+        if (attribute || beside || unfit) {
             if (is_root)
-                throw Error(emptied ? "an attribute of the root element becomes empty: the game ignores such a patch (remove it instead)"
-                                    : "the root element's text changes beside its elements: cannot be patched");
+                throw Error(attribute ? "an attribute of the root element is set to nothing, or has a prefix (xsi:...) and changes: the game does neither in a patch"
+                            : beside  ? "the root element's text changes beside its elements: cannot be patched"
+                                      : "the root element's text cannot be patched");
             return replace_whole(w, b);
         }
 
@@ -178,12 +196,14 @@ public:
                 emit("add", sel(w)).append_child(pugi::node_pcdata).set_value(tb.c_str());
                 w.append_child(pugi::node_pcdata).set_value(tb.c_str());
             } else {
-                pugi::xml_node text;
-                for (auto c : w.children())
-                    if (c.type() == pugi::node_pcdata || c.type() == pugi::node_cdata) text = c;
                 if (tb.empty()) {
                     emit("remove", sel(w) + "/text()");
                     w.remove_child(text);
+                } else if (tb.find('&') != tb.npos) {
+                    // the game reads the text of a replace twice and loses the "&"; an added one it takes as it is
+                    emit("remove", sel(w) + "/text()");
+                    emit("add", sel(w)).append_child(pugi::node_pcdata).set_value(tb.c_str());
+                    text.set_value(tb.c_str());
                 } else {
                     emit("replace", sel(w) + "/text()").append_child(pugi::node_pcdata).set_value(tb.c_str());
                     text.set_value(tb.c_str());
@@ -290,7 +310,7 @@ private:
             auto wa = w.attribute(name.c_str());
             auto ba = b.attribute(name.c_str());
             if (!ba) {
-                emit("remove", sel(w) + "/@" + name);
+                emit("remove", sel(w) + (name.find(':') == name.npos ? "/@" + name : "/@*[name()='" + name + "']"));  // (no prefix is known to a selector)
                 counts_.out(w, name.c_str());
                 w.remove_attribute(wa);
                 counts_.in(w, name.c_str());  // (one written twice: the second counts now)
@@ -539,7 +559,7 @@ private:
     std::string sel(const pugi::xml_node& n) {
         std::string path;
         for (auto c = n; c && c.type() == pugi::node_element; c = c.parent()) {
-            if (c.parent().type() == pugi::node_document) return "/" + std::string(c.name()) + path;
+            if (c.parent().type() == pugi::node_document) return node_path(c) + path;
             std::string s = anchor_step(c, opt_.key_attributes, counts_);
             if (opt_.short_selectors && s.find("[@") != std::string::npos) {
                 try {
@@ -606,9 +626,11 @@ DiffResult make_diff(const pugi::xml_document& original, const pugi::xml_documen
         res.positional_ops += n != 0;
     }
 
-    // what is written must be what is read again
-    if (std::string at; !xml_equal(*parse_xml(to_string(*res.diff), "diff"), *res.diff, &at))
+    // what is written must be what is read again, and what the game can read
+    const auto written = to_string(*res.diff);
+    if (std::string at; !xml_equal(*parse_xml(written, "diff"), *res.diff, &at))
         throw Error("a value cannot be written as XML text (" + at + ")");
+    if (auto fault = xml_fault(written); !fault.empty()) throw Error("the game could not read the patch (" + fault + ")");
 
     // self-check with the real patch engine on a fresh copy: a wrong selector or op order shows here, not in the game
     auto check = clone(original);

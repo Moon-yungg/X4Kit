@@ -92,18 +92,16 @@ Transform ani_pose(const AniTrack& track) {
         for (std::size_t k = 0; k < 3; ++k)
             if (const float v = track.keys[0][0].value[k]; std::isfinite(v) && std::abs(v) < 1e6f) t.pos[k] = v;
     if (track.keys[1].empty()) return t;
-    constexpr float turn = 2 * std::numbers::pi_v<float>;
-    int axis = -1, turned = 0;
-    float angle = 0;
-    for (int k = 0; k < 3; ++k) {
-        const float v = track.keys[1][0].value[static_cast<std::size_t>(k)];
+    // X4.exe 9.00 (1160da0): round x first, then z, then y; x and z the other way round than a component's quaternion
+    auto turn = [&](std::size_t axis, float sign) {
+        const float a = sign * std::remainder(track.keys[1][0].value[axis], 2 * std::numbers::pi_v<float>) / 2;
+        Transform r;
+        r.rot[axis] = std::sin(a), r.rot[3] = std::cos(a);
+        return r;
+    };
+    for (const float v : track.keys[1][0].value)
         if (!std::isfinite(v)) return t;
-        const float a = std::remainder(v, turn);
-        if (std::abs(a) > 1e-3f) axis = k, angle = a, ++turned;
-    }
-    if (turned != 1) return t;  // (three half turns, as the gatling barrels have them, are none)
-    t.rot[static_cast<std::size_t>(axis)] = std::sin(-angle / 2);
-    t.rot[3] = std::cos(-angle / 2);
+    t.rot = (turn(1, 1) * turn(2, -1) * turn(0, -1)).rot;
     return t;
 }
 

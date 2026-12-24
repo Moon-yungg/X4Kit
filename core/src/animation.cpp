@@ -198,6 +198,13 @@ ProjectAnimation animation_from_json(std::string_view text) {
     }
 }
 
+bool GameAnimation::fitted(std::string_view component) const {
+    const AnimationUse* use = nullptr;
+    for (auto& u : uses)
+        if (!use || u.component == component) use = &u;
+    return !use || use->fitted;
+}
+
 bool GameAnimation::mix() const {
     return !uses.empty() && std::all_of(uses.begin(), uses.end(), [](auto& u) { return u.mix; });
 }
@@ -225,7 +232,7 @@ std::vector<GameAnimation> game_animations(const pugi::xml_document& components,
             auto& a = by_path[stem + (face ? ".xpm" : ".xsm")];
             a.path = stem + (face ? ".xpm" : ".xsm");
             a.face = face;
-            AnimationUse u{component, e.attribute("name").value(), std::string_view(e.name()) == "emotion", e.attribute("mix").as_bool(), {}};
+            AnimationUse u{component, e.attribute("name").value(), std::string_view(e.name()) == "emotion", e.attribute("mix").as_bool(), e.attribute("retargetanim").as_bool(true), {}};
             if (!u.emotion) u.sequences = played[u.name];
             a.uses.push_back(std::move(u));
         }

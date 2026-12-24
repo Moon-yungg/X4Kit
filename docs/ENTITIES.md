@@ -159,8 +159,8 @@ and its 39 scenarios, 40 tutorials (11 of them unfinished), the station designer
 - **At a station.** "Begin docked at a station" picks one of the stations of `god.xml` that every new game has and writes
   what the game's own starts write for a docked ship (`tutorial_shipupgrade`, `scenario_tharkas_cascade`): `stationgodentry`,
   `docked="true"`, `<player disembarked="false"/>` and the station's sector. The player sits in the ship; a start on foot
-  in a room keeps its room only at the game's own station. "Begin in space instead" takes all of it away. Whether a large
-  ship fits the station's docks is not checked.
+  in a room keeps its room only at the game's own station. "Begin in space instead" takes all of it away. A ship too large
+  for the station's docks appears in space beside it, and the start still works (**code**).
 - **Ship.** A start has at most one ship. Choosing another one brings the game's own loadout for it (`loadouts.xml`) or,
   without one, basic equipment of the ship's maker; software and supplies stay. Slots and what fits come from
   `model.slots`; the 3D view shows the equipment as edited. 41 starts only name a loadout: it is shown, and "Change for
@@ -170,8 +170,9 @@ and its 39 scenarios, 40 tutorials (11 of them unfinished), the station designer
 - **Relations** are shown in the menu's points, -30 to 30, by the table the game keeps in `custom_budgeted`
   (`<budget><relations><parameters>`): 0.01 is 10, 0.1 is 20, 1 is 30.
 - **Further ships and stations** (`player/property`): each ship with number, place and equipment, stations by a plan of
-  `constructionplans.xml`. **Schema-checked only** (gamestarts.xsd with .NET's validator, 0 errors): no start of the game
-  has any, so how the game treats them is open.
+  `constructionplans.xml`. No start of the game has any, but the maker of a new game reads them for every start, and
+  the game's own editor for starts writes the same (**code**, X4.exe 9.00 `ab9930`, `abbab0`). An unknown sector becomes the
+  player's, an unknown station a random one, no free dock means in space. An unknown sector or ship of the player ends the start.
 - **Modifications, pilot, budgets**: paint and equipment modifications, clothing, the pilot's people and skills; for the two
   templates of the game's custom editor what fills their budgets and what may be set. Weapon, shield and hull modifications,
   clothing and the pilot of a playable start are used by no or one start of the game.
@@ -187,6 +188,13 @@ and its 39 scenarios, 40 tutorials (11 of them unfinished), the station designer
 Not covered: cutscene, intro, loading screen, timeline, encyclopedia, budget parameters and stories of the custom editor,
 scenario scores, hidden regions. All of it survives an edit. The facts in the menu are text: they do not follow the ship,
 money or place. Not tried in the running game.
+
+## Jobs and stations of a mod: which sectors
+
+`location/@matchextension` is on when a job (`jobs.xml`) or a start station (`god.xml`) does not say it. By the schemas the entry then uses only places
+of the extension it comes from, those of the base game for the game's own; 45 jobs of the game switch it off to reach the DLCs' sectors, too. So a mod's
+job for Argon space needs it off. A copy made with X4Kit gets it, the form shows the switch, and "Worth a look" names an own entry without it. The flag
+and its default were read in the code (`f03260`, `ef8b70`), the filter not to its end; not tried in the running game.
 
 ## Jobs: task settings
 
@@ -222,12 +230,23 @@ a list: the page shows its part of all rows' weights beside it, only the weight 
 either `color/@ref` or `@r @g @b`: choosing one clears the other (`factionlook` in the page). The schema of 8.00 allows
 both; own values were not tried in the running game.
 
+## What a field does
+
+Every field and every column of a list says what the game does with it: `every_field_says_what_it_does` (tests/test_entity.cpp)
+fails for one without a text. A field brings its own `.help`, or `core/src/entities/help_texts.inc` has it by name: `ware.volume`,
+`ware.production/time` for a column, `mission.<block>.<field>`, `*.<field>` for every kind (`core/src/entities/help.cpp`). The text is for players
+who make mods: what a higher value changes, what empty means, no names of attributes. Where they come from: X4.exe 9.00, the
+schemas, the values of all entries and the game's own menus; the few that are guesses say so or stay vague. The page shows them when the mouse
+rests on the name; the sign beside it appears only with the mouse over the row, so a long form stays quiet.
+`entity --kinds` lists them, `--coverage` what no form reaches.
+
 Under every form stands which scripts name the thing ("Used in scripts", SCRIPTS.md).
 
 The game's basic lists are in `core/src/entities/masterdata.cpp` (colours, loot, discounts and commissions, equipment
 modifications, paints, ship selections, crews, roles, posts) and `universe.cpp` (`regionyield`). Each stands in the area
 of its topic; the area `basics` holds only what belongs to none. `rows` may end in `/*/*` where the file names its rows
-after what they do (`equipmentmods.xml`). Not covered: the extra effects of a modification (`bonus/*`), loot written
+after what they do (`equipmentmods.xml`); a list may end in `/*` and have the row's own name as a column, `name()` (the extra
+effects of a modification, `bonus/*`). Not covered: loot written
 straight into a drop, `diplomacy.xml`, `terraforming.xml`, `experiences.xml`, `parameters.xml`.
 
 ## Versions of the game

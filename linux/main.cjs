@@ -1,6 +1,6 @@
 // X4Kit's window on Linux: Electron shows the page of bin/web and x4kit-host (host/linux/host_main.cpp) does the work, as
 // host_window.cpp with WebView2 does on Windows. The page is the same one. docs/EDITOR.md, "Linux"
-//   --game, --project, --data, --test-bench, --automation, --fake-camera, --offscreen, --no-activate, --minimized: host/main.cpp
+//   --game, --project, --data, --test-bench, --automation, --fake-camera, --offscreen, --no-activate, --minimized: host/main.cpp; --graphics: graphics.cjs
 "use strict";
 const { app, BrowserWindow, Menu, dialog, nativeTheme, protocol, session, ipcMain } = require("electron");
 const { spawn } = require("node:child_process");
@@ -10,6 +10,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { FrameReader } = require("./frames.cjs");
 const { themeIcon } = require("./icons.cjs");
+const { again } = require("./again.cjs");
+const { Graphics } = require("./graphics.cjs");
 const { Updates } = require("./updates.cjs");
 
 const L = (sentence) => sentence;  // marks a sentence of the catalogs (i18n/locales)
@@ -27,6 +29,8 @@ const data = path.resolve(valueOf("--data") ?? path.join(process.env.XDG_CONFIG_
 mkdirSync(data, { recursive: true });
 app.setPath("userData", path.join(data, "Electron"));
 app.commandLine.appendSwitch("enable-unsafe-swiftshader");  // the 3D views also where no driver does WebGL; the page is only ever X4Kit's own
+const graphics = new Graphics({ file: path.join(data, "graphics.json"), engine: process.versions.electron, forced: valueOf("--graphics") });
+for (const [name, value] of graphics.switches()) value ? app.commandLine.appendSwitch(name, value) : app.commandLine.appendSwitch(name);
 if (port > 0 && port < 65536) {
   app.commandLine.appendSwitch("remote-debugging-port", String(port));
   app.commandLine.appendSwitch("remote-debugging-address", "127.0.0.1");
@@ -40,7 +44,7 @@ if (port > 0 && port < 65536) {
 let win = null, host = null, updates = null;
 let closing = false, asked = false;  // the page has agreed to close; it was asked and has not answered
 let cameraUntil = 0;
-let exitCode = 0;
+let exitCode = 0, restart = false;
 const picks = [], films = new Map(), lent = new Map();
 
 const toPage = (message) => { if (win && !win.isDestroyed()) win.webContents.send("message", typeof message === "string" ? message : JSON.stringify(message)); };
@@ -216,6 +220,22 @@ function guard(ses) {
   ses.setPermissionCheckHandler((_, what, origin, d) => ours(origin.endsWith("/") ? origin : origin + "/") && (what === "media" ? d.mediaType === "video" : what === "fullscreen" || what === "clipboard-sanitized-write" || what === "pointerLock"));
 }
 
+// right after the start, before anything could be edited
+async function lookAtGraphics(page) {
+  const works = await page.executeJavaScriptInIsolatedWorld(998, [{ code: `(() => {
+    const context = document.createElement("canvas").getContext("webgl2");
+    context?.getExtension("WEBGL_lose_context")?.loseContext();
+    return !!context;
+  })()` }]).catch(() => true);  // (the window went meanwhile)
+  // X4KIT_TEST_NO_3D: ways that are to count as failed, for trying this out
+  const failed = !works || (process.env.X4KIT_TEST_NO_3D ?? "").split(",").includes(graphics.way);
+  if (failed) console.error("no WebGL 2, graphics:", graphics.way, JSON.stringify(app.getGPUFeatureStatus()));
+  if (closing || !graphics.looked(!failed)) return;
+  console.error("starting again with graphics:", graphics.way);
+  restart = closing = true;
+  win.close();
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1500, height: 950, show: false, backgroundColor: "#01060f", title: "X4Kit", icon: path.join(__dirname, "icon.png"), skipTaskbar: offscreen,
@@ -227,7 +247,10 @@ function createWindow() {
   else win.show();
   const page = win.webContents;
   let loaded = false;
-  page.on("did-finish-load", () => (loaded = true));
+  page.on("did-finish-load", () => {
+    loaded = true;
+    void lookAtGraphics(page);
+  });
   page.on("will-navigate", (e, url) => { if (!url.startsWith(kPage)) e.preventDefault(); });  // (a file dropped on the window, too)
   page.setWindowOpenHandler(() => ({ action: "deny" }));
   page.on("before-input-event", (e, key) => {
@@ -268,7 +291,7 @@ else {
   app.on("window-all-closed", () => {
     closing = true;
     // what is being written is finished first: the host ends when its input does
-    const end = () => { updates?.install(argv); app.exit(exitCode); };
+    const end = () => { updates?.install(argv); if (restart) again(process.env.APPIMAGE || process.execPath, app.isPackaged ? argv : [process.argv[1], ...argv]); app.exit(exitCode); };
     if (!host || host.exitCode !== null || host.signalCode !== null || !host.pid) return end();
     host.once("exit", end);
     host.stdin.end();

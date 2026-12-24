@@ -42,6 +42,9 @@ Code: `core/src/ship_fit.cpp` (template, fit, export), `core/src/ship_project.cp
 Component and meshes lie in the template's folder inside the mod. Pictures are 256 x 256, 32 bits, one level: 2 of the
 game's module pictures and 17 of its equipment pictures are stored so, the others compressed.
 
+What the game does with such files (X4.exe 9.00; **code**): the LODs of a part must have no gap (formats/xmf.md, "File names"), and a
+material with one missing texture is not drawn at all (formats/texture.md, "Missing files of materials").
+
 A blueprint is no entry of its own: the player's blueprint is the ware. Who sells it follows from the ware's owners and
 licence, which are the template's until changed on the module's page.
 

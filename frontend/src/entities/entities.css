@@ -42,13 +42,16 @@
   .entity-sections { grid-template-columns: 1fr 1fr; }
   .entity-section-wide, .entity-sections > [data-alone] { grid-column: 1 / -1; }
 }
-.entity-sections > .entity-section { min-width: 0; margin: 0; }
+/* (twice: `.ui-section + .ui-section` must not push the second card of a row down, whichever sheet comes last) */
+.entity-sections > .entity-section.entity-section { min-width: 0; margin: 0; }
 
 .form-row { display: flex; align-items: flex-start; gap: var(--space-12); padding: 3px 0 3px var(--space-8); border-left: 2px solid transparent; }
 .form-row-changed { border-left-color: var(--accent); }
 .form-row-dirty { border-left-color: var(--warning); }
 .form-label { width: 132px; flex: none; min-height: 26px; padding-top: 4px; color: var(--text-dim); }
-.form-help { margin-left: 5px; font-size: var(--font-11); color: var(--text-disabled); }
+.form-label-help, .rows-grid th[title] { cursor: help; }
+.form-help { margin-left: 5px; font-size: var(--font-11); color: var(--text-disabled); opacity: 0; }
+.form-row:hover .form-help { opacity: 1; }
 .form-control { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-8); min-height: 26px; }
 .form-control > input, .form-control > textarea { min-width: 0; }
 .form-control > textarea, .form-control > input { flex: 1; }

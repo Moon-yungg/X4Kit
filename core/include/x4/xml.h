@@ -18,14 +18,21 @@ using XmlDoc = std::unique_ptr<pugi::xml_document>;
 // thousand times would end the program. The game's own files and the mods seen go to 40.
 constexpr std::size_t kMaxXmlDepth = 256;
 
-// parses X4 XML (BOM or none, comments kept); throws Error naming `name`, line and column on malformed input
+// parses X4 XML (BOM or none, comments kept, processing instructions and DOCTYPE only beside the root); throws Error
+// naming `name`, line and column on malformed input. Text of nothing but spaces counts where it is all an element holds
+// (as in the game); with a line break in it, it is layout and dropped. More lenient than the game: see xml_fault
 XmlDoc parse_xml(std::span<const std::uint8_t> bytes, std::string_view name);
 XmlDoc parse_xml(std::string_view text, std::string_view name);
 XmlDoc load_xml_file(const std::filesystem::path& path);
 XmlDoc clone(const pugi::xml_document& doc);
 
-// Text of nothing but spaces is dropped when XML is read again (a tag list emptied to " "): such text below `n` becomes
-// CDATA, which is kept. Text beside child elements stays, it says nothing
+// Why the game would not load this file at all though parse_xml does ("line:column: why"), empty when it would. X4.exe
+// reads XML with libxml2 and without its recovery: a bare "&", "--" in a comment, an attribute written twice, a second
+// root element or anything before <?xml costs the whole file, patches included. Texts in UTF-16 are not looked at
+std::string xml_fault(std::string_view text);
+
+// Text of nothing but spaces with a line break is dropped when XML is read again: such text below `n` becomes CDATA,
+// which is kept. Text beside child elements stays, it says nothing
 void keep_spaces(pugi::xml_node n);
 // two-space indent, utf-8 declaration; the form X4 and its tools write. Text of spaces only as keep_spaces has it
 std::string to_string(const pugi::xml_document& doc);

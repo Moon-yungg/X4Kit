@@ -205,6 +205,17 @@ export function Delta({ value, game }: { value: Value; game?: Value }) {
   );
 }
 
+// a field's name; what the game does with the value is its tooltip. The sign shows with the row under the mouse only: nearly
+// every field has one.
+export function FieldLabel({ field, label }: { field?: Field; label?: string }) {
+  return (
+    <span className={cx("form-label", field?.help && "form-label-help")} title={field?.help ? t(field.help) : undefined}>
+      {label ?? t(field?.label ?? "")}
+      {field?.help && <span className="ui-glyph form-help" aria-hidden="true">{glyph(Glyph.Info)}</span>}
+    </span>
+  );
+}
+
 // Every control has the same width; right of it stands a slot of fixed width for the unit or the languages, and what
 // differs from the game goes on a line of its own, so that no box moves when a value changes
 export function FieldRow({ field, value, game, dirty, onChange, own = false }: {
@@ -220,10 +231,7 @@ export function FieldRow({ field, value, game, dirty, onChange, own = false }: {
   const was = field.ungrouped ? (game?.text ?? "") : showValue(game);
   return (
     <div className={cx("form-row", changed && "form-row-changed", dirty && "form-row-dirty")} data-field={field.key}>
-      <span className="form-label" title={field.help ? t(field.help) : undefined}>
-        {t(field.label)}
-        {field.help && <span className="ui-glyph form-help" aria-hidden="true">{glyph(Glyph.Info)}</span>}
-      </span>
+      <FieldLabel field={field} />
       <div className="form-control form-control-field">
         <div className="form-box"><FieldControl field={field} value={value} onChange={onChange} /></div>
         <div className="form-slot">

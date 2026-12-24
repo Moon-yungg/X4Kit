@@ -22,8 +22,10 @@ Game 8.00 (version.dat 800), the 7 Egosoft DLCs active, 2026-12-21, `x4kit-cli m
   on ship macros resolve. Joint placement by the `component`-tagged connection: **research, strong** (a room's window
   lands in the window of its platform, a launch tube in its hull opening). Loadouts' slots and tags: **offline**; what
   a group entry without a count means: **research**.
-- `culling_cw`, the byte after it, the "optimization" word, the descriptor's unknown words: read, **meaning unknown**
-  (they do not change the winding: a `culling_cw = 1` face mesh winds like the rest).
+- `culling_cw`, the byte after it, the "optimization" word, the bounding box: the game copies them from the file, and what builds the
+  drawable mesh takes the primitive type and the two buffers' item counts, none of them (`fa5bb0`, `1033cb0`; **code**). The flags
+  do not change the winding: a `culling_cw = 1` face mesh winds like the rest. The same goes for the smallest and largest value in
+  the descriptors: copied, not used.
 
 Sources: Egosoft's own XR Converters (X Rebirth era; the field names `culling_cw`, `right_hand`, "optimization"
 follow its XMF importer as remembered, not re-read for this work), the forum threads "[Research/Tool] The
@@ -41,7 +43,7 @@ Little-endian; nothing is aligned. All numbers below are offsets in bytes.
 | Offset | Type | Field | Seen |
 | --- | --- | --- | --- |
 | 0x00 | char[4] | magic `XUMF` | always |
-| 0x04 | u8 | version | 3 in every file |
+| 0x04 | u8 | version | 3 in every file; from 4 on the game reads bone names behind the materials (**code**) |
 | 0x05 | u8 | big-endian | 0 in every file (the reader refuses 1) |
 | 0x06 | u8 | descriptor offset (header size) | 0x40 |
 | 0x07 | u8 | reserved | 0 |
@@ -73,7 +75,7 @@ Little-endian; nothing is aligned. All numbers below are offsets in bytes.
 | 0x1C | u32 | item count |
 | 0x20 | u32 | item size |
 | 0x24 | u32 | sections: 1 in every file |
-| 0x28 | 16 bytes | unknown; floats: on index buffers the last one is a positive value that falls with the LOD (Argon fighter canopy lod0..3: 6.03, 5.86, 5.54, 4.53); on collision position buffers four values around the mesh size |
+| 0x28 | double[2] | smallest and largest value in the buffer (data, 5998 files, no exception): of indices 0 and vertices - 1; of the positions of collision meshes over x, y and **-z** (the axes before the export); 0 and 0 for vertices laid out by the element list |
 | 0x38 | u32 | element count (at most 16) |
 | 0x3C | 16 x 8 | elements: `u32 D3DDECLTYPE, u8 D3DDECLUSAGE, u8 usage index, 2 pad`; unused slots `0xFFFFFFFF, 0` |
 
@@ -118,6 +120,39 @@ File names: a component's `<source geometry="...\ship_arg_s_fighter_01_data">` f
 `<part>-lod<N>.xmf` (35 073 files), `<part>-collision[N].xmf` (28 072), plus `.jcs` collision hulls and an `.ani`
 beside the folder. One file in the game breaks the pattern (`assets/wares/ware_inventory_preciousring_data.xmf`).
 
+What the game looks for there, for each part (`f51480`; **code**):
+
+1. `<part>-lod0.xmf` to `-lod3.xmf`, none higher. It **counts** how many of the four there are and takes LODs 0 to count - 1. So **a gap
+   breaks it**: with lod0 and lod2 it asks for lod0 and lod1.
+2. `<part>-mesh.jcs` and `<part>-hull.jcs`; one without the other is logged.
+3. `<part>-collision1.xmf`, and only without it `<part>-collision.xmf`.
+
+A mesh that cannot be loaded is logged ("could not find a valid meshsource for mesh", `1032f10`). Another loaded LOD is drawn instead,
+the coarser ones first for LOD 0 and 1 (`f52160`); without any, nothing is.
+
+### Which LOD
+
+By the **size on the screen**, not by distance (X4.exe 9.00; **code**). The rules are data: `<lodrules>` in
+`libraries/renderparam_library.xml`, `<rule name range sizecontrib speed priority lodradius0..3>` with the connection tags it is for (reader
+`f8bec0`; `lodradius` sets all four, without any 150, 50, 25, 5). Without a rule for its tags a connection takes `default_lodtag`; of two
+the higher `priority` wins (`750090`). For each part (`fb3960`, `f8bb70`):
+
+    r = scale of the projection · radius of the bounding sphere / max(1, distance) / F      [pixels, as on 1920 x 1080]
+    F = f² - 2.5 f + 2, f the player's option `lodfactor`: 0 gives 2 (half the size), 0.5 gives 1, 1 gives 0.5 (double)
+
+r from `lodradius0` on is LOD 0, from `lodradius1` on LOD 1, and so on; below `lodradius3` the part is **not drawn**. It never gets
+coarser than the last LOD the part has, and fades in just above `lodradius3`. (The file's comment speaks of 1280 x 720; the
+number in the code is that of 1920 x 1080.) The object as a whole gets a LOD by the same sum, which decides whether small parts
+(`detail_*`) are looked at. What `range`, `sizecontrib` and `speed` do was not found.
+
+| Tag (data) | lodradius0 to 3 |
+| --- | --- |
+| ship_xl, ship_l, ship_m, ship_s | 400 / 200 / 100 / 10, 300 / 150 / 35 / 7, 300 / 125 / 20 / 5, 300 / 100 / 10 / 3 |
+| station modules | 200 / 100 / 35 / 5 |
+| turret and engine, weapon | 100 / 50 / 20 / 10, 60 / 30 / 10 / 5 |
+| detail_xs, _s, _m, _l, _xl | 500 (three times) / 400, 400 / 300, 300 / 200, 200 / 50, 25 / 20 |
+| `npc_lodtag`: a whole person (xac.md) | 200 / 100 / 40 / 10 |
+
 ## Models: components to placed parts
 
 `x4kit-cli model <macro|component>` (core/src/model.cpp):
@@ -126,7 +161,10 @@ beside the folder. One file in the game breaks the pattern (`assets/wares/ware_i
   `<source geometry>` is the folder of its parts' files.
 - Each `<connection>` with `<parts><part name>` places its parts by its `<offset>` (`<position x y z>`,
   `<quaternion qx qy qz qw>`, both optional). `parent="<part name>"` makes the offset relative to that part's
-  connection, recursively (the Argon fighter's chair is a chain of 8 parts, its ladder 3).
+  connection, recursively (the Argon fighter's chair is a chain of 8 parts, its ladder 3). The game takes the numbers as they
+  stand, and `<rotation yaw pitch roll>` in an `<offset>` wins over `<quaternion>` (`4846b0`, `49db30`, `49d880`; **code**).
+- A `<part>` can have an `<offset>` and a `<pivot><offset>` of its own; how they join with the connection's and with an animation:
+  [ani.md](ani.md), "Where the part stands".
 - `<part ref="component.part">` takes the geometry from the other component's `<source geometry>` and that
   component's part of that name (thrusters, chairs, airlocks are such shared "xref" parts).
 - The part's file is `<geometry>/<part>-lod<N>.xmf`. `<lods><lod index>` lists the LODs, but a part without `<lods>`
@@ -329,6 +367,4 @@ other way: mirrored texture islands that share corners, research). The shader re
 
 ## Open
 
-- What `culling_cw`, "optimization" and the descriptor's unknown floats mean to the renderer.
-- Whether the game reads anything but LOD 0..3, `-collision` and the `.jcs` shapes (formats/jcs.md) from a geometry folder (`.ani`: formats/ani.md).
 - Whether the game draws X4Kit's own hull files right: written like its own, not yet seen in the game (SHIPS.md).

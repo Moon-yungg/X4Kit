@@ -365,7 +365,7 @@ std::unique_ptr<GameFs> GameFs::open(const GameFsOptions& options, const GameFs*
                   (options.select == ExtensionSelect::List && wanted.contains(key));
         if (on) active.push_back(e);
     }
-    fs->active_ = x4::load_order(std::move(active), fs->warnings_, &fs->left_out_);
+    fs->active_ = x4::load_order(std::move(active), fs->warnings_, &fs->left_out_, version_number(fs->game_version()));
 
     if (without && fs->lay_over(*without)) return fs;
 
@@ -614,6 +614,20 @@ private:
 
 }  // namespace
 
+XmlDoc GameFs::patch_document(const FileRef& p, std::string& why) const {
+    const auto bytes = read(p);
+    const auto name = p.origin() + ":" + p.path;
+    try {
+        auto doc = parse_xml(bytes, name);
+        const auto fault = xml_fault({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+        if (fault.empty()) return doc;
+        why = name + ":" + fault;
+    } catch (const Error& e) {
+        why = e.what();
+    }
+    return nullptr;
+}
+
 MergeResult GameFs::merge_xml(std::string_view path, NonDiffMode mode, bool overlaps) const {
     OverlapTracker tracker;
     auto vf = find(path);
@@ -629,8 +643,13 @@ MergeResult GameFs::merge_xml(std::string_view path, NonDiffMode mode, bool over
     for (auto& p : vf->patches) {
         MergeStep s;
         s.file = p;
-        auto doc = parse_xml(read(p), p.origin() + ":" + p.path);
-        if (is_diff_document(*doc)) {
+        std::string why;
+        const auto doc = patch_document(p, why);
+        if (!doc) {  // (one failed operation, so that everything that lists or counts errors names it)
+            OpResult bad;
+            bad.message = std::move(why);
+            s.report.ops.push_back(std::move(bad));
+        } else if (is_diff_document(*doc)) {
             s.report = apply_diff(*res.doc, doc->document_element(), overlaps);
             if (overlaps)
                 for (auto& r : s.report.ops)

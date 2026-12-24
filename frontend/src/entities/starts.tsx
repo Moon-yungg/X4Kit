@@ -13,7 +13,7 @@ import { Button, cx, EntityLink, IconButton, NumberField, Picker, Skeleton, Text
 import { entityDoc } from "./drafts";
 import { EntityIcon } from "./EntityIcon";
 import { EntityPicker } from "./EntityPicker";
-import { FieldRow, numberText, showNumber } from "./fields";
+import { FieldLabel, FieldRow, numberText, showNumber } from "./fields";
 import { basicEquipment, equip, equipGroups, fromPoints, itemsByMacro, loadoutKeys, mergeRows, namedLoadout, shipSize, slotKeys, strayRows, toPoints, unitMacro, units, viewChoices, type EquipGroup, type Unit, type Values } from "./loadout";
 import { pageOf, plainEntity, sameValue, textValue, useSummary, type Entity, type Field, type Row, type Value } from "./model";
 import { PropertyShips, PropertyStations } from "./property";
@@ -142,7 +142,7 @@ function PlaceWidget(p: WidgetProps) {
   return (
     <>
       <div className={cx("form-row", moved && "form-row-changed", (p.dirty("sector") || p.dirty("zone")) && "form-row-dirty")} data-field="sector">
-        <span className="form-label">{t("Sector")}</span>
+        <FieldLabel field={p.section.fields.find((f) => f.key === "sector")} label={t("Sector")} />
         <div className="form-control">
           <ValueButton aria-label={t("Sector")} onClick={() => setPicking("sector")}>{row?.name ?? (at.display || at.text || t("none"))}</ValueButton>
           {row && <IconButton icon={Glyph.Open} label={t("Open %1", row.name)} onClick={() => openDocument(entityDoc("sector", row.id))} />}
@@ -392,7 +392,7 @@ export function ShipWidget(p: WidgetProps) {
           <div>
             {["software", "supplies", "drones"].map((key) => (
               <div key={key} className={cx("form-row", !readonly && p.game(key) && !sameValue(value(key), p.game(key)) && "form-row-changed", p.dirty(key) && "form-row-dirty")} data-field={key}>
-                <span className="form-label">{t(fieldOf(p, key).label)}</span>
+                <FieldLabel field={fieldOf(p, key)} />
                 <div className="form-control">
                   <WareChips {...p} section={{ ...section, fields: [fieldOf(p, key)] }} value={(k) => values[k] ?? empty} readonly={readonly} />
                 </div>
@@ -540,6 +540,7 @@ export const startWidgets: Record<string, StartWidget | undefined> = {
   startmods: { widget: PlainFields, hidden: (value) => !value("ship").text },
   startships: { widget: PropertyShips, hidden: (value) => ownMap(value) },
   startstations: { widget: PropertyStations, hidden: (value) => ownMap(value) },
+  startquotas: { widget: RowsWidget, narrow: true, hidden: (value) => ownMap(value) },
   startbudget: { widget: RowsWidget, hidden: (value) => !isCustomEditor(value) },
   startunlock: { widget: RowsWidget, hidden: (value, game) => !value("unlock").rows?.length && !game("unlock")?.rows?.length },
 };

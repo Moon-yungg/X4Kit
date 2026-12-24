@@ -3,6 +3,36 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.10]
+
+- Every field now says what it does in the game, what a higher value changes and what happens when it is empty: rest the mouse on its
+  name. The columns of lists and reports do so, too. The texts come from a look into X4.exe 9.00, the game's schemas and its files.
+- Many new fields: how a modification's extra effects are drawn; shield disruption, damage to equipment and lock-on angle of
+  weapons and missiles; factors a ship puts on its weapons and shields; sunlight, economy and security for a whole cluster; music and planet of a
+  sector; money, building style and licences of factions; how many NPC ships and stations a game start keeps; and more.
+- Fixed: a job or station copied into your mod now also works in the game's own sectors. Until now the game looked for its place only in
+  sectors your mod brings. "Worth a look" in the reports names those you made before: switch off "Only where its own mod or DLC is".
+- Turrets stand ready to fire in the 3D view instead of folded or half folded (Boron and Paranid ones, for example), and their firing
+  arc begins at the gun. Parts with a place of their own within the model stand where the game puts them.
+- Animations fit the character that plays them: the length of the bones comes from its own skeleton, as in the game, and several
+  sounds that share a shape of the mouth are mixed as the game does it.
+- Fixed: taking out a wait or a list of actions in a script could leave two lists in a row, of which the game reads only the first.
+- X4Kit's patches now follow the game in rare cases, too, after a check of thousands of patches against the game's own steps:
+  a value of nothing but spaces, a text with "&", and names with a prefix did not arrive in the game as shown.
+- Fixed: one broken patch of a mod made X4Kit lose the whole file. The game skips only that patch, and so does X4Kit now.
+- XML the game cannot load (a bare "&", "--" in a comment, an attribute written twice) is named with its line: in "My mod", in the mod
+  check, and when you build. Until now X4Kit read some of it without a word, and in the game nothing of it worked.
+- Fixed: an empty patch in a mod could not be edited; `silent` and Windows line ends in an author's patch are kept.
+- Linux: where the 3D views do not start ("Error creating WebGL context"), X4Kit now tries other ways by itself and remembers the one that works.
+  It may restart once or twice right after the start. `--graphics x11` or `--graphics software` chooses by hand.
+- "Reload rate" and "Reload time" of a weapon are gone: with a projectile they do nothing.
+- "Try out" flies more like the game: a push sets in and fades as gently as the ship's jerk values say, when it speeds up, boosts and
+  brakes. "Reaches it in" and "Stops from it in" count that, so heavy ships show longer times than before. Change the jerk values
+  in the ship's form and feel the difference at once.
+- Parts of weapons that turn round several axes, or round the upright one, stand as in the game.
+- A mod that asks for another version of the game or of an extension than there is, too old or too new, is named in the warnings.
+- `{,123}`, a reference without a page, is only filled in for spoken lines, as the game does. Elsewhere you now see it as players would.
+
 ## [0.9.9]
 
 - Fixed: ships and other models of some mods (XUP, for example) were drawn without their hull: parts a mod keeps below a DLC's path

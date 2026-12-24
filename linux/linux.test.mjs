@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import icons from "./icons.cjs";
 import frames from "./frames.cjs";
+import graphics from "./graphics.cjs";
 import updates from "./updates.cjs";
 
 const { FrameReader } = frames, { Updates, parseFeed, compareVersions, isUpdate } = updates;
@@ -27,6 +28,30 @@ test("frames come in any pieces", () => {
 
 const file = Buffer.from("a new X4Kit"), sha256 = createHash("sha256").update(file).digest("hex");
 const feed = (linux = {}, rest = {}) => JSON.stringify({ version: "1.2.0", build: 7, notes: "n", page: "https://example.com/", linux: { url: kReleases + "download/v1.2.0/X4Kit.AppImage", sha256, size: file.length, ...linux }, ...rest });
+
+test("another way to 3D is looked for once", () => {
+  const dir = mkdtempSync(join(tmpdir(), "x4kit-graphics-")), at = join(dir, "graphics.json");
+  const start = (more = {}) => new graphics.Graphics({ file: at, engine: "1", x11: true, ...more });
+  assert.equal(start().looked(true), false);
+  assert.ok(!existsSync(at));  // (nothing to remember where all is well)
+  assert.equal(start().looked(false), true);
+  assert.equal(start().way, "x11");
+  assert.equal(start().looked(false), true);
+  assert.equal(start().looked(true), false);
+  assert.equal(start().way, "software");
+  assert.equal(start().looked(false), false);  // what once worked is not left for a bad moment
+  assert.equal(start({ engine: "2" }).way, "default");
+  assert.equal(start({ forced: "x11" }).way, "x11");
+  assert.equal(start({ forced: "x11" }).looked(false), false);
+  rmSync(at);
+  assert.equal(start({ x11: false }).looked(false), true);
+  assert.equal(start().way, "software");
+  assert.equal(start().looked(false), false);  // none works: no more starts
+  assert.equal(start().way, "default");
+  assert.equal(start().looked(false), false);
+  assert.equal(new graphics.Graphics({ file: join(dir, "no", "where"), engine: "1" }).looked(false), false);
+  rmSync(dir, { recursive: true });
+});
 
 test("the feed is checked", () => {
   assert.equal(parseFeed(feed()).size, file.length);

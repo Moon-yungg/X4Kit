@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { atRest, band, braking, drift, Firing, fireOf, flightOf, fly, halfTurn, onCurve, runUp, withShot, type Numbers, type PlayItem, type Shot } from "./play";
+import { atRest, band, braking, drift, Firing, fireOf, flightOf, fly, halfTurn, onCurve, runUp, setsInAfter, withShot, type Motion, type Numbers, type PlayItem, type Shot } from "./play";
 
 const gun = (values: Numbers, shot: Partial<Shot>): PlayItem => ({ macro: "g", class: "weapon", values, shot: { macro: "b", missile: false, attached: false, ...shot } });
 const heat = (coolrate: number, cooldelay = 1, reenable = 8000): Numbers => ({ overheat: 10000, cooldelay, overheat_cooldelay: 2, coolrate, reenable });
@@ -94,10 +94,37 @@ describe("flight", () => {
     let m = atRest(f), t = 0, way = 0;
     for (; m.speed < f.speed * 0.999; t += 0.01) (m = fly(f, m, { throttle: 1, yaw: 0, pitch: 0, roll: 0 }, 0.01)), (way += m.speed * 0.01);
     expect(t).toBeCloseTo(runUp(f).time, 1);
-    expect(Math.abs(way - runUp(f).distance)).toBeLessThan(2);
+    expect(Math.abs(way - runUp(f).distance)).toBeLessThan(3);
     const stop = braking(f, f.speed);
     expect(stop.time).toBeCloseTo(f.speed / f.braking, 1);
     expect(braking(f, f.travel).distance).toBeGreaterThan(stop.distance);
+  });
+  it("sets in as gently as the ship's jerk says", () => {
+    // the game's sum: at value 1 always a tenth of a second, at 0 the share of the way up that the ratio leaves
+    expect(setsInAfter({ value: 1, ratio: 3 }, 100, 10)).toBeCloseTo(0.1, 6);
+    expect(setsInAfter({ value: 0, ratio: 1 }, 100, 10)).toBeCloseTo(10 / 2.0760443, 4);
+    expect(setsInAfter({ value: 0.3, ratio: 3 }, 100, 10)).toBeCloseTo(2.6787 * 0.7 + 0.03, 3);
+    const soft = flightOf({ ...nova, jerk_forward_accel: 0.1, jerk_forward_decel: 0.8, jerk_forward_ratio: 3, jerk_boost_accel: 0.2, jerk_boost_ratio: 2 }, [engine], thruster)!;
+    expect(runUp(soft).time).toBeGreaterThan(runUp(f).time * 1.2);
+    expect(runUp(soft).time).toBeLessThan(runUp(f).time * 2.5);
+    expect(braking(soft, soft.speed).time).toBeGreaterThan(braking(f, f.speed).time);
+    // there exactly, never past it, never above the full push, and the same whatever the frame rate
+    const ends = [1 / 30, 1 / 60, 1 / 240].map((dt) => {
+      let m = atRest(soft), t = 0;
+      for (; m.speed < soft.speed && t < 20; t += dt) {
+        m = fly(soft, m, { throttle: 1, yaw: 0, pitch: 0, roll: 0 }, dt);
+        expect(m.speed).toBeLessThanOrEqual(soft.speed);
+        expect(m.push).toBeLessThanOrEqual(soft.acceleration + 1e-9);
+      }
+      expect(m.speed).toBe(soft.speed);
+      expect(fly(soft, m, { throttle: 1, yaw: 0, pitch: 0, roll: 0 }, dt).speed).toBe(soft.speed);
+      return t;
+    });
+    expect(Math.max(...ends) - Math.min(...ends)).toBeLessThan(0.15);
+    // into reverse and back
+    let m: Motion = { ...atRest(soft), speed: soft.speed };
+    for (let i = 0; i < 2000; ++i) m = fly(soft, m, { throttle: -1, yaw: 0, pitch: 0, roll: 0 }, 0.01);
+    expect(m.speed).toBeCloseTo(-soft.reverse, 6);
   });
   it("boosts until the store is empty, and travels at once", () => {
     let m = atRest(f);

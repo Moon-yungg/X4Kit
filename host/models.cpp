@@ -1,6 +1,7 @@
 #include "models.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <charconv>
 #include <cmath>
@@ -853,17 +854,25 @@ json play_request(const ModelContext& ctx, const json& params) {
     }
     auto ship = own.child("properties");
     r["ship"] = form_numbers("ship", own);
+    // what the ship does not say its class does, else the set of all ships
+    auto defaults = ctx.game->merge_xml("libraries/defaults.xml");
+    std::vector<pugi::xml_node> sets;
+    if (defaults.doc)
+        for (const std::string& cls : {info.cls, std::string("ship")})
+            for (auto d : defaults.doc->document_element().children("dataset"))
+                if (cls == d.attribute("class").as_string()) sets.push_back(d.child("properties"));
     auto steering = ship.child("steeringcurve");
-    x4::MergeResult defaults;
-    if (!steering) {  // the class's, else that of all ships
-        defaults = ctx.game->merge_xml("libraries/defaults.xml");
-        if (defaults.doc)
-            for (const std::string& cls : {info.cls, std::string("ship")}) {
-                for (auto d : defaults.doc->document_element().children("dataset"))
-                    if (!steering && cls == d.attribute("class").as_string()) steering = d.child("properties").child("steeringcurve");
-            }
-    }
+    for (auto s : sets)
+        if (!steering) steering = s.child("steeringcurve");
     r["steering"] = curve_json(steering);
+    // under the names of the form, so that its fields lie over them
+    json jerk = json::object();
+    for (auto [key, element, attribute] : {std::array{"jerk_forward_accel", "forward", "accel"}, std::array{"jerk_forward_decel", "forward", "decel"},
+                                           std::array{"jerk_forward_ratio", "forward", "ratio"}, std::array{"jerk_boost_accel", "forward_boost", "accel"},
+                                           std::array{"jerk_boost_ratio", "forward_boost", "ratio"}})
+        for (auto s : sets)
+            if (!jerk.contains(key)) take_number(jerk, key, s.child("jerk").child(element).attribute(attribute));
+    r["jerk"] = jerk;
     if (auto it = params.find("macros"); it != params.end() && it->is_array())
         for (auto& m : *it)
             if (m.is_string() && r["items"].size() < 200) r["items"][m.get<std::string>()] = item(m.get<std::string>());
@@ -932,7 +941,7 @@ json info_request(const ModelContext& ctx, const json& params) {
         auto doc = x4::read_index_file(*ctx.game, m->path, &origin);
         add_file("component", m->path, origin);
         if (auto node = x4::find_component(*doc, component)) {
-            r["range"] = range_json(x4::turning_range(node));
+            r["range"] = range_json(x4::turning_range(node, x4::ready_places(*ctx.game, node)));
             if (r["kind"] == "component") r["class"] = node.attribute("class").as_string();
             auto geometry = x4::normalize_path(node.child("source").attribute("geometry").as_string());
             if (!geometry.empty()) add_file("geometry", geometry, "");

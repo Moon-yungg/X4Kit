@@ -13,6 +13,7 @@ struct Dependency {
     std::string version;
     bool optional = false;
     std::string name;
+    std::string max_version;  // the newest that will do; empty: any
 };
 
 struct Extension {
@@ -38,12 +39,14 @@ std::vector<Extension> scan_extensions(const std::filesystem::path& dir, std::ve
 
 // Orders `active` as the game does: Egosoft's DLCs first, then the mods in passes over their folder names (compared in
 // upper case), each as soon as its dependencies are loaded. An extension whose required dependency is not active, or that
-// is part of a ring of dependencies or waits for one, is dropped with a warning; `left_out` says so by id.
+// is part of a ring of dependencies or waits for one, is dropped with a warning; `left_out` says so by id. A version that
+// does not fit, of an extension or of the game (`game_version`, 900 = 9.00; 0: not known), only gives a warning.
 struct LeftOut {
     enum Why { Missing, Ring, Unreadable } why;
     std::string detail;  // Missing: the id it needs; Unreadable: the error
 };
 using LeftOutMap = std::map<std::string, LeftOut>;  // by Extension::id
-std::vector<Extension> load_order(std::vector<Extension> active, std::vector<std::string>& warnings, LeftOutMap* left_out = nullptr);
+std::vector<Extension> load_order(std::vector<Extension> active, std::vector<std::string>& warnings, LeftOutMap* left_out = nullptr,
+                                  int game_version = 0);
 
 }  // namespace x4

@@ -45,7 +45,7 @@ mkdir -p "$dir"/bin "$dir"/resources/app
 cp $bin/x4kit-host $bin/x4kit-cli "$dir"/bin/
 strip "$dir"/bin/x4kit-host "$dir"/bin/x4kit-cli
 cp -r $bin/web "$dir"/bin/
-cp linux/{main,preload,frames,icons,updates}.cjs linux/package.json linux/icon.png "$dir"/resources/app/
+cp linux/{main,preload,frames,icons,graphics,again,updates}.cjs linux/package.json linux/icon.png "$dir"/resources/app/
 $updates || cp linux/updates_none.cjs "$dir"/resources/app/updates.cjs
 printf '{"version":"%s","build":%s,"updates":%s}\n' "$version" "$number" "$updates" > "$dir"/resources/app/version.json
 cp linux/AppRun "$dir"/AppRun

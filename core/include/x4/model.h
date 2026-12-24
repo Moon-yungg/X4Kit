@@ -36,7 +36,9 @@ struct ModelPart {
     std::string parent;      // the connection's parent part, empty at the root
     std::string ref;         // <part ref="component.part">: geometry from another component, empty when own
     std::string file;        // the virtual path of the chosen LOD file, empty when none
-    Transform local, world;  // the connection's offset; its placement in the component
+    Transform local, world;  // the connection's offset with the part's own; the mesh's placement in the component
+    Transform within;        // the part's own share of `local`; an animation's key stands in its place
+    Transform pivot;         // of the mesh alone: what hangs on the part does not follow it
     bool has_lods = false;   // the part lists <lods>; without, LOD files are looked for by name
     bool invisible = false;  // the game never draws it: tagged "collisiononly" or "geometryinvisible", a trigger volume ("triggerpart_...", "damagearea"),
                              // or a box that only keeps light out ("part_shadow_box", "shadowcaster", "part_shadowcatcher")
@@ -136,7 +138,14 @@ struct TurningRange {
     std::optional<std::array<float, 2>> yaw, tilt;     // from, to
     std::array<float, 3> at{0, 0, 0};                  // about where, in the component
 };
-TurningRange turning_range(const pugi::xml_node& component);
+TurningRange turning_range(const pugi::xml_node& component, const std::map<std::string, Transform>& ready = {});
+
+// How the parts of a turret stand when it may fire, by their names in lower case: the first keys of "turret_active" in the
+// .ani beside its geometry. Empty for everything else
+std::map<std::string, Transform> ready_places(const GameFs& fs, const pugi::xml_node& component);
+
+// what the <offset> of a connection, a part or a pivot says; the identity without one
+Transform read_offset(const pugi::xml_node& holder);
 
 struct Equipment {
     std::string macro;

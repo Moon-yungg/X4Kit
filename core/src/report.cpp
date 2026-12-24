@@ -92,13 +92,13 @@ const char* choice_label(const EntityKind& k, const char* field, const std::stri
 Report balance_ships(const EntityStore& store, int lang) {
     Report r{.id = "balance:ship"};
     r.columns = {{"name", L("Ship"), "", Type::Link},
-                 {"price", L("Average price"), L("Cr"), Type::Number, true},
-                 {"hull", L("Hull"), L("MJ"), Type::Number, true},
+                 {"price", L("Average price"), L("Cr"), Type::Number, true, L("The reference price of the economy.")},
+                 {"hull", L("Hull"), L("MJ"), Type::Number, true, L("Damage the ship takes before it is destroyed.")},
                  {"speed", L("Top speed"), L("m/s"), Type::Number, true, L("With the usual engine of its size: the median thrust of all engines on sale.")},
-                 {"turrets", L("Turrets"), "", Type::Number, true},
-                 {"weapons", L("Weapons"), "", Type::Number, true},
-                 {"shields", L("Shield generators"), "", Type::Number, true},
-                 {"hull_price", L("Hull for 1,000 Cr"), L("MJ"), Type::Number, true}};
+                 {"turrets", L("Turrets"), "", Type::Number, true, L("How many places for turrets the hull has.")},
+                 {"weapons", L("Weapons"), "", Type::Number, true, L("How many places for weapons of the pilot the hull has.")},
+                 {"shields", L("Shield generators"), "", Type::Number, true, L("How many places for shield generators the hull has, those of turret groups included.")},
+                 {"hull_price", L("Hull for 1,000 Cr"), L("MJ"), Type::Number, true, L("How much hull the buyer gets for the money: higher is better value.")}};
     r.notes = {L("Usual is the median of the game's ships of the same size and role. A percentage says how far a ship is from it."), L("Where your mod brings most of a class, its own count for the median, too.")};
     // the usual thrust by size
     std::map<std::string, std::vector<double>> thrusts;
@@ -139,14 +139,14 @@ Report balance_ships(const EntityStore& store, int lang) {
 Report balance_weapons(const EntityStore& store, int lang) {
     Report r{.id = "balance:weapon"};
     r.columns = {{"name", L("Weapon"), "", Type::Link},
-                 {"price", L("Average price"), L("Cr"), Type::Number, true},
+                 {"price", L("Average price"), L("Cr"), Type::Number, true, L("The reference price of the economy.")},
                  {"dps", L("Damage per second"), L("MJ/s"), Type::Number, true, L("Against shields and hull together, without pauses for cooling.")},
-                 {"damage", L("Damage of a shot"), L("MJ"), Type::Number, true},
-                 {"range", L("Range"), L("m"), Type::Number, true},
-                 {"rotation", L("Turn rate"), L("°/s"), Type::Number, true},
-                 {"hull", L("Hull"), L("MJ"), Type::Number, true}};
+                 {"damage", L("Damage of a shot"), L("MJ"), Type::Number, true, L("All projectiles of one shot together, against shields and hull.")},
+                 {"range", L("Range"), L("m"), Type::Number, true, L("How far a shot reaches.")},
+                 {"rotation", L("Turn rate"), L("°/s"), Type::Number, true, L("How fast the weapon turns to its target. Higher helps against small, agile ships.")},
+                 {"hull", L("Hull"), L("MJ"), Type::Number, true, L("Damage the weapon takes before it is destroyed.")}};
     r.notes = {L("Usual is the median of the game's weapons of the same size and kind. A percentage says how far a weapon is from it."), L("Where your mod brings most of a class, its own count for the median, too.")};
-    Fields w(store, "weapon", {"price_average", "rotation", "hull", "reload_rate", "reload_time", "shot_damage", "shot_shield", "shot_hull", "area_damage", "area_shield", "area_hull", "missile_damage",
+    Fields w(store, "weapon", {"price_average", "rotation", "hull", "shot_damage", "shot_shield", "shot_hull", "area_damage", "area_shield", "area_hull", "missile_damage",
                                "missile_shield", "missile_hull", "shot_rate", "shot_time", "shot_clip", "shot_clip_reload", "shot_charge", "shot_range", "shot_speed", "shot_lifetime", "missile_range",
                                "shot_amount", "shot_barrels", "missile_amount", "missile_barrels"}, lang);
     for (auto& s : w.rows()) {
@@ -158,8 +158,7 @@ Report balance_weapons(const EntityStore& store, int lang) {
         damage *= std::max(1.0, v(missile ? "missile_amount" : "shot_amount")) * std::max(1.0, v(missile ? "missile_barrels" : "shot_barrels"));
         auto per = [](double x) { return x > 0 ? 1 / x : 0; };
         double pause = v("shot_time");
-        for (double other : {per(v("shot_rate")), v("reload_time"), per(v("reload_rate"))})
-            if (pause <= 0) pause = other;
+        if (pause <= 0) pause = per(v("shot_rate"));  // (a weapon's own reload time counts for nothing, X4.exe 9.00)
         pause += v("shot_charge");
         double shots = per(pause);
         if (const double clip = v("shot_clip"), reload = v("shot_clip_reload"); clip > 0 && reload > 0) shots = clip / ((clip - 1) * pause + reload);
@@ -198,14 +197,14 @@ Report balance_plain(const EntityStore& store, const char* kind, std::vector<Rep
 Report economy(const EntityStore& store, int lang) {
     Report r{.id = "economy"};
     r.columns = {{"name", L("Ware"), "", Type::Link},
-                 {"price", L("Average price"), L("Cr"), Type::Number},
+                 {"price", L("Average price"), L("Cr"), Type::Number, false, L("The reference price of the economy.")},
                  {"inputs", L("Ingredients, bought"), L("Cr"), Type::Number, false, L("What the ingredients of one unit cost at their average prices.")},
                  {"profit", L("Profit"), "", Type::Percent, false, L("What is left of the price once the ingredients are paid.")},
                  {"chain", L("Cost of the whole chain"), L("Cr"), Type::Number, false, L("Everything made by oneself, down to what is mined: only the raw materials are paid.")},
                  {"hourly", L("Profit per hour"), L("Cr"), Type::Number, false, L("Of one production line, without a workforce, all ingredients bought.")},
-                 {"made", L("Modules that make it"), "", Type::Number},
-                 {"used", L("Recipes that need it"), "", Type::Number},
-                 {"hint", L("Worth a look")}};
+                 {"made", L("Modules that make it"), "", Type::Number, false, L("How many production modules of the game and the mods can make it. 0: no station can.")},
+                 {"used", L("Recipes that need it"), "", Type::Number, false, L("How many wares, ships and other goods have it among their ingredients.")},
+                 {"hint", L("Worth a look"), "", Type::Text, false, L("What may be wrong with this ware, e.g. that no module makes it.")}};
     r.notes = {L("At average prices and by the usual recipe; a workforce and sunlight are not counted.")};
     struct Recipe {
         double amount = 0, time = 0;
@@ -305,13 +304,13 @@ std::string joined(const std::vector<std::string>& v) {
 Report factions(const EntityStore& store, int lang, std::string_view galaxy) {
     Report r{.id = "factions"};
     r.columns = {{"name", L("Faction"), "", Type::Link},
-                 {"sectors", L("Sectors"), "", Type::Number, false, L("Where most of the stations placed at the start are theirs.")},
-                 {"stations", L("Stations at the start"), "", Type::Number},
-                 {"yards", L("Shipyards and wharfs"), "", Type::Number},
+                 {"sectors", L("Sectors"), "", Type::Number, false, L("Where most of the stations placed at the start are theirs. A defence station counts ten times.")},
+                 {"stations", L("Stations at the start"), "", Type::Number, false, L("How many stations the faction owns when a new game begins.")},
+                 {"yards", L("Shipyards and wharfs"), "", Type::Number, false, L("How many of these stations build ships. Without one, a faction cannot replace what it loses by itself.")},
                  {"ships", L("Ships by jobs"), "", Type::Number, false, L("The most its jobs keep flying in the whole galaxy, without escorts.")},
-                 {"war", L("Warships among them"), "", Type::Number},
-                 {"enemies", L("Enemies")},
-                 {"friends", L("Friends")}};
+                 {"war", L("Warships among them"), "", Type::Number, false, L("How many of these ships are military ones.")},
+                 {"enemies", L("Enemies"), "", Type::Text, false, L("Who begins as an enemy of the faction: they attack each other.")},
+                 {"friends", L("Friends"), "", Type::Text, false, L("Who begins on good terms with the faction.")}};
     r.notes = {L("As a game starts: what factions build and conquer later is not in the game's files."),
                L("Enemies stand at -10 or lower with the faction, friends at 10 or higher.")};
     struct Sum {
@@ -362,15 +361,15 @@ Report factions(const EntityStore& store, int lang, std::string_view galaxy) {
 Report universe(const EntityStore& store, int lang, std::string_view galaxy) {
     Report r{.id = "universe"};
     r.columns = {{"name", L("Sector"), "", Type::Link},
-                 {"owner", L("Owner"), "", Type::Link},
-                 {"sunlight", L("Sunlight"), "", Type::Percent},
-                 {"security", L("Security"), "", Type::Percent},
-                 {"stations", L("Stations at the start"), "", Type::Number},
-                 {"kinds", L("Resources"), "", Type::Number},
-                 {"resources", L("What can be mined")},
-                 {"shipyard", L("Jumps to a shipyard"), "", Type::Number},
-                 {"wharf", L("Jumps to a wharf"), "", Type::Number},
-                 {"trade", L("Jumps to a trading station"), "", Type::Number}};
+                 {"owner", L("Owner"), "", Type::Link, false, L("Whose sector it is at the start, judged by the stations there; a defence station counts for ten.")},
+                 {"sunlight", L("Sunlight"), "", Type::Percent, false, L("How much energy solar power plants make here; 100 % is normal.")},
+                 {"security", L("Security"), "", Type::Percent, false, L("How safe the sector is, from 0 to 100 %. Higher means fewer random attacks on the player.")},
+                 {"stations", L("Stations at the start"), "", Type::Number, false, L("How many stations stand here when a new game begins.")},
+                 {"kinds", L("Resources"), "", Type::Number, false, L("How many different wares can be mined here.")},
+                 {"resources", L("What can be mined"), "", Type::Text, false, L("The wares miners find here.")},
+                 {"shipyard", L("Jumps to a shipyard"), "", Type::Number, false, L("Gates and superhighways on the way to the nearest shipyard, which builds large ships. 0: there is one in the sector.")},
+                 {"wharf", L("Jumps to a wharf"), "", Type::Number, false, L("Gates and superhighways on the way to the nearest wharf, which builds small and medium ships. 0: there is one in the sector.")},
+                 {"trade", L("Jumps to a trading station"), "", Type::Number, false, L("Gates and superhighways on the way to the nearest trading station. 0: there is one in the sector.")}};
     r.notes = {L("Jumps count gates and superhighways to the nearest one placed at the start, whoever owns it. Empty: none can be reached."),
                L("As a game starts: what factions build and conquer later is not in the game's files.")};
     const auto map = galaxy_of(store, lang, galaxy, r);
@@ -424,12 +423,12 @@ Report make_report(const EntityStore& store, std::string_view id, int lang, std:
     if (id == "balance:ship") return balance_ships(store, lang);
     if (id == "balance:weapon") return balance_weapons(store, lang);
     if (id == "balance:shield")
-        return balance_plain(store, "shield", {{"name", L("Shield generator"), "", Type::Link}, {"price_average", L("Average price"), L("Cr"), Type::Number, true}, {"capacity", L("Capacity"), L("MJ"), Type::Number, true},
-                                               {"rate", L("Recharge rate"), L("MW"), Type::Number, true}, {"delay", L("Recharge delay"), L("s"), Type::Number, true}}, lang);
+        return balance_plain(store, "shield", {{"name", L("Shield generator"), "", Type::Link}, {"price_average", L("Average price"), L("Cr"), Type::Number, true, L("The reference price of the economy.")}, {"capacity", L("Capacity"), L("MJ"), Type::Number, true, L("Damage the full shield absorbs before the hull is hit.")},
+                                               {"rate", L("Recharge rate"), L("MW"), Type::Number, true, L("How fast the shield fills up once it recharges.")}, {"delay", L("Recharge delay"), L("s"), Type::Number, true, L("The time without damage before the shield recharges.")}}, lang);
     if (id == "balance:engine")
-        return balance_plain(store, "engine", {{"name", L("Engine"), "", Type::Link}, {"price_average", L("Average price"), L("Cr"), Type::Number, true}, {"thrust_forward", L("Forward thrust"), L("kN"), Type::Number, true},
-                                               {"boost_thrust", L("Boost thrust factor"), "", Type::Number, true}, {"travel_thrust", L("Travel thrust factor"), "", Type::Number, true},
-                                               {"travel_charge", L("Travel drive charge time"), L("s"), Type::Number, true}}, lang);
+        return balance_plain(store, "engine", {{"name", L("Engine"), "", Type::Link}, {"price_average", L("Average price"), L("Cr"), Type::Number, true, L("The reference price of the economy.")}, {"thrust_forward", L("Forward thrust"), L("kN"), Type::Number, true, L("More thrust makes the ship faster and lets it speed up sooner.")},
+                                               {"boost_thrust", L("Boost thrust factor"), "", Type::Number, true, L("How many times its usual top speed a ship reaches while boosting.")}, {"travel_thrust", L("Travel thrust factor"), "", Type::Number, true, L("How many times its usual top speed a ship reaches with the travel drive.")},
+                                               {"travel_charge", L("Travel drive charge time"), L("s"), Type::Number, true, L("How long the travel drive charges before the ship speeds up. Shorter is better.")}}, lang);
     if (id == "economy") return economy(store, lang);
     if (id == "factions") return factions(store, lang, galaxy);
     if (id == "universe") return universe(store, lang, galaxy);
@@ -577,6 +576,14 @@ std::vector<Finding> find_gaps(const EntityStore& store, int lang) {
         }
         if (auto price = d->values.find("price_average"); price != d->values.end() && added && kind->id != "research" && number(price->second.text).value_or(0) <= 0)
             tell(false, {L("It has no price."), {}}, L("Price"));
+        auto unset = [&](const char* key) {
+            const auto it = d->values.find(key);
+            return it == d->values.end() || it->second.text.empty();
+        };
+        if (added && find_field(*kind, "match_extension") && (unset("match_extension") || d->values.at("match_extension").text == "true" || d->values.at("match_extension").text == "1"))
+            tell(false, {L("The game uses only sectors of your own mod for it. Switch this off to reach the sectors of the game."), {}}, L("Only where its own mod or DLC is"));
+        if (added && find_field(*kind, "use_factions") && unset("threshold") && unset("use_factions") && unset("use_purposes"))
+            tell(false, {L("Ships and stations the game equips itself never get it: no use threshold is set."), {}}, L("Use threshold"));
         if (icons && added && (kSold.contains(kind->id) || kind->id == "ware")) {
             const auto& icon = d->summary.icon;
             const auto hit = icon.empty() ? IconMatch{} : icons->find(icon);

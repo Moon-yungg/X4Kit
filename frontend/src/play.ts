@@ -1,6 +1,6 @@
 // How a ship flies and its guns fire, worked out from the game's values (host model.play). The top speeds, turn rates and
-// the damage per second are the game's own sums (docs/formats/flight.md); how it gets there is simplified: the game also
-// smooths each change ("jerk").
+// the damage per second are the game's own sums (docs/formats/flight.md), and so is how gently a push sets in ("jerk");
+// the ramps of the travel drive and turning are simplified.
 export type Numbers = Readonly<Record<string, number>>;
 export type Curve = readonly (readonly [number, number])[];
 
@@ -28,6 +28,7 @@ export interface PlayData {
   class: string;
   ship?: Numbers;
   steering?: Curve;
+  jerk?: Numbers;  // what the ship itself does not say, from its class
   engines?: number;  // places for one
   items: Record<string, PlayItem | null>;
   thrusters: PlayItem[];
@@ -42,7 +43,10 @@ export interface Flight {
   yawAcc: number; pitchAcc: number; rollAcc: number;          // °/s²
   strafe: number;
   brakingCurve: Curve; steering: Curve;
+  jerk: { accel?: Jerk; decel?: Jerk; boost?: Jerk };
 }
+// `value` 0 to 1: how suddenly a push sets in; `ratio`: how many times more gently it ends
+export interface Jerk { value: number; ratio: number }
 
 const per = (a: number | undefined, b: number | undefined) => (a && b && b > 0 ? a / b : 0);
 
@@ -52,6 +56,7 @@ export function flightOf(ship: Numbers, engines: readonly PlayItem[], thruster: 
   const sum = (key: string) => engines.reduce((n, e) => n + (e.values[key] ?? 0), 0);
   const forward = sum("thrust_forward"), back = sum("thrust_reverse");
   const e = engines[0].values, j = thruster?.values ?? {};
+  const jerk = (value: string, ratio: string): Jerk | undefined => (ship[value] === undefined ? undefined : { value: ship[value], ratio: ship[ratio] ?? 1 });
   const speed = per(forward, ship.drag_forward), acceleration = per(forward, ship.mass) * (ship.acc_forward ?? 1);
   return {
     speed, acceleration,
@@ -63,6 +68,10 @@ export function flightOf(ship: Numbers, engines: readonly PlayItem[], thruster: 
     yawAcc: per(j.thrust_yaw, ship.inertia_yaw), pitchAcc: per(j.thrust_pitch, ship.inertia_pitch), rollAcc: per(j.thrust_roll, ship.inertia_roll),
     strafe: per(j.thrust_strafe, ship.drag_horizontal),
     brakingCurve: engines[0].braking ?? [], steering,
+    jerk: {
+      accel: jerk("jerk_forward_accel", "jerk_forward_ratio"), decel: jerk("jerk_forward_decel", "jerk_forward_ratio"),
+      boost: jerk("jerk_boost_accel", "jerk_boost_ratio"),
+    },
   };
 }
 
@@ -97,14 +106,32 @@ export interface Steer {
 }
 export interface Motion {
   speed: number;
+  push: number;  // m/s², what it gains (or loses) right now
   yaw: number; pitch: number; roll: number;  // °/s
   boost: number;   // seconds of it left
   charge: number;  // seconds the travel drive is on
   boosting: boolean; travelling: boolean;
 }
-export const atRest = (f: Flight): Motion => ({ speed: 0, yaw: 0, pitch: 0, roll: 0, boost: f.boostTime, charge: 0, boosting: false, travelling: false });
+export const atRest = (f: Flight): Motion => ({ speed: 0, push: 0, yaw: 0, pitch: 0, roll: 0, boost: f.boostTime, charge: 0, boosting: false, travelling: false });
 
 const toward = (v: number, to: number, by: number) => (v < to ? Math.min(to, v + by) : Math.max(to, v - by));
+
+// seconds until a push of `acc` m/s² is all there, on the way to a top speed (X4.exe 9.00 `1192460`, the constants are its own)
+export function setsInAfter(j: Jerk, top: number, acc: number): number {
+  const least = 0.1, slowest = Math.max(least, top / acc / (2.0760443 * (0.6008836 + 0.3991164 * j.ratio)));
+  return slowest + (least - slowest) * j.value;
+}
+
+// speed and push a moment later: the push grows to `acc` and fades in time to be gone at `goal`
+function gain(speed: number, push: number, goal: number, acc: number, top: number, j: Jerk | undefined, dt: number): [number, number] {
+  const way = goal - speed, side = Math.sign(way);
+  if (!way || !acc) return [speed, 0];
+  if (!j || !top) return [toward(speed, goal, acc * dt), side * acc];
+  const grows = acc / setsInAfter(j, top, acc), fades = grows / Math.max(j.ratio, 0.01);
+  const wanted = Math.min(acc, Math.sqrt(2 * fades * Math.abs(way)));
+  const now = Math.min(wanted, push * side + grows * dt) * side, next = speed + ((push * side > wanted ? now : (push + now) / 2)) * dt;
+  return (goal - next) * side <= 1e-3 * top * Math.min(1, dt) ? [goal, 0] : [next, now];
+}
 
 // a moment later (dt well under a second)
 export function fly(f: Flight, m: Motion, s: Steer, dt: number): Motion {
@@ -119,8 +146,12 @@ export function fly(f: Flight, m: Motion, s: Steer, dt: number): Motion {
   const up = travelling && m.speed >= f.speed * 0.99 && rise ? (f.travel - f.speed) / rise : boosting ? f.boostAcceleration : f.acceleration;
   const down = (f.braking || f.acceleration) * onCurve(f.brakingCurve, band(f, m.speed));
   const agile = onCurve(f.steering, band(f, m.speed));
+  const faster = goal > m.speed && m.speed >= 0;
+  // the travel drive's rise is a guess as it is, so its jerk is left out
+  const [speed, push] = gain(m.speed, m.push, goal, faster ? up : down, boosting && faster ? f.boost : f.speed,
+    !faster ? f.jerk.decel : travelling && m.speed >= f.speed * 0.99 ? undefined : boosting ? f.jerk.boost : f.jerk.accel, dt);
   return {
-    speed: toward(m.speed, goal, (goal > m.speed && m.speed >= 0 ? up : down) * dt),
+    speed, push,
     yaw: toward(m.yaw, f.yaw * s.yaw * agile, f.yawAcc * dt),
     pitch: toward(m.pitch, f.pitch * s.pitch * agile, f.pitchAcc * dt),
     roll: toward(m.roll, f.roll * s.roll * agile, f.rollAcc * dt),
@@ -137,8 +168,19 @@ export function drift(speed: number, top: number, radius: number): number {
 }
 
 // from a stand to (nearly) the top speed and back to a stand
+const runs = new WeakMap<Flight, { time: number; distance: number }>();  // `fly` asks at every step
 export function runUp(f: Flight): { time: number; distance: number } {
-  return f.acceleration ? { time: f.speed / f.acceleration, distance: f.speed ** 2 / f.acceleration / 2 } : { time: 0, distance: 0 };
+  let r = runs.get(f);
+  if (r) return r;
+  r = { time: 0, distance: 0 };
+  const dt = 1 / 120;
+  for (let v = 0, push = 0; f.acceleration && f.speed && v < f.speed * 0.99 && r.time < 600; r.time += dt) {
+    const [next, now] = gain(v, push, f.speed, f.acceleration, f.speed, f.jerk.accel, dt);
+    r.distance += ((v + next) / 2) * dt;
+    [v, push] = [next, now];
+  }
+  runs.set(f, r);
+  return r;
 }
 export function braking(f: Flight, from: number): { time: number; distance: number } {
   let v = from, time = 0, distance = 0;
@@ -209,7 +251,7 @@ export function fireOf(gun: PlayItem): Fire | null {
   // a beam's damage and heat are for a second, and it burns for its lifetime (the game's own sum, docs/formats/flight.md)
   const times = pellets * (beam ? life : 1), onHull = Math.max(b.damage_hull ?? 0, b.damage_noshield ?? 0);
   const value = b.damage_value ?? 0, damage = (value + (b.damage_shield ?? 0) + onHull) * times;
-  const reload = b.time || per(1, b.rate) || gun.values.reload_time || per(1, gun.values.reload_rate) || 0;
+  const reload = b.time || per(1, b.rate) || 0;
   const pause = beam && reload > 0 ? Math.max(reload, life) : reload, charge = Math.max(0, b.chargetime ?? 0);
   const interval = pause + charge;
   const shots = interval > 0 ? 1 / interval : 0;

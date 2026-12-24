@@ -412,6 +412,15 @@ XacActor load_actor(const GameFs& fs, const pugi::xml_document& macros, const st
     return read_xac(read_whole(fs, path));
 }
 
+XacActor load_skeleton(const GameFs& fs, const pugi::xml_document& macros, const std::string& macro) {
+    std::string where;
+    const auto m = read_character_macro(macros, macro);
+    const bool head = m && std::any_of(m->models.begin(), m->models.end(), [](auto& x) {
+        return x.slot == "head" && std::any_of(x.refs.begin(), x.refs.end(), [](auto& r) { return r != "none"; });
+    });
+    return load_actor(fs, macros, macro, head ? "head" : "", where);
+}
+
 CharacterFace character_face(const GameFs& fs, const pugi::xml_document& macros, std::string_view macro) {
     CharacterFace out;
     const auto own = read_character_macro(macros, macro);

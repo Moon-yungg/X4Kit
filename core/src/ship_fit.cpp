@@ -145,15 +145,6 @@ std::optional<float> last_hit(const Mesh& m, V3 p, V3 d) {
     return best;
 }
 
-Transform offset_of(const pugi::xml_node& c) {
-    Transform t;
-    const auto o = c.child("offset");
-    if (auto p = o.child("position")) t.pos = {p.attribute("x").as_float(), p.attribute("y").as_float(), p.attribute("z").as_float()};
-    if (auto q = o.child("quaternion"))
-        t.rot = {q.attribute("qx").as_float(), q.attribute("qy").as_float(), q.attribute("qz").as_float(), q.attribute("qw").as_float(1)};
-    return t;
-}
-
 void append(Mesh& to, const Mesh& m, const Transform& t) {
     const auto base = static_cast<std::uint32_t>(to.vertex_count());
     for (std::size_t i = 0; i < m.vertex_count(); ++i) {
@@ -348,7 +339,7 @@ GltfFile export_ship(const GameFs& fs, const AssetIndex& index, std::string_view
         if (kind == OwnKind::Weapon) {
             const auto& w = weapon_part(p.name);
             part = w.name;
-            placed = Transform{w.place.pos, {0, 0, 0, 1}}.inverse() * pose.at(p.name);  // (moved to its origin, not turned)
+            placed = Transform{w.place.pos, {0, 0, 0, 1}}.inverse() * pose.at(p.name) * p.pivot;  // (moved to its origin, not turned)
         }
         GltfMesh gm;
         gm.name = part.empty() ? p.name : part;
@@ -671,7 +662,7 @@ ShipTemplate read_ship_template(const GameFs& fs, const AssetIndex& index, std::
         for (auto& g : solid.groups)
             if (!is_effect(g, effects)) keep.insert(keep.end(), solid.indices.begin() + g.first, solid.indices.begin() + g.first + g.count);
         if (!solid.groups.empty()) solid.indices = keep;
-        append(t.hull, solid, weapon ? pose.at(p.name) : p.world);
+        append(t.hull, solid, weapon ? pose.at(p.name) * p.pivot : p.world);
     }
     t.bounds = bounds(t.hull);
     if (t.bounds.empty) throw MessageError({ship ? L("The ship %1 has no hull to replace.") : L("%1 has no hull to replace."), {std::string(name)}});
@@ -679,7 +670,7 @@ ShipTemplate read_ship_template(const GameFs& fs, const AssetIndex& index, std::
     // the points: every connection with a place, placed through its parents
     std::map<std::string, Transform> part_world;
     for (auto& p : model.parts)
-        if (p.slot.empty()) part_world[p.name] = weapon ? pose.at(p.name) : p.world;
+        if (p.slot.empty()) part_world[p.name] = weapon ? pose.at(p.name) : p.world * p.pivot.inverse();
     if (weapon) {
         t.size = weapon_size(comp);
         if (t.size.empty() || comp.select_node("connections/connection[contains(@tags, 'spacesuit')]"))
@@ -708,7 +699,7 @@ ShipTemplate read_ship_template(const GameFs& fs, const AssetIndex& index, std::
         pt.kind = kind_of(pt.name, tags, kind);
         const std::string parent = c.attribute("parent").value();
         const auto pw = part_world.find(parent);
-        pt.place = parent.empty() || pw == part_world.end() ? offset_of(c) : pw->second * offset_of(c);
+        pt.place = parent.empty() || pw == part_world.end() ? read_offset(c) : pw->second * read_offset(c);
         t.points.push_back(std::move(pt));
     }
     for (std::size_t i = 1; i < t.parts.size(); ++i) {  // (the still part turns about nothing)
@@ -727,7 +718,7 @@ ShipTemplate read_ship_template(const GameFs& fs, const AssetIndex& index, std::
             pt.name = std::format("trail:{}", trail++);
             pt.tags = e.attribute("type").value();
             pt.kind = ShipPointKind::Exhaust;
-            pt.place = offset_of(e);
+            pt.place = read_offset(e);
             t.points.push_back(std::move(pt));
         }
     // partners on the other side: the same kind at the mirrored place (within 1 % of the ship's length: modellers do not

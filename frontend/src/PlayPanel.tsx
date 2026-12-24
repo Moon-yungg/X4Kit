@@ -165,10 +165,10 @@ export function PlayPanel({ scene, name, title, equipment, equip, values, range,
   const ship = data?.ship;
   const jets = data?.thrusters.find((x) => x.macro === thruster) ?? data?.thrusters.find((x) => /allround_01_mk1/.test(x.macro)) ?? data?.thrusters[0] ?? null;
   const engines = useMemo(() => hung.filter((h) => h.kind === "engine").flatMap((h) => data?.items[h.macro] ?? []), [hung, data]);
-  const flight = useMemo(() => (ship ? flightOf({ ...ship, ...values?.now }, engines, jets, data?.steering) : null), [ship, values, engines, jets, data]);
-  const before = useMemo(() => (ship && values?.game && !same(flightKeys(values.game), flightKeys(values.now)) ? flightOf({ ...withoutForm(ship), ...values.game }, engines, jets, data?.steering) : null), [ship, values, engines, jets, data]);
+  const flight = useMemo(() => (ship ? flightOf({ ...data?.jerk, ...ship, ...values?.now }, engines, jets, data?.steering) : null), [ship, values, engines, jets, data]);
+  const before = useMemo(() => (ship && values?.game && !same(flightKeys(values.game), flightKeys(values.now)) ? flightOf({ ...data?.jerk, ...withoutForm(ship), ...values.game }, engines, jets, data?.steering) : null), [ship, values, engines, jets, data]);
   // another ship of its size flies with the same engines, as many as it has places for
-  const beside = useMemo(() => (other?.data.ship && engines[0] ? flightOf(other.data.ship, Array<PlayItem>(other.data.engines || 1).fill(engines[0]), jets, other.data.steering) : null), [other, engines, jets]);
+  const beside = useMemo(() => (other?.data.ship && engines[0] ? flightOf({ ...other.data.jerk, ...other.data.ship }, Array<PlayItem>(other.data.engines || 1).fill(engines[0]), jets, other.data.steering) : null), [other, engines, jets]);
 
   const guns = useMemo<PlayGun[]>(() => {
     if (!data) return [];
@@ -334,7 +334,7 @@ export function PlayPanel({ scene, name, title, equipment, equip, values, range,
   );
 }
 
-const kFlight = /^(mass|drag_|inertia_|acc_)/;
+const kFlight = /^(mass|drag_|inertia_|acc_|jerk_)/;
 const flightKeys = (v: Numbers): Numbers => Object.fromEntries(Object.entries(v).filter(([k]) => kFlight.test(k)));
 // the host's numbers hold the saved changes: a value the game does not have must not stay from there
 const withoutForm = (v: Numbers): Numbers => Object.fromEntries(Object.entries(v).filter(([k]) => !kFlight.test(k)));

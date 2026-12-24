@@ -9,8 +9,8 @@
 - The player's enabled/disabled choice (`Documents\Egosoft\X4\<id>\content.xml`) and the user extensions folder are
   read: [gamelog.md](gamelog.md).
 - Steam Workshop items: **game** (2026-12-21, two real items). The game syncs them into `<game>\extensions\<author's
-  folder>` with content.xml id `ws_<item>`, and X4Kit loads and applies them from there. Dependencies between items
-  and same-folder-name conflicts are **research** (below).
+  folder>` with content.xml id `ws_<item>`, and X4Kit loads and applies them from there. Updates, dependencies between
+  items and same-folder-name conflicts are **code** (below).
 
 ## content.xml
 
@@ -24,6 +24,10 @@
 
 - `id` (the folder name when missing), `version` (integer, 800 = 8.00), `enabled` (default when the player never chose;
   the Star Wars mod ships `enabled="0"`), `save` (savegames need it).
+- **Savegames** (**code**, `9ee8c0`, `8e2fe0`): with `save="1"` a savegame names the mod and is not loaded ("Savegame requires
+  extension ...") when the mod is missing, off, faulty or older. With `save="0"` (what X4Kit writes) it loads without the mod,
+  and a component whose macro is gone is left out **with everything below it** ("Macro '%s' in savegame does not exist. Skipping
+  component(s)"): a mod's ship or station is gone with all that is on it.
 - `dependency` with `id`: loaded before this one. `optional="true"`: no error when missing, "only used to define the
   loading order" (comment in Egosoft's own content.xml). A missing required dependency disables the extension.
 - **Load order** (**code**):
@@ -40,7 +44,7 @@
 - **Reasons not to load** (**code**; the numbers are the game's): 1 dependency missing, 2 disabled, 3 faulty or a ring, 4 dependency
   too old, 5 game too old (`<dependency version>` without id), 8 / 9 dependency / game newer than `maxversion`, 7 Workshop error. An
   optional dependency may be missing, off or faulty, but a wrong version of it still counts. X4Kit leaves out 1-3 and
-  only warns of a dependency that is too old; it does not look at `maxversion` or the game's version.
+  only warns of the versions (4, 5, 8, 9): somebody may want to bring just that mod up to date.
 - Language ids are telephone country codes (44 English, 49 German, 7 Russian, 33 French, 34 Spanish, 39 Italian, 42
   Czech, 48 Polish, 55 Portuguese, 81 Japanese, 82 Korean, 86 / 88 Chinese simplified / traditional).
 
@@ -68,7 +72,13 @@
    textures and other binary files that way (`second_`), `read_index_file` whole XML files.
 
 A **non-XML** file in `ext_` at a base path does not replace the game's (**code**): it lies under `extensions/<folder>/<path>`, where
-nobody looks for it unless told to. Replacing is what `subst_` catalogs do.
+nobody looks for it unless told to. Replacing is what `subst_` catalogs do, and a **new** file that the game asks for by a plain
+base path belongs there, too: the lip sync of a new spoken line is one (`37c760`; **code**). For the recordings (`.ogg`) the path was
+not traced; that the same holds is a **guess** (no DLC ships voice, all pages lie in the base game's `voice-lNNN`: data).
+
+`<folder>` is the name of the extension's folder, **never its id** (**code**, `1246400`, `1247b90`, `14ce90`): catalogs are mounted and
+patches looked up under it. When a folder is renamed, the mod's own `extensions/<name>/...` paths lead nowhere. A Workshop item
+keeps its author's folder, so its paths work although its id is `ws_<item>`.
 
 ## Non-diff XML at base paths
 
@@ -120,6 +130,22 @@ value. Nothing below the root is merged, so camerasettings then has two `<follow
   - dependencies are written `<dependency id="ws_12345" version="100"/>`;
   - a non-Workshop extension with the same folder name is left alone.
 
+### Read in X4.exe (9.00; **code**, `14ab40`, `14ce90`, `1246b70`)
+
+- **Download and update.** Only subscribed items. A new one is fetched and switched on. An installed one is fetched again when
+  its `sync` is on and `lastupdate` **differs** from Steam's time, older or newer. With `sync` off nothing is touched: local
+  changes stay. An update that asks for a newer game than the running one does not take the place of the installed item.
+- After fetching, content.xml gets `id="ws_<item>"`, `lastupdate`, and the item's name and description where it has none.
+- **No longer subscribed**, `sync` on: the item is switched off in the player's content.xml; its files stay.
+- **Dependencies.** The game does not subscribe to a missing `<dependency id="ws_M">`. It makes a folder `extensions\ws_M` whose
+  content.xml holds only id, name and `error="6"`, so that the menu can show what is missing. Not for one marked `personal`;
+  whether `optional` matters was not seen.
+- **Folder names.** An item is unpacked to `extensions\ws_<item>` (`ws_<item>_1` ... when that is taken) and then renamed to the
+  author's folder. A name that starts with `ego_` is refused. When the folder is taken by something local, by an item with
+  `sync` off or by another subscribed item, that one is left alone, and the new one stays in `ws_<item>` with `error="7"` and
+  `errorparam` = the folder it wanted; it is not loaded. When it is taken by an item no longer subscribed, that one is moved
+  to a `ws_...` folder of its own with error 7, and the new one gets the name.
+
 ### What X4Kit does
 
 - **The normal scan finds them.** Synced items sit in the game's `extensions\`, so the usual scan already finds them.
@@ -136,11 +162,6 @@ value. Nothing below the root is merged, so camerasettings then has two `<follow
 
 ### Still guesses
 
-- **Dependencies** between workshop items go by the `ws_` id like any other. Taken from Egosoft's page; neither item seen
-  here has a dependency.
-- **Two subscribed items with the same folder name.** The game "can handle" them (Egosoft's page) but reports errors.
-  What it does on disk, and a local folder with an item's folder name, were not tried.
-- **What the game does with `lastupdate` and the per-item `sync`** (re-download when the item is newer, keep local
-  changes when `sync` is off) is read from strings and the menu script, not observed.
+- Dependencies, equal folder names, updates and `sync` are read from the exe (above); none of it was watched in the game.
 - **Order:** items sort by their folder's name like the rest. One read from Steam's own download folder has only its number
-  there, so its place may differ from the game's.
+  there, so its place may differ from the game's: the author's folder name is in the item's file, not in Steam's folder.

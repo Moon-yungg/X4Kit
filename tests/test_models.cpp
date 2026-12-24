@@ -141,6 +141,14 @@ TEST(ani_pose_turns_the_other_way_round) {
     k.value = {-std::numbers::pi_v<float>, -std::numbers::pi_v<float>, std::numbers::pi_v<float>};
     t.keys[1] = {k};
     CHECK(near(x4::ani_pose(t).rotate({0, 0, 1}), {0, 0, 1}));  // three half turns are none
+    const float q = std::numbers::pi_v<float> / 2;
+    k.value = {0, q, 0};
+    t.keys[1] = {k};
+    CHECK(near(x4::ani_pose(t).rotate({0, 0, 1}), {1, 0, 0}));  // round y as a component's quaternion turns
+    k.value = {q, q, q};  // x, then z, then y: up -> back -> back -> left; ahead -> up -> right -> back
+    t.keys[1] = {k};
+    CHECK(near(x4::ani_pose(t).rotate({0, 1, 0}), {-1, 0, 0}));
+    CHECK(near(x4::ani_pose(t).rotate({0, 0, 1}), {0, 0, -1}));
 }
 
 TEST(looking_along_the_six_axes) {
@@ -410,4 +418,22 @@ TEST(own_cockpit_notes) {
     }
     CHECK_EQ(x4::own_cockpits(root).at("cockpit_own_s_a"), std::string("ship_x_01"));
     std::filesystem::remove_all(root);
+}
+
+// the connection turns a key's place, too, and the key stands in for what the part says of itself (X4.exe 9.00)
+TEST(a_key_is_turned_with_its_connection) {
+    const float h = std::sqrt(0.5f);
+    x4::Model m;
+    x4::ModelPart arm, gun;
+    arm.name = "arm", gun.name = "gun", gun.parent = "arm";
+    arm.within.pos = {5, 5, 5};  // folded
+    arm.local = x4::Transform{{0, 1, 0}, {0, h, 0, h}} * arm.within;
+    gun.local.pos = {0, 0, 1};
+    m.parts = {arm, gun};
+    auto key = x4::ani_track("arm", "turret_active", 1);
+    key.keys[0] = {x4::AniKey{.value = {0, 0, 2}}};
+    const auto pose = x4::weapon_pose(m, {key});
+    const auto& a = pose.at("arm").pos;
+    CHECK(std::abs(a[0] - 2) < 1e-4f && std::abs(a[1] - 1) < 1e-4f && std::abs(a[2]) < 1e-4f);
+    CHECK(std::abs(pose.at("gun").pos[0] - 3) < 1e-4f);
 }

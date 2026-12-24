@@ -5,7 +5,7 @@ namespace {
 x4::Extension ext(std::string id, std::vector<std::pair<std::string, bool>> deps = {}) {
     x4::Extension e;
     e.id = std::move(id);
-    for (auto& [d, opt] : deps) e.dependencies.push_back({d, "", opt, ""});
+    for (auto& [d, opt] : deps) e.dependencies.push_back({d, "", opt, "", ""});
     return e;
 }
 std::string ids(const std::vector<x4::Extension>& v) {
@@ -14,6 +14,25 @@ std::string ids(const std::vector<x4::Extension>& v) {
     return s;
 }
 }  // namespace
+
+TEST(load_order_warns_of_versions_that_do_not_fit) {
+    auto dlc = ext("ego_dlc_split");
+    dlc.version = "900";
+    auto warned = [&](x4::Dependency d, int game) {
+        auto mod = ext("mod");
+        mod.dependencies = {std::move(d)};
+        std::vector<std::string> w;
+        CHECK_EQ(x4::load_order({dlc, mod}, w, nullptr, game).size(), std::size_t(2));  // it stays open all the same
+        return w.size();
+    };
+    CHECK_EQ(warned({"", "900", false, "", ""}, 900), std::size_t(0));
+    CHECK_EQ(warned({"", "910", false, "", ""}, 900), std::size_t(1));
+    CHECK_EQ(warned({"", "800", false, "", "899"}, 900), std::size_t(1));
+    CHECK_EQ(warned({"", "910", false, "", ""}, 0), std::size_t(0));  // the game's version is not known
+    CHECK_EQ(warned({"ego_dlc_split", "901", true, "", ""}, 900), std::size_t(1));
+    CHECK_EQ(warned({"ego_dlc_split", "", false, "", "800"}, 900), std::size_t(1));
+    CHECK_EQ(warned({"ego_dlc_split", "900", false, "", "900"}, 900), std::size_t(0));
+}
 
 TEST(load_order_puts_dependencies_first_then_the_folder) {
     std::vector<std::string> w;

@@ -11,8 +11,8 @@ All numbers: game 8.00 (version.dat 800), the 7 Egosoft DLCs active, 2026-12-21,
 - Names, patterns, duplicates, macros found in another file: **code** (X4.exe 9.00, `Index::Import()` and the lookup;
   `scripts/re/exe/`). Names are lower-cased; the last entry of a name overwrites the earlier ones; the lookup tries the whole name,
   then ever shorter beginnings of it followed by `*`.
-- `extensions/<id>/<path>` naming an extension's own file at a base path: **research, strong** (removes 17 of 28
-  dangling macro entries; the DLCs ship those files there).
+- `extensions/<folder>/<path>` naming an extension's own file at a base path: **code** (every file of an extension is entered
+  under that path); it removes 17 of 28 dangling macro entries, and the DLCs ship those files there.
 - Dangling and stale entries: **offline**, counted below.
 
 ## Format
@@ -101,8 +101,9 @@ overwritten entries name.
 
 `cluster_sm3_background_macro`'s DLC entries name `extensions\ego_dlc_split\assets\environments\cluster\macros\...`,
 but ego_dlc_split ships the file at the base path `assets/environments/cluster/macros/cluster_sm3_background_macro.xml`
-(as do terran, pirate, timelines), which X4Kit's VFS lists as a (non-diff) patch of the base file. The game evidently
-addresses an extension's file at a base path also as `extensions/<id>/<path>`. `index_file_exists` /
+(as do terran, pirate, timelines), which X4Kit's VFS lists as a (non-diff) patch of the base file. The game enters every
+file of an extension under `extensions/<folder>/<path>`, one at a base path as well, and so finds it there directly (**code**).
+The key is the folder's name, not the id (extensions.md); for the DLCs both are the same. `index_file_exists` /
 `read_index_file`: when the VFS has no file at `extensions/<id>/<rest>`, extension `<id>`'s own file at `<rest>`
 counts, read whole. That turns 17 of the 28 dangling macro entries into existing files (boron 6, pirate 5, split 1,
 terran 1, timelines 4); components were unaffected (78 before and after).
@@ -130,9 +131,14 @@ takes a lone `<macro>` root. `read_macro` takes from the named macro: `class`, `
 component's file comes from `index/components.xml`. A macro file at a VFS path is read merged (with its patches); an
 extension's own copy (above) is read whole.
 
-## Open
+## How the game loads them
 
-- Duplicate rule: one live case; a mod that re-adds a name could tell first from last in game.
-- Whether the game registers all macros of a loaded file (the 78), and when it loads which file.
-- Whether an extension's own copy at a base path (`cluster_sm3_background_macro`) is also merged into the base file
-  as `--nondiff append` assumes; the index naming it separately suggests the game keeps the copies apart.
+**Code** (X4.exe 9.00, `a2f1f0`): a macro is looked up by name among the loaded ones; if it is not there, the index gives the file,
+and **every** `<macro>` of that file is registered, not only the one asked for. So a macro that the index leaves out exists as soon
+as another one of its file was needed, but asking for it first fails ("Cannot find XML file component macro"). One that is in the
+index and not in its file gives "Missing component macro". Mods should list every macro.
+Components take the same way (`88d590`), and one reader takes both index files (`92ad40`).
+Of two entries with one name the last counts: it chooses the file. Of two **definitions** with one name the first that was registered
+stays, also when it came in with a file loaded for another macro. So a mod that defines a name in two files cannot be sure which
+one the game takes. Merging goes by the file's path, not by the index: an extension's XML at a base
+path is put into the base file as well (extensions.md), whatever the index says.

@@ -104,7 +104,8 @@ x4kit-cli --project my_mod ship remove kestrel
    the template's hull triangles; pictures without texture coordinates; a point far outside; a size far off.
 6. **Meshes.** LOD 0 as fitted, LOD 1-3 with 60, 35, 15 % of the triangles (meshoptimizer 1.3, each material alone, its
    border kept). Vertex layout as 5849 of the game's files: position, normal, tangent, uv, tint, masks, 36 bytes; tint
-   white (the textures' own colours), masks 0 (no paint, no dirt); 16-bit indices up to 65 535 vertices.
+   white (the textures' own colours), masks 0 (no paint, no dirt); 16-bit indices up to 65 535 vertices. The game changes the
+   LOD by the size on the screen, for ships from 300 (S, M, L) or 400 pixels (XL) down (formats/xmf.md, "Which LOD").
 7. **Collision** as the game's files are made (formats/jcs.md): `-collision.xmf` = LOD 0's places welded, `-collision1.xmf`
    = LOD 1's; `-mesh.jcs` from collision1; `-hull.jcs` one convex hull, or a compound of hulls when cutting the shape
    gains a seventh of its volume (the game's own L and XL hulls are compounds of up to 60; the Nova is one hull, and so is
@@ -135,6 +136,30 @@ moves it (both sides together); the points listed by kind with "back to the temp
 "Add to my mod" renders the ship's picture from the view and imports in the background with progress, then opens the
 ship's page. Checked in the background driver, 2026-12-21: import, page, My mod (one row), read again after the file
 changed, removal from My mod without leftovers.
+
+## Equipment the game picks itself
+
+For ships and stations without a loadout of their own (X4.exe 9.00, generator `5060d0`; **code** unless marked). A macro's default
+loadout is used as it is; only where a ship is built, a ware with the tag `allowloadoutoverride` gets a new one all the same
+(`50aa80`).
+
+- **How good and how much**: `<quantity>` and `<quality>` of the loadout, else its `level` and `variation`, else `<loadout>` in
+  `libraries/parameters.xml` (0.5 and 0.3; `4c5c80`, `62fe90`). The shipyard's presets are 0, 0.1 (low), 0.5 (medium) and 1 (high) for
+  both, without variation; about 1100 jobs have quantity 1, a quality from 0.3 to 0.99 and a variation from 0.4 to 0.6 (data).
+- **What comes into question**: a ware with the tag `equipment` and a `<component ref>` (`8ee6d0`); that the faction may have
+  (`9dd3e0`: no licence or no owner = everybody, else owners and holders of the licence, with `onlyownerbuild` owners only) and the
+  shipyard can build (`435600`); that fits the slot by class and tags (`11fb30`); and of which one `<use>` matches (`8f9490`, `500e70`):
+  `threshold` not above the quality, `factions` and `purposes` empty or naming the ship's. **Equipment without `<use>` is never
+  picked**, only the player will use it. `<use>` on a ware without the tag `equipment` does nothing.
+- **Which one** (`501410`): those with a `<use>` for the ship's purpose first, then the dearest by average price. With a probability of
+  the root of the quality's variation the next price step is added, again and again; among these the choice is even. Quality has
+  no other effect than to open thresholds, so "high" is the dearest piece that fits.
+- **How many**: engines always, one type for all. A group of turrets or shields gets one type, with the probability
+  c + (1 - c) · quantity (c: its `chance`, 0.9 without), and at least one piece. Single slots need a quantity above 0 or the tag
+  `mandatory`. Mirrored slots get the same piece (`59bc40`); once a weapon is a launcher, the other `missile` slots get it, too. Each
+  fitting software with 0.9.
+- Not found: what a group's own value is that is held against the group threshold (0.5) of `parameters.xml`; the exact numbers of
+  ammunition and drones.
 
 ## In the game
 

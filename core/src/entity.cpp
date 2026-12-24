@@ -35,6 +35,8 @@ const std::vector<EntityKind>& entity_kinds() {
     static const std::vector<EntityKind> kinds = [] {
         std::vector<EntityKind> all;
         for (auto* add : {add_economy_kinds, add_ship_kinds, add_station_kinds, add_job_kinds, add_faction_kinds, add_universe_kinds, add_gamestart_kinds, add_masterdata_kinds, add_lookup_kinds, add_interface_kinds}) add(all);
+        for (auto& k : all)
+            for (auto& s : k.sections) add_help(k.id, "*", s.fields);
         return all;
     }();
     return kinds;
@@ -95,6 +97,8 @@ ProjectPatch project_patch(const GameFs& base, const std::filesystem::path& proj
     XmlDoc mine;
     try {
         mine = parse_xml(text, path);
+        // (the game skips such a file, and so does `edited`: a patch from it would take back all the author wrote)
+        if (!xml_fault(text).empty()) throw Error(path);
     } catch (const Error&) {
         throw MessageError({L("%1 of the mod is not valid XML: X4Kit does not write over it. Put it right first."), {path}});
     }
@@ -117,6 +121,10 @@ ProjectPatch project_patch(const GameFs& base, const std::filesystem::path& proj
     std::size_t count = 0;
     for (auto op : mine->document_element().children()) count += op.type() == pugi::node_element;
     if (!delta.ops) return {text, count, 0, false, {}, {}};
+    if (!count && text.rfind("</diff>") == std::string::npos && !mine->find_node([](auto n) { return n.type() == pugi::node_comment; })) {  // <diff/>: nothing of the author's in it
+        auto all = to_string(*full.diff);
+        return {all, full.ops, full.ops, false, all, {}};
+    }
 
     // Every change goes into the author's text as a cut at one operation's bytes: the rest of the file (indents, blank
     // lines, comments) stays as written. An operation's bytes: from its '<' to the end of its element.
@@ -174,6 +182,7 @@ ProjectPatch project_patch(const GameFs& base, const std::filesystem::path& proj
 
     // a value the mod replaces already takes the new one in place; everything else goes at the end
     std::string added;
+    std::size_t in_place = 0;
     for (auto op : delta.diff->document_element().children()) {
         if (op.type() != pugi::node_element) continue;
         pugi::xml_node earlier;
@@ -182,6 +191,9 @@ ProjectPatch project_patch(const GameFs& base, const std::filesystem::path& proj
                 if (std::string_view(e.attribute("sel").value()) == op.attribute("sel").value() && !e.attribute("if")) earlier = e;
         std::ostringstream one;
         if (earlier) {
+            ++in_place;
+            for (auto a : earlier.attributes())  // (silent="1" is the author's)
+                if (!op.attribute(a.name())) op.append_copy(a);
             op.print(one, "", pugi::format_raw | pugi::format_no_declaration, pugi::encoding_utf8);
             auto [f, g] = span(earlier, false);
             cuts.push_back({f, g, one.str()});
@@ -198,6 +210,8 @@ ProjectPatch project_patch(const GameFs& base, const std::filesystem::path& proj
     if (!count && !delta.ops) return {{}, 0, 0, false, {}, taken};  // (no operation is left: the file goes)
     auto close = text.rfind("</diff>");
     if (close == std::string::npos) throw keep_out();
+    if (text.find("\r\n") != std::string::npos)  // the lines end as the file's others do
+        for (std::size_t i = 0; (i = added.find('\n', i)) != std::string::npos; i += 2) added.insert(i, 1, '\r');
     if (!added.empty()) cuts.push_back({close, close, added});
     std::sort(cuts.begin(), cuts.end(), [](const Cut& x, const Cut& y) { return x.from > y.from; });
     std::string out = text;
@@ -215,7 +229,7 @@ ProjectPatch project_patch(const GameFs& base, const std::filesystem::path& proj
     } catch (const Error&) {
         throw keep_out();
     }
-    return {out, count + delta.ops, delta.ops, false, fresh, taken};
+    return {out, count + delta.ops - in_place, delta.ops, false, fresh, taken};
 }
 
 std::vector<WrittenPatch> write_project_files(const GameFs& base, const std::filesystem::path& project, const EditedFiles& files, FileSet* more) {
@@ -298,6 +312,7 @@ struct Step {
     bool attribute = false;       // "@name"
     bool text = false;            // "text()"
     bool angles = false;          // "angles()"
+    bool named = false;           // "name()": the element's own name, where the rows are "*" (an effect of an equipment modification)
     bool deep = false;            // "//name": anywhere below, never created
     int piece = -1;               // "@name#2": one part of the value, see id_pieces
 };
@@ -333,6 +348,7 @@ std::vector<Step> parse_steps(std::string_view path) {
         Step s;
         if (part == "text()") s.text = true;
         else if (part == "angles()") s.angles = true;
+        else if (part == "name()") s.named = true;
         else if (part.starts_with("@")) {
             s.attribute = true;
             s.name = part.substr(1);
@@ -353,7 +369,7 @@ std::vector<Step> parse_steps(std::string_view path) {
         } else {
             s.name = part;
         }
-        if (s.name.empty() && !s.text && !s.angles) throw Error("bad path " + std::string(path));
+        if (s.name.empty() && !s.text && !s.angles && !s.named) throw Error("bad path " + std::string(path));
         s.deep = deep && steps.empty();
         steps.push_back(std::move(s));
     }
@@ -390,7 +406,8 @@ std::vector<pugi::xml_node> repeated(const pugi::xml_node& element, std::string_
     for (std::size_t i = 0; i + 1 < steps.size() && n; ++i) n = child(n, steps[i]);
     std::vector<pugi::xml_node> out;
     if (n && !steps.empty())
-        for (auto c : n.children(steps.back().name.c_str())) out.push_back(c);
+        for (auto c : n.children())
+            if (c.type() == pugi::node_element && (steps.back().name == "*" || steps.back().name == c.name())) out.push_back(c);
     return out;
 }
 
@@ -466,6 +483,7 @@ std::optional<std::string> get_path(const pugi::xml_node& element, std::string_v
         }
         if (s.text) return direct_text(n);
         if (s.angles) return angles_text(rotation_of(n.child("quaternion")));
+        if (s.named) return n.name();
         n = child(n, s);
     }
     return n ? std::optional<std::string>(direct_text(n)) : std::nullopt;
@@ -494,6 +512,11 @@ void set_path(pugi::xml_node element, std::string_view path, std::string_view va
         }
         if (s.text) {
             n.text().set(v.c_str());
+            return;
+        }
+        if (s.named) {
+            if (v.empty() || !std::all_of(v.begin(), v.end(), [](unsigned char c) { return std::isalpha(c) || c == '_'; })) throw Error("no name of an element: " + v.substr(0, 80));
+            n.set_name(v.c_str());
             return;
         }
         if (s.angles) {
@@ -1292,7 +1315,8 @@ static void set_rows(pugi::xml_node element, const Field& f, const EntityValue& 
     const std::string tag = steps.back().name;
     auto key_of = [&](const pugi::xml_node& n) { return get_path(n, f.columns[0].path).value_or(""); };
     std::vector<pugi::xml_node> old;
-    for (auto c : parent.children(tag.c_str())) old.push_back(c);
+    for (auto c : parent.children())
+        if (c.type() == pugi::node_element && (tag == "*" || tag == c.name())) old.push_back(c);
     std::vector<char> used(old.size(), 0);
     const bool aligned = f.columns[0].type == FieldType::Tags;
     const auto places = aligned ? align_rows(f, old, v.rows) : std::vector<int>();
@@ -1432,7 +1456,7 @@ bool same_input(const EntityValue& a, const EntityValue& b) {
 // the elements on the way to a field's value: without its attribute, and without the repeated element of Rows
 std::vector<Step> way_to(const Field& f) {
     auto steps = parse_steps(f.path);
-    if (!steps.empty() && (f.type == FieldType::Rows || steps.back().attribute || steps.back().text || steps.back().angles)) steps.pop_back();
+    if (!steps.empty() && (f.type == FieldType::Rows || steps.back().attribute || steps.back().text || steps.back().angles || steps.back().named)) steps.pop_back();
     return steps;
 }
 
@@ -1864,6 +1888,9 @@ EditedFiles EntityStore::duplicate(const EntityKind& kind, std::string_view from
     copy.attribute(kind.id_attribute.c_str()).set_value(std::string(new_id).c_str());
     const MacroNames before = names_of(row);
     if (!name.empty() && !kind.name.empty()) set_path(copy, kind.name, set_name(files, "", std::string(name), lang));
+    // the copy is the mod's: unless this is off, the game looks for its place only in sectors the mod itself brings (its schema)
+    if (auto at = copy.child("location"); at && find_field(kind, "match_extension") && !at.attribute("matchextension"))
+        at.append_attribute("matchextension").set_value("false");
     for (auto& c : kind.companions) {
         if (!game_->find(c.file) || companions_of(*document(c.file), c, from).empty()) continue;
         for (auto n : companions_of(editable(files, *this, c.file), c, from))
@@ -2381,8 +2408,11 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
             out.push_back(std::move(c));
             continue;
         }
-        if (path.starts_with("t/")) continue;  // the texts of changed names: shown as the name's change
         if (path.ends_with(".xml")) try {
+            std::string why;
+            for (auto& p : vf.patches)
+                if (p.owner == project_ && !game_->patch_document(p, why)) throw Error(why);
+            if (path.starts_with("t/")) continue;  // the texts of changed names: shown as the name's change
             document(path);
         } catch (const Error& e) {  // no XML, the game cannot read it either: one such file is no reason to hide the rest
             ProjectChange c;
@@ -2392,6 +2422,7 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
             out.push_back(std::move(c));
             continue;
         }
+        if (path.starts_with("t/")) continue;
         bool known = false;
         bool names_only = false, only_companions = false;
         // what a duplicate brought along is part of its being new

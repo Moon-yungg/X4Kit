@@ -6,7 +6,11 @@ pefile capstone numpy` and `X4EXE=<a copy of X4.exe>`; addresses are RVAs of tha
 - `python xe.py s '<regex>'`: strings and the functions that use them. Start here: the log messages name what happens.
 - `python xe.py n <rva>`: a function's calls and strings in order; `d <rva>`: its disassembly; `x <rva>`: who refers to it.
 - `python ids.py name|read|field ...`: readers compare numbers instead of XML names; this finds the functions that read an attribute and
-  writes the names into a disassembly.
+  writes the names into a disassembly. Its names are right for **macros** only: the ware library and the library of equipment
+  and paint mods (`equipmentmod`, `paintmod`) have name tables of their own, so a name it shows in their readers is wrong.
+- `DecompileAll.java`: all of it as C, with Ghidra 12 (JDK 21): `analyzeHeadless <folder> x4 -import <copy of X4.exe> -scriptPath scripts/re/exe
+  -postScript DecompileAll.java <out>`; one file per 64 KB of code. 67,896 functions of 9.00, 11 failed; half an hour on 16 cores.
+  What comes out is Egosoft's: it stays on your disk, never in the repo.
 - `list_order.py`: the order FindFirstFile gives on this disk (NTFS: upper-case names, `_` after the letters).
 
 | What (9.00) | Function | Found by |
@@ -20,5 +24,55 @@ pefile capstone numpy` and `X4EXE=<a copy of X4.exe>`; addresses are RVAs of tha
 | texts: a page, an entry, comments and escapes | `125b680`, `125ac90`, `1263450` | "ConvertTextDBString" |
 | projectile: reader, damage a second, time to overheat | `d4a470`, `81f910`, `81f610` | `ids.py name chargetime` |
 | speeds of a ship | `6dcf30`, `6db080` | "GetDefensibleSpeeds" |
+| curve: a value, the largest over a range | `14e02f0`, `14e03b0` | called with `steeringcurve` |
+| `decelerationcurve`, `strafecurve`: a value, in steps | `6a0470`, `6a0510` | lists at `+0x928`, `+0x958` |
+| ship macro: jerk, curve, limits | `6e7ae0` | `ids.py name jerk` |
+| a speed's place on the curves, stopping distance | `6daeb0`, `6de790` | use the curves |
+| what a ship can do now (engines, mods, curves) | `6dc730`, `6db320`, `6dbb60` | callers of the ship macro |
+| model file: reader, what is drawn from it | `fa5bb0`, `1033cb0` | the magic `XUMF` |
+| part animations: file, keys, a value at a time, the three angles | `1161ef0`, `11616f0`, `115fee0`, `1160da0` | "AnimationFile::Init()" |
+| macro by name, its file | `a2f1f0` | "Cannot find XML file component macro" |
+| text with its references | `125e840`, `125da80` | "Aborting recursive text lookup" |
+| catalog and its signature | `14d3fe0` | "without a corresponding signature catalog" |
+| jerk set in use, its sum | `e960d0`, `1192460` | fields of the flight controller at `+0x340` |
 | collision shapes of a part | `f51480` | "Missing collision hull shape file" |
 | index: import, lookup; macros of a file | `92ad40`, `92a7b0`, `a2f1f0` | "Index::Import()", "Cannot find XML file component macro" |
+| component by name, its file | `88d590` | the same way as macros |
+| extensions by folder name: catalogs, patches | `1246400`, `1247b90`, `14ce90` | "extensions\" |
+| Workshop: worker, unpacking and renaming | `14ab40`, `14ce90`, `1246b70` | "WorkshopSync Worker", "ws_%llu" |
+| savegame: extensions it needs, components it reads | `9ee8c0`, `8e2fe0` | "Savegame requires extension", "Skipping component(s)" |
+| loadout: generator, its callers | `5060d0`; `501cb0`, `5019c0`, `50aa80` | |
+| loadout: levels of a ship, defaults | `4c5c80`, `62fe90` | `<loadout>` of `parameters.xml` |
+| loadout: is it equipment, may the faction, can the yard, does it fit | `8ee6d0`, `9dd3e0`, `435600`, `11fb30` | called by the generator |
+| loadout: `<use>` rows, choice, mirrored slots | `8f9490`, `500e70`, `501410`, `59bc40` | called by the generator |
+| LOD: rules, rule of an object, size of a part | `f8bec0`, `750090`, `fb3960`, `f8bb70`, `faa5c0` | `<lodrules>` |
+| geometry of a part: another LOD in place of one | `f52160` | table at `2c57a40` |
+| mesh without a file | `1032f10`, `104c420` | "could not find a valid meshsource for mesh" |
+| material: textures and twins, unknown name, unknown shader | `f57db0`, `f57b00`, `f57c10` | "using dummy for this layer", "-small" |
+| material: are its textures loaded, binding | `101a4b0`, `f5b110`, `faca40` | |
+| texture: file types, mip left out by quality, streaming | `10059b0`, `1030c90`, `104ead0`, `104d580` | "Texture load error" |
+| icon: is it valid, its material | `1b2ea0`, `f56bf0`; `f56b50`, `f5a230`, `f5a770` | "IsIconValid" |
+| part animations: kind 7; key and connection's offset | `11603a0`, `115eef0`; `74c890`, `746910` | called with `1160da0` |
+| `<offset>`: reader, quaternion, position | `4846b0`, `49db30`, `49d880` | |
+| `<part>`: own offset and pivot, rest matrix | `8806d0`, `889dd0` | |
+| engine macro: boost and travel | `54ffd0` | `startthrust` |
+| travel drive: start, factor; boost: start, factor | `54da10`, `54e230`; `54cfb0`, `54e450` | engine `+0x330`, `+0x2f8` |
+| travel acceleration of the encyclopedia | `50c390` | |
+| Protected UI Mode: `require`, script state; replaced files | `af73c0`, `af7e90`; `af6880` | `uisafemode` |
+| Protected UI Mode switched; extensions the warning names | `2d5c00`; `23d340` | "GetModifiedBasegameUIFilesExtensions" |
+| colours at the start; `reloadui` | `1223e50`, `12361a0`; `ab1d60` | `libraries/colors` |
+| script state of a scene, of `menus` | `b1cb30`, `b14cd0` | "GetPlayerSpeed" |
+| game start: new game, `player/property` read and made, bay for the ship | `abbab0`, `a06280`, `ab9930`, `4141c0` | "Unable to find dockingbay" |
+| mission script: script, cue, its actions and delays | `11200c0`, `1110290`, `1115eb0` | "Duplicate actions node without preceding delay" |
+| character: attributes of `<animation>` | `3758d0` | |
+| character: sequence, tentacles, lip sync | `37b7d0`, `380ef0`, `37c760` | |
+| character: made, skin, models attached | `12a1190`, `12a41e0`, `12a07d0` | |
+| character: bones of attached models | `1594fb0`, `15c17a0`, `15c19c0` | |
+| character: `<bonemods>`, bone position, `<facemods>` | `12a4790`, `12a4870`, `12a4960` | "SetBonePos" |
+| character: drawing, pose by distance, walking | `382b90`, `129fae0`, `6c2cf0` | "U::BodyClass::QueueRenderObjects" |
+| EMotionFX: start of a motion, layers | `12a4c20`, `15c0d70`, `15c0ec0`, `15c0f90` | |
+| EMotionFX: a bone with retargeting, without a track | `15b9040`, `15c1270` | |
+| EMotionFX: root motion, its root | `15cc8a0`, `15c5230`; `12a0c40`, `159a670` | `reposition` |
+| EMotionFX: face shapes, reader of `.xpm` | `15cc190`, `1590010` | |
+| EMotionFX: nodes of an actor, a new actor instance | `15a9470`, `1593ab0` | level masks |
+| lip sync: name of a line's file | `14ee710`, `125cc70` | "lipsync" |

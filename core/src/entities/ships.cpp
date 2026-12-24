@@ -131,17 +131,21 @@ std::vector<Field> equipment_fields() {
                  {"capitalequipment", L("Capital ship equipment")}}),
         tags(),
         {.key = "threshold", .label = L("Use threshold"), .type = FieldType::Number, .path = "use/@threshold",
-         .help = L("0 to 1. Most likely the equipment level from which NPC ships use it; the game's schema does not explain it."), .min = 0, .max = 1},
+         .help = L("0 to 1: ships and stations the game equips itself get it only from this quality of equipment on. 0: always possible."), .min = 0, .max = 1},
         {.key = "use_factions", .label = L("Only used by"), .type = FieldType::Tags, .path = "use/@factions", .ref = "faction"},
+        {.key = "use_purposes", .label = L("Only for ships that"), .type = FieldType::Tags, .path = "use/@purposes",
+         .help = L("When the game equips a ship itself: only one with this main task gets it, and before other equipment, e.g. mine or salvage. Empty: any.")},
     };
 }
 
 // the hull of equipment that can be shot off
 void add_hull(Section& s, bool with_max) {
     if (with_max) s.fields.push_back(stat("hull", L("Hull"), "hull/@max", L("MJ")));
-    s.fields.push_back(stat("hull_threshold", L("Fails below hull"), "hull/@threshold", "", L("Most likely the share of its hull, 0 to 1, below which it stops working.")));
+    s.fields.push_back(stat("hull_threshold", L("Fails below hull"), "hull/@threshold", "", L("The share of its hull, 0 to 1, below which it stops working until it is repaired. Empty: 0.25.")));
     s.fields.push_back({.key = "hull_integrated", .label = L("Part of the ship's hull"), .type = FieldType::Bool, .path = "properties/hull/@integrated", .part = 1,
                         .help = L("It cannot be destroyed on its own.")});
+    s.fields.push_back({.key = "hull_hittable", .label = L("Can be hit"), .type = FieldType::Bool, .path = "properties/hull/@hittable", .part = 1,
+                        .help = L("Off: hits on it count for the ship or station it sits on, so its own hull hardly matters."), .fallback = "true"});
 }
 
 bool id_starts(const pugi::xml_node& w, const char* prefix) {
@@ -188,8 +192,17 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
             stat("secrecy", L("Secrecy level"), "secrecy/@level"),
             stat("explosion", L("Explosion damage"), "explosiondamage/@value", L("MJ"), L("Damage to its surroundings when it is destroyed.")),
             stat("explosion_shield", L("Explosion damage to shields"), "explosiondamage/@shield", L("MJ")),
-            stat("explosion_disruption", L("Explosion disrupts shields"), "explosiondamage/@shielddisruption"),
-            stat("travel_stability", L("Travel drive stability"), "traveldrivestability/@maxvalue", "", L("How much damage the ship takes before its travel drive fails.")),
+            stat("explosion_disruption", L("Explosion: shield disruption"), "explosiondamage/@shielddisruption"),
+            {.key = "travel_stability", .label = L("Travel drive stability"), .type = FieldType::Number, .path = "properties/traveldrivestability/@maxvalue", .part = 1,
+             .help = L("How much damage the ship takes before its travel drive fails. 0: any hit stops it, -1: nothing does."), .min = -1},
+            stat("boarding", L("Resistance to boarding"), "boarding/@resistance", "", L("The higher, the harder marines find it to take the ship.")),
+            stat("radar", L("Radar range"), "radar/@range", L("m"), L("Empty: as usual for ships of this size.")),
+            stat("weapon_heat", L("Factor: heat of its weapons"), "modifiers/weapon/@heat", "", L("Below 1 its weapons can fire longer before they overheat. Empty: 1.")),
+            stat("shield_capacity", L("Factor: shield capacity"), "modifiers/shield/@capacity", "", L("Multiplies what its shield generators hold. Empty: 1.")),
+            stat("shield_rate", L("Factor: shield recharge rate"), "modifiers/shield/@rechargerate", "", L("Multiplies how fast its shields recharge. Empty: 1.")),
+            stat("shield_delay", L("Factor: shield recharge delay"), "modifiers/shield/@rechargedelay", "", L("Multiplies how long its shields wait after a hit before they recharge. Empty: 1.")),
+            {.key = "region_immune", .label = L("Safe in hazardous regions"), .type = FieldType::Bool, .path = "properties/regiondamage/@immune", .part = 1,
+             .help = L("Fields that harm other ships do it no damage."), .fallback = "false"},
             {.key = "thruster_size", .label = L("Thruster size"), .type = FieldType::Choice, .path = "properties/thruster/@tags", .part = 1,
              .help = L("Which thrusters fit."),
              .choices = {{"extrasmall", L("Very small (XS)")}, {"small", L("Small (S)")}, {"medium", L("Medium (M)")}, {"large", L("Large (L)")},
@@ -257,8 +270,8 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
             stat("overheat_cooldelay", L("Cooling delay when overheated"), "heat/@overheatcooldelay", L("s")),
             stat("reenable", L("Ready again at"), "heat/@reenable"),
             stat("rotation_acc", L("Turn acceleration"), "rotationacceleration/@max", L("°/s²")),
-            stat("reload_rate", L("Reload rate"), "reload/@rate"),
-            stat("reload_time", L("Reload time"), "reload/@time", L("s")),
+            {.key = "aim_angle", .label = L("Aim off the barrel"), .type = FieldType::Number, .path = "properties/weapon/@angle", .part = 1, .unit = L("°"),
+             .help = L("How far a shot may leave the direction the barrel points in to reach the target. Empty: 5."), .fallback = "5", .min = 0, .max = 180},
             stat("ammo", L("Ammunition storage"), "storage/@capacity"),
             {.key = "ammo_tags", .label = L("Takes ammunition"), .type = FieldType::Tags, .path = "properties/ammunition/@tags", .part = 1},
             stat("zoom_factor", L("Zoom"), "zoom/@factor"),
@@ -277,13 +290,18 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
             shot("missile_damage", L("Damage"), "explosiondamage/@value", L("MJ"), L("Of the explosion.")),
             shot("missile_shield", L("More damage to shields"), "explosiondamage/@shield", L("MJ")),
             shot("missile_hull", L("More damage to the hull"), "explosiondamage/@hull", L("MJ")),
+            shot("shot_disruption", L("Shield disruption"), "damage/@shielddisruption", "", L("Keeps the target's shield from recharging; the more, the longer.")),
+            shot("missile_disruption", L("Shield disruption"), "explosiondamage/@shielddisruption", "", L("Keeps the target's shield from recharging; the more, the longer.")),
+            shot("shot_surface", L("Factor against equipment"), "damage/multiplier/@surfaceelement", "", L("Multiplies the damage to turrets, engines and shield generators. Empty: 1.")),
+            shot("shot_mining", L("Factor for mining"), "damage/multiplier/@mining", "", L("Multiplies the damage to asteroids. Empty: 1.")),
+            shot("shot_travel", L("Factor against the travel drive"), "damage/multiplier/@traveldrive", "", L("Multiplies the effect on a target that flies with its travel drive. Empty: 1.")),
             shot("shot_rate", L("Rate of fire"), "reload/@rate", L("per second")),
             shot("shot_time", L("Time between shots"), "reload/@time", L("s")),
             shot("shot_clip", L("Shots until it reloads"), "ammunition/@value"),
             shot("shot_clip_reload", L("Reloads for"), "ammunition/@reload", L("s")),
             shot("shot_range", L("Range"), "bullet/@range", L("m")),
-            shot("shot_speed", L("Speed"), "bullet/@speed", L("m/s"), L("Speed times lifetime is the range.")),
-            shot("shot_lifetime", L("Lifetime"), "bullet/@lifetime", L("s"), L("Speed times lifetime is the range.")),
+            shot("shot_speed", L("Speed"), "bullet/@speed", L("m/s"), L("Speed times lifetime is the range, unless a range is given.")),
+            shot("shot_lifetime", L("Lifetime"), "bullet/@lifetime", L("s"), L("Speed times lifetime is the range, unless a range is given.")),
             shot("missile_range", L("Range"), "missile/@range", L("m")),
             shot("missile_lifetime", L("Lifetime"), "missile/@lifetime", L("s")),
             shot("shot_amount", L("Projectiles per shot"), "bullet/@amount"),
@@ -297,6 +315,10 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
             shot("missile_hp", L("Hull"), "hull/@max", L("MJ")),
             shot("lock_time", L("Locks on in"), "lock/@time", L("s")),
             shot("lock_range", L("Locks on up to"), "lock/@range", L("m")),
+            shot("lock_angle", L("Locks on within"), "lock/@angle", L("°"), L("How far off the nose the target may be while the missile locks on. Empty: 15.")),
+            {.key = "missile_retarget", .label = L("Finds a new target"), .type = FieldType::Bool, .path = "properties/missile/@retarget", .part = 3,
+             .help = L("Looks for another target when its own is gone."), .fallback = "false"},
+            shot("missile_resilience", L("Resists countermeasures"), "countermeasure/@resilience", "", L("Higher: flares lead it astray less often.")),
         }},
         {"range", L("Firing angle"), "range", {
             turning("turns", L("Turns sideways"), "rotation_y"), turning("tilts", L("Tilts up and down"), "rotation_x"),
@@ -343,7 +365,7 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
         {"boost", L("Boost and travel drive"), "stats", {
             stat("boost_duration", L("Boost duration"), "boost/@duration", L("s")),
             stat("boost_thrust", L("Boost thrust factor"), "boost/@thrust"),
-            stat("boost_recharge", L("Boost recharge"), "boost/@recharge"),
+            stat("boost_recharge", L("Boost recharge"), "boost/@recharge", L("s")),
             stat("boost_acceleration", L("Boost acceleration factor"), "boost/@acceleration"),
             stat("boost_attack", L("Boost: time to full thrust"), "boost/@attack", L("s")),
             stat("boost_release", L("Boost: time to fade"), "boost/@release", L("s")),

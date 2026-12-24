@@ -8,7 +8,7 @@ import { Button, cx, EntityLink, IconButton, NumberField, ValueButton } from "..
 import { entityDoc } from "./drafts";
 import { EntityIcon } from "./EntityIcon";
 import { EntityPicker } from "./EntityPicker";
-import { FieldControl, FieldRow, numberText, showNumber } from "./fields";
+import { FieldControl, FieldLabel, FieldRow, numberText, showNumber } from "./fields";
 import { shareText } from "../ui/numbers";
 import { fromPoints, toPoints } from "./loadout";
 import { channels, freeColour, namedColour, ownColour } from "./colour";
@@ -54,7 +54,7 @@ function ColourFields(p: WidgetProps) {
   return (
     <>
       <div className={cx("form-row", changed && "form-row-changed", keys.some(p.dirty) && "form-row-dirty")} data-field="rgb">
-        <span className="form-label">{t("Colour")}</span>
+        <FieldLabel field={p.section.fields[0]} label={t("Colour")} />
         <div className="form-control form-control-field">
           <div className="form-box">
             <ColourInput value={now} label={t("Choose any colour")} onCommit={(to) => {
@@ -92,7 +92,7 @@ function FactionLook(p: WidgetProps) {
     <>
       <PlainFields {...rest} />
       <div className={cx("form-row", changed && "form-row-changed", ["color", ...channels].some(p.dirty) && "form-row-dirty")} data-field="color">
-        <span className="form-label">{t(field.label)}</span>
+        <FieldLabel field={field} />
         <div className="form-control form-control-field">
           <div className="form-box">
             <ColourInput value={shown} label={t("Choose any colour")} onCommit={(hex) => hex !== shown && p.onChanges(freeColour(hex))} />
@@ -354,7 +354,7 @@ function RowsGrid({ field, rows, onChange }: { field: Field; rows: Row[]; onChan
       {rows.length > 0 && (
         <table className={cx("rows-grid", lists && "rows-grid-lists")}>
           <thead>
-            <tr>{columns.map((c) => <th key={c.key}>{t(c.label)}</th>)}<th className="rows-remove" /></tr>
+            <tr>{columns.map((c) => <th key={c.key} title={c.help && t(c.help)}>{t(c.label)}</th>)}<th className="rows-remove" /></tr>
           </thead>
           <tbody>
             {rows.map((r, i) => (
@@ -424,7 +424,7 @@ function PlaceWidget(props: WidgetProps) {
   return (
     <>
       <div className="form-row" data-field="location_macro">
-        <span className="form-label">{t("Place")}</span>
+        <FieldLabel field={section.fields.find((f) => f.key === "location_macro")} label={t("Place")} />
         <div className="form-control place">
           <ValueButton aria-label={t("Place")} onClick={() => setPicking(true)}>
             {area.text === "galaxy" ? t("Whole galaxy") : place.display || place.text || t("not set")}

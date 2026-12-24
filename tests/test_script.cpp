@@ -192,6 +192,16 @@ TEST(script_analysis) {
     CHECK(!s.analyze(kStoryId, deep, x4::kEnglish).readable);
 }
 
+TEST(script_change_keeps_what_stands_beside_the_root) {
+    World w;
+    auto s = w.store();
+    auto text = s.source(kStoryId).text;
+    text.insert(text.find("<mdscript"), "<?xml-stylesheet href=\"a.xsl\"?>\n");  // md/npc_state_machines.xml has one
+    auto o = op("set", "0/0/1/0");
+    o.values["name"] = "$Ware";
+    CHECK_EQ(s.apply(text, o).text, text);
+}
+
 TEST(script_outline_and_changes) {
     World w;
     auto s = w.store();
@@ -244,6 +254,17 @@ TEST(script_outline_and_changes) {
     CHECK(r.text.find("<cue name=\"Start2\">") != std::string::npos && r.text.find("<cue name=\"Next2\">") != std::string::npos);
     CHECK(r.text.find("cue=\"Start2\"") != std::string::npos && r.text.find("md.Setup.Start2") == std::string::npos);
     CHECK_EQ(s.apply(r.text, op("remove", "0/1")).text, text);
+    // two lists of actions in a row, or two waits: the game would read only the first
+    const std::string waits = "<mdscript name=\"W\"><cues><cue name=\"A\"><actions><debug_text text=\"'a'\"/></actions><delay exact=\"1s\"/>"
+                              "<actions><debug_text text=\"'b'\"/></actions><delay exact=\"2s\"/><actions><debug_text text=\"'c'\"/></actions></cue></cues></mdscript>";
+    r = s.apply(waits, op("remove", "0/0/1"));
+    CHECK(r.text.find("'a'") < r.text.find("'b'") && r.text.find("'b'") < r.text.find("2s"));
+    CHECK_EQ(r.text.find("<actions>", r.text.find("<actions>") + 1) > r.text.find("2s"), true);
+    r = s.apply(waits, op("remove", "0/0/2"));
+    CHECK(r.text.find("1s") != std::string::npos && r.text.find("2s") == std::string::npos && r.text.find("'c'") != std::string::npos);
+    CHECK(!error_of([&] { s.apply(waits, op("duplicate", "0/0/1")); }).empty());
+    r = s.apply(waits, op("duplicate", "0/0/0"));
+    CHECK(r.at == "0/0/0" && r.text.find("'a'", r.text.find("'a'") + 1) < r.text.find("1s"));
     // a new name goes wherever the step is meant
     o = op("rename", "0/0");
     o.name = "Begin";

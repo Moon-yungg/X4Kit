@@ -54,6 +54,7 @@ static void add_loot(std::vector<EntityKind>& kinds) {
         {.key = "drops", .label = L("What can be left behind"), .type = FieldType::Rows, .path = "drop",
          .columns = {{.key = "macro", .label = L("Container"), .path = "@macro"},
                      {.key = "basket", .label = L("Contents"), .type = FieldType::Ref, .path = "collectable/wares/@ref", .ref = "lootbasket", .optional = true},
+                     {.key = "ammo", .label = L("Ammunition"), .path = "collectable/ammo/@macro", .help = L("Missiles or mines instead of wares, by their internal name.")},
                      {.key = "chance", .label = L("Chance"), .type = FieldType::Number, .path = "@chance", .unit = "%", .min = 0, .max = 100},
                      {.key = "min", .label = L("At least"), .type = FieldType::Integer, .path = "@min", .min = 0},
                      {.key = "max", .label = L("At most"), .type = FieldType::Integer, .path = "@max", .min = 0}}},
@@ -89,6 +90,10 @@ static void add_unlocks(std::vector<EntityKind>& kinds) {
             }},
             {"finding", L("Finding it by scanning"), "", {
                 {.key = "distance", .label = L("Distance"), .path = "conditions/distance/@exact", .help = L("With its unit: 600m.")},
+                {.key = "view_angle", .label = L("Within the view"), .type = FieldType::Number, .path = "conditions/viewangle/@max", .unit = L("°"),
+                 .help = L("How far from the middle of the view the source may be while scanning."), .min = 0, .max = 180},
+                {.key = "recheck_min", .label = L("There again after, at least"), .path = "rechecktime/@min", .help = L("Time until the same station can offer it again, with its unit: 24h, 30min.")},
+                {.key = "recheck_max", .label = L("There again after, at most"), .path = "rechecktime/@max", .help = L("Time until the same station can offer it again, with its unit: 24h, 30min.")},
                 {.key = "scanner_min", .label = L("Scanner level, at least"), .type = FieldType::Integer, .path = "conditions/scannerlevel/@min", .min = 0},
                 {.key = "scanner_max", .label = L("Scanner level, at most"), .type = FieldType::Integer, .path = "conditions/scannerlevel/@max", .min = 0},
             }}};
@@ -111,10 +116,18 @@ static void add_modifications(std::vector<EntityKind>& kinds) {
     };
     mod.sections = {{"general", L("General"), "", {
         {.key = "quality", .label = L("Quality"), .type = FieldType::Choice, .path = "@quality", .choices = qualities},
-        number("min", L("Effect, at least"), "@min", L("A factor: 1.2 is 20 % more. For capacities a number of pieces.")),
-        number("max", L("Effect, at most"), "@max", L("A factor: 1.2 is 20 % more. For capacities a number of pieces.")),
+        number("min", L("Effect, at least"), "@min", L("A factor: 1.2 is 20 % more, 0.8 is 20 % less. For capacities a number of pieces.")),
+        number("max", L("Effect, at most"), "@max", L("A factor: 1.2 is 20 % more, 0.8 is 20 % less. For capacities a number of pieces.")),
         {.key = "bonus_chance", .label = L("Chance of extra effects"), .type = FieldType::Number, .path = "bonus/@chance", .help = L("From 0 to 1; 1 is always."), .min = 0, .max = 1},
         {.key = "bonus_max", .label = L("Extra effects, at most"), .type = FieldType::Integer, .path = "bonus/@max", .min = 0},
+    }}, {"bonus", L("Extra effects"), "rows", {
+        {.key = "bonus", .label = L("Extra effects"), .type = FieldType::Rows, .path = "bonus/*",
+         .help = L("From these the game draws when a piece is modified. Without any here, the chance above does nothing."),
+         .columns = {{.key = "effect", .label = L("Effect"), .type = FieldType::Choice, .path = "name()", .help = L("The game takes only effects that suit what is modified: a weapon, an engine, a shield or a ship."),
+                      .choices = {{"damage", L("Damage")}, {"cooling", L("Cooling")}, {"reload", L("Rate of fire")}, {"speed", L("Speed of the shots")}, {"lifetime", L("Lifetime of the shots")}, {"chargetime", L("Charge time")}, {"mining", L("Mining")}, {"rotationspeed", L("Turn rate")}, {"sticktime", L("Time a mine sticks")}, {"beamlength", L("Length of the beam")}, {"surfaceelement", L("Damage to equipment")}, {"forwardthrust", L("Forward thrust")}, {"strafethrust", L("Sideways thrust")}, {"rotationthrust", L("Turning thrust")}, {"strafeacc", L("Sideways acceleration")}, {"boostacc", L("Boost acceleration")}, {"boostduration", L("Boost duration")}, {"boostthrust", L("Boost thrust")}, {"travelattacktime", L("Travel drive: time to full speed")}, {"travelchargetime", L("Travel drive: charge time")}, {"travelstartthrust", L("Travel drive: thrust at the start")}, {"travelthrust", L("Travel drive: thrust")}, {"capacity", L("Capacity")}, {"rechargerate", L("Recharge rate")}, {"rechargedelay", L("Recharge delay")}, {"maxhull", L("Hull")}, {"drag", L("Drag")}, {"mass", L("Mass")}, {"radarrange", L("Radar range")}, {"radarcloak", L("Harder to see on radar")}, {"countermeasurecapacity", L("Countermeasure storage")}, {"deployablecapacity", L("Deployable storage")}, {"missilecapacity", L("Missile storage")}, {"unitcapacity", L("Drone storage")}}},
+                     number("min", L("At least"), "@min", L("A factor: 1.2 is 20 % more, 0.8 is 20 % less. For capacities a number of pieces.")),
+                     number("max", L("At most"), "@max", L("A factor: 1.2 is 20 % more, 0.8 is 20 % less. For capacities a number of pieces.")),
+                     {.key = "weight", .label = L("Weight"), .type = FieldType::Number, .path = "@weight", .help = L("How often this one is drawn, compared to the others."), .fallback = "1", .min = 0, .share = true}}},
     }}};
     mod.compare = {"quality", "min", "max", "bonus_max"};
     kinds.push_back(mod);
@@ -183,6 +196,13 @@ static void add_crews(std::vector<EntityKind>& kinds) {
                  .columns = {{.key = "ref", .label = L("Skill"), .type = FieldType::Choice, .path = "@ref", .choices = skills()},
                              {.key = "relevance", .label = L("Share"), .type = FieldType::Integer, .path = "@relevance", .unit = "%", .min = 0, .max = 100}}},
             }}};
+        if (std::string_view(id) == "role")
+            k.sections.push_back({"tiers", L("Names by skill"), "rows", {
+                {.key = "tiers", .label = L("Names by skill"), .type = FieldType::Rows, .path = "tiers/tier",
+                 .help = L("What people in this role are called once they are skilled enough."),
+                 .columns = {{.key = "level", .label = L("From skill"), .type = FieldType::Integer, .path = "@level", .unit = L("%"), .help = L("From which skill on, in percent, the name counts."), .min = 0, .max = 100},
+                             {.key = "name", .label = L("Name"), .type = FieldType::Name, .path = "@name"}}},
+            }});
         kinds.push_back(k);
     };
     job("role", L("Crew role"), L("Crew roles"), "libraries/roles.xml", "/roles/role");

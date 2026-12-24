@@ -48,6 +48,24 @@ voice-lNNN/<page>/lipsync/<id>.xpm   the lip sync of each spoken line
 - One file serves many: `anim_a-a_ar_generic_01` is the idle, the conversation and a dozen stand-bys of 11 kinds of
   character. `x4kit-cli motion list` shows each file with its names and the sequences that ask for it; `motion show` who.
 
+What X4.exe 9.00 does with them (**code** unless marked; the sums are in formats/xsm.md, "In the game"):
+
+- **Defaults** of `<animation>` (`3758d0`): `reposition` 1, `retargetanim` 1, `mix` 0, `lookat` 1, `<offset initial>` 0; `carry` 0 (**guess**,
+  the default was not visible). Without `ref`, `type` is the name and `name` the file. The second `<animation>` of a name is skipped;
+  `<overrideanimations>` replaces one.
+- **Bodies of other sizes**: the lengths of the bones are the character's, the angles the file's, unless `retargetanim="false"`.
+  The height of the hips stays the file's.
+- **Blending**: a sequence fades in over the transition's `blendtime`, or 0.5 s when that is missing or 0, and only with
+  `reposition` on. One that is not looped stays on its last frame. `mix` of an `<animation>` does **not** count when a sequence
+  plays it (`37b7d0`), only for tentacles (`380ef0`). An `<emotion>`'s `mix` counts for `.xpm`; an `.xsm` emotion is always mixed.
+- **Mixed** means that the bones the file names are overwritten, resting ones too. So a gesture must hold only the bones it moves.
+- **Faces**: lip sync (priority 110) lies over emotions (90; the ones the game picks at random 80) and leaves the shapes it does
+  not name.
+- **Travel over the floor**: with `reposition="false"` it moves the character, so a walk's speed comes from its file; else it
+  stays in the pose, and `<offset>` (in cm) moves the character.
+- `carry="0"` with something in the hand: a looped, mixed hand animation is laid over it (`37b7d0`). `lookat` sets a mark on the
+  body; what reads it was not followed.
+
 ## Replacing one of the game's
 
 X4Kit writes the new file into the mod (`assets/characters/animations/own/<id>.xsm`, a folder of its own so that no
@@ -133,13 +151,12 @@ x4kit-cli pack testmod testmod_built
 2. Argon men, Argon women and Split men walk as before (`foreign_walk.glb`: the game's walk on a Mixamo-like rig, moved
    back): steps do not slide, they do not walk on the spot or float.
 3. The debug log names no missing animation or bone (`x4kit-cli log`).
-4. What only the game can tell: whether it retargets an animation to bodies of other sizes (women with the men's
-   file), how it blends a 2 s idle into the next, whether travel over the floor of a replaced walk is taken from the file.
+4. What X4.exe says and the game should show: women with the men's file keep their own bone lengths; a 2 s idle fades into
+   the next over the transition's `blendtime`, else 0.5 s; a replaced walk is as fast as its file.
 
 ## Open
 
-- Retargeting and root motion of the engine; whether a motion made by hand with all bones resting is fine for mixed
-  animations.
+- What the game asks before `reposition="false"` moves a character (formats/xsm.md), and what reads the mark of `lookat`.
 - FBX input: glTF only here; the model import layer is to hand FBX scenes to `import_clip`.
 - Motion events (4 old files) are kept, not shown.
 
@@ -224,8 +241,9 @@ keep only the chosen part; undo and redo. "Beside the game's own": both side by 
 yours. "Start from the game's own" takes the game's lip sync to change it. Saving writes
 `subst/voice-lNNN/<page>/lipsync/<id>.xpm` (a file of the game's form: the rest track, eleven sounds, empty ones too,
 30 a second, keys that lie on a line dropped); "My mod" lists it once by the spoken words, and taking it back removes the
-file and the folders it leaves empty. "Also save blink, brows and smile" adds named tracks for the NPC's head; whether the
-game plays named tracks in a lip sync file is not known (its own have none).
+file and the folders it leaves empty. "Also save blink, brows and smile" adds named tracks for the NPC's head. The game plays
+them in a lip sync file, though its own have none, for every shape that is not made for sounds; one that is listens to the
+sounds only (`15cc190`; **code**).
 
 Files: export glTF (a small mesh with the game's shapes as `x4kit:<kind>` and ARKit's 52, the animation on them; Blender
 5.3 reads it as 66 shape keys with their curves) and CSV as Live Link Face writes it (only when the recording has ARKit
@@ -250,15 +268,21 @@ from a game head with known shapes (`scripts/re/capture/clip.js`).
 - Replacing a voice: the same paths in the mod's `subst/` (as the lip sync), the lip sync made from the new recording;
   the recorder could record the microphone in the same take (it asks for none today).
 - A new line: a text on a page with `voice="yes"` (a new id on an existing voice's page, or a page of the mod), its four
-  `.ogg` and the lip sync under the mod's own new paths (a new file at a new path goes into `ext_01`), and a script that
-  says it: MD `<speak actor="..." page="..." line="..."/>` or `libraries/voicesequences.xml`. Not known: whether the game
-  finds voice files of a mod at new paths in `ext_` catalogs (formats/extensions.md "non-XML overrides" is open).
+  `.ogg` and the lip sync under the mod's own new paths (into `subst_01`: the game asks for the plain path, and files of `ext_01` are only found
+  below `extensions/<mod>/`; **code**, `37c760`, `125cc70`), and a script that
+  says it: MD `<speak actor="..." page="..." line="..."/>` or `libraries/voicesequences.xml`. The code was read for the lip sync;
+  where the game looks for the `.ogg` was not traced, that the same holds is a **guess**.
+- Which lip sync file the game takes (**code**, `37c760`, `14ee710`, `125cc70`, `14ce190`): `voice-lNNN/<page>/lipsync/<id>.xpm`, NNN the
+  language of the voices. For texts with forms by gender first the name with the suffix `fp`, `fs`, `fr` or `ft` (player, speaker,
+  recipient, third), then without; each first with `-lNNN` of the game's language, then without. No other language is tried. The
+  lip sync gives the conversation its length.
 
 ### Open
 
 - A real camera and a real face: the mapping was measured on rendered game heads; people move differently (wider eyes,
   stronger mouths). The strength sliders are there for that.
-- Named face tracks in a lip sync file, and the head's turn for lines: not known whether the game plays them.
+- The head cannot turn from a lip sync file: it holds shapes only, and the game starts no motion of the body with it (`37c760`;
+  **code**). A nod needs an `.xsm` emotion.
 - Non-human heads (Teladi, Paranid, Boron) are not measured: the tracker finds no face in them; they get the human average
   and their own shapes by name.
 - The recording of the camera is not kept: a later change of strength works on the curves, a recording made anew needs a

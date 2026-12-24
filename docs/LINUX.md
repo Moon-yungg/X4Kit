@@ -18,6 +18,14 @@ and the MCP server are the same file: `X4Kit.Linux.AppImage cli <arguments>`, `X
 - The game's own folder (saves, extensions, log): `~/.config/EgoSoft/X4`, or Proton's `Documents/Egosoft/X4`.
 - "Test in the game": Linux' `X4` by itself or through Steam; Windows' `X4.exe` through Steam only, which has Proton.
 
+## 3D
+
+Chromium's own way to the graphics card fails on some desktops: "Error creating WebGL context" was reported from Bazzite 45 (24 Dec 2026, cause
+not known). `linux/graphics.cjs` looks after the start whether the page gets WebGL 2. If not, X4Kit starts itself again, first with X11 (XWayland), then
+drawn by the processor, and keeps what worked in `graphics.json` of its data folder until Electron's version changes. By hand:
+`X4Kit.Linux.AppImage --graphics default|x11|software`. Started in a terminal it prints what Chromium says about the card. To try it: `X4KIT_TEST_NO_3D=default,x11`
+makes those ways count as failed (done in WSL; whether it helps on the reporter's computer is open).
+
 ## How it is made
 
 | Part | Windows | Linux |

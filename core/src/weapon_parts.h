@@ -11,6 +11,7 @@
 namespace x4 {
 
 // where each part of the weapon stands when it is ready to fire: the component's places plus what "turret_active" adds
+bool ready_pose(std::string_view animation);  // the one a turret stands in while it may fire
 std::map<std::string, Transform> weapon_pose(const Model& model, const std::vector<AniTrack>& animations);
 // which parts a new weapon keeps: the still one, those with a <restriction> and the ones its muzzles hang on
 std::vector<WeaponPart> weapon_parts(const pugi::xml_node& component, const Model& model, const std::map<std::string, Transform>& pose);

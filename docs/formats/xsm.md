@@ -12,8 +12,8 @@ Game 8.00 (version.dat 800), the 7 Egosoft DLCs active, 2026-12-21.
   motion exported to glTF and shown on the game's actor walks, sits and smiles as the game's names say (editor, Blender
   5.3), and 1006 of 1037 used motions come back from glTF within 0.022 degrees and 0.01 cm (`motion check --roundtrip`;
   the other 31 are for kinds of character without a body or a face of their own here, or move shapes no head has).
-- How the game blends, retargets (`retargetanim="false"` exists, so it does by default) and extracts root motion: **not
-  known**; only the running game shows it.
+- How the game blends, retargets, moves the character and plays lip sync: **code** (X4.exe 9.00, `scripts/re/exe/`; "In the
+  game" below), not watched in the running game.
 
 Names of chunks and fields: EMotionFX's own, checked against O3DE's public source (`Gems/EMotionFX/.../Importer/
 MotionFileFormat.h`, `SharedFileFormatStructs.h`, `ChunkProcessors.cpp`; Apache-2.0 OR MIT), whose newer format keeps
@@ -47,17 +47,42 @@ scale rotations at 20 bytes, which matches 146 game files exactly. The game cann
 
 - A bone's keys are its **local** transform, as the actor's node (`formats/xac.md`): the same quaternion convention, the
   same left-handed centimetres. A bone without keys holds its pose value. The pose is the first frame; the "bind" values
-  are those of the 3ds Max scene at export, not the actor's bind pose (they differ in the legs of a walk).
+  are the rest of the skeleton the keys were made on, which need not be that of the actor who plays them (they differ in the
+  legs of a walk). The game works with the difference ("In the game"), so they must be right.
 - 1089 files give mirrored finger and toe tips (`*Nub`, scale -1) and scaled helpers (`te_body02`, x10): nothing visible
   hangs on them; X4Kit leaves them out of glTF and writes them as they are.
 - `Bip01` carries the travel over the floor: the walk goes 1.31 m forward in its 1.1 s, a sitting down moves 43 cm down.
-  The game's names `reposition="false"` and `<offset>` of components belong to that.
+  What becomes of the travel is told by `reposition` and `<offset>` in the component ("In the game").
 - Mixed animations (`mix="1"`, gestures like `anim_mix_nod_ar_01`) hold only the bones they move: one bone for a nod.
 - Morph tracks are face shapes by their name in the head (`Ter_m_cau.mt_smile`, `arm.emote_blink`): heads differ in
   their names, and a motion moves only heads that have them. The game's `emote_blink_ar_ma_01` and most `*_ar_fe_01`
   emotions name shapes (`arm.*`, `arf.*`) that no head used by a character macro has now: they move nothing.
 - Lip sync files name no shape: each track is a **sound** (phoneme set, one bit: 1 rest ... 2048), and moves every shape
-  of the head whose phoneme mask shares the bit (`arm.phon_m_b_p_x`). Their keys are not on 30 frames a second.
+  of the head whose phoneme mask shares the bit (`arm.phon_m_b_p_x`). A shape for several sounds takes the average of their
+  tracks. Named tracks would play there, too ("In the game"). Their keys are not on 30 frames a second.
+
+## In the game
+
+**Code** (X4.exe 9.00) unless marked. "Rest" is the actor's bind pose.
+
+- **Retargeting** (`15b9040`), on by default: position = the motion's + the actor's rest - the motion's bind; scale likewise;
+  rotations are not touched. So the lengths are those of the character, the angles those of the file. The bone root keeps the
+  motion's position (plus the actor file's retarget root offset on the up axis, 0 in all 601 actors: data), so its height is not
+  adapted. With `retargetanim="false"` (102 in the merged components: data) the motion's numbers count as they are.
+- **Bones without a track** keep the rest pose, or what the layers below gave (`15c1270`, `15b9040`). A bone with one takes
+  position, rotation and scale from it.
+- **Layers** (`15c0d70`, `15c0ec0`, `15c0f90`) go by priority, a new one above equal ones. One that is not mixed removes at full
+  weight what is below it. A mixed one **overwrites** the bones it names, it is not added on top. An actor without the bone root
+  plays no skeletal motion at all (`12a4c20`).
+- **Travel** (`15cc8a0`, `15c5230`, `37b7d0`): with `reposition` true (the default) it stays in the pose, and `<offset>` moves the
+  character afterwards (`initial="1"`: before the start). With `reposition="false"` (54: data) it is taken out of the pose and moves
+  the character, but only while the character passes a check whose meaning is not known (**guess**: that it walks by itself);
+  else it counts as true. The walking code (`6c2cf0`) reads the place after the animation, so a walk's speed comes from its file.
+- **Lip sync and faces** (`15cc190`, `1590010`): a shape **without** phonemes takes the track of its name, in a lip sync file as
+  well. A shape **with** phonemes takes only sounds: the average of all tracks that share one with it and have keys, 0 when there
+  is none. A shape that `<facemods>` sets is skipped. A lip sync file is `.xpm`, shapes only: nothing in it turns the head
+  (`37c760`).
+- `max error` reduces nothing: the threshold it is held against starts at -1. One flag that might turn it on was not followed.
 
 ## Into glTF and back
 

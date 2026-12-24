@@ -6,8 +6,8 @@
 const { createHash } = require("node:crypto");
 const { createWriteStream, existsSync, readFileSync, rmSync, writeFileSync, renameSync, chmodSync, accessSync, constants } = require("node:fs");
 const { once } = require("node:events");
-const { spawn } = require("node:child_process");
 const path = require("node:path");
+const { again } = require("./again.cjs");
 
 const kReleases = "https://github.com/Moon-yungg/X4Kit-Releases/releases/";
 const kEvery = 6 * 3600 * 1000;  // between two looks of its own
@@ -183,11 +183,6 @@ class Updates {
     }
     start(this.image, args);
   }
-}
-
-// (once this X4Kit is gone: until then the new one would find it open)
-function again(file, args) {
-  spawn("/bin/sh", ["-c", 'while kill -0 "$1" 2>/dev/null; do sleep 0.1; done; shift; exec "$@"', "sh", String(process.pid), file, ...args], { detached: true, stdio: "ignore", cwd: "/" }).unref();
 }
 
 module.exports = { Updates, parseFeed, compareVersions, isUpdate };

@@ -183,8 +183,14 @@ std::vector<float> merged_times(const std::vector<const std::vector<float>*>& al
 
 // ---- the game's motions and clips ----
 
-MotionClip clip_of(const Motion& m, const XacActor* head) {
+MotionClip clip_of(const Motion& m, const XacActor* head, const XacActor* body) {
     MotionClip c;
+    std::map<std::string, std::array<float, 3>> rest;  // of the bones that are fitted: all but the root
+    if (body) {
+        const auto root = root_bone(*body);
+        for (auto& n : body->nodes)
+            if (auto name = lower(n.name); name != root) rest.try_emplace(std::move(name), n.position);
+    }
     c.name = m.motion_name;
     c.fps = static_cast<float>(m.fps ? m.fps : 30);
     c.duration = m.duration();
@@ -197,6 +203,9 @@ MotionClip clip_of(const Motion& m, const XacActor* head) {
         }
         MotionClip::Bone t;
         t.bone = b.name;
+        std::array<float, 3> fit{};
+        if (auto it = rest.find(lower(b.name)); it != rest.end())
+            for (std::size_t k = 0; k < 3; ++k) fit[k] = it->second[k] - b.bind_position[k];
         Q last;
         auto turn = [&](const std::array<float, 4>& v, float time) {
             Q q = mirrored(unit(Q{v[0], v[1], v[2], v[3]}));
@@ -207,7 +216,7 @@ MotionClip clip_of(const Motion& m, const XacActor* head) {
         };
         auto place = [&](const std::array<float, 3>& v, float time) {
             t.position_times.push_back(time);
-            put(t.positions, V3{v[0] * 0.01, v[1] * 0.01, v[2] * -0.01});
+            put(t.positions, V3{(v[0] + fit[0]) * 0.01, (v[1] + fit[1]) * 0.01, (v[2] + fit[2]) * -0.01});
         };
         for (auto& k : b.rotations) turn(k.value, k.time);
         for (auto& k : b.positions) place(k.value, k.time);
@@ -215,7 +224,13 @@ MotionClip clip_of(const Motion& m, const XacActor* head) {
         if (b.positions.empty()) place(b.pose_position, 0);
         c.bones.push_back(std::move(t));
     }
-    // a sound of speech moves every shape of the head that is made for it; a shape for several sounds takes the strongest
+    // a sound of speech moves every shape of the head that is made for it; a shape for several sounds takes their average, and
+    // one that is made for sounds does not listen to a track of its own name (X4.exe 9.00, 15cc190)
+    std::set<std::string> spoken;
+    if (head)
+        for (auto& set : head->morphs)
+            for (auto& x : set.targets)
+                if (x.phonemes) spoken.insert(lower(x.name));
     std::map<std::string, std::vector<const MorphMotion*>> by_shape;
     std::vector<std::string> order;
     auto add = [&](const std::string& name, const MorphMotion& t) {
@@ -223,8 +238,10 @@ MotionClip clip_of(const Motion& m, const XacActor* head) {
         by_shape[name].push_back(&t);
     };
     for (auto& t : m.morphs) {
-        if (!t.phonemes) add(t.name, t);
-        else if (head && t.max != t.min)
+        if (!t.phonemes) {
+            if (!spoken.contains(lower(t.name))) add(t.name, t);
+        }
+        else if (head && !t.keys.empty())
             for (auto& set : head->morphs)
                 for (auto& x : set.targets)
                     if (x.phonemes & t.phonemes) add(x.name, t);
@@ -242,9 +259,9 @@ MotionClip clip_of(const Motion& m, const XacActor* head) {
         for (auto& v : times) all.push_back(&v);
         t.times = merged_times(all);
         for (float at : t.times) {
-            double w = -1e9;
-            for (std::size_t i = 0; i < times.size(); ++i) w = std::max(w, number_at(times[i], weights[i], at));
-            t.weights.push_back(static_cast<float>(w));
+            double w = 0;
+            for (std::size_t i = 0; i < times.size(); ++i) w += number_at(times[i], weights[i], at);
+            t.weights.push_back(static_cast<float>(w / static_cast<double>(times.size())));
         }
         c.morphs.push_back(std::move(t));
     }

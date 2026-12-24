@@ -105,8 +105,7 @@ std::shared_ptr<const Animations::Person> Animations::person(const AnimationCont
     const auto m = x4::read_character_macro(*macros, macro);
     if (!m) throw x4::MessageError({x4::L("There is no NPC %1."), {macro}});
     auto p = std::make_shared<Person>();
-    std::string where;
-    p->skeleton = x4::load_actor(*ctx.base, *macros, macro, "", where);
+    p->skeleton = x4::load_skeleton(*ctx.base, *macros, macro);
     p->face = x4::character_face(*ctx.base, *macros, macro);
     p->component = m->component;
     std::lock_guard lock(mutex_);
@@ -153,6 +152,12 @@ std::shared_ptr<const std::vector<x4::GameAnimation>> Animations::game(const Ani
     return game_ = std::move(all);
 }
 
+bool Animations::fitted(const AnimationContext& ctx, const std::string& path, const std::string& component) {
+    const auto all = game(ctx);
+    const auto it = std::find_if(all->begin(), all->end(), [&](auto& a) { return a.path == path; });
+    return it == all->end() || it->fitted(component);
+}
+
 json Animations::handle(const AnimationContext& ctx, const std::string& method, const json& params) {
     if (method == "animation.list") {
         json list = json::array();
@@ -195,7 +200,7 @@ json Animations::handle(const AnimationContext& ctx, const std::string& method, 
         const auto character = params.value("character", std::string());
         std::shared_ptr<const Person> who;
         if (!character.empty() && !character.ends_with(".xac")) who = person(ctx, character);
-        return packed(x4::clip_of(m, who && who->face.head ? &*who->face.head : nullptr));
+        return packed(x4::clip_of(m, who && who->face.head ? &*who->face.head : nullptr, who && fitted(ctx, path, who->component) ? &who->skeleton : nullptr));
     }
     if (method == "animation.export") {
         // the whole NPC with it, for Blender and other programs
@@ -217,12 +222,13 @@ json Animations::handle(const AnimationContext& ctx, const std::string& method, 
             if (!head && !a.morphs.empty()) head = &a;
         }
         auto g = x4::join_characters(std::move(parts));
+        const auto who = person(ctx, character);
         x4::MotionClip whole;
         std::string stem;
         for (auto& p : params.value("paths", json::array())) {
             const auto path = x4::normalize_path(p.get<std::string>());
             if (!ctx.game->find(path)) throw x4::MessageError({x4::L("The file %1 is missing."), {path}});
-            auto c = x4::clip_of(x4::read_motion(x4::read_whole(*ctx.game, path)), head);
+            auto c = x4::clip_of(x4::read_motion(x4::read_whole(*ctx.game, path)), head, fitted(ctx, path, who->component) ? &who->skeleton : nullptr);
             const auto name = path.substr(path.rfind('/') + 1);
             stem += (stem.empty() ? "" : " + ") + name.substr(0, name.rfind('.'));
             whole.duration = std::max(whole.duration, c.duration);

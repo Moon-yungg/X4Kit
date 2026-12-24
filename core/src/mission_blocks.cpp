@@ -1,6 +1,7 @@
 // What can be put into a mission: single actions for any script, and the steps and frame of missions of one's own. Each
 // follows a passage of Egosoft's scripts, named in `example` and docs/MISSIONS.md. The result is checked against the
 // game's schema (mission.cpp); whether it plays well is not something a check can say.
+#include "entities/entities.h"
 #include "mission_script.h"
 
 namespace x4 {
@@ -532,6 +533,7 @@ const std::vector<MissionBlock>& mission_blocks() {
                      "md/gmc_improve_station_defences.xml: Report_Conman_Manager_Commhander, ..._Nextsection"});
         b.push_back({"pause", L("Let time pass"), L("The mission goes on by itself after this time."), "step", {task, time(86400)},
                      "md/scenario_advanced.xml: set_objective action=\"objective.wait\""});
+        for (auto& block : b) add_help("mission." + std::string(block.id), "mission.*", block.fields);
         return b;
     }();
     return blocks;
@@ -543,12 +545,14 @@ const std::vector<Field>& new_mission_fields() {
         for (auto& l : kLevelNames) difficulty.choices.push_back({"level." + l, "level." + l});
         Field who{.key = "relation", .label = L("Offered to"), .type = FieldType::Choice};
         who.choices = {{"any", L("everybody")}, {"noenemy", L("everybody but enemies")}, {"friend", L("friends of the faction")}};
-        return std::vector<Field>{
+        std::vector<Field> all{
             text_field("name", L("Name")), text_field("description", L("Description")), difficulty,
             ref_field("faction", L("Faction"), "faction", false, L("Who offers it, at one of its stations.")),
             ref_field("sector", L("Sector"), "sector", true, L("Empty: anywhere in the galaxy.")), who,
             number_field("minimum", L("Player needs"), 0, 1e12, "Cr"), number_field("money", L("Reward"), 0, 1e12, "Cr"),
             relation_field("reputation", L("Relation"), 0)};
+        add_help("mission.new", "mission.*", all);
+        return all;
     }();
     return fields;
 }

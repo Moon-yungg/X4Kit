@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -37,6 +38,7 @@ public:
     void add(const pugi::xml_document& doc);
 
     const std::string* raw(TextKey k) const;
+    bool voiced(std::uint32_t page) const { return voiced_.contains(page); }  // <page voice="yes">: spoken lines
     int language() const { return language_; }  // <language id>, 0 when unknown
     std::size_t size() const { return texts_.size(); }
     std::size_t skipped() const { return skipped_; }
@@ -45,6 +47,7 @@ public:
 
 private:
     std::map<TextKey, std::string> texts_;
+    std::set<std::uint32_t> voiced_;
     int language_ = 0;
     std::size_t skipped_ = 0;
     std::size_t merge_errors_ = 0;

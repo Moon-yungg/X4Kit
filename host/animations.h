@@ -35,6 +35,7 @@ private:
     std::shared_ptr<const Person> person(const AnimationContext& ctx, const std::string& macro);
     std::shared_ptr<const x4::GltfFile> file(const std::string& path);
     std::shared_ptr<const std::vector<x4::GameAnimation>> game(const AnimationContext& ctx);
+    bool fitted(const AnimationContext& ctx, const std::string& path, const std::string& component);  // the game fits its bone lengths
 
     std::mutex mutex_;  // guards what is kept
     std::shared_ptr<const x4::GameFs> people_of_;

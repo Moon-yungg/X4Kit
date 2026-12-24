@@ -28,8 +28,8 @@ void add_faction_kinds(std::vector<EntityKind>& kinds) {
         {"general", L("General"), "", {
             {.key = "name", .label = L("Name"), .type = FieldType::Name, .path = "@name"},
             {.key = "description", .label = L("Description"), .type = FieldType::Name, .path = "@description"},
-            {.key = "shortname", .label = L("Short name"), .type = FieldType::Name, .path = "@shortname"},
-            {.key = "prefixname", .label = L("Ship prefix"), .type = FieldType::Name, .path = "@prefixname"},
+            {.key = "shortname", .label = L("Ship prefix"), .type = FieldType::Name, .path = "@shortname"},
+            {.key = "prefixname", .label = L("Short form of the name"), .type = FieldType::Name, .path = "@prefixname"},
             {.key = "race", .label = L("Main race"), .type = FieldType::Ref, .path = "@primaryrace", .ref = "race"},
             {.key = "police", .label = L("Police"), .type = FieldType::Ref, .path = "@policefaction", .ref = "faction"},
             {.key = "tags", .label = L("Tags"), .type = FieldType::Tags, .path = "@tags"},
@@ -39,6 +39,12 @@ void add_faction_kinds(std::vector<EntityKind>& kinds) {
              .choices = {{"default", L("Usual")}, {"khaak", L("Kha'ak")}, {"xenon", L("Xenon")}}},
             {.key = "active", .label = L("Active from the start"), .type = FieldType::Bool, .path = "@active", .fallback = "true"},
             {.key = "relations_locked", .label = L("Relations never change"), .type = FieldType::Bool, .path = "relations/@locked"},
+            {.key = "money", .label = L("Money"), .type = FieldType::Integer, .path = "account/@amount", .unit = L("Cr"),
+             .help = L("What it has at the start of a game. Empty: it never has to count its money."), .min = 0},
+            number("construction_bias", L("Shape of its stations"), "@constructionbias", "", L("Below 1 its stations grow upwards, above 1 sideways; from 0.1 to 10. Empty: as its race builds.")),
+            {.key = "build_method", .label = L("Way of building"), .type = FieldType::Choice, .path = "buildrules/@method",
+             .help = L("Which recipes its shipyards and stations build by. Usual: those of its race."),
+             .choices = {{"", L("Usual")}, {"default", L("Standard")}, {"closedloop", L("Closed loop")}, {"recycling", L("Recycling")}}},
         }},
         {"look", L("Symbol and colour"), "factionlook", {
             {.key = "icon", .label = L("Symbol"), .type = FieldType::Ref, .path = "icon/@active", .ref = "factionicon"},
@@ -61,7 +67,10 @@ void add_faction_kinds(std::vector<EntityKind>& kinds) {
                          {.key = "name", .label = L("Name"), .type = FieldType::Name, .path = "@name"},
                          {.key = "minrelation", .label = L("Needed relation"), .type = FieldType::Number, .path = "@minrelation", .min = -1, .max = 1, .standing = true},
                          {.key = "price", .label = L("Price"), .type = FieldType::Integer, .path = "@price", .unit = L("Cr"), .min = 0},
-                         {.key = "granted", .label = L("Granted to it by"), .type = FieldType::Tags, .path = "@factions", .ref = "faction"}}},
+                         {.key = "granted", .label = L("Granted to it by"), .type = FieldType::Tags, .path = "@factions", .ref = "faction"},
+                         {.key = "description", .label = L("Description"), .type = FieldType::Name, .path = "@description",
+                          .help = L("What players read about the licence.")},
+                         {.key = "precursor", .label = L("Needs before it"), .path = "@precursor", .help = L("The licence one must have to get this one.")}}},
         }},
     };
     faction.compare = {"shortname", "prefixname", "race", "police"};
@@ -98,14 +107,15 @@ void add_faction_kinds(std::vector<EntityKind>& kinds) {
     }},
     {"body", L("People"), "stats", {
         number("height", L("Height"), "character/@height", L("m")),
-        number("walk", L("Walking speed"), "character/speed/@walk"),
-        number("slowwalk", L("Strolling speed"), "character/speed/@slowwalk"),
-        number("run", L("Running speed"), "character/speed/@run"),
+        number("walk", L("Walking speed"), "character/speed/@walk", L("m/s")),
+        number("slowwalk", L("Strolling speed"), "character/speed/@slowwalk", L("m/s")),
+        number("run", L("Running speed"), "character/speed/@run", L("m/s")),
     }},
     {"relations", L("Relations"), "rows", {
         {.key = "relations", .label = L("Relations"), .type = FieldType::Rows, .path = "relations/relation",
          .columns = {{.key = "race", .label = L("Race"), .type = FieldType::Ref, .path = "@race", .ref = "race"},
-                     {.key = "relation", .label = L("Relation"), .type = FieldType::Number, .path = "@relation", .min = -1, .max = 1, .standing = true}}},
+                     {.key = "relation", .label = L("Relation"), .type = FieldType::Choice, .path = "@relation",
+                      .choices = {{"-1", L("Dislike")}, {"0", L("Neutral")}, {"1", L("Like")}}}}},
     }}};
     kinds.push_back(race);
 }

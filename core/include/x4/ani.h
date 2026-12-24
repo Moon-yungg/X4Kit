@@ -13,9 +13,9 @@ namespace x4 {
 
 struct AniKey {
     std::array<float, 3> value{};                  // metres, or radians round x, y, z
-    std::array<std::uint32_t, 3> interpolation{};  // per axis: 1 holds, 2 straight, 5 curved
+    std::array<std::uint32_t, 3> interpolation{};  // per axis: 1 holds, 2 straight, 5 a curve with handles
     float time = 0;                                // seconds
-    std::array<std::uint8_t, 100> rest{};          // the curves' handles, as they are
+    std::array<std::uint8_t, 100> rest{};          // the curves' handles, as they are (which is which: docs/formats/ani.md)
 };
 
 struct AniTrack {
@@ -31,8 +31,7 @@ std::vector<AniTrack> read_ani(std::span<const std::uint8_t> bytes);  // throws 
 std::vector<std::uint8_t> write_ani(const std::vector<AniTrack>& tracks);
 AniTrack ani_track(const std::string& part, const std::string& animation, float duration);  // one without keys
 
-// what the first key of a track adds to the part's place; a rotation about more than one axis is not taken
-// (research: the angles turn the other way round than the component's quaternions, docs/formats/ani.md)
+// what the first key of a track adds to the part's place, its three angles turned as the game does (docs/formats/ani.md)
 Transform ani_pose(const AniTrack& track);
 
 }  // namespace x4

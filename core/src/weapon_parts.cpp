@@ -30,7 +30,6 @@ bool has_word(std::string_view s, std::string_view word) {
     const auto w = words(s);
     return std::find(w.begin(), w.end(), word) != w.end();
 }
-bool ready_pose(std::string_view animation) { return animation == "turret_active" || animation == "turretloop_active"; }
 bool firing(std::string_view animation) { return animation.find("firing") != std::string_view::npos; }
 
 void set_offset(pugi::xml_node connection, const Transform& t) {
@@ -47,6 +46,8 @@ void set_offset(pugi::xml_node connection, const Transform& t) {
 }
 
 }  // namespace
+
+bool ready_pose(std::string_view animation) { return animation == "turret_active" || animation == "turretloop_active"; }
 
 const char* to_string(WeaponPart::Role r) {
     static const char* n[] = {"still", "turns", "tilts", "recoils"};
@@ -74,10 +75,8 @@ std::map<std::string, Transform> weapon_pose(const Model& model, const std::vect
     std::function<Transform(const ModelPart&, int)> world = [&](const ModelPart& p, int depth) -> Transform {
         if (auto it = out.find(p.name); it != out.end()) return it->second;
         Transform own = p.local;
-        if (auto m = moves.find(p.name); m != moves.end()) {
-            for (std::size_t k = 0; k < 3; ++k) own.pos[k] += m->second.pos[k];
-            own.rot = (Transform{{}, own.rot} * Transform{{}, m->second.rot}).rot;
-        }
+        // (the key is turned by the connection's offset, place and all, and stands in for the part's own: X4.exe 9.00, 74c890, 746910)
+        if (auto m = moves.find(p.name); m != moves.end()) own = own * p.within.inverse() * m->second;
         const auto parent = by_name.find(p.parent);
         if (parent != by_name.end() && depth < 32) own = world(*parent->second, depth + 1) * own;
         return out[p.name] = own;

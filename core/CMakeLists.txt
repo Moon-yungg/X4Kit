@@ -9,6 +9,7 @@ add_library(x4_core STATIC
     src/entities/gamestarts.cpp
     src/entities/start_scripts.cpp
     src/entities/interface.cpp
+    src/entities/help.cpp
     src/ui_look.cpp
     src/ui_files.cpp
     src/ui_menu.cpp

@@ -124,6 +124,8 @@ struct Resolver {
         return opt.fallback ? opt.fallback->raw(k) : nullptr;
     }
 
+    bool voiced(std::uint32_t page) const { return db.voiced(page) || (opt.fallback && opt.fallback->voiced(page)); }
+
     bool full() const { return out.size() >= opt.max_length; }
 
     void run(std::string_view s, std::uint32_t page, int depth) {
@@ -185,7 +187,7 @@ struct Resolver {
                 continue;
             }
             if (c == '{') {
-                if (auto r = ref_at(s, i); r && !(r->same_page && page == 0)) {
+                if (auto r = ref_at(s, i); r && !(r->same_page && !voiced(page))) {  // {,id}: only in spoken lines
                     TextKey k = r->key;
                     if (r->same_page) k.page = page;
                     if (depth >= opt.max_depth || expansions >= kMaxExpansions) {
@@ -265,6 +267,7 @@ TextDb TextDb::load(const GameFs& fs, int lang) {
                 TextDb extra;
                 extra.add(*doc);
                 for (auto& [k, v] : extra.texts_) db.texts_.try_emplace(k, v);
+                db.voiced_.insert(extra.voiced_.begin(), extra.voiced_.end());
             } catch (const Error&) {  // (an unreadable default file only leaves its texts out, as it would in the game)
             }
         }
@@ -280,6 +283,7 @@ void TextDb::add(const pugi::xml_document& doc) {
     if (auto lid = parse_u32(root.attribute("id").value()); lid && *lid <= 999) language_ = static_cast<int>(*lid);
     for (auto page : root.children("page")) {
         auto pid = parse_u32(page.attribute("id").value());
+        if (pid && page.attribute("voice").as_bool()) voiced_.insert(*pid);
         for (auto t : page.children("t")) {
             auto tid = parse_u32(t.attribute("id").value());
             if (!pid || !tid) {

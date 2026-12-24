@@ -50,6 +50,19 @@ Written as `md/<file>.xml` of the mod; the script's name is `X4K_<mod>_<file>`, 
 
 All but the empty one write a line into the game's log (`debug_text`, filter `scripts`), to see them at work.
 
+## What the game asks of a mission script
+
+Read in X4.exe 9.00 (**code**: `11200c0`, `1110290`, `1115eb0`), not watched running:
+
+- A script needs a name that is no keyword. Two files with the same script name: the later one is **skipped** whole. Without `<cues>` nothing happens, and
+  nothing is said.
+- A cue needs a name without `.` that is no keyword, once in a script: the second is refused. Case counts.
+- `instantiate` without an event and without `checkinterval` is switched off. `checktime` beside an event does nothing. `<delay>` needs a value.
+- Two `<actions>` or `<delay>` in one cue: only the first is read, so X4Kit joins neighbours when it takes a step out.
+- `md.Setup.Start` is signalled at a new game and at every load: a new mission starts in an old savegame, too.
+
+What X4Kit writes keeps to it: script names carry the project, cue names begin with a capital, `instantiate` comes with an event or an interval.
+
 ## Names and links
 
 Recognised in every attribute that holds an expression: `ware.x`, `faction.x`, `race.x`, `macro.x`, `job.x`,
