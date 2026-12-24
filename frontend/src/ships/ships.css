@@ -43,6 +43,17 @@ fieldset.ship-import { margin: 0; border: 0; min-width: 0; }
 .ship-shell { max-height: var(--ship-shell-height); overflow: auto; }
 .ship-shell .form-note { flex: 0 0 40%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ship-pieces .form-note { flex: none; white-space: nowrap; }
+.ship-moves { display: flex; flex-direction: column; gap: var(--space-4); padding-bottom: var(--space-8); }
+.ship-moves .form-control > .ui-select { flex: 1 1 var(--ship-move-when); min-width: 0; }
+.ship-moves .form-control > .ui-checkbox { flex: none; white-space: nowrap; }
+.ship-moves .form-control > .ui-input:not(.ui-select) { flex: none; width: var(--ship-move-number); }
+.ship-moves code { user-select: text; overflow-wrap: anywhere; }
+.ship-move { padding: var(--space-4) 0; border-radius: var(--radius-field); }
+.ship-move-what { flex: 1 1 var(--ship-move-when); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ship-move-fields { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-16); padding: var(--space-2) var(--space-8) var(--space-2) var(--space-24); }
+.ship-move-label { width: var(--ship-move-label); color: var(--text-dim); }
+.ship-move-fields label { display: inline-flex; align-items: center; gap: var(--space-8); }
+.ship-move-fields .ui-input { width: var(--ship-move-number); }
 .ship-pick-preview { display: flex; align-items: center; justify-content: center; padding: var(--space-16); }
 .ship-new { padding: 0 var(--space-8) var(--space-8); }
 .ship-new { display: flex; flex-direction: column; gap: var(--space-4); }

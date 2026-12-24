@@ -36,6 +36,8 @@ json field_json(const x4::Field& f, int game) {
     if (!f.help.empty()) j["help"] = f.help;
     if (f.readonly) j["readonly"] = true;
     if (f.standing) j["standing"] = true;
+    if (f.percent) j["percent"] = true;
+    if (f.bar) j["bar"] = true;
     if (f.ungrouped) j["ungrouped"] = true;
     if (f.optional) j["optional"] = true;
     if (f.share) j["share"] = true;

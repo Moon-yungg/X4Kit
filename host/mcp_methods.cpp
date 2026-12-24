@@ -59,6 +59,8 @@ const std::vector<McpMethod>& mcp_methods() {
         {"report.addVersion", "{folder}", "reads and keeps the values of another copy of the game"},
         {"report.compare", "{before, after, lang}", "what changed between two kept versions, and what of it the mod changes too"},
 
+        {"map.clusterUses", "{cluster: macro or connection, lang}", "what hangs on a cluster: game starts, scripts, stations, jobs; pending: ask again for the scripts"},
+        {"map.takeOutCluster", "{connection}", "deletes a cluster, also one of the game: read map.clusterUses to the user first, it can break missions and game starts", true},
         {"map.addCluster", "{name, x, z, like, sunlight, economy, security, lang}", "a new cluster with a sector", true},
         {"map.addSector", "{cluster, name, sunlight, economy, security, lang}", "a new sector in a cluster of the mod", true},
         {"map.addGate", "{from, to}", "a pair of gates between two sectors", true},
@@ -126,7 +128,7 @@ const std::vector<McpMethod>& mcp_methods() {
         {"ship.templates", "{kind: ship | module | weapon | cockpit, lang}", "what an own 3D model can be built like"},
         {"ship.template", "{kind, ware, glb?: false, seat?: false}", "a template's points and parts, and which of them can give way (shell)"},
         {"ship.preview", "{kind, path, options}", "how a model fits its template: points, checks, notes; not written"},
-        {"ship.import", "{kind, path, options: {id, like, name, description, forward, up, fit, scale, points?, pieces?, bullet?, factions?, shell?, cockpit?, ships?}, again?, lang}", "an own .glb, .gltf, .fbx or .obj as a ship, station module, weapon, bridge, cockpit or room", true},
+        {"ship.import", "{kind, path, options: {id, like, name, description, forward, up, fit, scale, points?, pieces?, clips?, poses?, bullet?, factions?, shell?, cockpit?, ships?}, again?, lang}", "an own .glb, .gltf, .fbx or .obj as a ship, station module, weapon, bridge, cockpit or room", true},
         {"ship.reimport", "{kind, id, path?, lang}", "reads the model again, or another file for it from now on", true},
         {"ship.list", "{kind}", "the mod's imported ones"},
         {"ship.export", "{kind, ware, folder}", "one of the game's as a new .glb with its points", true},

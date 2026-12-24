@@ -3,6 +3,8 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type SyntheticEvent } from "react";
 import { request } from "../bridge";
 import { gameLanguage, useGame, useGeneration } from "../game";
+import { ClusterRemoval } from "../map/ClusterRemoval";
+import { useMainGalaxy } from "../map/galaxyChoice";
 import { t } from "../i18n";
 import { Glyph } from "../icons";
 import { shortcutText } from "../shell/commands";
@@ -10,7 +12,7 @@ import { fail, saveDocument } from "../shell/documents";
 import { askRemoval } from "../shell/questions";
 import { reading, untilReloaded, useWorking } from "../shell/reload";
 import { closeDocument, openDocument, pinDocument } from "../shell/workbench";
-import { Button, Checkbox, cx, Dialog, EmptyState, ErrorState, GameText, IconButton, Section, Skeleton, Spinner, TextField, toast, Toolbar, ToolbarSpacer, ToolbarText } from "../ui";
+import { Button, Checkbox, cx, Dialog, EmptyState, ErrorState, GameText, IconButton, plainText, Section, Skeleton, Spinner, TextField, toast, Toolbar, ToolbarSpacer, ToolbarText } from "../ui";
 import { currentValue, discard, endStep, entityDoc, forgetSaved, isDirty, justSaved, redo, refusalOf, setField, setFields, undo, useDraft, useSaving } from "./drafts";
 import { EntityIcon } from "./EntityIcon";
 import { Refused } from "./fields";
@@ -141,6 +143,7 @@ function wholeStation(kind: string, id: string, entity: Entity): { plan?: string
 }
 
 export function EntityDocument({ kind: kindId, id }: { kind: string; id: string }) {
+  useMainGalaxy(kindId === "gamestart");  // (which sections a start shows depends on it)
   useKinds();
   const kind = kindById(kindId);
   const doc = entityDoc(kindId, id);
@@ -211,12 +214,12 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
     if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) || input.value.trim()) return;
     const key = input.closest("[data-field]")?.getAttribute("data-field") ?? "";
     const field = kind.sections.flatMap((s) => s.fields).find((f) => f.key === key);
-    if (field?.type === "name" && value(key).text) toast(t("%1 cannot be empty: the old text stays.", t(field.label)), { severity: "warning" });
+    if (field?.type === "name" && !field.optional && value(key).text) toast(t("%1 cannot be empty: the old text stays.", t(field.label)), { severity: "warning" });
   };
 
   return (
     <div className="entity-page" onBlur={(e) => (emptied(e), endStep(doc))} onKeyDown={(e) => e.key === "Enter" && e.target instanceof HTMLInputElement && emptied(e)}>
-      <Toolbar label={name} className="entity-toolbar">
+      <Toolbar label={plainText(name)} className="entity-toolbar">
         <Button icon={Glyph.Save} variant={dirty ? "primary" : "default"} disabled={!dirty || saving || working} title={shortcutText("Ctrl+S")} onClick={() => void saveDocument(doc)}>{t("Save")}</Button>
         <Button icon={Glyph.Discard} variant="quiet" disabled={!dirty || saving} onClick={() => discard(doc)}>{t("Discard")}</Button>
         <IconButton icon={Glyph.Undo} label={t("Undo")} disabled={!draft.past.length} onClick={() => undo(doc)} />
@@ -228,6 +231,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
         {(added || !fixedPlaces.has(kindId)) && (
           <Button icon={Glyph.Delete} variant="quiet" disabled={!project || dirty || working} onClick={() => (added ? void remove() : setDialog("remove"))}>{added ? t("Remove from mod") : t("Remove from the game")}</Button>
         )}
+        {!added && kindId === "cluster" && <Button icon={Glyph.Delete} variant="quiet" disabled={!project || dirty || working} onClick={() => setDialog("remove")}>{t("Delete cluster")}</Button>}
         <IconButton icon={Glyph.Code} label={t("What gets written")} onClick={() => setDialog("patch")} />
       </Toolbar>
       <Refused.Provider value={refusalOf(doc)}><div className="entity-scroll" inert={working}>
@@ -281,7 +285,10 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
         </Cards>
         </EntityPlace.Provider>
       </div></Refused.Provider>
-      {dialog === "remove" && (
+      {dialog === "remove" && kindId === "cluster" && (
+        <ClusterRemoval cluster={id} name={plainText(name)} doc={doc} onClose={() => setDialog("")} onDone={() => (discard(doc), closeDocument(doc))} />
+      )}
+      {dialog === "remove" && kindId !== "cluster" && (
         <Dialog title={t("Remove %1 from the game?", name)} role="alertdialog" size="narrow" onClose={() => setDialog("")}
           footer={<><Button onClick={() => setDialog("")}>{t("Cancel")}</Button><Button variant="primary" onClick={() => {
             setDialog("");

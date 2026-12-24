@@ -40,6 +40,7 @@
 .map-side .section-title:first-child { margin-top: 0; }
 .map-side-title { font-size: var(--font-20); }
 .map-side-buttons { display: flex; flex-wrap: wrap; gap: var(--space-8); margin: var(--space-8) 0; }
+.map-share { --number-bar-box: 72px; }
 .map-note { margin: 0; color: var(--text-dim); }
 .map-row, .map-legend { display: flex; align-items: center; gap: var(--space-8); min-height: 24px; flex: none; }
 .map-legend { border: 0; padding: 0 var(--space-4); border-radius: var(--radius-field); background: none; text-align: left; cursor: pointer; }
@@ -56,3 +57,16 @@
 .map-clash circle { fill: var(--warning); }
 .map-clash text { fill: var(--bg); font-size: var(--font-16); text-anchor: middle; }
 .map-side .clash { flex: none; margin-bottom: var(--space-12); }
+
+/* deleting a cluster of the game: the warning before all else */
+.cluster-danger { display: flex; align-items: flex-start; gap: var(--space-12); padding: var(--space-16); border: 2px solid var(--danger); border-radius: var(--radius-card); background: var(--danger-soft); }
+.cluster-danger .ui-glyph { color: var(--danger); font-size: calc(var(--font-14) * 2); line-height: 1; }
+.cluster-danger-title { font-size: var(--font-20); }
+.cluster-danger p { margin: var(--space-4) 0 0; }
+.cluster-uses { min-height: 0; overflow: auto; }
+.cluster-use { display: flex; justify-content: space-between; gap: var(--space-8); padding: var(--space-4) 0; }
+.cluster-uses > div.cluster-use > span:first-child { padding-left: var(--space-16); }
+.cluster-uses summary.cluster-use { cursor: pointer; list-style: none; }
+.cluster-uses summary .ui-glyph { display: inline-block; width: var(--space-16); font-size: var(--font-10); }
+.cluster-uses details[open] > summary .ui-glyph { rotate: 90deg; }
+.cluster-uses ul { margin: 0; padding: 0 0 var(--space-8) var(--space-16); color: var(--text-dim); }

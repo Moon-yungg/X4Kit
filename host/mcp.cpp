@@ -55,7 +55,7 @@ const std::vector<Tool>& tools() {
     static const json kind = text("a kind's id from entity_kinds, e.g. ware, ship, job, faction"), id = text("the entity's id");
     static const json model_kind = {{"type", "string"}, {"enum", {"ship", "module", "weapon", "cockpit"}}, {"description", "ship (default), module (station module, also docks and shipyards), weapon (also turrets) or cockpit (a large ship's bridge, a small ship's cockpit, a room of a station)"}};
     static const json changes = object("field: value. A value is a string, number or boolean; null empties it; a list is an array of {column: value} and replaces the whole list. Names and descriptions are plain words in `lang`");
-    static const json options = object("{id, like (ware of the template), name, description, forward: \"+z\", up: \"+y\", fit: true, scale: 1, points?: {name: [x,y,z]}, pieces?: {object: part}, bullet?, factions?, shell?: {template part: keep | solid | drop}, cockpit?: true (a small ship keeps the template's seat and cockpit), ships?: [macros that get a small ship's cockpit]}");
+    static const json options = object("{id, like (ware of the template), name, description, forward: \"+z\", up: \"+y\", fit: true, scale: 1, points?: {name: [x,y,z]}, pieces?: {object: part}, clips?: {animation of the file: {when, reverse?}} and poses?: {object: {when, turn: [x,y,z degrees], shift: [x,y,z metres], seconds}} (a ship's own moving parts; when: landing | always | travel | boost | script), bullet?, factions?, shell?: {template part: keep | solid | drop}, cockpit?: true (a small ship keeps the template's seat and cockpit), ships?: [macros that get a small ship's cockpit]}");
     static const std::vector<Tool> all = {
         {"x4_status", "Status", "Whether the game is read, its version, the extensions, the open mod, and whether you work in the user's X4Kit window or alone", {}, {}},
         {"x4_connect", "Connect", "Works in the X4Kit window the user has open (editor) or without it (alone). The first call of any tool picks the window if there is one",
@@ -185,10 +185,11 @@ json plain_field(const json& f) {
         if (v.is_null() || v == "" || v == false || (v.is_array() && v.empty()) || k == "path" || k == "part") continue;
         if (k == "columns") {
             for (auto& c : v) out["columns"].push_back(plain_field(c));
-        } else {
+        } else if (k != "bar") {
             out[k] = v;
         }
     }
+    if (out.contains("percent")) out["percent"] = "1 is 100 %: 0.125 for 12.5 %";  // (values go through as the file has them)
     return out;
 }
 

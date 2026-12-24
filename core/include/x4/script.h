@@ -220,6 +220,8 @@ public:
     // The scripts that name an entity. Builds the index of all scripts first when it is not there; `wait` false: nullopt
     // while another call builds it
     std::optional<ScriptUses> uses(std::string_view kind, std::string_view id, int lang, bool wait = true) const;
+    // the same for names as scripts write them ("macro.cluster_01_macro")
+    std::optional<ScriptUses> naming(const std::vector<std::string>& keys, int lang, bool wait = true) const { return uses_of(keys, {}, lang, wait); }
 
     // texts of one's own for scripts: they stand on the page X4Kit keeps for the project
     std::vector<ScriptText> texts() const;
@@ -233,6 +235,7 @@ public:
     bool own(std::string_view id) const { return missions_->own(normalize_path(id)); }
 
 private:
+    std::optional<ScriptUses> uses_of(const std::vector<std::string>& keys, const std::string& macro, int lang, bool wait) const;
     struct Index;
     std::shared_ptr<const Index> index(bool wait, double* seconds = nullptr) const;
     std::shared_ptr<const Schema> schema(bool ai) const;

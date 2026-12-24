@@ -32,6 +32,8 @@ export interface MissionValue {
   via?: string;  // set in another step
   ref?: string;  // the entity kind of a "ref"
   standing?: boolean;  // a relation, shown in points
+  percent?: boolean;  // 1 in the script is 100 %
+  bar?: boolean;  // a slider beside it
   spoken?: boolean;  // a voice recording says it
   min?: number;
   max?: number;

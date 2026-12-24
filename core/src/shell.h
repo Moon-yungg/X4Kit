@@ -33,6 +33,10 @@ std::vector<Message> shell_checks(const ShipFit& fit, const ShipTemplate& like, 
 std::string bridge_connection(const GameFs& fs, const AssetIndex& index, std::string_view macro);
 
 ShellFate shell_fate(const ShellPart& part, const ShipImportOptions& options);
+// with nothing to stand for it the template's skin stays, unless a part was chosen by hand
+ShipImportOptions shell_options(const ShipFit& fit, const ShipTemplate& like, const ShipImportOptions& options);
+// of what gives way, the largest a person bumps into: the new hull is walked on and lit as this was
+const ShellPart* stood_for(const ShipTemplate& like, const ShipImportOptions& options);
 
 // the template's component with the parts that go taken out or made unseen, and the new hull as another component's part.
 // Its <source geometry> stays the template's: that is where the parts that stay have their meshes and animations
@@ -41,5 +45,13 @@ void build_shell(pugi::xml_node component, const ShipTemplate& like, const ShipI
 void build_with_cockpit(pugi::xml_node component, const ShipTemplate& like, const ShipFit& fit, const std::string& name, const std::string& hull);
 // the component the hull lies in, which others may take parts of ("referenceable"); returns its part to be filled
 pugi::xml_node hull_component(pugi::xml_node components, const std::string& name, const std::string& geometry);
+
+// ---- own floors (floor.cpp; docs/MODELS.md, "Own floors") ----
+bool floor_name(std::string_view node);  // "floor", "floor.001", "Floor_deck", not "floorlamp"
+std::vector<Message> floor_checks(const ShipFit& fit, const ShipTemplate& like, const ShipImportOptions& options);
+// the room the floor lies in, with its people's places; returns its part to be filled
+pugi::xml_node floor_component(pugi::xml_node components, const std::string& name, const std::string& geometry, const std::vector<ShipFit::Person>& people);
+// hangs the room `floor` ("" : none) on the module's component and macro, in place of an earlier import's
+void hang_floor(pugi::xml_node component, pugi::xml_node macro, const std::string& floor);
 
 }  // namespace x4

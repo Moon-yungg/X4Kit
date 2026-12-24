@@ -9,8 +9,9 @@ import { fail, saveDocument } from "../shell/documents";
 import { gameState } from "../game";
 import { t } from "../i18n";
 import { Glyph } from "../icons";
+import { NumberBar } from "../NumberBar";
 import { useViewState } from "../services/viewState";
-import { Button, ColorField, cx, EmptyState, ErrorState, Field, IconButton, NumberField, RangeField, SearchField, Section, SidePane, Skeleton, Tabs, toast, Toolbar, ToolbarSpacer, useRowHeight } from "../ui";
+import { Button, ColorField, cx, EmptyState, ErrorState, Field, IconButton, NumberField, SearchField, Section, SidePane, Skeleton, Tabs, toast, Toolbar, ToolbarSpacer, useRowHeight } from "../ui";
 import { CockpitPreview, MapPreview, MenuPreview } from "./ColourPreview";
 import { css, setColour, setPlace, useColours, type Colour, type Colours } from "./colours";
 import { fromHex, toHex, uiRequest } from "./model";
@@ -86,10 +87,11 @@ function PlaceEditor({ place, colours, onChoose }: { place: string; colours: Col
       {!palette || !c ? <p className="form-warning">{t("The palette has no colour %1.", id)}</p> : (
         <>
           <Field label={t("Colour")}><span className="field-row"><ColorField value={toHex(c)} onChange={(hex) => change(fromHex(hex))} ariaLabel={t("Colour")} showThemeColor={false} />
-            {(["r", "g", "b"] as const).map((k) => <NumberField key={k} className="ui-input colour-number" value={c[k]} min={0} max={255} digits={0} step={1} ariaLabel={{ r: t("Red"), g: t("Green"), b: t("Blue") }[k]} onCommit={(n) => change({ [k]: n })} />)}</span>
+            {([["r", t("Red")], ["g", t("Green")], ["b", t("Blue")]] as const).map(([k, name]) => <NumberField key={k} className="ui-input colour-number" value={c[k]} min={0} max={255} digits={0} step={1} ariaLabel={name} title={name} onCommit={(n) => change({ [k]: n })} />)}</span>
           </Field>
-          <RangeField label={t("Opacity")} ariaLabel={t("Opacity")} min={0} max={255} value={c.a} onChange={(a) => change({ a })} displayValue={`${Math.round(c.a / 2.55)} %`} />
-          <RangeField label={t("Glow")} ariaLabel={t("Glow")} min={0} max={100} value={Math.round(c.glow * 100)} onChange={(g) => change({ glow: g / 100 })} displayValue={`${Math.round(c.glow * 100)} %`} />
+          {/* (the file counts 0 to 255: one decimal tells each of them apart) */}
+          <Field label={t("Opacity")}><NumberBar live label={t("Opacity")} min={0} max={100} step={1} unit="%" value={Math.round(c.a / 0.255) / 10} onCommit={(a) => change({ a: Math.round(a * 2.55) })} /></Field>
+          <Field label={t("Glow")}><NumberBar live label={t("Glow")} min={0} max={100} digits={0} step={5} unit="%" value={Math.round(c.glow * 100)} onCommit={(g) => change({ glow: g / 100 })} /></Field>
         </>
       )}
       <Field label={t("Palette colour")}>

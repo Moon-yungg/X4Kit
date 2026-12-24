@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <format>
 #include <set>
 #include <span>
 #include <utility>
@@ -110,7 +111,7 @@ struct Outline {
             if (!said.empty()) pages = said;
         }
         if (pages.empty()) return;
-        if (s.caption.empty()) s.caption = reader.text_of({pages[0], *line});
+        if (s.caption.empty()) s.caption = reader.said({pages[0], *line});
         if (pages.size() > 3) return;  // a phrase every voice has: its texts are under "Game texts"
         for (auto p : pages) {
             auto who = voices.find(p);
@@ -301,7 +302,7 @@ struct Outline {
     std::string objective_word(std::string_view action) const {
         if (!action.starts_with("objective.")) return {};
         for (auto& o : kObjectives)
-            if (action.substr(10) == o.id) return reader.text_of({1004, o.text});
+            if (action.substr(10) == o.id) return reader.said({1004, o.text});
         return action == "objective.custom" || action == "objective.none" ? std::string() : readable_name(action.substr(10));
     }
 
@@ -483,7 +484,9 @@ struct Outline {
             auto s = step("chance", L("Chance"));
             add(s, n, "chance", L("Chance"), Numbers);
             for (auto& v : s.values) {
+                v.min = 0;
                 v.max = 100;
+                v.bar = true;
                 if (v.unit.empty()) v.unit = "%";  // shown only; see edit()
             }
             keep_filled(std::move(s));
@@ -738,7 +741,7 @@ struct Outline {
             auto key = parse_text_ref(row.attribute("name").value());
             const auto had = s.values.size();
             add(s, n, "ware", L("Ware"), Refs);
-            if (s.values.size() == had) s.caption += (s.caption.empty() ? "" : ", ") + (key ? reader.text_of(*key) : readable_name(id));
+            if (s.values.size() == had) s.caption += (s.caption.empty() ? "" : ", ") + (key ? reader.said(*key) : readable_name(id));
         } else if (!ware.empty() && s.caption.empty()) {
             s.caption = readable_name(ware);
         }
@@ -1086,7 +1089,7 @@ MissionSummary MissionStore::summary(const std::string& path, const MissionScan&
     Reader reader{texts_(lang), texts_(kEnglish)};
     for (auto& k : s.variants) {
         if (!reader.db->raw(k) && !reader.english->raw(k)) continue;
-        if (auto name = reader.text_of(k); seen.insert(name).second) m.missions.push_back(name);
+        if (auto name = reader.said(k); seen.insert(name).second) m.missions.push_back(name);
     }
     // one mission names its script; a story of twenty is known by its own name
     // (nor does a developer's quoted English name a script: "mission guidance helper")
@@ -1098,7 +1101,7 @@ MissionSummary MissionStore::summary(const std::string& path, const MissionScan&
         const auto own = file.substr(0, file.rfind('.'));
         auto& group = std::find(s.groups.begin(), s.groups.end(), own) != s.groups.end() ? own : s.groups[0];
         auto row = document("libraries/missiongroups.xml")->document_element().find_child_by_attribute("group", "id", group.c_str());
-        if (auto key = parse_text_ref(row.attribute("name").value())) m.name = reader.text_of(*key);
+        if (auto key = parse_text_ref(row.attribute("name").value())) m.name = reader.said(*key);
     }
     if (m.name.empty())
         if (auto label = label_for(kScripts, script)) {
@@ -1755,6 +1758,7 @@ void MissionStore::change(EditedFiles& files, const std::string& path, const std
                     num->number.resize(num->number.find('.'));
                 }
                 if (v < now->min && !(game && game->number.starts_with("-"))) refuse("must not be negative");
+                if (p->attr == "chance" && v < 0 && !(game && game->number.starts_with("-"))) refuse("must not be negative");
                 if (p->attr == "chance" && v > 100) refuse("is more than 100");
                 if (same_number(num->number, now->text)) num->number = now->text;  // no edit for another spelling
                 if (game && same_number(num->number, game->number)) num->number = game->number;
@@ -1811,8 +1815,12 @@ std::vector<MissionProjectChange> MissionStore::project_changes(int lang) const 
     std::set<std::string> shares;  // scripts whose change is told as their share of the reward
     auto reward = [&](const MissionValue& v, const std::string& where) {  // (`where`: maybe a catalog key)
         if (!v.has_game || v.text == v.game_text) return false;
-        const std::string unit = v.unit.empty() ? "" : " " + v.unit;
-        out.push_back({kRewardScript, L("What missions pay"), where, v.key, v.label, v.game_text + unit, v.text + unit});
+        auto shown = [&](const std::string& text) {
+            double n = 0;
+            if (v.percent && std::from_chars(text.data(), text.data() + text.size(), n).ec == std::errc{}) return std::format("{:.6g} %", n * 100);
+            return v.unit.empty() ? text : text + " " + v.unit;
+        };
+        out.push_back({kRewardScript, L("What missions pay"), where, v.key, v.label, shown(v.game_text), shown(v.text)});
         return true;
     };
     const Reader names{texts_(lang), texts_(kEnglish)};

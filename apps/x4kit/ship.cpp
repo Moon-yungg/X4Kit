@@ -15,6 +15,8 @@
 #include <thread>
 
 #include "commands.h"
+#include "x4/model.h"
+#include "x4/walkmap.h"
 #include "x4/ani.h"
 #include "x4/collision.h"
 #include "x4/error.h"
@@ -302,6 +304,12 @@ void print_fit(const x4::ShipFit& fit, const x4::ShipTemplate& like) {
     print_points(fit.points);
     print_parts(fit.parts);
     for (auto& p : fit.pieces) std::cout << std::format("  piece    {:<34} {} triangles, part {}\n", p.name, p.triangles, p.part);
+    for (auto& c : fit.clips) {
+        std::cout << std::format("  clip     {:<34} {:.1f} s, moves", c.name, c.seconds);
+        for (auto& o : c.moves) std::cout << " " << o;
+        std::cout << "\n";
+    }
+    for (auto& p : fit.own) std::cout << std::format("  moves    {:<34} {}, {:.1f} s, as {}{}\n", p.object, x4::to_string(p.when), p.seconds, p.part, p.clip.empty() ? "" : ", with " + p.clip);
     for (auto& n : fit.notes) std::cout << "note: " << n.str() << "\n";
     for (auto& c : fit.checks) std::cout << "check: " << c.str() << "\n";
 }
@@ -336,6 +344,39 @@ x4::ShipImportOptions import_options(const CommandLine& a, const std::string& id
         const auto eq = p.rfind('=');
         if (eq == p.npos) throw x4::Error("--piece <object of the model>=<moving part of the template>");
         o.pieces[p.substr(0, eq)] = p.substr(eq + 1);
+    }
+    // --move-clip "<animation of the file>=<when>[,reverse]"
+    for (auto& p : option_values(a, "move-clip")) {
+        const auto eq = p.rfind('=');
+        if (eq == p.npos) throw x4::Error("--move-clip <animation of the model>=landing|always|travel|boost|script[,reverse]");
+        auto when = p.substr(eq + 1);
+        const bool reverse = when.ends_with(",reverse");
+        if (reverse) when.resize(when.size() - 8);
+        o.clips[p.substr(0, eq)] = {x4::parse_move_when(when), reverse};
+    }
+    // --move "<object>=<when>[,turn=x/y/z][,shift=x/y/z][,seconds=n]"
+    for (auto& p : option_values(a, "move")) {
+        const char* usage = "--move <object of the model>=landing|always|travel|boost|script[,turn=<x>/<y>/<z> degrees][,shift=<x>/<y>/<z> metres][,seconds=<n>]";
+        std::vector<std::string> words;
+        for (std::size_t at = 0; at <= p.size();) {
+            const auto end = std::min(p.find(',', at), p.size());
+            words.push_back(p.substr(at, end - at));
+            at = end + 1;
+        }
+        const auto eq = words[0].rfind('=');
+        if (eq == p.npos) throw x4::Error(usage);
+        x4::OwnPose pose;
+        pose.when = x4::parse_move_when(words[0].substr(eq + 1));
+        for (std::size_t i = 1; i < words.size(); ++i) {
+            auto three = [&](std::array<float, 3>& v) {
+                if (std::sscanf(words[i].c_str() + words[i].find('=') + 1, "%f/%f/%f", &v[0], &v[1], &v[2]) != 3) throw x4::Error(usage);
+            };
+            if (words[i].starts_with("turn=")) three(pose.turn);
+            else if (words[i].starts_with("shift=")) three(pose.shift);
+            else if (words[i].starts_with("seconds=")) pose.seconds = static_cast<float>(number_of(words[i].substr(8), "seconds", 0.1, x4::kMaxMoveSeconds));
+            else throw x4::Error(usage);
+        }
+        o.poses[words[0].substr(0, eq)] = pose;
     }
     o.bullet = a.get("bullet");
     o.factions = !a.has("no-factions");
@@ -375,6 +416,34 @@ int cmd_ship(const CommandLine& a, const x4::GameFsOptions& options) {
         if (!t.bullet.empty()) std::cout << "  fires " << t.bullet << "\n";
         return 0;
     }
+    if (sub == "walk" && a.pos.size() > 2) {  // where people can walk, as the game reckons it (docs/MODELS.md, "Own floors")
+        auto v = open_views(options, false);
+        std::string macro = a.pos[2];
+        for (auto w : v.with->merge_xml("libraries/wares.xml").doc->document_element().children("ware"))
+            if (macro == w.attribute("id").value()) macro = w.child("component").attribute("ref").value();
+        const auto t0 = std::chrono::steady_clock::now();
+        x4::ModelOptions with;
+        with.collision = with.connected = true, with.loadout = "none";
+        const auto model = x4::load_model(*v.with, *v.index, macro, with);
+        const auto pieces = x4::walk_pieces(model);
+        const auto map = x4::walk_map(pieces, x4::walk_rules(*v.with));
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        std::cout << std::format("{}: {} collision meshes, {} areas, {:.0f} ms\n", macro, pieces.size(), map.areas.size(), ms);
+        const auto number = [&](const x4::WalkArea& area) { return &area - map.areas.data() + 1; };
+        for (auto& area : map.areas) {
+            if (number(area) > 40) break;
+            std::cout << std::format("{:3} {:9.1f} m2  ({:.1f} {:.1f} {:.1f}) to ({:.1f} {:.1f} {:.1f})\n", number(area), area.size, area.box.min[0], area.box.min[1], area.box.min[2], area.box.max[0], area.box.max[1],
+                                     area.box.max[2]);
+            for (auto& [piece, size] : area.pieces) std::cout << std::format("      {:9.1f} m2  on {}\n", size, pieces[piece].name);
+        }
+        for (auto& at : option_values(a, "point")) {  // x,y,z: the area there
+            std::array<float, 3> p{};
+            if (std::sscanf(at.c_str(), "%f,%f,%f", &p[0], &p[1], &p[2]) != 3) throw x4::Error("--point <x>,<y>,<z>");
+            const int found = map.at(p);
+            std::cout << std::format("at {}: {}\n", at, found < 0 ? std::string("no ground") : std::format("area {}", found + 1));
+        }
+        return 0;
+    }
     if (sub == "export" && a.pos.size() > 2) {
         if (!a.has("o")) throw x4::Error("usage: ship export <ware|macro> -o out.glb");
         auto v = open_views(options, false);
@@ -409,12 +478,16 @@ int cmd_ship(const CommandLine& a, const x4::GameFsOptions& options) {
         const auto file = x4::utf8_path(a.pos[2]);
         const auto t0 = std::chrono::steady_clock::now();
         x4::SceneOptions so;
-        so.allow_outside = o.allow_outside;
+        so.allow_outside = o.allow_outside, so.clips = true;
         const auto model = x4::read_scene(file, so);
         const auto like = x4::read_ship_template(*v.with, *v.index, o.like, kind_option(a, x4::own_kind_of(*v.with, *v.index, o.like)), x4::own_cockpits(v.folder));
         if (!o.bullet.empty()) x4::weapon_bullet(*v.with, *v.index, o.bullet, like);  // (fails before the work starts)
         for (auto& [piece, part] : o.pieces)
-            if (std::none_of(like.parts.begin(), like.parts.end(), [&](auto& p) { return p.name == part; })) throw x4::Error("the template has no part " + part + " (ship points " + o.like + ")");
+            if (like.around && like.kind == x4::OwnKind::Module) {
+                if (part != x4::kFloorPart && part != x4::kHullPart) throw x4::Error("--piece <object of the model>=floor|hull");
+            } else if (std::none_of(like.parts.begin(), like.parts.end(), [&](auto& p) { return p.name == part; })) {
+                throw x4::Error("the template has no part " + part + " (ship points " + o.like + ")");
+            }
         for (auto& [part, fate] : o.shell)
             if (std::none_of(like.shell.begin(), like.shell.end(), [&](auto& p) { return p.name == part && p.what != x4::ShellPart::What::Works; }))
                 throw x4::Error("the template has no part " + part + " that may be chosen (ship points " + o.like + ")");
@@ -439,7 +512,7 @@ int cmd_ship(const CommandLine& a, const x4::GameFsOptions& options) {
                                  std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
         return 0;
     }
-    throw x4::Error("usage: ship import|export|points|templates|list|remove ... (docs/CLI.md, \"Ships\")");
+    throw x4::Error("usage: ship import|export|points|walk|templates|list|remove ... (docs/CLI.md, \"Ships\")");
 }
 
 // how the game's meshes hold their tangent frame, counted over its files: the tangent against u, and the normal's

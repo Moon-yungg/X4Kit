@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 
 #include "x4/catalog.h"
 #include "x4/error.h"
@@ -198,6 +199,8 @@ struct Loader {
     // each file is opened once, however often a turret or a shared part repeats
     std::map<std::string, std::pair<std::unique_ptr<ComponentDoc>, std::string>> components;  // or the error
     std::map<std::string, std::pair<Mesh, std::string>> meshes;
+    std::map<std::string, std::vector<AniTrack>> opening;     // by geometry: the tracks that open something
+    std::map<const ComponentDoc*, std::map<std::string, ModelDoor>> doors;  // by part, in the component's space
     struct Macro {
         std::optional<ResolvedMacro> found;
         std::string error;
@@ -321,6 +324,123 @@ struct Loader {
         return out;
     }
 
+    // what opens a door, in the order it is looked for. "activating" is any switch's word and counts where somebody sets it off
+    static constexpr std::array<std::string_view, 4> kOpening = {"activating", "doors_opening", "cockpit_opening", "dockingbay_opening"};
+
+    const std::vector<AniTrack>& opening_of(const std::string& geometry) {
+        auto [it, fresh] = opening.try_emplace(geometry);
+        const auto* vf = fresh ? fs.find(geometry + ".ani") : nullptr;
+        if (!vf) return it->second;
+        try {
+            it->second = read_ani(fs.read(vf->base ? *vf->base : vf->patches.back()));
+            std::erase_if(it->second, [](auto& a) { return std::ranges::find(kOpening, normalize_path(a.animation)) == kOpening.end(); });
+        } catch (const Error&) {  // (a mod's broken file: its doors stay shut)
+            it->second.clear();
+        }
+        return it->second;
+    }
+
+    // The doors of a component. What sets one off stands on it, on the part it is taken from (<part ref>: every ship's lift
+    // doors are interiors_arg_airlock_01_body), or on another part of its connection group, which moves together.
+    const std::map<std::string, ModelDoor>& doors_of(const ComponentDoc& c) {
+        auto [it, fresh] = doors.try_emplace(&c);
+        auto& out = it->second;
+        if (!fresh) return out;
+        struct Leaf {
+            const ComponentDoc::Connection* con;
+            pugi::xml_node part;
+            const AniTrack* track = nullptr;
+            std::set<std::string> tags;
+            std::string group, id;
+        };
+        std::map<std::string, Leaf> leaves;  // by part
+        std::map<std::string, std::pair<bool, bool>> groups;  // -> whoever is near, whoever uses it
+        for (auto& con : c.connections)
+            for (auto part : con.node.child("parts").children("part")) {
+                Leaf leaf{&con, part};
+                const std::string name = normalize_path(part.attribute("name").as_string());
+                auto take = [&](const ComponentDoc& from, const pugi::xml_node& node, const std::string& as) {
+                    for (auto& t : words(node.attribute("tags").as_string())) leaf.tags.insert(t);
+                    if (const auto g = words(node.attribute("group").as_string()); leaf.group.empty() && !g.empty()) leaf.group = *g.begin();
+                    if (leaf.track || from.geometry.empty()) return;
+                    for (auto state : kOpening)
+                        for (auto& a : opening_of(from.geometry))
+                            if (!leaf.track && normalize_path(a.part) == as && normalize_path(a.animation) == state) leaf.track = &a;
+                };
+                take(c, con.node, name);
+                const std::string ref = part.attribute("ref").as_string();
+                if (const auto dot = ref.find('.'); dot != std::string::npos)
+                    if (auto* rc = component(ref.substr(0, dot)))
+                        for (auto& rcon : rc->connections)
+                            for (auto rpart : rcon.node.child("parts").children("part"))
+                                if (normalize_path(rpart.attribute("name").as_string()) == normalize_path(ref.substr(dot + 1)))
+                                    take(*rc, rcon.node, normalize_path(ref.substr(dot + 1)));
+                if (!leaf.group.empty()) {
+                    auto& g = groups[leaf.group];
+                    g.first |= leaf.tags.contains("trigger_nearby"), g.second |= leaf.tags.contains("trigger_interact");
+                }
+                leaves.try_emplace(name, std::move(leaf));
+            }
+        std::map<std::string, ModelDoor> kinds;  // by id: all but the way
+        for (auto& [name, leaf] : leaves) {
+            if (!leaf.track || !std::isfinite(leaf.track->duration) || leaf.track->duration <= 0) continue;
+            const std::string state = normalize_path(leaf.track->animation);
+            bool near = leaf.tags.contains("trigger_nearby"), use = leaf.tags.contains("trigger_interact");
+            if (!near && !use && !leaf.group.empty()) near = groups[leaf.group].first, use = groups[leaf.group].second;
+            if (state != kOpening[0]) near |= state == kOpening[1] && !use, use = !near;  // (the game's code opens these)
+            if (!near && !use) continue;
+            leaf.id = (near ? "near " : "use ") + (!leaf.group.empty() ? leaf.group : state != kOpening[0] ? state : name);
+            auto& kind = kinds[leaf.id];
+            kind.id = leaf.id, kind.nearby = near;
+            // (a track that only stands still is there for its sound, and may last longer: the lift doors' does)
+            const bool stirs = std::ranges::any_of(std::span(leaf.track->keys).first(2), [](auto& keys) {
+                return std::ranges::any_of(keys, [&](auto& k) { return k.value != keys.front().value; });
+            });
+            if (stirs) kind.seconds = std::max(kind.seconds, std::min(leaf.track->duration, 60.0f));
+            if (leaf.tags.contains("range_near")) kind.range = 1;
+            if (leaf.tags.contains("range_far")) kind.range = 5;
+        }
+        if (kinds.empty()) return out;
+        constexpr int kSteps = 24;
+        for (auto& [name, leaf] : leaves) {
+            // from the part up to what it hangs on; what hangs on a door goes with it, and opens nothing of its own
+            std::vector<const Leaf*> chain;
+            for (const Leaf* at = &leaf; at && chain.size() < 64;) {
+                chain.push_back(at);
+                const auto up = leaves.find(normalize_path(at->con->node.attribute("parent").as_string()));
+                at = up == leaves.end() ? nullptr : &up->second;
+            }
+            std::string id;
+            for (auto at : chain) if (!at->id.empty()) id = at->id;
+            if (id.empty() || !leaf.con->error.empty()) continue;
+            ModelDoor door = kinds[id];
+            bool moves = false;
+            for (int k = 0; k <= kSteps; ++k) {
+                Transform to;
+                for (auto at : chain) {
+                    if (at->id != id) continue;
+                    const Transform rest = c.within(at->part);
+                    Transform pose = ani_pose(*at->track, std::min(at->track->duration, door.seconds * static_cast<float>(k) / kSteps));
+                    if (at->track->keys[0].empty()) pose.pos = rest.pos;
+                    if (at->track->keys[1].empty()) pose.rot = rest.rot;
+                    to = at->con->world * pose * rest.inverse() * at->con->world.inverse() * to;
+                }
+                for (float v : to.pos) if (!std::isfinite(v)) to = {};
+                if (!door.way.empty())
+                    for (std::size_t n = 0; n < 4; ++n)
+                        moves |= std::abs(to.rot[n] - door.way[0].rot[n]) > 1e-4f || (n < 3 && std::abs(to.pos[n] - door.way[0].pos[n]) > 1e-3f);
+                door.way.push_back(to);
+            }
+            door.handle = leaf.tags.contains("trigger_interact") && leaf.id == id;
+            if (!moves) door.way.clear();
+            if (moves || door.handle) out.emplace(name, std::move(door));
+        }
+        std::set<std::string> opens;  // (a light's switch opens nothing)
+        for (auto& [name, door] : out) if (!door.way.empty()) opens.insert(door.id);
+        std::erase_if(out, [&](auto& o) { return !opens.contains(o.second.id); });
+        return out;
+    }
+
     void add_parts(const ComponentDoc& c, const Transform& base, const std::string& slot) {
         if (!meshes_wanted) return;
         for (auto& con : c.connections)
@@ -341,13 +461,19 @@ struct Loader {
         p.local = read_offset(con.node) * p.within;
         p.pivot = read_offset(part.child("pivot"));
         p.world = base * con.world * p.within * p.pivot;
-        const auto tags = words(tags_of(con));
+        p.tags = tags_of(con);
+        const auto tags = words(p.tags);
         // ("geometryinvisible": 127 parts of game 8.00, bounding boxes, dummies and triggers)
         p.invisible = tags.contains("collisiononly") || tags.contains("geometryinvisible") || normalize_path(p.name).starts_with("triggerpart") ||
                       normalize_path(p.name).starts_with("damagearea");
         for (auto shadow : {"shadow_box", "shadowbox", "shadowcaster", "shadwocaster", "shadow_catcher", "shadowcatcher"})
             if (normalize_path(p.name).find(shadow) != std::string::npos) p.invisible = true;
         p.uv_animations = read_uv_animations(con.node, part);
+        if (opt.doors)
+            if (auto& all = doors_of(c); all.contains(normalize_path(p.name))) {
+                p.door = all.at(normalize_path(p.name));
+                for (auto& t : p.door->way) t = base * t * base.inverse();
+            }
         pugi::xml_node lods = part.child("lods");
         std::string geometry = c.geometry, file_part = p.name;
         if (!p.ref.empty()) {

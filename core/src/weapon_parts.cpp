@@ -8,6 +8,7 @@
 #include <functional>
 #include <set>
 
+#include "own_motion.h"
 #include "x4/error.h"
 #include "x4/gamefs.h"
 
@@ -406,6 +407,7 @@ void build_moving_connections(pugi::xml_node component, const pugi::xml_node& fr
     const auto held = holders(from);
     auto connections = component.child("connections");
     for (auto& p : kept) {
+        if (!held.contains(p.name)) continue;  // (the modder's own: build_own_connections)
         auto c = connections.append_copy(held.at(p.name).connection);
         for (auto child : {"parts", "animations", "waypoints"}) c.remove_child(child);
         std::string tags;  // drawn from afar like the hull it now is part of
@@ -430,6 +432,35 @@ void build_moving_connections(pugi::xml_node component, const pugi::xml_node& fr
                 if (std::any_of(animations.begin(), animations.end(), [&](auto& t) { return t.part == p.name && lower(t.animation) == lower(name); })) list.append_copy(a);
             }
         if (!list.first_child()) c.remove_child(list);
+        c.append_child("parts").append_child("part").append_attribute("name") = p.name.c_str();
+    }
+}
+
+void build_own_connections(pugi::xml_node component, const std::vector<WeaponPart>& kept, const std::vector<ShipFit::OwnPart>& own, const std::set<std::string>& filled) {
+    auto connections = component.child("connections");
+    for (auto& p : kept) {
+        const auto mine = std::find_if(own.begin(), own.end(), [&](auto& x) { return x.part == p.name; });
+        if (mine == own.end()) continue;
+        auto c = connections.append_child("connection");
+        c.append_attribute("name") = p.connection.c_str();
+        c.append_attribute("tags") = "part animation ";
+        if (const auto group = move_group(mine->when); !group.empty()) c.append_attribute("group") = group.c_str();
+        if (!filled.contains(p.name)) c.append_attribute("hidden") = "true";
+        const auto above = std::find_if(kept.begin(), kept.end(), [&](auto& x) { return x.name == p.parent; });
+        if (above != kept.end()) c.append_attribute("parent") = p.parent.c_str();
+        set_offset(c, above == kept.end() ? p.place : above->place.inverse() * p.place);
+        // the frames in a row as the game's files have them (1-2, 3-62, 63-64, 65-125): their number is the track's length at 30 a
+        // second. The state named first is the one it starts in (X4.exe 9.00, 1169300)
+        auto list = c.append_child("animations");
+        int at = mine->tracks.size() == 1 ? 0 : 1;
+        for (auto& t : mine->tracks) {
+            const int frames = std::max(1, static_cast<int>(std::lround(t.duration * 30)));
+            auto a = list.append_child("animation");
+            a.append_attribute("name") = t.animation.c_str();
+            a.append_attribute("start") = at;
+            a.append_attribute("end") = at + frames;
+            at += frames + 1;
+        }
         c.append_child("parts").append_child("part").append_attribute("name") = p.name.c_str();
     }
 }

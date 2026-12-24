@@ -416,16 +416,21 @@ struct Schema::Check {
         return list;
     }
 
-    void choices(const pugi::xml_node& simple, std::vector<SchemaChoice>& found, int level = 0) {
+    // (`several`: they are the items of a list)
+    void choices(const pugi::xml_node& simple, std::vector<SchemaChoice>& found, bool& several, int level = 0) {
         if (!simple || level > 20) return;
-        auto type = [&](std::string_view name) { choices(named(s.simple_, name), found, level + 1); };
+        auto type = [&](std::string_view name) { choices(named(s.simple_, name), found, several, level + 1); };
         if (auto u = simple.child("xs:union")) {
-            for (auto m = u.child("xs:simpleType"); m; m = m.next_sibling("xs:simpleType")) choices(m, found, level + 1);
+            for (auto m = u.child("xs:simpleType"); m; m = m.next_sibling("xs:simpleType")) choices(m, found, several, level + 1);
             for (std::string_view members = u.attribute("memberTypes").value(); !members.empty();) {
                 auto space = std::min(members.find(' '), members.size());
                 type(members.substr(0, space));
                 members.remove_prefix(std::min(space + 1, members.size()));
             }
+        } else if (auto l = simple.child("xs:list")) {
+            const auto before = found.size();
+            type(l.attribute("itemType").value());
+            several |= found.size() > before;
         } else if (auto r = simple.child("xs:restriction")) {
             const auto before = found.size();
             for (auto e : r.children("xs:enumeration")) found.push_back({e.attribute("value").value(), help_of(e)});
@@ -451,7 +456,7 @@ struct Schema::Check {
             if (x.help.empty()) x.help = help_of(simple);
             x.required = std::string_view(n.attribute("use").value()) == "required";
             x.expression = simple ? value(simple, "$A.{$B} + 1") : false;
-            choices(simple, x.choices);
+            choices(simple, x.choices, x.several);
             const bool flag = simple ? !x.expression && value(simple, "true") && !value(simple, "x") : x.type == "xs:boolean";
             if (x.choices.empty() && flag)
                 x.choices = {{"true", ""}, {"false", ""}};
@@ -488,8 +493,20 @@ struct Schema::Check {
                 continue;
             }
             auto simple = known->second.child("xs:simpleType");
-            if (simple ? !value(simple, x.value()) : !value_of(known->second.attribute("type").value(), x.value()))
-                problem(n, L("%1=\"%2\" is not allowed there"), {std::string(name), std::string(x.value()).substr(0, 80)});
+            if (simple ? !value(simple, x.value()) : !value_of(known->second.attribute("type").value(), x.value())) {
+                std::string wrong = x.value();
+                if (!simple) simple = named(s.simple_, known->second.attribute("type").value());
+                if (auto l = simple.child("xs:list")) {  // (only the words that are wrong: one a script has already stays known when others change)
+                    std::string words;
+                    for (std::string_view rest = trim(x.value()); !rest.empty(); rest = trim(rest)) {
+                        const auto word = rest.substr(0, rest.find(' '));
+                        if (!value_of(l.attribute("itemType").value(), word)) words += (words.empty() ? "" : " ") + std::string(word);
+                        rest.remove_prefix(word.size());
+                    }
+                    if (!words.empty()) wrong = std::move(words);
+                }
+                problem(n, L("%1=\"%2\" is not allowed there"), {std::string(name), wrong.substr(0, 80)});
+            }
         }
         for (auto r : a->second.required)
             if (!n.attribute(std::string(r).c_str())) problem(n, L("lacks the attribute \"%1\""), {std::string(r)});

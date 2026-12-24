@@ -14,6 +14,7 @@ import { entityDoc } from "./drafts";
 import { EntityIcon } from "./EntityIcon";
 import { EntityPicker } from "./EntityPicker";
 import { FieldLabel, FieldRow, numberText, showNumber } from "./fields";
+import { mainGalaxy, useMainGalaxy } from "../map/galaxyChoice";
 import { basicEquipment, equip, equipGroups, fromPoints, itemsByMacro, loadoutKeys, mergeRows, namedLoadout, shipSize, slotKeys, strayRows, toPoints, unitMacro, units, viewChoices, type EquipGroup, type Unit, type Values } from "./loadout";
 import { pageOf, plainEntity, sameValue, textValue, useSummary, type Entity, type Field, type Row, type Value } from "./model";
 import { PropertyShips, PropertyStations } from "./property";
@@ -71,6 +72,8 @@ function PlayerWidget(p: WidgetProps) {
         <Plain p={p} field="player_name" />
         <Plain p={p} field="female" />
         <Plain p={p} field="money" />
+        <Plain p={p} field="clothing" />
+        <Plain p={p} field="paint_theme" />
       </div>
     </div>
   );
@@ -106,7 +109,6 @@ function FactsWidget({ section, value, onChange }: WidgetProps) {
 
 // --- the place --------------------------------------------------------------------------------------------------------
 
-const GALAXY = "xu_ep2_universe_macro";
 const position = ["x", "y", "z"];
 
 function PlaceWidget(p: WidgetProps) {
@@ -137,8 +139,8 @@ function PlaceWidget(p: WidgetProps) {
     }, fail);
   };
   const middle = position.every((k) => !Number(value(k).text));
-  const own = value("galaxy").text;
-  if (own && own.toLowerCase() !== GALAXY) return <p className="form-note start-note">{t("This start has a map of its own, so its place cannot be chosen here.")}</p>;
+  useMainGalaxy();  // (ownMap needs it)
+  if (ownMap(value)) return <p className="form-note start-note">{t("This start has a map of its own, so its place cannot be chosen here.")}</p>;
   return (
     <>
       <div className={cx("form-row", moved && "form-row-changed", (p.dirty("sector") || p.dirty("zone")) && "form-row-dirty")} data-field="sector">
@@ -390,6 +392,7 @@ export function ShipWidget(p: WidgetProps) {
             </div>
           </div>
           <div>
+            {has("ship_name") && <Plain p={p} field="ship_name" />}
             {["software", "supplies", "drones"].map((key) => (
               <div key={key} className={cx("form-row", !readonly && p.game(key) && !sameValue(value(key), p.game(key)) && "form-row-changed", p.dirty(key) && "form-row-dirty")} data-field={key}>
                 <FieldLabel field={fieldOf(p, key)} />
@@ -401,7 +404,7 @@ export function ShipWidget(p: WidgetProps) {
             {!readonly && <Plain p={p} field="crew_service" />}
             {!readonly && <Plain p={p} field="crew_marines" />}
             {has("people") && <Plain p={p} field="people" />}
-            {has("ship_name") && <Plain p={p} field="ship_name" />}
+            {has("crew_fill") && (value("people").text || value("crew_fill").text) && <Plain p={p} field="crew_fill" />}
           </div>
         </>
       )}
@@ -442,8 +445,8 @@ function WareChips({ section, value, onChange, readonly }: WidgetProps & { reado
         return (
           <span key={v.text + i} className="chip chip-entity" data-chip={v.text}>
             <RefName kind={first.ref!} value={v} />
-            {amount && (readonly || !count ? <span className="chip-count">{count && `\u00D7 ${showNumber(Number(count))}`}</span> : (
-              <NumberField className="chip-amount" value={Number(count) || 0} min={0} digits={0} step={1} ariaLabel={t("Amount of %1", name)}
+            {amount && (readonly ? <span className="chip-count">{count && `\u00D7 ${showNumber(Number(count))}`}</span> : (
+              <NumberField className="chip-amount" value={count ? Number(count) || 0 : null} placeholder={amount.fallback ?? "\u2013"} title={amount.help && t(amount.help)} min={amount.min} digits={0} step={1} ariaLabel={t("Amount of %1", name)}
                 onCommit={(n) => set(rows.map((x, k) => (k === i ? { ...x, [amount.key]: textValue(numberText(n)) } : x)))} />
             ))}
             {!readonly && <RemoveButton name={name} onClick={() => set(rows.filter((_, k) => k !== i))} />}
@@ -482,7 +485,10 @@ function StartRelations({ section, value, game, onChange }: WidgetProps) {
   const pair = (r: Row) => [r.faction?.text, r.otherfaction?.text].sort().join("|");
   const before = new Map((game(field.key)?.rows ?? []).map((r) => [pair(r), r]));
   const set = (next: Row[]) => onChange(field.key, { text: "", rows: next });
-  const nameOf = (v: Value | undefined) => v?.display || v?.text || "";
+  const plain = (v: Value | undefined) => v?.display || v?.text || "";
+  const ids = new Map<string, Set<string>>();  // (two factions are called "Criminals": their ids tell them apart)
+  for (const v of rows.flatMap((r) => [r.faction, r.otherfaction])) if (v) ids.set(plain(v), (ids.get(plain(v)) ?? new Set()).add(v.text));
+  const nameOf = (v: Value | undefined) => ((ids.get(plain(v))?.size ?? 0) > 1 ? `${plain(v)} (${v!.text})` : plain(v));
   // the player's own relations first and without naming the player; then those among the factions
   const sides = (r: Row) => (r.faction?.text === "player" ? [r.otherfaction] : r.otherfaction?.text === "player" ? [r.faction] : [r.faction, r.otherfaction]);
   const withPlayer = rows.filter((r) => sides(r).length === 1).map((r) => sides(r)[0]?.text ?? "");
@@ -520,7 +526,7 @@ function StartRelations({ section, value, game, onChange }: WidgetProps) {
   );
 }
 
-const ownMap = (value: WidgetProps["value"]) => !!value("galaxy").text && value("galaxy").text.toLowerCase() !== GALAXY;
+const ownMap = (value: WidgetProps["value"]) => !!value("galaxy").text && value("galaxy").text.toLowerCase() !== mainGalaxy().toLowerCase();
 // (the templates of the game's editor for own starts)
 const isCustomEditor = (value: WidgetProps["value"]) => /\bcustomeditor\b/.test(value("tags").text);
 

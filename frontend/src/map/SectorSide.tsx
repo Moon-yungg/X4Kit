@@ -27,10 +27,13 @@ export interface Galaxy {
 }
 export interface Placed { sector: Sector; cluster: Cluster; at: Point; radius: number }
 
+// sunlight, economy and security as the forms and reports show them: 1 in the file is 100 %
+export const showShare = (n: number) => `${showNumber(n * 100)} %`;
+
 const types: Record<string, string> = { factory: "Factory", tradingstation: "Trading station", defence: "Defence station", shipyard: "Shipyard", wharf: "Wharf", piratebase: "Pirate base" };
 const stationType = (type: string) => t(types[type] ?? "Station");
 
-export function SectorSide({ placed, galaxy, find, owner, wareName, yieldName, onShow, building, onGate, onNoGate, onRegion, onNoRegion, onOwnRegion, onSector, onRemove }: {
+export function SectorSide({ placed, galaxy, find, owner, wareName, yieldName, onShow, building, onGate, onNoGate, onRegion, onNoRegion, onOwnRegion, onSector, onRemove, onDelete }: {
   placed: Placed;
   galaxy: Galaxy;
   find: (macro: string) => Placed | undefined;
@@ -46,6 +49,7 @@ export function SectorSide({ placed, galaxy, find, owner, wareName, yieldName, o
   onOwnRegion: (connection: string) => void;
   onSector: () => void;
   onRemove: (macro: string) => void;
+  onDelete: () => void;  // the whole cluster, which is not the mod's own
 }) {
   const s = placed.sector;
   const neighbours = galaxy.links
@@ -63,9 +67,9 @@ export function SectorSide({ placed, galaxy, find, owner, wareName, yieldName, o
     areas.set(key, { ware: r.ware, yield: r.yield, amount: (areas.get(key)?.amount ?? 0) + r.amount });
   }
   const facts: [string, string][] = [
-    [t("Sunlight"), showNumber(s.sunlight)],
-    [t("Economy"), showNumber(s.economy)],
-    [t("Security"), showNumber(s.security)],
+    [t("Sunlight"), showShare(s.sunlight)],
+    [t("Economy"), showShare(s.economy)],
+    [t("Security"), showShare(s.security)],
   ];
   return (
     <>
@@ -126,6 +130,7 @@ export function SectorSide({ placed, galaxy, find, owner, wareName, yieldName, o
         {(placed.cluster.own || s.own) && (
           <Button icon={Glyph.Delete} onClick={() => onRemove(placed.cluster.own && placed.cluster.sectors.length === 1 ? placed.cluster.macro : s.own ? s.macro : placed.cluster.macro)}>{t("Remove from mod")}</Button>
         )}
+        {galaxy.editable && !placed.cluster.own && <Button variant="danger" icon={Glyph.Delete} data-ask-delete-cluster onClick={onDelete}>{t("Delete cluster")}</Button>}
       </div>
     </>
   );

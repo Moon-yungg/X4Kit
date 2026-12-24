@@ -128,7 +128,9 @@ json handle_report(const ReportContext& c, const std::string& method, const json
         const auto edit = x4::take_out_cluster(c.store, connection, nth);
         // (first the order: a patch before the other mod's would find nothing)
         if (owner != c.project->id) x4::load_after(c.project->folder, owner);
-        return c.write(edit);
+        for (auto& other : edit.after)
+            if (other != c.project->id) x4::load_after(c.project->folder, other);
+        return c.write(edit.files);
     }
     if (method == "report.versions") {
         const auto now = c.store.game().game_version();

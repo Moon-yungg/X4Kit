@@ -129,7 +129,8 @@ export default function ModelView({ name, path, plan, generation = 0, inside = f
   const [owner, setOwner] = useState({ id: "", paint: 0 });  // "": the maker; the paint: one of the owner's
   const [walking, setWalking] = useState(false);
   const [noRoom, setNoRoom] = useState(false);
-  const [large, sizeButton] = useLargeView(walking);
+  const [opens, setOpens] = useState(false);  // on foot: something to open by hand is within reach
+  const [large, sizeButton] = useLargeView(walking, opens);
   const [playing, setPlaying] = useState(false);
   const panelRoot = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
@@ -301,6 +302,7 @@ export default function ModelView({ name, path, plan, generation = 0, inside = f
   const materials = useRef<MeshData["materials"]>(undefined);  // those the scene has
   const laid = useRef({ view: "", key: "" });  // what the camera and the floor were set for
   const drop = useRef(() => {
+    scene.current?.stopWalking();  // (what is kept is the view from before)
     if (scene.current && laid.current.view) stood.current = { view: laid.current.view, stand: scene.current.stand() };
     scene.current?.dispose();
     scene.current = null;
@@ -432,10 +434,19 @@ export default function ModelView({ name, path, plan, generation = 0, inside = f
   // on foot: beside the pilot's chair, which is there again
   const walk = () => {
     if (walking) return scene.current?.stopWalking();
+    const before = scene.current?.stand(), seated = chair.current;
     const chairs = new Set([...chair.current, ...(scene.current?.enter(info?.inside ?? null, info?.class !== "room", /^ship_(xs|s|m)$/.test(info?.class ?? "")) ?? [])]);
     setHidden((h) => new Set([...h].filter((id) => !chairs.has(id))));
     chair.current = [];
-    const goes = !!scene.current?.walk([...chairs], !!info?.inside, () => setWalking(false));
+    if (scene.current) scene.current.onHand = setOpens;
+    const goes = !!scene.current?.walk([...chairs], !!info?.inside, () => {
+      setWalking(false);
+      // back to the view from before: what the camera turns about would else lie somewhere beside the one who walked
+      if (before) scene.current?.standAt(before);
+      scene.current?.shut();
+      chair.current = seated;
+      if (seated.length) setHidden((h) => new Set([...h, ...seated]));
+    });
     setWalking(goes);
     setNoRoom(!goes);
     if (!goes) enter();
@@ -529,7 +540,6 @@ export default function ModelView({ name, path, plan, generation = 0, inside = f
         </div>
         {error && <p className="error">{error}</p>}
         {nothing && <p className="note">{t("model.empty")}</p>}
-        {noRoom && <p className="note" data-no-room>{t("There is no room to stand in here.")}</p>}
         {data?.reduced && <p className="note">{t("model.reduced", { lod: data.lod ?? 0 })}</p>}
         {data?.left === "all" && <p className="note">{t("Too large with everything attached: showing the hull alone.")}</p>}
         {data?.left === "nested" && <p className="note">{t("Too large with everything attached: the docking bays are left out.")}</p>}
@@ -537,6 +547,7 @@ export default function ModelView({ name, path, plan, generation = 0, inside = f
           <p className="note">{t("The game picks the equipment at run time, so the slots are empty here.")}</p>
         )}
         <div className="model-canvas" ref={canvas}>
+          {noRoom && <p className="view-refusal" role="alert" data-no-room>{t("There is no room to stand in here.")}</p>}
           {!nothing && sizeButton}
           {playable && (
             <span className="view-play">

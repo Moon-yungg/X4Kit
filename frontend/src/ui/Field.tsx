@@ -324,6 +324,42 @@ export function RangeField({ label, value, min, max, step = 1, onChange, disable
   );
 }
 
+// a slider's step: about a hundredth of the way, as 1, 2 or 5 of its power of ten
+export function slideStep(min: number, max: number, whole = false): number {
+  const rough = (max - min) / 100, ten = 10 ** Math.floor(Math.log10(rough)), step = [1, 2, 5, 10].find((n) => n * ten >= rough * 0.999)! * ten;
+  return whole ? Math.max(1, Math.round(step)) : step;
+}
+
+// The slider beside a number that has a least and a most. The number stays what counts: one outside the limits (a mod's)
+// only stands at the end here. `onSlide` while it moves, `onCommit` once it is let go
+export function Slider({ value, min, max, whole, unset, label, onSlide, onCommit }: {
+  value: number; min: number; max: number; whole?: boolean; unset?: boolean; label: string; onSlide: (value: number) => void; onCommit: (value: number) => void;
+}) {
+  const moved = useRef<number | null>(null);
+  const step = slideStep(min, max, whole);
+  const done = () => {
+    if (moved.current !== null) onCommit(moved.current);
+    moved.current = null;
+  };
+  return (
+    <input className={cx('ui-range ui-range-way', unset && 'ui-range-unset')} type="range" min={min} max={max} step="any" value={value} aria-label={label}
+      style={{ '--way': `${unset ? 0 : (Math.min(max, Math.max(min, value)) - min) / (max - min) * 100}%` } as CSSProperties}
+      onChange={(e) => {
+        const to = Number(e.currentTarget.value);
+        moved.current = Math.min(max, Math.max(min, Number((Math.round((to - min) / step) * step + min).toPrecision(12))));
+        onSlide(moved.current);
+      }}
+      onPointerUp={done} onKeyUp={done} onBlur={done}
+      onKeyDown={(e) => {
+        const by = ({ ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 10, PageDown: -10 } as Record<string, number>)[e.key];
+        if (!by) return;
+        e.preventDefault();  // (step="any" has no steps of its own)
+        moved.current = Math.min(max, Math.max(min, Number(((moved.current ?? value) + by * step).toPrecision(12))));
+        onSlide(moved.current);
+      }} />
+  );
+}
+
 export function AccentColorField({ ariaLabel, disabled, onChange }: {
   ariaLabel: string;
   disabled?: boolean;

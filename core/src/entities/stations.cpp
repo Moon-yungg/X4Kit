@@ -37,6 +37,13 @@ bool has_word(std::string_view list, std::string_view word) {
     return false;
 }
 
+const std::vector<FieldChoice> kShipSizes = {{"ship_xs", L("Very small (XS)")}, {"ship_s", L("Small (S)")}, {"ship_m", L("Medium (M)")}, {"ship_l", L("Large (L)")}, {"ship_xl", L("Very large (XL)")}};
+
+Field whole(Field f) {
+    f.type = FieldType::Integer;
+    return f;
+}
+
 Field stat(const char* key, const char* label, const char* path, const char* unit = "", const char* help = "") {
     return {.key = key, .label = label, .type = FieldType::Number, .path = std::string("properties/") + path, .part = 1,
             .unit = unit, .help = help, .min = 0};
@@ -60,13 +67,15 @@ void add_station_kinds(std::vector<EntityKind>& kinds) {
     module.accept = [](const pugi::xml_node& w) { return has_word(w.attribute("tags").value(), "module"); };
     auto recipes = ware_recipes_section();
     recipes.label = L("Construction cost");
+    for (auto& c : recipes.fields[0].columns)
+        if (c.key == "time") c.label = L("Construction time"), c.help = L("How long building this module takes.");
     auto owners = ware_owners_section();
     owners.label = L("Blueprint sold by");
     module.sections = {
         {"general", L("General"), "", {
             {.key = "name", .label = L("Name"), .type = FieldType::Name, .path = "@name"},
             {.key = "description", .label = L("Description"), .type = FieldType::Name, .path = "@description"},
-            {.key = "maker", .label = L("Built by"), .type = FieldType::Ref, .path = "properties/identification/@makerrace", .part = 1, .ref = "race"},
+            {.key = "maker", .label = L("Built by"), .type = FieldType::Ref, .path = "properties/identification/@makerrace", .part = 1, .ref = "race", .optional = true},
             {.key = "licence", .label = L("Licence"), .type = FieldType::Choice, .path = "restriction/@licence", .help = L("The licence the player needs for the blueprint."),
              .choices = {{"", L("not set")}, {"station_gen_basic", L("Basic products")}, {"station_gen_intermediate", L("Intermediate products")},
                          {"station_gen_advanced", L("Advanced products")}, {"station_equip_sm", L("Equipment and ships, S and M")},
@@ -81,24 +90,25 @@ void add_station_kinds(std::vector<EntityKind>& kinds) {
              .ref = "ware", .readonly = true},
             stat("cargo", L("Storage space"), "cargo/@max", L("m³")),
             {.key = "cargo_tags", .label = L("Stores"), .type = FieldType::Tags, .path = "properties/cargo/@tags", .part = 1,
-             .help = L("container, liquid, solid or condensate")},
-            stat("workers", L("Workers needed"), "workforce/@max", "", L("With all of them the module works at its best.")),
-            stat("housing", L("Housing for workers"), "workforce/@capacity"),
-            {.key = "housing_race", .label = L("Home of"), .type = FieldType::Ref, .path = "properties/workforce/@race", .part = 1, .ref = "race"},
-            stat("units", L("Drone storage"), "storage/@unit"),
+             .help = L("container, liquid, solid or condensate"),
+             .choices = {{"container", L("Container")}, {"liquid", L("Liquid")}, {"solid", L("Solid")}, {"condensate", L("Condensate")}}},
+            whole(stat("workers", L("Workers needed"), "workforce/@max", "", L("With all of them the module works at its best."))),
+            whole(stat("housing", L("Housing for workers"), "workforce/@capacity")),
+            {.key = "housing_race", .label = L("Home of"), .type = FieldType::Ref, .path = "properties/workforce/@race", .part = 1, .ref = "race", .optional = true},
+            whole(stat("units", L("Drone storage"), "storage/@unit")),
             stat("radar", L("Radar range"), "radar/@range", L("m")),
-            stat("secrecy", L("Secrecy level"), "secrecy/@level"),
+            whole(stat("secrecy", L("Secrecy level"), "secrecy/@level")),
             stat("explosion", L("Explosion damage"), "explosiondamage/@value", L("MJ"), L("Damage to its surroundings when it is destroyed.")),
             stat("explosion_shield", L("Explosion damage to shields"), "explosiondamage/@shield", L("MJ")),
             stat("growth", L("Workforce growth"), "workforce/@growthrate"),
             {.key = "claim", .label = L("Claims the sector"), .type = FieldType::Bool, .path = "properties/ownership/@claim", .part = 1,
              .help = L("Counts when the game decides who owns the sector."), .fallback = "false", .if_there = true},
             {.key = "builds", .label = L("Builds ships of"), .type = FieldType::Tags, .path = "properties/builder/@classes", .part = 1,
-             .help = L("The sizes of ship it can build, e.g. ship_s and ship_m."), .if_there = true},
+             .help = L("The sizes of ship it can build, e.g. ship_s and ship_m."), .choices = kShipSizes, .if_there = true},
             {.key = "equips", .label = L("Equips ships of"), .type = FieldType::Tags, .path = "properties/equip/@classes", .part = 1,
-             .help = L("The sizes of ship it can equip and repair, e.g. ship_s and ship_m."), .if_there = true},
+             .help = L("The sizes of ship it can equip and repair, e.g. ship_s and ship_m."), .choices = kShipSizes, .if_there = true},
             {.key = "supplies", .label = L("Supplies ships of"), .type = FieldType::Tags, .path = "properties/supply/@classes", .part = 1,
-             .help = L("The sizes of ship it can supply with ammunition and drones, e.g. ship_s and ship_m."), .if_there = true},
+             .help = L("The sizes of ship it can supply with ammunition and drones, e.g. ship_s and ship_m."), .choices = kShipSizes, .if_there = true},
         }},
         {"research", L("Research for the blueprint"), "rows", {
             {.key = "research", .label = L("Research for the blueprint"), .type = FieldType::Rows, .path = "research/research/ware",
@@ -111,7 +121,7 @@ void add_station_kinds(std::vector<EntityKind>& kinds) {
         {"sets", L("Building sets"), "rows", {
             {.key = "sets", .label = L("Building sets"), .type = FieldType::Rows, .path = "properties/build/sets/set", .part = 1,
              .help = L("The kinds of station that can have this module, e.g. factory or headquarters_player."),
-             .columns = {{.key = "ref", .label = L("Set"), .path = "@ref"}}},
+             .columns = {{.key = "ref", .label = L("Set"), .type = FieldType::Ref, .path = "@ref", .ref = "moduleset"}}},
         }},
         ware_price_section(),
         recipes,
@@ -119,6 +129,16 @@ void add_station_kinds(std::vector<EntityKind>& kinds) {
     };
     module.compare = {"maker", "hull", "cargo", "workers", "housing", "price_average"};
     kinds.push_back(module);
+
+    EntityKind set;
+    set.id = "moduleset";
+    set.label = L("Kind of station");
+    set.plural = L("Building sets");
+    set.glyph = "Factory";
+    set.lookup = true;
+    set.file = "libraries/modulesets.xml";
+    set.rows = "/modulesets/set";
+    kinds.push_back(set);
 
     EntityKind plan;
     plan.id = "moduleplan";
@@ -139,8 +159,9 @@ void add_station_kinds(std::vector<EntityKind>& kinds) {
             {.key = "factions", .label = L("Factions"), .type = FieldType::Tags, .path = "category/@faction", .ref = "faction",
              .help = L("The factions that use this module for their own stations."), .bracketed = true},
             {.key = "races", .label = L("Races"), .type = FieldType::Tags, .path = "category/@race", .ref = "race", .bracketed = true},
-            {.key = "ware", .label = L("Produces"), .type = FieldType::Ref, .path = "category/@ware", .ref = "ware"},
-            {.key = "tags", .label = L("Tags"), .type = FieldType::Tags, .path = "category/@tags", .bracketed = true},
+            {.key = "ware", .label = L("Produces"), .type = FieldType::Ref, .path = "category/@ware", .ref = "ware", .optional = true},
+            {.key = "tags", .label = L("Tags"), .type = FieldType::Tags, .path = "category/@tags",
+             .choices = words({"module", "production", "processing", "recycling", "storage", "habitation", "welfare", "defence", "dockarea", "pier", "build", "equip", "connection", "claim", "radar"}), .bracketed = true},
             {.key = "group", .label = L("Module group"), .path = "@group", .readonly = true},
         }},
         // each DLC adds its factions as an element of its own, so that the base game's list stays as it is
@@ -157,7 +178,7 @@ void add_station_kinds(std::vector<EntityKind>& kinds) {
         {"together", L("Built together with"), "rows", {
             {.key = "together", .label = L("Built together with"), .type = FieldType::Rows, .path = "compatibilities/production",
              .columns = {{.key = "ware", .label = L("Production of"), .type = FieldType::Ref, .path = "@ware", .ref = "ware"},
-                         {.key = "chance", .label = L("Chance"), .type = FieldType::Integer, .path = "@chance", .unit = L("%"), .min = 0, .max = 100}}},
+                         {.key = "chance", .label = L("Chance"), .type = FieldType::Integer, .path = "@chance", .unit = L("%"), .min = 0}}},
         }},
     };
     plan.compare = {"ware", "limit", "maxlimit"};
@@ -205,21 +226,22 @@ void add_station_kinds(std::vector<EntityKind>& kinds) {
             {.key = "solitary", .label = L("Alone in its zone"), .type = FieldType::Bool, .path = "location/@solitary"},
             {.key = "match_extension", .label = L("Only where its own mod or DLC is"), .type = FieldType::Bool, .path = "location/@matchextension",
              .help = L("On, as always when nothing is set: only sectors from the same mod or DLC as this entry, or of the base game if it is from there. Off for a mod's station in a sector of the game."), .fallback = "true"},
-            {.key = "hazardous", .label = L("Hazardous regions allowed"), .type = FieldType::Bool, .path = "location/region/@allowhazardous"},
+            {.key = "hazardous", .label = L("Hazardous regions allowed"), .type = FieldType::Bool, .path = "location/region/@allowhazardous", .fallback = "false"},
             {.key = "core_min", .label = L("Distance to the core, at least"), .type = FieldType::Number, .path = "location/corerange/@min",
-             .help = L("0 to 1 is within the sector's core, more lies beyond it by that factor."), .min = 0},
-            {.key = "core_max", .label = L("Distance to the core, at most"), .type = FieldType::Number, .path = "location/corerange/@max", .min = 0},
+             .help = L("Up to 100 % is within the sector's core, more lies beyond it by that much."), .min = 0, .percent = true},
+            {.key = "core_max", .label = L("Distance to the core, at most"), .type = FieldType::Number, .path = "location/corerange/@max", .min = 0, .percent = true},
         }},
         {"design", L("What it looks like"), "", {
             {.key = "design_faction", .label = L("Design of"), .type = FieldType::Ref, .path = "station/select/@faction", .ref = "faction",
-             .help = L("The game picks one of this faction's designs that has the tags below.")},
-            {.key = "design_tags", .label = L("Kind of station"), .type = FieldType::Tags, .path = "station/select/@tags", .bracketed = true},
+             .help = L("The game picks one of this faction's designs that has the tags below."), .optional = true},
+            {.key = "design_tags", .label = L("Kind of station"), .type = FieldType::Tags, .path = "station/select/@tags",
+             .choices = words({"factory", "defence", "wharf", "shipyard", "equipmentdock", "tradestation", "piratebase"}), .bracketed = true},
             {.key = "plan", .label = L("Construction plan"), .type = FieldType::Ref, .path = "station/@constructionplan", .ref = "stationplan", .help = L("One certain design instead."), .quoted = true, .optional = true},
             {.key = "macro", .label = L("Finished station"), .path = "station/@macro", .help = L("The internal name of a station that is not built from modules.")},
-            {.key = "loadout", .label = L("Equipment, exactly"), .type = FieldType::Number, .path = "station/loadout/level/@exact",
-             .help = L("0 is the weakest equipment, 1 the best."), .min = 0, .max = 1},
+            {.key = "loadout", .label = L("Quality of the equipment"), .type = FieldType::Number, .path = "station/loadout/level/@exact",
+             .help = L("0 % is the weakest equipment, 100 % the best."), .min = 0, .max = 1, .percent = true, .bar = true},
             {.key = "loadout_variation", .label = L("Equipment variation"), .type = FieldType::Number, .path = "station/loadout/variation/@exact",
-             .help = L("How much the equipment may stray from that level, 0 to 1."), .min = 0, .max = 1},
+             .help = L("How much the equipment may stray from that level, 0 to 100 %."), .min = 0, .max = 1, .percent = true, .bar = true},
             {.key = "respawnable", .label = L("Comes back when destroyed"), .type = FieldType::Bool, .path = "@respawnable"},
             {.key = "plan_loadout", .label = L("Equipment as in the plan"), .type = FieldType::Bool, .path = "station/loadout/@useplanloadout",
              .help = L("On: turrets and shields as the construction plan has them; the level above does not count."), .fallback = "false"},

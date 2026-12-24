@@ -2,7 +2,7 @@
 // entity's form has (drafts.ts), so Save, undo and "My mod" know no difference. Only the rows in sight exist.
 import { shortcutText } from "../shell/commands";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { request } from "../bridge";
 import { gameLanguage, useGame, useGeneration } from "../game";
 import { t } from "../i18n";
@@ -10,12 +10,12 @@ import { Glyph, glyph } from "../icons";
 import { useViewState } from "../services/viewState";
 import { saveDocument } from "../shell/documents";
 import { openDocument } from "../shell/workbench";
-import { Button, Checkbox, cx, EntityLink, ErrorState, IconButton, formatDecimal, parseDecimal, Popover, SearchField, SelectField, Skeleton, Toolbar, ToolbarSpacer, ToolbarText, useRowHeight } from "../ui";
+import { Button, Checkbox, cx, editMarked, EntityLink, ErrorState, GameText, IconButton, formatDecimal, parseDecimal, plainText, Popover, SearchField, SelectField, Skeleton, Toolbar, ToolbarSpacer, ToolbarText, useRowHeight } from "../ui";
 import { cellEditable, columnsOf, filterRows, isNumber, sortRows, startColumns, type Sort, type TableRow } from "./columns";
 import { discard, draftOf, entityDoc, forgetSaved, isDirty, justSaved, redo, setTableField, tableDoc, tableSteps, undo, useDraftVersion } from "./drafts";
 import { EntityIcon } from "./EntityIcon";
 import { EntityPicker } from "./EntityPicker";
-import { numberText, showNumber } from "./fields";
+import { fromFile, numberText, showValue, toFile } from "./fields";
 import { kindById, plainSummary, plainValue, refText, textValue, twinsLeft, useKinds, type Field, type Kind, type Value } from "./model";
 
 type Cell = null | string | Value;
@@ -59,18 +59,18 @@ function shownValue(f: Field | undefined, v: Value | undefined): string {
     return text === "" ? "" : text === "1" || text === "true" ? t("Yes") : t("No");
   }
   if (v.text === "") return "";
-  if (isNumber(f) && Number.isFinite(Number(v.text))) return showNumber(Number(v.text));
+  if (isNumber(f) && Number.isFinite(Number(v.text))) return showValue(v, f);
   if (f.type === "choice") {
     const label = f.choices?.find((c) => c.value === v.text)?.label;
     return label ? t(label) : v.text;
   }
-  return v.display || v.text;
+  return plainText(v.display || v.text);
 }
 
 // the editor of one cell. Enter and leaving keep the value, Escape drops it
 function CellEditor({ field, value, onDone }: { field: Field; value: Value; onDone: (v: Value | null, move?: number) => void }) {
   const box = useRef<HTMLDivElement>(null);
-  const [invalid, setInvalid] = useState(false);
+  const [invalid, setInvalid] = useState("");  // why the value cannot be taken
   const over = useRef(false);  // (Enter takes the input away, which blurs it: only the first answer counts)
   const done = (v: Value | null, move?: number) => {
     if (over.current) return;
@@ -92,28 +92,38 @@ function CellEditor({ field, value, onDone }: { field: Field; value: Value; onDo
       </div>
     );
   }
-  const unreadable = (text: string) => isNumber(field) && text.trim() !== "" && parseDecimal(text) === null;
+  // (as in the form: what cannot be taken is told, never bent to the nearest that can)
+  const whyNot = (text: string): string => {
+    if (!isNumber(field) || !text.trim()) return "";
+    const typed = parseDecimal(text);
+    if (typed === null) return t("This is not a number.");
+    const n = toFile(field, typed);
+    if (field.min !== undefined && n < field.min) return t("At least %1.", formatDecimal(fromFile(field, field.min)));
+    if (field.max !== undefined && n > field.max) return t("At most %1.", formatDecimal(fromFile(field, field.max)));
+    return field.type === "integer" && !Number.isInteger(n) ? t("Only a whole number.") : "";
+  };
   const read = (text: string): Value | null => {
     if (!isNumber(field)) {
       const before = value.source ?? value.display ?? value.text;
-      return text === before || (field.type === "name" && !text.trim()) ? null : textValue(text);
+      return text === plainText(before) || (field.type === "name" && !text.trim()) ? null : textValue(editMarked(before, text));
     }
-    const n = text.trim() === "" ? null : parseDecimal(text);
-    if (n === null) return null;
-    const held = Math.min(field.max ?? Infinity, Math.max(field.min ?? -Infinity, field.type === "integer" ? Math.round(n) : n));
-    return textValue(numberText(held));
+    if (!text.trim()) return value.text ? textValue("") : null;  // back to "not set"
+    const typed = parseDecimal(text);
+    if (typed === null || whyNot(text) || typed === fromFile(field, Number(value.text || NaN))) return null;
+    return textValue(numberText(toFile(field, typed)));
   };
   return (
     <div ref={box} className="compare-editor">
-      <input className={cx("ui-input", isNumber(field) && "compare-number", invalid && "ui-invalid")} aria-invalid={invalid || undefined} autoFocus aria-label={t(field.label)} inputMode={isNumber(field) ? "decimal" : undefined}
-        defaultValue={isNumber(field) && value.text ? formatDecimal(Number(value.text)) : value.source ?? value.display ?? value.text}
+      <input className={cx("ui-input", isNumber(field) && "compare-number", invalid && "ui-invalid")} aria-invalid={invalid ? true : undefined} style={{ anchorName: "--compare-cell" } as CSSProperties} autoFocus aria-label={t(field.label)} inputMode={isNumber(field) ? "decimal" : undefined}
+        defaultValue={isNumber(field) && value.text ? formatDecimal(fromFile(field, Number(value.text))) : plainText(value.source ?? value.display ?? value.text)}
         onBlur={(e) => done(read(e.currentTarget.value))}
         onKeyDown={(e) => {
           e.stopPropagation();
           if (e.key === "Escape") done(null);
-          else if (e.key === "Enter" && unreadable(e.currentTarget.value)) setInvalid(true);
+          else if (e.key === "Enter" && whyNot(e.currentTarget.value)) setInvalid(whyNot(e.currentTarget.value));
           else if (e.key === "Enter") done(read(e.currentTarget.value), 1);
         }} />
+      {invalid && <span className="ui-number-why" role="alert" style={{ positionAnchor: "--compare-cell" } as CSSProperties}>{invalid}</span>}
     </div>
   );
 }
@@ -130,7 +140,7 @@ function ColumnChooser({ kind, chosen, anchor, onChange, onClose }: { kind: Kind
           <div key={s.id}>
             <div className="compare-section">{t(s.label)}</div>
             {all.filter((c) => c.section === s).map((c) => (
-              <Checkbox key={c.field.key} checked={chosen.includes(c.field.key)} onChange={(on) => toggle(c.field.key, on)} label={t(c.field.label)} />
+              <Checkbox key={c.field.key} title={c.field.help ? t(c.field.help) : undefined} checked={chosen.includes(c.field.key)} onChange={(on) => toggle(c.field.key, on)} label={t(c.field.label)} />
             ))}
           </div>
         ))}
@@ -278,11 +288,11 @@ function CompareTable({ kind }: { kind: Kind }) {
               const here = id === at.id;
               return (
                 <div key={id} role="row" data-entity={id} aria-rowindex={v.index + 1} className={cx("compare-row", v.index % 2 === 1 && "compare-odd", here && "compare-here")}
-                  style={{ gridTemplateColumns: template, height, transform: `translateY(${v.start}px)` }}>
+                  style={{ gridTemplateColumns: template, height, transform: `translateY(${v.start}px)`, zIndex: here && editing ? 2 : undefined /* what is wrong with a value stands over the rows below */ }}>
                   <div role="gridcell" className={cx("compare-cell compare-name", here && at.col === 0 && "compare-cursor", r.summary.modified && "compare-changed", r.summary.added && "compare-added")} title={id}
                     onClick={() => setAt({ id, col: 0 })}>
                     <EntityIcon kind={kind.id} icon={r.summary.icon} />
-                    <EntityLink tabIndex={-1} onClick={() => openDocument(entity)}>{changes.name?.text ?? r.summary.name}</EntityLink>
+                    <EntityLink tabIndex={-1} onClick={() => openDocument(entity)}><GameText text={changes.name?.text ?? r.summary.marked ?? r.summary.name} /></EntityLink>
                     {isDirty(entity) && " *"}
                   </div>
                   {grouped && <div role="gridcell" className="compare-cell compare-dim"><span className="compare-text">{text(r, "group")}</span></div>}

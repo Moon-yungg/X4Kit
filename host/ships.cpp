@@ -104,6 +104,13 @@ x4::ShipImportOptions options_from(const json& j) {
     o.description = j.value("description", std::string());
     o.allow_outside = j.value("allowOutside", false);
     o.pieces = j.value("pieces", o.pieces);
+    for (auto& [name, c] : j.value("clips", json::object()).items()) o.clips[name] = {x4::parse_move_when(c.at("when").get<std::string>()), c.value("reverse", false)};
+    for (auto& [name, p] : j.value("poses", json::object()).items()) {
+        x4::OwnPose pose;
+        pose.when = x4::parse_move_when(p.at("when").get<std::string>());
+        pose.turn = p.value("turn", pose.turn), pose.shift = p.value("shift", pose.shift), pose.seconds = p.value("seconds", pose.seconds);
+        o.poses[name] = pose;
+    }
     o.bullet = j.value("bullet", std::string());
     o.factions = j.value("factions", true);
     for (auto& [part, fate] : j.value("shell", json::object()).items()) o.shell[part] = x4::parse_shell_fate(fate.get<std::string>());
@@ -117,7 +124,10 @@ json options_json(const x4::ShipImportOptions& o) {
     for (auto& [name, t] : o.points) points[name] = {t.pos[0], t.pos[1], t.pos[2], t.rot[0], t.rot[1], t.rot[2], t.rot[3]};
     json shell = json::object();
     for (auto& [part, fate] : o.shell) shell[part] = x4::to_string(fate);
-    return {{"shell", shell}, {"cockpit", o.cockpit}, {"ships", o.ships}, {"id", o.id}, {"like", o.like}, {"forward", x4::to_string(o.forward)}, {"up", x4::to_string(o.up)}, {"fit", o.fit}, {"scale", o.scale},
+    json clips = json::object(), poses = json::object();
+    for (auto& [name, c] : o.clips) clips[name] = {{"when", x4::to_string(c.when)}, {"reverse", c.reverse}};
+    for (auto& [name, p] : o.poses) poses[name] = {{"when", x4::to_string(p.when)}, {"turn", p.turn}, {"shift", p.shift}, {"seconds", p.seconds}};
+    return {{"clips", clips}, {"poses", poses}, {"shell", shell}, {"cockpit", o.cockpit}, {"ships", o.ships}, {"id", o.id}, {"like", o.like}, {"forward", x4::to_string(o.forward)}, {"up", x4::to_string(o.up)}, {"fit", o.fit}, {"scale", o.scale},
             {"centre", o.centre}, {"offset", o.offset}, {"points", points}, {"name", o.name}, {"description", o.description},
             {"pieces", o.pieces}, {"bullet", o.bullet}, {"factions", o.factions}};
 }
@@ -126,6 +136,21 @@ json parts_json(const std::vector<x4::WeaponPart>& parts) {
     json out = json::array();
     for (auto& p : parts) out.push_back({{"name", p.name}, {"role", x4::to_string(p.role)}, {"parent", p.parent}, {"motion", p.motion}});
     return out;
+}
+
+// the file's animations and the ship's own moving parts, their way for the 3D view (what a part's shape is moved by, in game space)
+json own_json(const x4::ShipFit& fit) {
+    json clips = json::array(), own = json::array();
+    for (auto& c : fit.clips) clips.push_back({{"name", c.name}, {"seconds", c.seconds}, {"moves", c.moves}});
+    for (auto& p : fit.own) {
+        std::string parent;
+        for (auto& w : fit.parts)
+            if (w.name == p.part) parent = w.parent;
+        json way = json::array();
+        for (auto& t : p.way) way.push_back({t.pos[0], t.pos[1], t.pos[2], t.rot[0], t.rot[1], t.rot[2], t.rot[3]});
+        own.push_back({{"part", p.part}, {"object", p.object}, {"clip", p.clip}, {"when", x4::to_string(p.when)}, {"seconds", p.seconds}, {"parent", parent}, {"way", way}});
+    }
+    return {{"clips", clips}, {"own", own}};
 }
 
 // of a template that keeps its working parts: what may be chosen, and how many always stay
@@ -161,8 +186,12 @@ x4::GltfFile preview_glb(const x4::ShipFit& fit, const x4::GltfFile& model) {
             }
         return it->second;
     };
-    x4::GltfMesh mesh;
-    mesh.name = "hull";
+    // what moves by itself lies in nodes of its own, "part:<name>"; the rest in "hull"
+    std::map<std::string, x4::GltfMesh> meshes;
+    auto node_of = [&](std::size_t group) {
+        const std::string part = group < fit.group_part.size() ? fit.group_part[group] : std::string();
+        return std::any_of(fit.own.begin(), fit.own.end(), [&](auto& p) { return p.part == part; }) ? "part:" + part : std::string("hull");
+    };
     const auto& h = fit.hull;
     for (std::size_t gi = 0; gi < h.groups.size(); ++gi) {
         x4::GltfPrimitive p;
@@ -189,13 +218,15 @@ x4::GltfFile preview_glb(const x4::ShipFit& fit, const x4::GltfFile& model) {
         }
         p.material = static_cast<int>(g.materials.size());
         g.materials.push_back(m);
-        mesh.primitives.push_back(std::move(p));
+        meshes[node_of(gi)].primitives.push_back(std::move(p));
     }
-    g.meshes.push_back(std::move(mesh));
-    x4::GltfNode n;
-    n.name = "hull";
-    n.mesh = 0;
-    g.nodes.push_back(n);
+    for (auto& [name, mesh] : meshes) {
+        x4::GltfNode n;
+        mesh.name = n.name = name;
+        n.mesh = static_cast<int>(g.meshes.size());
+        g.meshes.push_back(std::move(mesh));
+        g.nodes.push_back(n);
+    }
     return g;
 }
 
@@ -212,7 +243,7 @@ std::shared_ptr<const x4::GltfFile> Ships::model(const std::string& path, bool a
         if (key == model_key_ && model_) return model_;
     }
     x4::SceneOptions o;
-    o.allow_outside = allow_outside;
+    o.allow_outside = allow_outside, o.clips = true;
     auto g = std::make_shared<const x4::GltfFile>(x4::read_scene(x4::utf8_path(path), o));
     std::lock_guard lock(mutex_);
     model_key_ = key;
@@ -311,7 +342,9 @@ json Ships::handle(const ShipContext& ctx, const std::string& method, const json
             json pieces = json::array();
             for (auto& p : fit.pieces) pieces.push_back({{"name", p.name}, {"part", p.part}, {"triangles", p.triangles}});
             out["pieces"] = pieces;
+            out["onlyFloors"] = fit.only_floors;
             out["parts"] = parts_json(fit.parts);
+            out.update(own_json(fit));
             out["points"] = points_json(fit.points);
             out["fromModel"] = placed;
             out["checks"] = messages_json(fit.checks);

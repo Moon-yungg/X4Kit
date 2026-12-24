@@ -132,6 +132,7 @@ json handle_script(const x4::ScriptStore& store, const x4::MissionStore& mission
             if (!a.help.empty()) x["help"] = a.help;
             if (a.required) x["required"] = true;
             if (a.expression) x["expression"] = true;
+            if (a.several) x["several"] = true;
             for (auto& c : a.choices) x["choices"].push_back({{"value", c.value}, {"help", c.help}});
             attributes.push_back(std::move(x));
         }

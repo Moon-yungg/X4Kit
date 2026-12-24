@@ -9,9 +9,10 @@ import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { fail } from "../shell/documents";
 import { askForMod } from "../shell/ModDialogs";
-import { Button, Dialog, EntityLink, IconButton, Picker, Select, TextField } from "../ui";
+import { Button, Checkbox, Dialog, EntityLink, IconButton, NumberField, Picker, Select, TextField } from "../ui";
 import { attributeWords } from "./words";
-import { literalOf, neededUnless, openThing, type ElementHelp, type Piece } from "./model";
+import { inputOf, isFlag, toggled, wordsOf, written, type Attribute, type Choice, type Thing } from "./inputs";
+import { neededUnless, openThing, type ElementHelp, type Piece } from "./model";
 
 export interface ModText {
   key: string;
@@ -66,6 +67,7 @@ function TextPicker({ onPick, onCancel }: { onPick: (key: string) => void; onCan
 const kinds: { kind: string; label: string }[] = [
   { kind: "ware", label: "Ware" }, { kind: "ship", label: "Ship" }, { kind: "module", label: "Station module" }, { kind: "faction", label: "Faction" },
   { kind: "race", label: "Race" }, { kind: "sector", label: "Sector" }, { kind: "cluster", label: "Star system" }, { kind: "weapon", label: "Weapon" }, { kind: "shield", label: "Shield" }, { kind: "engine", label: "Engine" },
+  { kind: "item", label: "Inventory item" }, { kind: "research", label: "Research" }, { kind: "job", label: "Job" }, { kind: "music", label: "Music" }, { kind: "stationplan", label: "Station plan" },
   { kind: "text", label: "Text of your mod" },
 ];
 export function ThingDialog({ onPick, onClose }: { onPick: (literal: string) => void; onClose: () => void }) {
@@ -83,15 +85,14 @@ export function ThingDialog({ onPick, onClose }: { onPick: (literal: string) => 
         </div>
       </Dialog>
     );
-  return <KindPicker kind={kind} onPick={onPick} onClose={onClose} />;
+  return <ThingPicker thing={{ kind }} onPick={onPick} onClose={onClose} />;
 }
-function KindPicker({ kind, onPick, onClose }: { kind: string; onPick: (literal: string) => void; onClose: () => void }) {
-  if (kind === "text") return <TextPicker onPick={onPick} onCancel={onClose} />;
-  return <EntityPicker kind={kind} onPick={(id, _, row) => onPick(literalOf(kind, id, row?.macro))} onCancel={onClose} />;
+function ThingPicker({ thing, onPick, onClose }: { thing: Thing; onPick: (literal: string) => void; onClose: () => void }) {
+  if (thing.kind === "text") return <TextPicker onPick={onPick} onCancel={onClose} />;
+  return <EntityPicker kind={thing.kind} onPick={(id, _, row) => onPick(written(thing, id, row?.macro))} onCancel={onClose} />;
 }
-
-// attribute types of the schema that ask for one kind of thing
-const kindOfType: Record<string, string> = { ware: "ware", faction: "faction", sector: "sector", race: "race" };
+const choiceWord = (c: Choice, flag: boolean) => (flag ? (c.value === "true" ? t("Yes") : t("No")) : c.help ? `${c.value} (${c.help.slice(0, 80)})` : c.value);
+const kFree = "~free";  // no value a script could hold
 
 export function Pieces({ pieces, script }: { pieces: Piece[]; script: string }) {
   return (
@@ -103,8 +104,8 @@ export function Pieces({ pieces, script }: { pieces: Piece[]; script: string }) 
   );
 }
 
-type Attribute = ElementHelp["attributes"][number];
-function Row({ attribute, value, pieces, script, readonly, onChange, onRemove }: {
+function Row({ element, attribute, value, pieces, script, readonly, onChange, onRemove }: {
+  element: string;
   attribute: Attribute;
   value: string;
   pieces?: Piece[];
@@ -116,14 +117,21 @@ function Row({ attribute, value, pieces, script, readonly, onChange, onRemove }:
   const suggestions = useId();
   const input = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
   const [choosing, setChoosing] = useState(false);
-  const { choices } = attribute;
+  const [free, setFree] = useState<boolean | null>(null);  // an expression instead of a choice; null: as the value is
+  const way = inputOf(element, attribute, value);
   const word = attributeWords.get(attribute.name);
-  const fixed = !!choices?.length && !attribute.expression;
-  const flag = fixed && choices.every((c) => c.value === "true" || c.value === "false");
-  const typed = kindOfType[attribute.type];
-  // (a whole value that names one thing is replaced; else the new name goes where the cursor was)
+  const listed = way.kind === "choice" && way.choices.some((c) => c.value === value);
+  const select = way.kind === "choice" && !(way.open && (free ?? (value !== "" && !listed)));
+  const pick = way.kind === "text" ? way.pick : null, offered = way.kind === "number" ? [] : way.choices;
+  const several = way.kind === "text" && !!way.several;
+  // (a whole value that names one thing is replaced, and one that is no expression; else the new name goes where the cursor was)
   const put = (literal: string) => {
-    const at = pieces?.length === 1 || !value ? [0, value.length] : [input.current?.selectionStart ?? value.length, input.current?.selectionEnd ?? value.length];
+    if (several) {
+      if (!wordsOf(value).includes(literal)) onChange(toggled(value, literal));
+      return setChoosing(false);
+    }
+    const whole = pieces?.length === 1 || !value || !attribute.expression || offered.some((c) => c.value === value);
+    const at = whole ? [0, value.length] : [input.current?.selectionStart ?? value.length, input.current?.selectionEnd ?? value.length];
     onChange(value.slice(0, at[0]) + literal + value.slice(at[1]));
     setChoosing(false);
   };
@@ -131,23 +139,36 @@ function Row({ attribute, value, pieces, script, readonly, onChange, onRemove }:
     <div className="form-row script-attribute" data-attribute={attribute.name}>
       <span className="form-label" title={[attribute.name, attribute.help].filter(Boolean).join("\n")}>{word ? <>{t(word)}<span className="nav-id">{attribute.name}</span></> : attribute.name}{attribute.required && <span className="form-help">{t("needed")}</span>}</span>
       <div className="form-control">
-        {fixed ? (
-          <Select className="ui-input" value={value} disabled={readonly} aria-label={attribute.name} onChange={(e) => onChange(e.target.value)}>
-            {!choices.some((c) => c.value === value) && <option value={value}>{value || t("Choose")}</option>}
-            {choices.map((c) => <option key={c.value} value={c.value}>{flag ? (c.value === "true" ? t("Yes") : t("No")) : c.help ? `${c.value} (${c.help.slice(0, 80)})` : c.value}</option>)}
+        {way.kind === "number" ? (
+          <NumberField value={value.trim() === "" ? null : Number(value)} min={way.min} max={way.max} digits={way.whole ? 0 : undefined} ungrouped disabled={readonly} ariaLabel={attribute.name}
+            onCommit={(n) => onChange(String(n))} onClear={attribute.required ? undefined : () => onChange("")} />
+        ) : select ? (
+          <Select className="ui-input" value={value} disabled={readonly} aria-label={attribute.name} onChange={(e) => (e.target.value === kFree ? setFree(true) : onChange(e.target.value))}>
+            {!listed && <option value={value}>{value || t("Choose")}</option>}
+            {way.choices.map((c) => <option key={c.value} value={c.value} title={c.help || undefined}>{choiceWord(c, isFlag(way.choices))}</option>)}
+            {way.open && <option value={kFree}>{t("Something else, written as in a script")}</option>}
           </Select>
         ) : (
-          <TextField value={value} readOnly={readonly} onCommit={onChange} ariaLabel={attribute.name} inputRef={input} list={choices?.length ? suggestions : undefined} className="script-value" />
+          <TextField value={value} readOnly={readonly} onCommit={onChange} ariaLabel={attribute.name} inputRef={input} list={offered.length && !several ? suggestions : undefined} className="script-value"
+            placeholder={way.kind === "text" && way.example ? t("e.g. %1", way.example) : undefined} />
         )}
-        {!!choices?.length && !fixed && <datalist id={suggestions}>{choices.map((c) => <option key={c.value} value={c.value}>{c.help}</option>)}</datalist>}
-        {!fixed && !readonly && attribute.type !== "comment" && attribute.name !== "comment" && (
-          <IconButton icon={Glyph.Search} label={t("Choose a thing by its name")} onMouseDown={(e) => e.preventDefault()} onClick={() => setChoosing(true)} />
+        {!select && !several && offered.length > 0 && <datalist id={suggestions}>{offered.map((c) => <option key={c.value} value={c.value}>{c.help}</option>)}</datalist>}
+        {way.kind === "choice" && !select && !readonly && <IconButton icon={Glyph.ChevronDown} label={t("Choose from the list")} onClick={() => setFree(false)} />}
+        {pick && !readonly && (
+          <IconButton icon={Glyph.Search} label={pick === "choices" ? t("Choose from the list") : t("Choose a thing by its name")} onMouseDown={(e) => e.preventDefault()} onClick={() => setChoosing(true)} />
         )}
         {onRemove && !readonly && <IconButton icon={Glyph.Cancel} label={t("Take %1 away", attribute.name)} onClick={onRemove} />}
       </div>
+      {several && !pick && (
+        <div className="script-flags" role="group" aria-label={attribute.name}>
+          {offered.map((c) => <Checkbox key={c.value} label={c.value} title={c.help || undefined} checked={wordsOf(value).includes(c.value)} disabled={readonly} onChange={() => onChange(toggled(value, c.value))} />)}
+        </div>
+      )}
       {pieces && <div className="script-pieces"><Pieces pieces={pieces} script={script} /></div>}
       {attribute.help && <div className="script-help">{attribute.help}</div>}
-      {choosing && (typed ? <KindPicker kind={typed} onPick={put} onClose={() => setChoosing(false)} /> : <ThingDialog onPick={put} onClose={() => setChoosing(false)} />)}
+      {choosing && pick && (pick === "any" ? <ThingDialog onPick={put} onClose={() => setChoosing(false)} />
+        : pick !== "choices" ? <ThingPicker thing={pick} onPick={put} onClose={() => setChoosing(false)} />
+        : <Picker title={t("Choose: %1", word ? t(word) : attribute.name)} placeholder={t("Search")} entries={offered.map((c) => ({ key: c.value, label: c.value, hint: c.help }))} current={several ? undefined : value} onPick={put} onCancel={() => setChoosing(false)} />)}
     </div>
   );
 }
@@ -170,7 +191,7 @@ export function AttributeForm({ help, values, pieces = {}, script, readonly, hid
   return (
     <div className="script-form">
       {shown.map((a) => (
-        <Row key={a.name} attribute={a} value={values[a.name] ?? ""} pieces={pieces[a.name]} script={script} readonly={readonly} onChange={(v) => onChange(a.name, v === "" && !a.required ? null : v)}
+        <Row key={a.name} element={help.name} attribute={a} value={values[a.name] ?? ""} pieces={pieces[a.name]} script={script} readonly={readonly} onChange={(v) => onChange(a.name, v === "" && !a.required ? null : v)}
           onRemove={a.required ? undefined : () => {
             setAdded(added.filter((n) => n !== a.name));
             if (a.name in values) onChange(a.name, null);

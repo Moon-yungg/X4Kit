@@ -1,12 +1,19 @@
 // own ships on small synthetic models: reading OBJ, FBX and glTF with their files, the XMF writer, collision shapes,
 // fitting a model to a template (docs/SHIPS.md)
+#include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <limits>
+#include <numbers>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
 
+#include "../core/src/own_motion.h"
+#include "../core/src/weapon_parts.h"
 #include "check.h"
+#include "x4/ani.h"
 #include "x4/collision.h"
 #include "x4/error.h"
 #include "x4/gltf.h"
@@ -15,6 +22,7 @@
 #include "x4/ship.h"
 #include "x4/texture.h"
 #include "x4/xmf.h"
+#include "x4/xml.h"
 
 namespace {
 
@@ -269,4 +277,270 @@ TEST(ship_fit_to_template) {
     o.up = x4::Axis::PlusY;
     const auto t = x4::ship_point_from_model({1, 0, 0}, x4::fit_ship(box_scene(), like, o), o);
     CHECK(t.pos[0] < 0);
+}
+
+// ---- moving parts of the modder's own (docs/SHIPS.md) ----
+
+namespace {
+
+using Quat = std::array<float, 4>;
+constexpr float kPi = std::numbers::pi_v<float>;
+
+Quat about(std::array<float, 3> axis, float degrees) {
+    const float l = std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]), a = degrees * kPi / 360;
+    return {axis[0] / l * std::sin(a), axis[1] / l * std::sin(a), axis[2] / l * std::sin(a), std::cos(a)};
+}
+x4::GltfMatrix trs(std::array<float, 3> t, Quat q, std::array<float, 3> s) {
+    x4::GltfMatrix m{};
+    const x4::Transform r{{}, q};
+    for (std::size_t c = 0; c < 3; ++c) {
+        std::array<float, 3> e{};
+        e[c] = s[c];
+        const auto v = r.rotate(e);
+        for (std::size_t k = 0; k < 3; ++k) m[c * 4 + k] = v[k];
+    }
+    m[12] = t[0], m[13] = t[1], m[14] = t[2], m[15] = 1;
+    return m;
+}
+int add_node(x4::GltfFile& g, const char* name, int parent, int mesh, std::array<float, 3> t, Quat q = {0, 0, 0, 1}, std::array<float, 3> s = {1, 1, 1}) {
+    x4::GltfNode n;
+    n.name = name, n.parent = parent, n.mesh = mesh, n.translation = t, n.rotation = q, n.scale = s, n.local = trs(t, q, s);
+    g.nodes.push_back(n);
+    return static_cast<int>(g.nodes.size()) - 1;
+}
+x4::GltfChannel turning(int node, std::vector<float> times, std::vector<Quat> turns) {
+    x4::GltfChannel c;
+    c.node = node, c.times = std::move(times);
+    for (auto& q : turns) c.values.insert(c.values.end(), q.begin(), q.end());
+    return c;
+}
+
+// a hull, a wing (turned and mirrored in the file, as exporters leave them) with a flap and an empty for the engine below it
+struct Winged {
+    x4::GltfFile g = box_scene();
+    int wing, flap, engine;
+    Quat rest = about({0, 1, 0}, 30);
+    Winged() {
+        g.nodes[0].name = "hull";
+        wing = add_node(g, "Wing.Left", 0, 0, {1.5f, 0.2f, -0.5f}, rest, {-0.5f, 0.2f, 0.3f});
+        flap = add_node(g, "flap", wing, 0, {2, 0, 1}, about({1, 0, 0}, 10), {0.4f, 0.4f, 0.4f});
+        engine = add_node(g, "con_engine_01", wing, -1, {1, 0, 0});
+        x4::GltfAnimation fold;
+        fold.name = "fold";
+        auto then = [&](std::array<float, 3> axis, float degrees) { return (x4::Transform{{}, rest} * x4::Transform{{}, about(axis, degrees)}).rot; };
+        fold.channels.push_back(turning(wing, {1, 1.5f, 2}, {rest, then({0, 0, 1}, 50), then({0.2f, 0, 1}, 120)}));
+        x4::GltfChannel way;
+        way.node = wing, way.path = x4::GltfChannel::Path::Translation, way.times = {1, 2}, way.values = {1.5f, 0.2f, -0.5f, 1.2f, 0.4f, -0.5f};
+        fold.channels.push_back(way);
+        g.clips.push_back(fold);
+        x4::GltfAnimation wag;
+        wag.name = "wag";
+        wag.channels.push_back(turning(flap, {0, 0.5f, 1}, {about({1, 0, 0}, 10), about({1, 0, 0}, 50), about({1, 0, 0}, 10)}));
+        g.clips.push_back(wag);
+        x4::GltfAnimation still;  // baked, as some exporters do for every object: moves nothing
+        still.name = "still";
+        still.channels.push_back(turning(wing, {0, 1}, {rest, {-rest[0], -rest[1], -rest[2], -rest[3]}}));
+        g.clips.push_back(still);
+    }
+};
+
+const x4::ShipFit::OwnPart& own_part(const x4::ShipFit& fit, const std::string& object) {
+    for (auto& p : fit.own)
+        if (p.object == object) return p;
+    throw std::runtime_error("no part " + object);
+}
+
+// how far the corners of `part` are, moved by its way (and `above`), from where a model standing so in the file has them
+float farthest(const x4::ShipFit& fit, const std::string& part, const x4::Transform& move, const x4::ShipFit& standing) {
+    float far = 0;
+    for (std::size_t g = 0; g < fit.hull.groups.size(); ++g) {
+        if (fit.group_part[g] != part) continue;
+        for (std::uint32_t k = 0; k < fit.hull.groups[g].count; ++k) {
+            const float* a = &fit.hull.positions[fit.hull.indices[fit.hull.groups[g].first + k] * 3];
+            const float* b = &standing.hull.positions[fit.hull.indices[fit.hull.groups[g].first + k] * 3];
+            const auto p = move.apply({a[0], a[1], a[2]});
+            for (std::size_t c = 0; c < 3; ++c) far = std::max(far, std::abs(p[c] - b[c]));
+        }
+    }
+    return far;
+}
+
+}  // namespace
+
+TEST(ani_angles_and_back) {
+    std::array<float, 3> before{};
+    for (int i = 0; i < 400; ++i) {
+        // a steady turn through a right angle about z, where two of the angles are one, and random ones
+        const Quat q = i < 200 ? about({0, 0, 1}, static_cast<float>(i)) : about({std::sin(i * 1.7f), std::cos(i * 0.9f), std::sin(i * 0.3f) + 0.01f}, static_cast<float>(i * 37 % 360));
+        const auto v = x4::ani_angles(q, before);
+        auto t = x4::ani_track("p", "a", 1);
+        t.keys[1].push_back({v, {1, 1, 1}, 0, {}});
+        const auto r = x4::ani_pose(t).rot;
+        CHECK(std::abs(std::abs(r[0] * q[0] + r[1] * q[1] + r[2] * q[2] + r[3] * q[3]) - 1) < 1e-4f);
+        if (i > 0 && i < 200) CHECK(std::abs(v[0] - before[0]) + std::abs(v[1] - before[1]) < 1e-2f && std::abs(v[2] - before[2]) < 0.02f);
+        before = v;
+    }
+}
+
+TEST(ani_between_keys) {
+    auto t = x4::ani_track("p", "a", 2);
+    x4::AniKey a, b;
+    a.interpolation = {1, 2, 5}, b.value = {4, 4, 4}, b.time = 2;
+    const std::array<float, 4> level_a = {0.6f, 0, 0, 0}, level_b = {0, 0, 1.4f, 4};
+    std::memcpy(a.rest.data() + 32, level_a.data(), 16);
+    std::memcpy(b.rest.data() + 32, level_b.data(), 16);
+    t.keys[0] = {a, b};
+    CHECK(x4::ani_pose(t, 0.5f).pos[0] == 0);
+    CHECK(std::abs(x4::ani_pose(t, 0.5f).pos[1] - 1) < 1e-5f);
+    CHECK(std::abs(x4::ani_pose(t, 0.5f).pos[2] - 4 * (3 * 0.0625f - 2 * 0.015625f)) < 1e-5f);
+    CHECK(std::abs(x4::ani_pose(t, 9).pos[0] - 4) < 1e-5f && x4::ani_pose(t).pos[1] == 0);
+}
+
+TEST(ship_moves_by_its_own_animation) {
+    const Winged w;
+    const auto like = box_template();
+    for (const auto forward : {x4::Axis::PlusZ, x4::Axis::MinusX}) {
+        x4::ShipImportOptions o;
+        o.fit = o.centre = false, o.scale = 2, o.offset = {1, 2, 3}, o.forward = forward;
+        // nothing chosen: all of it is the hull, and the animations that move something are named
+        const auto plain = x4::fit_ship(w.g, like, o);
+        CHECK(plain.own.empty());
+        CHECK_EQ(plain.clips.size(), std::size_t(2));
+        CHECK_EQ(plain.clips[0].moves.size(), std::size_t(1));
+        CHECK_EQ(plain.clips[0].moves[0], std::string("Wing.Left"));
+        CHECK(std::abs(plain.clips[0].seconds - 1) < 1e-5f);
+
+        o.clips["fold"] = {x4::MoveWhen::Landing};
+        o.clips["wag"] = {x4::MoveWhen::Always};
+        const auto fit = x4::fit_ship(w.g, like, o);
+        CHECK_EQ(fit.own.size(), std::size_t(2));
+        const auto &wing = own_part(fit, "Wing.Left"), &flap = own_part(fit, "flap");
+        CHECK_EQ(wing.part, std::string("part_own_wing_left"));
+        CHECK_EQ(wing.tracks.size(), std::size_t(4));
+        CHECK_EQ(flap.tracks.size(), std::size_t(1));
+        CHECK_EQ(flap.tracks[0].animation, std::string("loop"));
+        for (auto& p : fit.parts)
+            if (p.name == flap.part) CHECK_EQ(p.parent, wing.part);
+        for (auto& p : fit.points)
+            if (p.name == "con_engine_01") CHECK_EQ(p.on, wing.part);
+        // every step of the way: the wing where the same model has it when it stands so in the file
+        for (const float s : {0.0f, 0.3f, 0.5f, 0.8f, 1.0f}) {
+            auto posed = w.g;
+            auto& n = posed.nodes[static_cast<std::size_t>(w.wing)];
+            const auto step = static_cast<std::size_t>(std::lround(s * static_cast<float>(wing.way.size() - 1)));
+            const auto turned = [&] {  // as the file goes from key to key: evenly on the short way
+                const auto& v = w.g.clips[0].channels[0].values;
+                const std::size_t k = s < 0.5f ? 0 : 1;
+                const float r = (s - 0.5f * static_cast<float>(k)) * 2;
+                const Quat a = {v[k * 4], v[k * 4 + 1], v[k * 4 + 2], v[k * 4 + 3]}, b = {v[k * 4 + 4], v[k * 4 + 5], v[k * 4 + 6], v[k * 4 + 7]};
+                const float d = std::acos(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]);
+                Quat q;
+                for (std::size_t i = 0; i < 4; ++i) q[i] = (a[i] * std::sin((1 - r) * d) + b[i] * std::sin(r * d)) / std::sin(d);
+                return q;
+            }();
+            n.local = trs({1.5f - 0.3f * s, 0.2f + 0.2f * s, -0.5f}, turned, n.scale);
+            const auto standing = x4::fit_ship(posed, like, [&] { auto x = o; x.clips.clear(); return x; }());
+            CHECK(farthest(fit, wing.part, wing.way[step], standing) < 0.02f);
+            CHECK(farthest(fit, flap.part, wing.way[step], standing) < 0.02f);  // (carried along)
+        }
+        CHECK(farthest(fit, wing.part, wing.way.front(), plain) < 1e-4f);
+        // back again the same way, and out of the file as it went in
+        const auto read = x4::read_ani(x4::write_ani(wing.tracks));
+        for (const float t : {0.0f, 0.25f, 0.6f, 1.0f}) {
+            const auto a = x4::ani_pose(read[1], t), b = x4::ani_pose(read[3], 1 - t);
+            for (std::size_t k = 0; k < 3; ++k) CHECK(std::abs(a.pos[k] - b.pos[k]) < 1e-3f && std::abs(a.rot[k] - b.rot[k]) < 1e-3f);
+        }
+        CHECK(x4::ani_pose(read[0]).pos == x4::ani_pose(read[1], 0).pos && x4::ani_pose(read[2]).rot == x4::ani_pose(read[1], 1).rot);
+        // the other way round: it flies as the animation ends
+        o.clips["fold"].reverse = true;
+        const auto back = x4::fit_ship(w.g, like, o);
+        CHECK(farthest(fit, wing.part, wing.way.back(), back) < 0.02f);
+    }
+}
+
+TEST(ship_moves_between_two_poses) {
+    const Winged w;
+    const auto like = box_template();
+    x4::ShipImportOptions o;
+    o.fit = o.centre = false;
+    o.poses["flap"] = {x4::MoveWhen::Travel, {0, 0, 90}, {0, 1, 0}, 1.5f};
+    auto fit = x4::fit_ship(w.g, like, o);
+    CHECK_EQ(fit.own.size(), std::size_t(1));
+    CHECK_EQ(fit.own[0].tracks[1].animation, std::string("activating"));
+    CHECK(std::abs(fit.own[0].seconds - 1.5f) < 1e-5f);
+    const auto end = x4::ani_pose(fit.own[0].tracks[2]);
+    CHECK(std::abs(end.pos[1] - 1) < 1e-5f && std::abs(end.rot[2] - std::sqrt(0.5f)) < 1e-4f && std::abs(end.rot[3] - std::sqrt(0.5f)) < 1e-4f);
+    // its turning point is a point like others, moved by hand
+    CHECK(std::any_of(fit.points.begin(), fit.points.end(), [](auto& p) { return p.name == "part:part_own_flap" && p.kind == x4::ShipPointKind::Joint; }));
+    o.points["part:part_own_flap"].pos = {5, 6, 7};
+    fit = x4::fit_ship(w.g, like, o);
+    const auto stays = fit.own[0].way.back().apply({5, 6, 7});  // (the place itself is only shifted)
+    const auto up = fit.parts.back().place.rotate({0, 1, 0});
+    for (std::size_t k = 0; k < 3; ++k) CHECK(std::abs(stays[k] - (std::array<float, 3>{5, 6, 7}[k] + up[k])) < 1e-3f);
+    // always: a whole turn goes on and on, anything else there and back
+    o.poses["flap"] = {x4::MoveWhen::Always, {0, 360, 0}, {}, 4};
+    fit = x4::fit_ship(w.g, like, o);
+    CHECK(std::abs(fit.own[0].seconds - 4) < 1e-5f && fit.own[0].tracks[0].keys[1].size() == 2);
+    o.poses["flap"].turn = {30, 0, 0};
+    fit = x4::fit_ship(w.g, like, o);
+    CHECK(std::abs(fit.own[0].seconds - 8) < 1e-5f);
+    CHECK(x4::ani_pose(fit.own[0].tracks[0], 8).rot == x4::ani_pose(fit.own[0].tracks[0], 0).rot);
+}
+
+TEST(ship_moves_refuse_what_cannot_be) {
+    Winged w;
+    const auto like = box_template();
+    x4::ShipImportOptions o;
+    o.clips["gone"] = {}, o.poses["nothing"] = {};
+    CHECK_EQ(x4::fit_ship(w.g, like, o).checks.size(), std::size_t(2));
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    o = {};
+    o.poses["hull"] = {x4::MoveWhen::Landing, {nan, 1e30f, 0}, {nan, 0, 0}, nan};
+    for (auto& t : x4::fit_ship(w.g, like, o).own[0].way)
+        for (float v : t.rot) CHECK(std::isfinite(v));
+    o = {};
+    o.clips["fold"] = {};
+    w.g.clips[0].channels[0].times.back() = 100;
+    CHECK_THROWS(x4::fit_ship(w.g, like, o));
+    // more objects than a ship may move
+    Winged many;
+    for (int i = 0; i < 70; ++i) add_node(many.g, "blade", 0, 0, {float(i), 0, 0});
+    o = {};
+    o.poses["blade"] = {};
+    CHECK_THROWS(x4::fit_ship(many.g, like, o));
+    many.g.nodes.resize(many.g.nodes.size() - 10);
+    const auto fit = x4::fit_ship(many.g, like, o);  // (objects of one name: a part each)
+    CHECK_EQ(fit.own.size(), std::size_t(60));
+    CHECK(fit.own[0].part != fit.own[1].part);
+    // parts on each other that a script moves on different occasions
+    o = {};
+    o.poses["Wing.Left"] = {x4::MoveWhen::Travel}, o.poses["flap"] = {x4::MoveWhen::Boost};
+    CHECK(!x4::fit_ship(Winged().g, like, o).checks.empty());
+    CHECK_THROWS(x4::parse_move_when("dusk"));
+}
+
+TEST(ship_moves_in_the_component) {
+    x4::ShipImportOptions o;
+    o.clips["fold"] = {x4::MoveWhen::Travel};
+    const auto fit = x4::fit_ship(Winged().g, box_template(), o);
+    pugi::xml_document doc;
+    auto comp = doc.append_child("component");
+    comp.append_child("connections");
+    x4::build_own_connections(comp, x4::kept_moving_parts(fit), fit.own, {"part_own_wing_left"});
+    const auto c = comp.child("connections").child("connection");
+    CHECK_EQ(std::string(c.attribute("group").value()), std::string("x4kit_travel"));
+    CHECK_EQ(std::string(c.child("animations").child("animation").attribute("name").value()), std::string("deactivated"));  // (the first is the one at rest)
+    int end = 0;
+    std::size_t i = 0;
+    for (auto a : c.child("animations").children("animation")) {
+        CHECK_EQ(a.attribute("start").as_int(), end + 1);
+        end = a.attribute("end").as_int();
+        CHECK(std::abs(static_cast<float>(end - a.attribute("start").as_int()) / 30 - fit.own[0].tracks[i++].duration) < 1e-4f);
+    }
+    CHECK_EQ(i, std::size_t(4));
+
+    CHECK(x4::movement_script("w", "w_macro", 0, 0).empty());
+    const auto script = x4::movement_script("w", "w_macro", 2, 0);
+    x4::parse_xml(std::string_view(script), "script");
+    CHECK(script.find("x4kit_travel") != script.npos && script.find("x4kit_boost") == script.npos && script.find("2.10s") != script.npos);
 }

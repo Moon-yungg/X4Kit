@@ -67,7 +67,7 @@ export function ValueRow({ v, edit }: { v: MissionValue; edit: Edit }) {
     places > 1 && t("The same text stands at %1 places of this script; all of them change together.", places),
   ].filter(Boolean).join("\n");
   const field: Field = {
-    key: v.key, label: v.label, type: fieldTypes[v.type], path: v.key, unit: v.unit, ref: v.ref, min: v.min, max: v.max, standing: v.standing, help: help || undefined,
+    key: v.key, label: v.label, type: fieldTypes[v.type], path: v.key, unit: v.unit, ref: v.ref, min: v.min, max: v.max, standing: v.standing, percent: v.percent, bar: v.bar, help: help || undefined,
     choices: v.type === "choice" ? edit.levels : undefined,
   };
   return (

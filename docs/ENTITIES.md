@@ -135,7 +135,7 @@ The 3D view shows them before they are saved: the page sends its own places alon
 slots" would choose, a ring marks it through the hull, and grips (`grips.ts`, two of three's `TransformControls`: arrows inside, rings around) move and turn it. What hangs
 there follows at once; the form hears of it when the grip is let go, one undo step each. The game's places can be moved just the
 same; one's hollow in the hull stays where it is. More places can be chosen along with one (Ctrl, or all of its kind and size): `placedTogether` turns each by the
-same angle about its own middle, mirrored across the ship's middle with "Both sides together", as one undo step; while a grip is
+same angle about its own middle, mirrored across the ship's middle with "Mirror", as one undo step; while a grip is
 dragged the view shows all of them (`onDrag`).
 
 Not covered: whether the game's ship menu takes such a place everywhere, what happens to ships in a saved game, and
@@ -187,6 +187,8 @@ and its 39 scenarios, 40 tutorials (11 of them unfinished), the station designer
 - **Modifications, pilot, budgets**: paint and equipment modifications, clothing, the pilot's people and skills; for the two
   templates of the game's custom editor what fills their budgets and what may be set. Weapon, shield and hull modifications,
   clothing and the pilot of a playable start are used by no or one start of the game.
+  Clothing and paint theme stand with the player: a start without a ship has them, too. The budget for money counts in
+  credits (`customgame.lua`), the others in points.
 - **A duplicate** is the whole element under a new id, plus:
   - its stations: `god.xml` builds some for one start only (`<quota gamestart="...">`: the trader's factory, the
     scientist's headquarters), and the copy gets a quota of its own (`EntityKind::companions`);
@@ -234,10 +236,14 @@ game's elements whole and takes away what an edit left empty, so that no patch r
 Labels are marked `L("...")`; `npm run test` then asks for them in every language. `compare` names the fields that begin as columns of its table. A section with a `widget` gets a
 special editor from `frontend/src/entities/widgets.tsx` (price, recipes, relations ...), others plain fields.
 
-Lookup kinds stand in `core/src/entities/lookups.cpp`: symbols, banners and colours of factions, films, voices, paint
+Lookup kinds stand in `core/src/entities/lookups.cpp` (goods of baskets, sets of station modules and floating containers beside the kinds that name them): symbols, banners and colours of factions, films, voices, paint
 themes. Films have no library: `film_library` (`x4/film.h`) reads them from the scenes as the virtual file
 `x4kit/films.xml`. `quoted` marks a reference the file writes as a script text (`'ter_defence'`). `share` marks a weight in
-a list: the page shows its part of all rows' weights beside it, only the weight is saved. A faction's colour is
+a list: the page shows its part of all rows' weights beside it, only the weight is saved. `percent` marks a share or a factor, 1 in the
+file for the whole: the page, its table, messages and "My mod" show 100 %, the file, the CLI and the MCP server keep the file's
+number. `min` and `max` refuse a value on saving, so they stand only where the schema, the program or plain meaning sets them; what
+the game or a list's untouched rows already have is never refused. `bar` puts a slider beside the number, from `min` to `max`. A
+number's `fallback` shows while nothing is set. A faction's colour is
 either `color/@ref` or `@r @g @b`: choosing one clears the other (`factionlook` in the page). The schema of 8.00 allows
 both; own values were not tried in the running game.
 

@@ -40,12 +40,38 @@ EditedFiles remove_region(const EntityStore& store, std::string_view cluster, st
 // Takes out a cluster or sector the project added, with everything that hangs on it: its gates (and their other ends),
 // index entries, defaults and the project's stations there. Throws when a station of the game was moved there.
 EditedFiles remove_place(const EntityStore& store, std::string_view macro);
-// Takes a cluster another mod brings off the map, with the gates to it and the stations placed in it, by a patch of the
-// project; that mod stays as it is. `nth`: which of the connections of that name. The project has to load after it
-// (load_after). Throws for a cluster of the game or a DLC.
-EditedFiles take_out_cluster(const EntityStore& store, std::string_view connection, int nth);
-// takes a connection out of the galaxy; the gates themselves stay unless the project made them
+// Takes a cluster of the game, a DLC or another mod off the map by a patch of the project, with the gates to it (at both ends;
+// a gate of the game stays where another mod's connection used it), the stations placed in it and what the project itself put
+// there. `nth`: which of the connections of that name. What else names it stays: cluster_uses
+struct TakenOut {
+    EditedFiles files;
+    std::vector<std::string> after;  // the mods whose cluster or gates went: the project has to load after them
+};
+TakenOut take_out_cluster(const EntityStore& store, std::string_view connection, int nth);
+
+// What hangs on a cluster and breaks or goes with it: told before take_out_cluster
+struct ClusterUses {
+    struct Named {
+        std::string id, name;
+    };
+    std::string connection, macro, name;
+    std::string owner;                  // the extension that brings it; empty: the game
+    int gates = 0;                      // connections to other clusters
+    int own = 0;                        // sectors, gates and stations of the project there: nothing puts these back
+    std::vector<Named> cut_off;         // clusters whose only connection it is
+    std::vector<Named> stations, jobs;  // at the start of a game
+    std::vector<Named> begin;           // game starts that begin there
+    std::vector<Named> starts;          // further ones that name it
+    std::vector<std::string> keys;      // how scripts write it and its sectors and zones (ScriptStore::naming)
+};
+ClusterUses cluster_uses(const EntityStore& store, std::string_view connection_or_macro, int lang);
+// a cluster's connection is put back (EntityStore::put_back): so are the gates to the clusters that are there, and the stations
+void put_back_with_cluster(const EntityStore& store, const pugi::xml_node& connection, EditedFiles& files);
+// takes a connection out of the galaxy with the gates it joins, unless they are the game's own or lead elsewhere, too
 EditedFiles remove_gate(const EntityStore& store, std::string_view connection);
+
+// a gate's connection is put back (EntityStore::put_back): so are the gates it joins, where take_out_cluster or remove_gate took them
+void put_back_gate_ends(const EntityStore& store, const pugi::xml_node& connection, EditedFiles& files);
 
 // for "My mod": whether a map file differs only by what the project's gates and regions put there, and which regions
 struct MapAddition {

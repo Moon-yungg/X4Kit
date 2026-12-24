@@ -704,6 +704,7 @@ json mesh_request(const ModelContext& ctx, const json& params) {
     const int wanted = std::clamp(params.value("lod", 0), 0, kMaxLod);
     const bool connected = params.value("connected", false);
     x4::ModelOptions opt;
+    opt.doors = true;
     opt.places = places_of(params);
     if (connected) {
         for (auto& [slot, macro] : params.value("equip", std::map<std::string, std::string>())) opt.equip[slot] = macro;
@@ -738,6 +739,11 @@ json mesh_request(const ModelContext& ctx, const json& params) {
                     part["light"] = x4::is_effect(m.meshes[i], effects);
                     part["hidden"] = p.invisible;
                     if (!p.uv_animations.empty()) part["moves"] = uv_animations_json(p.uv_animations);
+                    if (p.door && !p.invisible) {
+                        json way = json::array();
+                        for (auto& to : p.door->way) way.push_back({{"at", to.pos}, {"turn", to.rot}});
+                        part["door"] = {{"id", p.slot + "|" + p.door->id}, {"nearby", p.door->nearby}, {"range", p.door->range}, {"seconds", p.door->seconds}, {"handle", p.door->handle}, {"way", way}};
+                    }
                     if (m.meshes[i].vertex_count()) w.add(m.meshes[i], p.world, true, effects, part, p.file, parts.size());
                     m.meshes[i] = {};  // copied: do not hold a big model twice
                     parts.push_back(std::move(part));
@@ -989,6 +995,22 @@ json info_request(const ModelContext& ctx, const json& params) {
         add_file("component", m->path, origin);
         if (auto node = x4::find_component(*doc, component)) {
             if (auto v = x4::inside_view(*ctx.game, node)) r["inside"] = *v;
+            else if (r["class"] == "dockarea" || r["class"] == "buildmodule") {  // people walk in the rooms that hang on it; an own floor first
+                const auto macros = x4::read_index_file(*ctx.game, x4::find_macro(*ctx.game, *ctx.index, t.name)->match.path);
+                for (auto con : node.child("connections").children("connection")) {
+                    if (std::string_view(con.attribute("tags").value()) != "room") continue;
+                    const std::string ref = con.attribute("name").value();
+                    std::string room;
+                    for (auto own : macros->document_element().children("macro"))
+                        if (auto at = own.child("connections").find_child_by_attribute("connection", "ref", ref.c_str())) room = at.child("macro").attribute("ref").value();
+                    const auto child = room.empty() ? std::nullopt : x4::find_macro(*ctx.game, *ctx.index, room);
+                    const auto file = child ? ctx.index->components.resolve(child->info.component) : std::nullopt;
+                    if (!file || !file->exists) continue;
+                    const auto in = x4::read_index_file(*ctx.game, file->path);
+                    if (const auto at = x4::inside_view(*ctx.game, x4::find_component(*in, child->info.component))) r["inside"] = x4::read_offset(con).apply(*at);
+                    if (ref == "con_floor_x4kit" && r.contains("inside")) break;
+                }
+            }
             r["range"] = range_json(x4::turning_range(node, x4::ready_places(*ctx.game, node)));
             if (r["kind"] == "component") r["class"] = node.attribute("class").as_string();
             auto geometry = x4::normalize_path(node.child("source").attribute("geometry").as_string());

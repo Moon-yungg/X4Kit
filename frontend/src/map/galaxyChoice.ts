@@ -15,6 +15,24 @@ export function setGalaxyChoice(macro: string) {
 }
 export const useGalaxyChoice = () => useSyncExternalStore((l) => (listeners.add(l), () => void listeners.delete(l)), () => chosen);
 
+// The galaxy most game starts use, whatever the map shows: a mod may bring its own instead of the game's
+let main = "xu_ep2_universe_macro", mainOf = -1;
+const mainListeners = new Set<() => void>();
+export const mainGalaxy = () => main;
+export function useMainGalaxy(wanted = true): string {
+  const generation = useGeneration();
+  useEffect(() => {
+    if (!wanted || mainOf === generation) return;
+    mainOf = generation;
+    request<{ galaxy: string }>("map.members", { galaxy: "" }).then((m) => {
+      if (mainOf !== generation || !m.galaxy) return;
+      main = m.galaxy;
+      mainListeners.forEach((l) => l());
+    }, () => (mainOf = -1));
+  }, [generation, wanted]);
+  return useSyncExternalStore((l) => (mainListeners.add(l), () => void mainListeners.delete(l)), mainGalaxy);
+}
+
 // "swi_galaxy_macro" -> "swi galaxy"
 const galaxyLabel = (macro: string) => /^xu_ep2_universe_macro$/i.test(macro) ? t("Main game") : macro.replace(/_macro$/i, "").replace(/_/g, " ");
 export const galaxyOptions = (all: { macro: string; starts: number }[]) =>

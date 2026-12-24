@@ -6,6 +6,7 @@
 #include <map>
 #include <set>
 
+#include "own_motion.h"
 #include "shell.h"
 #include "weapon_parts.h"
 #include "x4/entity.h"
@@ -256,7 +257,8 @@ std::vector<std::string> place_named_points(const GltfFile& model, const ShipTem
     std::set<std::string> names;
     for (auto& p : like.points) names.insert(p.name);
     ShipFit fit;  // (only where the model lies counts, read when the first is found)
-    const auto global = gltf_global(model);
+    // (a ship's: as it flies, see own_motion.h)
+    const auto global = like.kind == OwnKind::Ship ? read_own_motions(model, o).global : gltf_global(model);
     auto place = [&](const std::string& point, const GltfMatrix& g) {
         if (o.points.contains(point)) return;
         if (out.empty()) {
@@ -640,6 +642,12 @@ ShipTemplate read_ship_template(const GameFs& fs, const AssetIndex& index, std::
             if (std::any_of(track.keys.begin(), track.keys.end(), [](auto& k) { return k.size() > 1; })) moved.insert(track.part);
         t.shell = shell_parts(comp, model, effects, t.cls, moved);
     }
+    if (t.around && module) {  // (what an own floor has to join)
+        ModelOptions with;
+        with.collision = with.connected = true, with.loadout = "none";
+        t.walk = walk_pieces(load_model(fs, index, t.macro, with));
+        t.walk_rules = walk_rules(fs);
+    }
     std::set<std::string> stays;  // of an `around` template: not replaced
     for (auto& p : t.shell)
         if (p.fate == ShellFate::Keep) stays.insert(p.name);
@@ -760,18 +768,32 @@ ShipFit fit_ship(const GltfFile& model, const ShipTemplate& like, const ShipImpo
 
     ShipFit fit;
     fit.notes = model.notes;
-    const auto global = gltf_global(model);
+    const bool one_piece = o.cockpit && like.has_cockpit, moves = like.kind == OwnKind::Ship && !one_piece;
+    const auto moving = moves ? read_own_motions(model, o) : OwnMotions{};
+    const auto global = moves ? moving.global : gltf_global(model);
+    if (one_piece && (!o.clips.empty() || !o.poses.empty())) fit.checks.push_back({L("With the template's cockpit the hull is one piece: no part of your own can move."), {}});
+    fit.clips = moving.clips;
+    for (auto& m : moving.checks) fit.checks.push_back(m);
     // the pieces: which part each node with a mesh belongs to. (With the template's cockpit the hull is a component of its own, in one part)
     std::vector<std::string> part_of(model.nodes.size());
-    if (!like.parts.empty() && !(o.cockpit && like.has_cockpit)) {
+    if ((!like.parts.empty() && !one_piece) || moves) {
         fit.parts = like.parts;
+        if (fit.parts.empty()) fit.parts.push_back(WeaponPart{"part_main"});  // (a ship nothing of which moves so far)
         std::vector<char> by_name(model.nodes.size(), 0);
         bool any = false;
         for (std::size_t n = 0; n < model.nodes.size(); ++n) {
             if (model.nodes[n].mesh < 0) continue;
+            if (moves && moving.part_at[n] >= 0) {
+                part_of[n] = moving.parts[static_cast<std::size_t>(moving.part_at[n])].name;
+                continue;
+            }
             if (auto it = o.pieces.find(model.nodes[n].name); it != o.pieces.end()) part_of[n] = weapon_part_named(like.parts, it->second);
             int up = static_cast<int>(n);
             for (int depth = 0; part_of[n].empty() && up >= 0 && depth < 256; ++depth, up = model.nodes[static_cast<std::size_t>(up)].parent) {
+                if (moves && moving.part_at[static_cast<std::size_t>(up)] >= 0) {
+                    part_of[n] = moving.parts[static_cast<std::size_t>(moving.part_at[static_cast<std::size_t>(up)])].name;
+                    break;
+                }
                 part_of[n] = weapon_part_named(like.parts, model.nodes[static_cast<std::size_t>(up)].name);
                 by_name[n] = !part_of[n].empty();
             }
@@ -779,7 +801,7 @@ ShipFit fit_ship(const GltfFile& model, const ShipTemplate& like, const ShipImpo
         }
         // no piece is named like a part: the whole model moves as one, a turret's only sideways (its base is part of it)
         const auto wanted = like.cls.ends_with("turret") ? WeaponPart::Role::Turns : WeaponPart::Role::Tilts;
-        std::string rest = like.parts[0].name;
+        std::string rest = fit.parts[0].name;
         if (!any && like.kind == OwnKind::Weapon)
             for (auto& p : like.parts)
                 if (p.role == wanted) rest = p.name;
@@ -791,6 +813,39 @@ ShipFit fit_ship(const GltfFile& model, const ShipTemplate& like, const ShipImpo
             if (fresh) fit.pieces.push_back({model.nodes[n].name, part_of[n]});
             for (auto& p : model.meshes[static_cast<std::size_t>(model.nodes[n].mesh)].primitives) fit.pieces[it->second].triangles += p.indices.size() / 3;
         }
+    }
+    if (like.around && like.kind == OwnKind::Module) {  // which pieces are floors, and where people stand
+        std::map<std::string, std::size_t> listed;
+        fit.only_floors = true;
+        for (std::size_t n = 0; n < model.nodes.size(); ++n) {
+            const auto& node = model.nodes[n];
+            if (below_reference(model, n)) continue;
+            if (node.mesh < 0) {
+                const auto name = lower(node.name);
+                if (!name.starts_with("npc_stand") && !name.starts_with("npc_sit")) continue;
+                const auto& g = global[n];
+                const auto turned = [&](const V3& v) { return V3{g[0] * v[0] + g[4] * v[1] + g[8] * v[2], g[1] * v[0] + g[5] * v[1] + g[9] * v[2], g[2] * v[0] + g[6] * v[1] + g[10] * v[2]}; };
+                const V3 d = turned(F);  // (an empty that is not turned looks where the model does)
+                const float yaw = std::atan2(dot(d, R), dot(d, F));
+                fit.people.push_back({node.name, name.starts_with("npc_sit"), {{dot({g[12], g[13], g[14]}, R), dot({g[12], g[13], g[14]}, U), dot({g[12], g[13], g[14]}, F)},
+                                                                               {0, std::sin(yaw / 2), 0, std::cos(yaw / 2)}}});
+                continue;
+            }
+            if (node.mesh >= static_cast<int>(model.meshes.size())) continue;
+            if (auto it = o.pieces.find(node.name); it != o.pieces.end() && (it->second == kFloorPart || it->second == kHullPart)) part_of[n] = it->second;
+            int up = static_cast<int>(n);
+            for (int depth = 0; part_of[n].empty() && up >= 0 && depth < 256; ++depth, up = model.nodes[static_cast<std::size_t>(up)].parent)
+                if (floor_name(model.nodes[static_cast<std::size_t>(up)].name)) part_of[n] = kFloorPart;
+            if (part_of[n].empty()) part_of[n] = kHullPart;
+            auto [it, fresh] = listed.try_emplace(node.name, fit.pieces.size());
+            if (fresh) fit.pieces.push_back({node.name, part_of[n]});
+            std::size_t triangles = 0;
+            for (auto& p : model.meshes[static_cast<std::size_t>(node.mesh)].primitives) triangles += p.indices.size() / 3;
+            fit.pieces[it->second].triangles += triangles;
+            if (triangles && part_of[n] != kFloorPart) fit.only_floors = false;
+        }
+        // a floor alone is made for the template's own dock: size and place are the file's
+        if (fit.only_floors) fit.on_template = true;
     }
     std::map<std::pair<std::string, int>, std::size_t> group_of;  // part, material -> hull group
     std::vector<std::vector<std::uint32_t>> group_indices;
@@ -898,6 +953,7 @@ ShipFit fit_ship(const GltfFile& model, const ShipTemplate& like, const ShipImpo
     for (std::size_t v = 0; v < fit.hull.vertex_count(); ++v)
         for (int k = 0; k < 3; ++k) fit.hull.positions[v * 3 + static_cast<std::size_t>(k)] = fit.hull.positions[v * 3 + static_cast<std::size_t>(k)] * fit.scale + move[static_cast<std::size_t>(k)];
     fit.bounds = bounds(fit.hull);
+    for (auto& p : fit.people) p.place.pos = add(mul(p.place.pos, fit.scale), move);
 
     // the points: the template's share of its hull's box, those on the skin moved onto the new skin
     const Surface skin(fit.hull), like_skin(like.hull);
@@ -938,6 +994,15 @@ ShipFit fit_ship(const GltfFile& model, const ShipTemplate& like, const ShipImpo
             for (auto& part : fit.parts)
                 if ("part:" + part.name == p.name) part.place = p.place;
         fit.points.push_back(std::move(p));
+    }
+    if (moves && !moving.parts.empty()) {
+        place_own_motions(moving, model, o, fit);
+        // a point whose empty hangs below a moving object goes along with it: guns on a wing
+        for (auto& p : fit.points)
+            for (std::size_t n = 0; n < model.nodes.size() && p.on.empty(); ++n)
+                if (model.nodes[n].mesh < 0 && model.nodes[n].name == p.name)
+                    for (int up = model.nodes[n].parent; up >= 0 && p.on.empty(); up = model.nodes[static_cast<std::size_t>(up)].parent)
+                        if (moving.part_at[static_cast<std::size_t>(up)] >= 0) p.on = moving.parts[static_cast<std::size_t>(moving.part_at[static_cast<std::size_t>(up)])].name;
     }
     if (like.kind == OwnKind::Ship) {  // (joints of parts the model does not have say nothing)
         const auto kept = fit.parts.empty() ? std::vector<WeaponPart>() : kept_moving_parts(fit);
@@ -981,10 +1046,11 @@ ShipFit fit_ship(const GltfFile& model, const ShipTemplate& like, const ShipImpo
         }
         if (out > 0.25f * len) fit.checks.push_back({L("The point %1 lies far outside the hull."), {p.name}});
     }
-    if ((!o.fit || fit.on_template) && (len > 3 * length_like || len * 3 < length_like))
+    if ((!o.fit || fit.on_template) && !fit.only_floors && (len > 3 * length_like || len * 3 < length_like))
         fit.checks.push_back({L("The model is %1 m long, the template %2 m: check the size."), {std::format("{:.1f}", len), std::format("{:.1f}", length_like)}});
     if (like.around || (o.cockpit && like.has_cockpit))
         for (auto& m : shell_checks(fit, like, o)) fit.checks.push_back(std::move(m));
+    for (auto& m : floor_checks(fit, like, o)) fit.checks.push_back(std::move(m));
     return fit;
 }
 

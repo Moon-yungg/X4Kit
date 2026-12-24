@@ -2,7 +2,7 @@
 // Parts come and go one by one (a slot's equipment is exchanged); the camera stays where it is unless told to fit.
 import {
   BackSide, Box3, BufferAttribute, BufferGeometry, CanvasTexture, Color, DirectionalLight, DoubleSide, Float16BufferAttribute, GridHelper, HalfFloatType,
-  HemisphereLight, Mesh, MeshBasicMaterial,
+  HemisphereLight, Matrix4, Mesh, MeshBasicMaterial,
   MeshStandardMaterial, NeutralToneMapping, NoToneMapping, Object3D, PerspectiveCamera, PMREMGenerator, Quaternion, Raycaster, Scene, Sphere, SphereGeometry, Sprite, SpriteMaterial,
   Vector2, Vector3, WebGLRenderer, WebGLRenderTarget, type Material,
 } from "three";
@@ -14,6 +14,7 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Grips } from "./grips";
 import { FreeFlight } from "./freeFlight";
+import { Doors, doorMatrix, type PartDoor } from "./doors";
 import { Solid, Walker, type Piece } from "./walk";
 import { wheelZoomsAlways } from "./orbitWheel";
 import { inverse, rotate, times, type Quat } from "./angles";
@@ -49,6 +50,7 @@ export interface Part {
   // the same mesh as an earlier part of the answer, whose range it draws: which one, and how that one is moved to become
   // this one; game space
   like?: number;
+  door?: PartDoor;
   place?: { at: [number, number, number]; turn: Quat };
 }
 
@@ -105,6 +107,8 @@ declare global {
       at(seconds: number | null): void;
       foot(): number[] | null;  // where somebody walks
       eyes(): number[] | null;  // and their eyes, with a jump, a crouch and the bobbing
+      way(): number[];  // and the way they look
+      doors(): { id: string; nearby: boolean; open: number; at: number[] }[];
       room(): number;  // how many square metres of it can be walked to
       grip(): string | null;  // the grip of a place the mouse is over
       stats(): {
@@ -228,7 +232,7 @@ function ringOf(colour: Color): SpriteMaterial {
 export interface Handle { name: string; at: [number, number, number]; turn: Quat }
 export interface Mark { name: string; at: [number, number, number]; on?: boolean }  // on: chosen along with the one in hand
 
-export interface Stand { position: Vector3; target: Vector3; middle: Vector3; fov: number; radius: number; spread: number }
+export interface Stand { position: Vector3; target: Vector3; middle: Vector3; fov: number; pace: number; radius: number; spread: number }
 
 // The scene of one mesh answer. Draws only when something changed; no animation loop.
 export class ModelScene {
@@ -238,6 +242,8 @@ export class ModelScene {
   private controls: OrbitControls;
   private flight: FreeFlight;
   private walker: Walker | null = null;
+  private doors = new Map<string, number>();  // how far open; one that is not here is as its model has it
+  onHand: ((reaches: boolean) => void) | null = null;  // on foot: something can be opened by hand
   private middle = new Vector3();  // of the model
   private material: MeshStandardMaterial;
   private waiting: MeshStandardMaterial;  // a part whose pictures are on their way
@@ -308,6 +314,8 @@ export class ModelScene {
     foot: () => this.walker?.at.toArray() ?? null,
     eyes: () => (this.walker ? this.camera.position.toArray() : null),
     room: () => this.walker?.room() ?? 0,
+    way: () => this.camera.getWorldDirection(new Vector3()).toArray(),
+    doors: () => this.walker?.opened ?? [],
     at: (seconds: number | null) => {
       this.held = seconds;
       if (seconds !== null) this.game?.advance((this.seconds = seconds));
@@ -511,6 +519,12 @@ export class ModelScene {
       const { at: [x, y, z], turn: [i, j, k, w] } = p.place;
       mesh.position.add(new Vector3(x, y, -z).applyQuaternion(mesh.quaternion));
       mesh.quaternion.multiply(new Quaternion(-i, -j, k, w).normalize());
+    }
+    const open = p.door && this.doors.get(p.door.id);
+    if (open !== undefined) {
+      const at = doorMatrix(p.door!.way, open).multiply(new Matrix4().compose(mesh.position, mesh.quaternion, mesh.scale));
+      mesh.position.setFromMatrixPosition(at);
+      mesh.quaternion.setFromRotationMatrix(at);
     }
     mesh.updateMatrixWorld();
   }
@@ -758,6 +772,7 @@ export class ModelScene {
 
   // the visible parts fill the view; `reset` also looks from the front right again
   fit(reset = false, front = this.front) {
+    if (reset && !this.walker) this.shut();
     cancelAnimationFrame(this.turning);
     this.front = front;
     this.placeSun();
@@ -771,12 +786,13 @@ export class ModelScene {
     const dir = reset ? new Vector3(0.75, 0.5, front) : this.camera.position.clone().sub(this.controls.target);
     this.camera.fov = kFov;
     this.camera.updateProjectionMatrix();
-    const tight = this.tight();
+    const tight = (this.spread = this.tight());
     this.middle.copy(s.center);
     this.controls.target.copy(s.center);
     this.camera.position.copy(s.center).addScaledVector(dir.normalize(), (this.radius / Math.sin(tight)) * 0.9);
     this.controls.minDistance = this.radius / 500;
     this.controls.maxDistance = this.radius * 20;
+    if (reset) this.flight.usual();
     this.controls.update();
     this.draw();
   }
@@ -804,6 +820,7 @@ export class ModelScene {
     else if (way.lengthSq() < 0.25) way.set(size.x > size.z ? 1 : 0, 0, size.x > size.z ? 0 : -1);
     this.camera.fov = 70;
     this.camera.updateProjectionMatrix();
+    this.spread = this.tight();
     this.camera.position.copy(eyes);
     this.controls.target.copy(eyes).addScaledVector(way.normalize(), Math.max(1, this.controls.minDistance * 1.5));
     this.flight.pace = 3;
@@ -812,25 +829,49 @@ export class ModelScene {
     return chair ? chairs.filter((c) => c.at.distanceTo(chair.at) < 1.2).map((c) => c.id) : [];
   }
 
+  // the doors as the model has them
+  shut() {
+    if (!this.doors.size) return;
+    this.doors.clear();
+    for (const { part, mesh } of this.meshes.values()) if (part.door) this.turnPart(part, mesh);
+    this.draw();
+  }
+
   // on foot from where the camera stands (enter); `there`: parts about to be shown. False where nobody can stand
   walk(there: readonly number[], sure: boolean, ended: () => void): boolean {
     this.walker?.dispose();
     cancelAnimationFrame(this.turning);
     const eyes = this.camera.position.clone(), pieces: Piece[] = [];
+    const moving = [...this.meshes.values()].filter(({ part }) => part.door);
+    for (const { part, mesh } of moving) {
+      this.doors.set(part.door!.id, 0);
+      this.turnPart(part, mesh);
+    }
+    const doors = new Doors(
+      moving.filter(({ part }) => part.shape).map(({ part, mesh }) => ({ door: part.door!, box: box(part.shape!).applyMatrix4(mesh.matrixWorld) })),
+      (id, open) => {
+        this.doors.set(id, open);
+        for (const { part, mesh } of moving) if (part.door!.id === id) this.turnPart(part, mesh);
+      },
+    );
     for (const [id, { part, mesh }] of this.meshes) {
       const { index, attributes: { position } } = mesh.geometry;
       if (!index || !position || (!mesh.visible && !there.includes(id)) || startsHidden(part) || part.light) continue;
       mesh.updateMatrixWorld();
       const ranges = part.groups.filter((g) => g.count && !g.effect);  // (light is no wall)
-      pieces.push({ position, index: index.array, ranges, matrix: mesh.matrixWorld });
+      const door = part.door ? doors.index(part.door.id) : -1;
+      pieces.push({ position, index: index.array, ranges, matrix: mesh.matrixWorld, door: door < 0 ? undefined : { index: door, open: false }, seat: there.includes(id) });
+      if (door < 0) continue;
+      const { way } = part.door!;
+      pieces.push({ position, index: index.array, ranges, matrix: doorMatrix(way, 1).multiply(doorMatrix(way, 0).invert()).multiply(mesh.matrixWorld), door: { index: door, open: true } });
     }
-    const solid = new Solid(pieces, eyes), foot = solid.stand(eyes, sure);
+    const solid = new Solid(pieces, eyes, (i) => doors.passable(i)), foot = solid.stand(eyes, sure);
     if (!foot) return false;
     const way = this.controls.target.clone().sub(eyes).setY(0).normalize();
     this.walker = new Walker(solid, foot, way, this.controls, this.draw, () => {
       this.walker = null;
       ended();
-    });
+    }, doors, (reaches) => this.onHand?.(reaches));
     return true;
   }
   stopWalking() {
@@ -941,7 +982,7 @@ export class ModelScene {
 
   // where the camera stands, for a scene that takes this one's place
   stand(): Stand {
-    return { position: this.camera.position.clone(), target: this.controls.target.clone(), middle: this.middle.clone(), radius: this.radius, spread: this.spread, fov: this.camera.fov };
+    return { position: this.camera.position.clone(), target: this.controls.target.clone(), middle: this.middle.clone(), radius: this.radius, spread: this.spread, fov: this.camera.fov, pace: this.flight.pace };
   }
   standAt(s: Stand) {
     cancelAnimationFrame(this.turning);
@@ -952,6 +993,7 @@ export class ModelScene {
     this.controls.target.copy(s.target);
     this.camera.position.copy(s.position);
     this.camera.fov = s.fov;
+    this.flight.pace = s.pace;
     this.camera.updateProjectionMatrix();
     this.spread = s.spread;
     this.stale = true;

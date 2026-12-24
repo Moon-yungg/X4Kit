@@ -182,7 +182,8 @@ good relation, times 1.0 to 1.3 by chance. Each kind of mission then takes its s
 and patrols (a third); some add what the player has to buy.
 
 "What missions pay" (first in the list; `mission rewards`) shows the factors with the sums that come out of them, the rules
-and each kind's share in percent (`core/src/mission_rewards.cpp`). The numbers are found by what they stand under
+and each kind's share in percent (`core/src/mission_rewards.cpp`). What a mission level adds is shown in percent too
+(0.1 in the script: 10 %); the factors of the difficulties stay factors, they go up to 1000. The numbers are found by what they stand under
 (`event.param.{2} == level.easy`), not by position. A share is written `$Reward_Money__Result_Multiplied * 75 / 100`: the
 game cannot multiply money with 0.75 (a comment in `story_boron.xml` says so). Not there: the relation's part (one
 expression with three places that must agree), station building and fleet deliveries (paid by the value of what is built),

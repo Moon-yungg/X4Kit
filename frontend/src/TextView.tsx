@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { request } from "./bridge";
 import { gameLanguage, t } from "./i18n";
 import { useAskedText } from "./scripts/model";
+import { GameText } from "./ui";
 import { VirtualList } from "./VirtualList";
 
 interface Hit {
@@ -94,7 +95,7 @@ export function TextView({ generation }: { generation: number }) {
               >
                 {`{${h.page},${h.id}}`}
               </button>
-              <span className="text-value">{h.text.replace(/\n/g, " \u21B5 ")}</span>
+              <span className="text-value"><GameText text={h.text.replace(/\n/g, " \u21B5 ")} /></span>
             </div>
           )}
         />

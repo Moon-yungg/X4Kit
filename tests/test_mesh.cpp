@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "check.h"
+#include "x4/ani.h"
 #include "x4/catalog.h"
 #include "x4/error.h"
 #include "x4/gamefs.h"
@@ -742,6 +743,48 @@ TEST(uv_animations_of_a_loop) {
         CHECK(near(a.u_offset[0].frame, 0) && near(a.u_offset[1].value, 3) && near(a.rotation[0].value, 3.14159f));
     }
     CHECK(m.parts[1].uv_animations.empty());  // no loop: it waits for the game
+}
+
+TEST(model_doors) {
+    // a leaf that slides 2 m aside for whoever comes near, with a decal on it; a locker; one a script opens; one from another component
+    auto slide = [](const char* part, float far, const char* state = "Activating") {
+        auto t = x4::ani_track(part, state, 1.0f);
+        x4::AniKey shut, open;
+        shut.interpolation = open.interpolation = {2, 2, 2};
+        shut.value = {0, 0, 1}, open.value = {far, 0, 1}, open.time = 1;
+        t.keys[0] = {shut, open};
+        return t;
+    };
+    auto sound = slide("switch", 0);  // stands still, for longer
+    sound.duration = 3;
+    const auto ani = x4::write_ani({slide("Leaf", 2), slide("locker", 1), slide("secret", 1), slide("lift", 3, "doors_opening"), sound});
+    auto con = [](const char* name, const char* attributes, const char* ref = "") {
+        return std::string("<connection name='c_") + name + "' " + attributes + "><offset><position y='5'/></offset><parts><part name='" + name + "' " + ref +
+               "><offset><position z='1'/></offset></part></parts></connection>";
+    };
+    const std::string head = "<components><component name='", mid = "'><source geometry='", tail = "</connections></component></components>";
+    ShipGame g("", "", {{"b/room.xml", head + "room" + mid + "b\\room_data'/><connections>" + con("leaf", "group=' g ' tags='part animation'") +
+                                           con("switch", "group='g' tags='part trigger_nearby range_far'") + con("decal", "tags='part' parent='leaf'") +
+                                           con("locker", "tags='part trigger_interact'") + con("secret", "tags='part'") +
+                                           con("mine", "tags='part'", "ref='room.leaf'") + con("lift", "tags='part'") + tail},
+                        {"b/room_data.ani", std::string(ani.begin(), ani.end())}});
+    auto ix = x4::AssetIndex::load(*g.fs);
+    ix.components.add("room", "b\\room", "");
+    CHECK(!x4::load_model(*g.fs, ix, "room").parts[0].door);
+    x4::ModelOptions o;
+    o.doors = true;
+    const auto m = x4::load_model(*g.fs, ix, "room", o);
+    CHECK_EQ(m.parts.size(), std::size_t(7));
+    if (m.parts.size() != 7) return;
+    auto& leaf = m.parts[0].door;
+    CHECK(leaf && leaf->nearby && near(leaf->seconds, 1));
+    if (leaf) CHECK(near(leaf->way.front().pos[0], 0) && near(leaf->way.back().pos[0], 2) && near(leaf->way.back().pos[1], 0) && near(leaf->way.back().pos[2], 0));
+    CHECK(!m.parts[1].door);
+    CHECK(m.parts[2].door && leaf && m.parts[2].door->id == leaf->id && near(m.parts[2].door->way.back().pos[0], 2));  // goes along
+    CHECK(m.parts[3].door && !m.parts[3].door->nearby && m.parts[3].door->handle);
+    CHECK(!m.parts[4].door);
+    CHECK(m.parts[5].door && m.parts[5].door->nearby);  // its trigger stands in the group of the part it is taken from
+    CHECK(m.parts[6].door && m.parts[6].door->nearby && near(m.parts[6].door->way.back().pos[0], 3));
 }
 
 TEST(model_inside_view) {

@@ -53,6 +53,10 @@ pefile capstone numpy` and `X4EXE=<a copy of X4.exe>`; addresses are RVAs of tha
 | texture: file types, mip left out by quality, streaming | `10059b0`, `1030c90`, `104ead0`, `104d580` | "Texture load error" |
 | icon: is it valid, its material | `1b2ea0`, `f56bf0`; `f56b50`, `f5a230`, `f5a770` | "IsIconValid" |
 | part animations: kind 7; key and connection's offset | `11603a0`, `115eef0`; `74c890`, `746910` | called with `1160da0` |
+| part animations: state it begins in; triggers and what follows | `1169300`; `1169de0`, `1169ef0`, `880e00` | `animation_sequences.xml` |
+| `trigger_animation`; `activate_landinggears` of a script | `bcff20`; `bcf810` | |
+| landing gear: out, in; on entering a volume, while docked | `7dd930`, `7dd9c0`; `7ce5b0`, `7dc300`, `7dd870` | "uselandinggear" |
+| thrust as the time of an animation | `6d8040` | `scaling_range` |
 | `<offset>`: reader, quaternion, position | `4846b0`, `49db30`, `49d880` | |
 | `<part>`: own offset and pivot, rest matrix | `8806d0`, `889dd0` | |
 | engine macro: boost and travel | `54ffd0` | `startthrust` |

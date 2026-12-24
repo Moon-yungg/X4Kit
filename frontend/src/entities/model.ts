@@ -20,6 +20,8 @@ export interface Field {
   fallback?: string;  // what the game takes when the value is not there
   readonly?: boolean;
   standing?: boolean;  // a relation, shown in the menu's points: -30 to 30
+  percent?: boolean;  // 1 in the file is the whole: shown as 100 %
+  bar?: boolean;  // a slider beside the number, from min to max
   ungrouped?: boolean;  // a number without thousands separators (a year)
   quoted?: boolean;  // the file writes the id as a script text: 'ter_defence'
   share?: boolean;  // a weight in a row: shown with its part of all rows' weights
@@ -126,7 +128,7 @@ const steps: Record<string, Record<string, string>> = {
 export const inSteps = (kind: string) => kind in steps;  // the game's own order says more than the alphabet
 const spoken = (kind: string, s: Summary): Summary => (s.name === s.id && steps[kind]?.[s.id] ? { ...s, name: t(steps[kind][s.id]) } : s);
 
-export const plainEntity = (e: Entity | null, kind = ""): Entity | null => e && { ...e, summary: spoken(kind, plainSummary(e.summary)), values: plainValues(e.values), game: e.game && plainValues(e.game) };
+export const plainEntity = (e: Entity | null, kind = ""): Entity | null => e && { ...e, sameShot: e.sameShot?.map((s) => ({ ...s, name: plainText(s.name) })), summary: spoken(kind, plainSummary(e.summary)), values: plainValues(e.values), game: e.game && plainValues(e.game) };
 // a name with the game's colour codes: plain for search, sort and tabs, the marked one kept for showing
 export const plainSummary = (s: Summary): Summary => (hasGameMarkup(s.name) ? { ...s, marked: s.name, name: plainText(s.name) } : s);
 

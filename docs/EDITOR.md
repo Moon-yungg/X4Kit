@@ -239,7 +239,7 @@ Every 3D view moves the same way (`frontend/src/freeFlight.ts`, as in Unreal Eng
 wheel zooms; while the **right** button is held the mouse looks around, W A S D fly, Q E go down and up, Shift is four times as fast and
 the wheel sets the speed. Keys count by their place, and only while that button is held, so they do not clash with "Try out".
 (On foot the mouse is held by the view and Esc gives it back; where that is refused, dragging looks around.) The "?"
-beside "Large view" lists them (`LargeView.tsx`); a hint at the bottom stays until somebody has flown once.
+beside "Large view" lists them (`LargeView.tsx`) and stays open in every view until it is shut; a line at the bottom always has the most important ones.
 
 `frontend/src/ModelView.tsx`: turn, shift, zoom and fly, "From inside", "Walk around" (docs/MODELS.md), fit, grid, wireframe, LOD 0-3, a tick per part, and the side panel.
 It opens from the file tree (`.xmf` / `.xac` directly, macro and component XML files in their "3D" tab, with a picker

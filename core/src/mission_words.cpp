@@ -185,7 +185,7 @@ struct Speaker {
         if (e == "true") return key(L("Yes"));
         if (e == "false") return key(L("No"));
         if (e == "null") return key(L("nothing"));
-        if (auto texts = text_tokens(e); texts.size() == 1 && texts[0].len == e.size()) return raw(reader.text_of(texts[0].key));
+        if (auto texts = text_tokens(e); texts.size() == 1 && texts[0].len == e.size()) return raw(reader.said(texts[0].key));
         if (reader.things)
             if (auto thing = reader.things->find(e)) return raw(reader.name_of(*thing));
         chain(e);

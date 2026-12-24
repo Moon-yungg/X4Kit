@@ -402,10 +402,16 @@ struct Reader {
         opt.fallback = english.get();
         return editable_text(text(*db, k, opt));
     }
+    // for reading only (names, sentences): without colour codes, which editing keeps visible
+    std::string said(TextKey k) const {
+        ResolveOptions opt;
+        opt.fallback = english.get();
+        return editable_text(plain_text(text(*db, k, opt)));
+    }
 
     std::string name_of(const Things::Thing& t) const {
         auto key = parse_text_ref(t.name);
-        return key ? text_of(*key) : t.name.empty() ? t.id : t.name;
+        return key ? said(*key) : t.name.empty() ? t.id : t.name;
     }
 
     std::optional<MissionValue> at(const pugi::xml_node& n, const Place& p) const {
@@ -461,7 +467,7 @@ struct Reader {
         } else if (auto level = level_of(s)) {
             v.type = MissionValueType::Choice;
             v.text = std::string(s);
-            v.display = text_of({1001, 4001 + *level});
+            v.display = said({1001, 4001 + *level});
         } else {
             v.type = MissionValueType::Expression;
             v.text = std::string(s);
@@ -484,7 +490,7 @@ struct Reader {
         bool gap = false;
         for (std::size_t i = 0; i < e.size();) {
             if (next < tokens.size() && tokens[next].pos == i) {
-                out += text_of(tokens[next].key);
+                out += said(tokens[next].key);
                 i += tokens[next++].len;
                 gap = false;
             } else if (e[i] == '\'') {
@@ -695,7 +701,7 @@ inline std::string faction_name(const pugi::xml_document* doc, const Reader& r, 
     if (id == "player") return {};
     if (doc)
         if (auto f = doc->document_element().find_child_by_attribute("faction", "id", id.c_str()))
-            if (auto key = parse_text_ref(f.attribute("name").value())) return r.text_of(*key);
+            if (auto key = parse_text_ref(f.attribute("name").value())) return r.said(*key);
     return readable_name(id);
 }
 

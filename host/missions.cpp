@@ -34,6 +34,8 @@ json value_json(const x4::MissionValue& v) {
     if (!v.via.empty()) j["via"] = x4::readable_name(v.via);
     if (!v.ref.empty()) j["ref"] = v.ref;
     if (v.standing) j["standing"] = true;
+    if (v.percent) j["percent"] = true;
+    if (v.bar) j["bar"] = true;
     if (v.spoken) j["spoken"] = true;
     if (std::isfinite(v.min)) j["min"] = v.min;
     if (std::isfinite(v.max)) j["max"] = v.max;
@@ -67,6 +69,8 @@ json field_json(const x4::Field& f) {
     if (!f.help.empty()) j["help"] = f.help;
     if (f.optional) j["optional"] = true;
     if (f.standing) j["standing"] = true;
+    if (f.percent) j["percent"] = true;
+    if (f.bar) j["bar"] = true;
     if (std::isfinite(f.min)) j["min"] = f.min;
     if (std::isfinite(f.max)) j["max"] = f.max;
     for (auto& c : f.choices) j["choices"].push_back({{"value", c.value}, {"label", c.label}});

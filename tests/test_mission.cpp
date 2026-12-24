@@ -496,6 +496,13 @@ TEST(mission_rewards_by_what_they_mean) {
     save({{r.values[1].value.key, "40.0", {}}, {r.values[2].value.key, "24000", {}}});
     CHECK(!std::filesystem::exists(w.root / "mod/md/lib_reward_balancing.xml"));
     CHECK(throws([&] { save({{"Reward_Money:actions[1]/set_value[2]@max~0", "9", {}}}); }));  // no number of the page
+    // what a level adds is a share: the script keeps its number, people read percent
+    auto level = std::find_if(r.values.begin(), r.values.end(), [](auto& x) { return x.value.percent; });
+    CHECK(level != r.values.end() && level->value.text == "0.1" && r.values[2].value.unit == "Cr" && !r.values[1].value.percent);
+    save({{level->value.key, "0.125", {}}});
+    CHECK(w.file("mod/md/lib_reward_balancing.xml").find(">0.125f<") != std::string::npos);
+    const auto told = w.store().project_changes(44);
+    CHECK_EQ(told.at(0).before + " > " + told.at(0).after, std::string("10 % > 12.5 %"));
 }
 
 TEST(mission_conditions_in_words_with_their_things) {

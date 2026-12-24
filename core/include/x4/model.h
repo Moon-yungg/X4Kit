@@ -30,11 +30,22 @@ struct UvAnimation {
     float start = 0, end = 0;  // the loop's frames
 };
 
+// a part that opens: a door, a hatch, a locker (ModelOptions::doors)
+struct ModelDoor {
+    std::string id;       // what opens together, in one attached component
+    bool nearby = false;  // by itself for whoever comes near; else only when somebody opens it
+    float range = 2;      // how near, metres over the ground (libraries/parameters.xml, <triggerranges>)
+    float seconds = 0;
+    bool handle = false;  // what somebody takes hold of: a locker itself, or the switch of a shutter
+    std::vector<Transform> way;  // empty for a handle that stays where it is; at even steps from shut to open: what the mesh as it lies in the model is moved by
+};
+
 struct ModelPart {
     std::string name;        // the part's name in this component
     std::string connection;  // the <connection name> holding it
     std::string parent;      // the connection's parent part, empty at the root
     std::string ref;         // <part ref="component.part">: geometry from another component, empty when own
+    std::string tags;        // of that connection, as written
     std::string file;        // the virtual path of the chosen LOD file, empty when none
     Transform local, world;  // the connection's offset with the part's own; the mesh's placement in the component
     Transform within;        // the part's own share of `local`; an animation's key stands in its place
@@ -44,6 +55,7 @@ struct ModelPart {
                              // or a box that only keeps light out ("part_shadow_box", "shadowcaster", "part_shadowcatcher")
     std::vector<UvAnimation> uv_animations;  // of its loop; other animations (doors, weapons) stand still
     std::size_t vertices = 0, triangles = 0;
+    std::optional<ModelDoor> door;
     std::string error;       // why it is not in the export (missing file, parse error, unresolved parent)
     std::string slot;        // where its component is attached: "con_engine_01", nested "con_a/con_b"; empty for the
                              // model's own parts (ModelOptions::connected adds the others, after them)
@@ -75,6 +87,7 @@ struct ModelOptions {
     // when not empty: only what hangs on these connections of the model, without its own parts (a view that swaps one
     // slot of a big ship)
     std::set<std::string> only;
+    bool doors = false;  // also what opens, and how (ModelPart::door)
     // when set: X4Kit's own places are these, whatever the game's files say (a name without kOwnPlace throws Error)
     std::optional<std::vector<ModelPlace>> places;
 };

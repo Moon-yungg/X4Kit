@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <numbers>
 
 #include "x4/error.h"
@@ -86,23 +87,81 @@ AniTrack ani_track(const std::string& part, const std::string& animation, float 
     return t;
 }
 
-Transform ani_pose(const AniTrack& track) {
-    Transform t;
-    if (!track.keys[0].empty())
-        for (std::size_t k = 0; k < 3; ++k)
-            if (const float v = track.keys[0][0].value[k]; std::isfinite(v) && std::abs(v) < 1e6f) t.pos[k] = v;
-    if (track.keys[1].empty()) return t;
-    // X4.exe 9.00 (1160da0): round x first, then z, then y; x and z the other way round than a component's quaternion
+namespace {
+
+// X4.exe 9.00 (1160da0): round x first, then z, then y; x and z the other way round than a component's quaternion
+Transform turned(const std::array<float, 3>& v) {
+    for (const float x : v)
+        if (!std::isfinite(x)) return {};
     auto turn = [&](std::size_t axis, float sign) {
-        const float a = sign * std::remainder(track.keys[1][0].value[axis], 2 * std::numbers::pi_v<float>) / 2;
+        const float a = sign * std::remainder(v[axis], 2 * std::numbers::pi_v<float>) / 2;
         Transform r;
         r.rot[axis] = std::sin(a), r.rot[3] = std::cos(a);
         return r;
     };
-    for (const float v : track.keys[1][0].value)
-        if (!std::isfinite(v)) return t;
-    t.rot = (turn(1, 1) * turn(2, -1) * turn(0, -1)).rot;
+    return turn(1, 1) * turn(2, -1) * turn(0, -1);
+}
+
+std::array<float, 3> value_at(const std::vector<AniKey>& keys, float time) {  // (115fee0)
+    if (time <= keys.front().time || keys.size() == 1) return keys.front().value;
+    if (!(time < keys.back().time)) return keys.back().value;
+    std::size_t i = 0;
+    while (i + 2 < keys.size() && keys[i + 1].time <= time) ++i;
+    const auto &a = keys[i], &b = keys[i + 1];
+    const float span = b.time - a.time, s = span > 0 ? std::clamp((time - a.time) / span, 0.0f, 1.0f) : 1;
+    std::array<float, 3> out{};
+    for (std::size_t k = 0; k < 3; ++k) {
+        if (a.interpolation[k] == 1) {
+            out[k] = a.value[k];
+        } else if (a.interpolation[k] == 5) {
+            float h0, h1;  // (`rest` begins at byte 28 of the key)
+            std::memcpy(&h0, a.rest.data() + k * 16 + 4, 4);
+            std::memcpy(&h1, b.rest.data() + k * 16 + 12, 4);
+            const float r = 1 - s;
+            out[k] = r * r * r * a.value[k] + 3 * r * r * s * h0 + 3 * r * s * s * h1 + s * s * s * b.value[k];
+        } else {
+            out[k] = a.value[k] + (b.value[k] - a.value[k]) * s;
+        }
+    }
+    return out;
+}
+
+Transform pose_at(const AniTrack& track, float time) {
+    Transform t;
+    if (!track.keys[1].empty()) t = turned(value_at(track.keys[1], time));
+    if (!track.keys[0].empty()) {
+        const auto p = value_at(track.keys[0], time);
+        for (std::size_t k = 0; k < 3; ++k)
+            if (std::isfinite(p[k]) && std::abs(p[k]) < 1e6f) t.pos[k] = p[k];
+    }
     return t;
+}
+
+}  // namespace
+
+Transform ani_pose(const AniTrack& track) { return pose_at(track, -std::numeric_limits<float>::infinity()); }
+Transform ani_pose(const AniTrack& track, float time) { return pose_at(track, time); }
+
+std::array<float, 3> ani_angles(const std::array<float, 4>& q, const std::array<float, 3>& before) {
+    // the matrix of Ry(a) Rz(b) Rx(c), a key being (-c, a, -b)
+    const Transform t{{}, q};
+    const auto X = t.rotate({1, 0, 0}), Y = t.rotate({0, 1, 0}), Z = t.rotate({0, 0, 1});
+    constexpr float pi = std::numbers::pi_v<float>;
+    const float b = std::asin(std::clamp(X[1], -1.0f, 1.0f));
+    const float a = std::hypot(X[0], X[2]) > 1e-4f ? std::atan2(-X[2], X[0]) : before[1];  // (at a right angle about z the two others are one)
+    const float c = std::atan2(std::sin(a) * Y[0] + std::cos(a) * Y[2], std::sin(a) * Z[0] + std::cos(a) * Z[2]);
+    std::array<float, 3> best{};
+    float least = std::numeric_limits<float>::infinity();
+    for (const auto& way : {std::array<float, 3>{-c, a, -b}, std::array<float, 3>{-c - pi, a + pi, b - pi}}) {
+        auto v = way;
+        float far = 0;
+        for (std::size_t k = 0; k < 3; ++k) {
+            v[k] = before[k] + std::remainder(v[k] - before[k], 2 * pi);
+            far += std::abs(v[k] - before[k]);
+        }
+        if (far < least - 1e-5f) least = far, best = v;
+    }
+    return best;
 }
 
 }  // namespace x4

@@ -118,6 +118,9 @@ h2 { font-size: var(--size); color: var(--text-dim); margin: 12px 0 6px; }
   --ship-zone-bay: #ff8a3d;
   --ship-zone-person: #ffe14d;
   --ship-zone-eye: #e65cd9;
+  --ship-move-label: 88px;
+  --ship-move-when: 220px;
+  --ship-move-number: 88px;
   --ship-shell-height: 360px;
   --ship-stage-height: min(600px, 66vh);
   --ship-template-picture: 96px;

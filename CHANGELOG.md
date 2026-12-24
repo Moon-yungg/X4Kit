@@ -3,6 +3,34 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.13]
+
+- Imported ships can have moving parts of your own: folding wings, a ramp, a turning dish. Choose when an animation of your file
+  plays (on landing, while the travel drive runs, while it boosts, always, or when a script asks for it), or let an object turn
+  and shift without one. "Show it moving" plays it in the 3D view. The import page has it under "Movements of your own".
+- Docks and shipyards can get a floor of your own to walk on: name objects "floor", or choose it on the import page. X4Kit
+  says when nobody gets there from the landing places: a step too high, a slope too steep, a gap. Not yet tried in the game.
+- "From inside" and "Walk around" in the 3D view of docks, too.
+- "Walk around": doors open when you come near, as in the game; hatches, ramps, lockers and shutters open with E.
+- Fixed: "Walk around" took seconds in small cockpits and could begin on the hull outside. Without room to stand you stay in the seat. When you stop, the camera goes back to where it was before.
+- 3D views always show how to move at the bottom; the whole list behind "?" stays open until you close it.
+- Fixed: names in the steps of a script stood in German quotation marks in every language.
+- All input fields were gone through. Shares are percentages (50 % instead of 0.5); fields with a fixed range have a slider and a box
+  for the exact value; a value outside the range is refused with the reason, in the compare table too.
+- Many text fields are now a yes/no switch or a choice from the game's data: licences, factions, stations, production methods,
+  containers, job tasks, ship types, and the settings of script steps. Unset fields say which value the game takes instead.
+- Clearer labels where two fields could be mixed up, and units (Cr, px, s) where they were missing.
+- Fixed: starts of mods with a main galaxy of their own could not change their place, further ships and stations.
+- Fixed: the times of an imported animation could not be corrected without its preview.
+- Fixed: a cluster's factor above 1 was refused, although the game has such values itself.
+- Clusters of the game and its DLCs can be deleted, on the map and on the cluster's page. A warning first shows what hangs on it:
+  game starts, missions, stations, jobs, gates. "My mod" puts it back with its gates and stations. Not yet tried in the game.
+- Fixed: taking a cluster of another mod off the map left the gate in the neighbouring sector standing, leading nowhere. To
+  repair an older removal, put the cluster and its gates back in "My mod" and take it out again.
+- Fixed: colour codes of the game's texts showed in scripts, missions, tooltips and lists. Names are edited without the codes
+  and keep their colours.
+- "Both sides together" is now called "Mirror"; "There is no room to stand in here" stands in the 3D view.
+
 ## [0.9.12]
 
 - AI scripts can be changed, and new ones made: what ships do, what they react to, and orders of your own for the ship's menu. Every

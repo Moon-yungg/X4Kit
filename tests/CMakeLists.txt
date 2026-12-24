@@ -21,6 +21,7 @@ add_executable(x4kit-tests
     test_texture.cpp
     test_ship.cpp
     test_models.cpp
+    test_walkmap.cpp
     test_motion.cpp
     test_voice.cpp
     test_ui.cpp

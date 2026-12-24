@@ -1,4 +1,4 @@
-:root { --form-box-width: 420px; --form-slot-width: 32px; --film-back: #000; }
+:root { --form-box-width: 420px; --form-slot-width: 32px; --number-bar-box: 112px; --film-back: #000; }
 /* Entity lists, entity pages and their special editors; colours and sizes are the kit's tokens (ui/tokens.css) */
 .nav-kinds { display: flex; flex-direction: column; padding: 0 var(--space-8) var(--space-8); }
 .nav-kind { display: flex; align-items: center; gap: var(--space-8); height: 28px; padding: 0 var(--space-8); border: 0; border-radius: var(--radius-field); background: none; color: var(--text-dim); cursor: pointer; text-align: left; }
@@ -66,6 +66,10 @@
 .form-control-field { display: grid; grid-template-columns: minmax(0, var(--form-box-width)) var(--form-slot-width); gap: var(--space-4) var(--space-8); }
 .form-box { display: flex; align-items: center; gap: var(--space-8); min-width: 0; min-height: 26px; }
 .form-box > .ui-input, .form-box > .ui-combo-trigger, .form-box > .ui-combo { flex: 1; width: 100%; min-width: 0; }
+.number-bar { display: flex; flex: 1; align-items: center; gap: var(--space-12); min-width: 0; }
+.number-bar > .ui-input { text-align: right; }
+.number-bar > .ui-range { flex: 1; min-width: 0; }
+.number-bar > .ui-input { flex: none; width: var(--number-bar-box); }
 .form-slot { display: flex; align-self: start; align-items: center; min-height: 26px; white-space: nowrap; }
 /* tags and lists of entities take the whole row */
 .form-box:has(> .music-now) { flex-wrap: wrap; }
@@ -102,6 +106,7 @@
 .price-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0; color: var(--text-dim); }
 
 .recipes { display: flex; flex-direction: column; gap: var(--space-12); }
+.recipes > .ui-button { align-self: flex-start; }
 .recipe + .recipe { padding-top: var(--space-12); border-top: 1px solid var(--border); }
 .recipe-head { display: flex; align-items: center; gap: var(--space-12); margin-bottom: var(--space-4); padding-left: var(--space-8); }
 .recipe-title { color: var(--text); }

@@ -20,7 +20,19 @@ export type Control =
   | { kind: "switch" }
   | { kind: "number"; number: number; unit: string; whole: boolean }
   | { kind: "choice"; choices: Choice[] }
+  | { kind: "faction"; id: string }
+  | { kind: "factions"; ids: string[] }
   | { kind: "text" };
+
+// The tasks a job can be given: the usual ones, then every other order of the loaded AI scripts, a mod's, too, with its id
+// behind the name (several orders of the game have the same one)
+export function taskChoices(usual: Choice[], orders: Record<string, Order>): Choice[] {
+  const others = Object.entries(orders)
+    .filter(([id]) => !usual.some((c) => c.value === id))
+    .map(([id, o]) => ({ value: id, label: o.name && o.name !== id && !o.name.startsWith("=ReadText") ? `${o.name} (${id})` : id }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+  return [...usual, ...others];
+}
 
 // settings the script gives no text of its own: those the game's jobs use
 const named: Record<string, { label: string }> = {
@@ -69,6 +81,18 @@ const shapes: Choice[] = [
 ].map((c) => ({ value: "formationshape." + c.value, label: c.label }));
 
 const withCurrent = (choices: Choice[], value: string): Control => (choices.some((c) => c.value === value) ? { kind: "choice", choices } : { kind: "text" });
+// "faction.argon", "[faction.argon, faction.teladi]"; "['own']" and what a script works out stay text
+const faction = /^faction\.(\w+)$/;
+const factionLists = new Set(["preferredcoverfactions", "buyfromfactions", "selltofactions"]);
+export const factionText = (id: string) => `faction.${id}`;
+export const factionsText = (ids: string[]) => `[${ids.map(factionText).join(", ")}]`;
+function factionIds(value: string): string[] | null {
+  const inner = /^\[(.*)\]$/.exec(value)?.[1].trim();
+  if (inner === undefined) return null;
+  const found = inner ? inner.split(",").map((x) => faction.exec(x.trim())?.[1]) : [];
+  return found.every((x) => x !== undefined) ? (found as string[]) : null;
+}
+
 const measure = /^(-?\d+(?:\.\d+)?)(m|km|s|ms|min|h|Cr|ct)?$/;
 
 export function controlOf(s: Setting | undefined, value: string): Control {
@@ -77,6 +101,9 @@ export function controlOf(s: Setting | undefined, value: string): Control {
   if (value.startsWith("class.")) return withCurrent(areas, value);
   if (s?.name === "range_internal") return withCurrent(grounds, value);
   if (value.startsWith("formationshape.")) return withCurrent(shapes, value);
+  const one = faction.exec(value), several = factionIds(value);
+  if (one) return { kind: "faction", id: one[1] };
+  if (several && (several.length || factionLists.has(s?.name ?? ""))) return { kind: "factions", ids: several };
   const m = measure.exec(value);
   if (m) return { kind: "number", number: Number(m[1]), unit: m[2] ?? "", whole: !m[2] && !m[1].includes(".") };
   return { kind: "text" };

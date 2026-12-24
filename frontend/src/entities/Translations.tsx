@@ -10,7 +10,7 @@ import { t } from "../i18n";
 import { Glyph } from "../icons";
 import { askForMod } from "../shell/ModDialogs";
 import { fail } from "../shell/documents";
-import { cx, IconButton, Popover, Skeleton, TextField, toast } from "../ui";
+import { cx, editMarked, IconButton, Popover, plainText, Skeleton, TextField, toast } from "../ui";
 
 // the page a field stands on: set by EntityDocument
 export const EntityPlace = createContext<{ kind: string; id: string } | null>(null);
@@ -69,9 +69,9 @@ export function Translations({ field, label, multiline }: { field: string; label
               <span className={cx("translations-lang", !x.text && "translations-missing")}>
                 {languageName(x.lang)}{x.lang === gameLanguage() && ` (${t("shown")})`}
               </span>
-              <TextField ariaLabel={languageName(x.lang)} value={x.text} multiline={multiline} rows={multiline ? 3 : undefined}
+              <TextField ariaLabel={languageName(x.lang)} value={plainText(x.text)} multiline={multiline} rows={multiline ? 3 : undefined}
                 readOnly={busy === x.lang} placeholder={t("No wording in this language")}
-                onCommit={(v) => { if (v.trim() && v !== x.text) void save(x.lang, v); }} />
+                onCommit={(v) => { if (v.trim() && v !== plainText(x.text)) void save(x.lang, editMarked(x.text, v)); }} />
             </label>
           ))}
         </Popover>,

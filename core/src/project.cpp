@@ -166,7 +166,7 @@ UnpackResult unpack_extension(const std::filesystem::path& packed, const std::fi
 
 void create_project(const std::filesystem::path& dir, const NewProject& p) {
     if (p.id.empty()) throw Error("a project needs an id");
-    if (std::filesystem::exists(dir / "content.xml")) throw Error((dir / "content.xml").string() + " exists already");
+    if (std::filesystem::exists(dir / "content.xml")) throw MessageError({L("There is a mod in this folder already: %1"), {dir.string()}});
     pugi::xml_document doc;
     auto c = doc.append_child("content");
     c.append_attribute("id").set_value(p.id.c_str());

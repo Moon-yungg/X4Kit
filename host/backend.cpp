@@ -487,6 +487,22 @@ void Backend::keep_update_looked(long long when) {
     keep_if_possible(s);
 }
 
+// Names of the game may hold its markup (ESC and a colour or an icon), which only the page's <GameText> shows. Every answer
+// loses it here, so that no list, tooltip or drawing can print the codes; left are the ones that show the colours or edit them.
+static bool keeps_markup(const std::string& method) {
+    static const std::set<std::string, std::less<>> kept = {"entity.list", "entity.removed", "entity.get", "entity.table", "entity.texts", "entity.research",
+                                                            "project.check", "project.changes", "text.search", "mission.get", "script.get", "script.texts"};
+    return kept.contains(method) || method.starts_with("report.");
+}
+static void without_markup(json& j) {
+    if (j.is_string()) {
+        auto& s = j.get_ref<std::string&>();
+        if (s.find('\x1b') != std::string::npos) s = x4::plain_text(s);
+    } else if (j.is_structured()) {
+        for (auto& x : j) without_markup(x);
+    }
+}
+
 void Backend::submit(const json& msg) {
     submit(msg, [this](json reply) { send_(dump_json(reply)); });
 }
@@ -503,7 +519,9 @@ void Backend::submit(const json& msg, std::function<void(json)> answer) {
         t_reloaded = 0;
         try {
             if (writes && changes_mod(method)) look_for_changes();
-            reply = {{"type", "response"}, {"id", id}, {"result", handle(method, params)}};
+            auto result = handle(method, params);
+            if (!keeps_markup(method)) without_markup(result);
+            reply = {{"type", "response"}, {"id", id}, {"result", std::move(result)}};
         } catch (const x4::MessageError& e) {
             reply = {{"type", "error"}, {"id", id}, {"message", e.what()}};
             reply.update(error_json(e));
@@ -613,11 +631,21 @@ json Backend::handle(const std::string& method, const json& params) {
     }
     if (method == "sound.file") return sound_file(*v.game, params.value("path", std::string()));
     if (method.starts_with("icon.")) return handle_icon(v.game, method, params);
+    auto script_store = [&](const std::shared_ptr<const x4::MissionStore>& scripts) {
+        return scripts_.store(scripts, v.game, v.base, project ? project->id : std::string(), [this, game = v.game](int lang) {
+            auto t = texts(game, lang);
+            return std::shared_ptr<const x4::TextDb>(t, &t->db);
+        }, [this, game = v.game] { return asset_index(game); });
+    };
     if (method.starts_with("map."))
         return handle_map(*entities(v, project ? project->id : std::string()), *asset_index(v.game), [&](const x4::EditedFiles& files) {
             if (!project) throw x4::Error("no project is open");
             return write_files(v, *project, files);
-        }, method, params);
+        }, {[&](const std::vector<std::string>& keys, int lang) { return script_store(missions(v, project ? project->id : std::string()))->naming(keys, lang, false); },
+            [&](const std::string& mod) {
+                if (!project) throw x4::Error("no project is open");
+                if (mod != project->id) x4::load_after(project->folder, mod);
+            }}, method, params);
     if (method.starts_with("report.")) {
         const WriteFiles write = [&](const x4::EditedFiles& files) {
             if (!project) throw x4::Error("no project is open");
@@ -679,10 +707,7 @@ json Backend::handle(const std::string& method, const json& params) {
         }, method, params);
     if (method.starts_with("script.")) {
         const auto scripts = missions(v, project ? project->id : std::string());
-        return handle_script(*scripts_.store(scripts, v.game, v.base, project ? project->id : std::string(), [this, game = v.game](int lang) {
-            auto t = texts(game, lang);
-            return std::shared_ptr<const x4::TextDb>(t, &t->db);
-        }, [this, game = v.game] { return asset_index(game); }), *scripts, [&](const x4::EditedFiles& files) {
+        return handle_script(*script_store(scripts), *scripts, [&](const x4::EditedFiles& files) {
             if (!project) throw x4::Error("no project is open");
             return write_files(v, *project, files, true);
         }, method, params);

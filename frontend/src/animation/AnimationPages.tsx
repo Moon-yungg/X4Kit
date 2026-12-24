@@ -5,6 +5,7 @@ import { request } from "../bridge";
 import { CharacterPicker } from "../characters/CharacterPickers";
 import { boneName, characterHint, characterName, idFrom, say, useCharacters, type Character, type Message } from "../characters/model";
 import { gameState } from "../game";
+import { NumberBar } from "../NumberBar";
 import { t } from "../i18n";
 import { Glyph } from "../icons";
 import { pickFolder } from "../project";
@@ -12,7 +13,7 @@ import { askForMod } from "../shell/ModDialogs";
 import { untilReloaded, useWorking } from "../shell/reload";
 import { fail, requestClose } from "../shell/documents";
 import { closeDocument, openDocument } from "../shell/workbench";
-import { Banner, Button, Dialog, EmptyState, ErrorState, Field, NumberField, Picker, Section, SelectField, Skeleton, Spinner, TextField, toast, Toolbar, ToolbarSpacer } from "../ui";
+import { Banner, Button, Dialog, EmptyState, ErrorState, Field, formatDecimal, NumberField, Picker, Section, SelectField, Skeleton, Spinner, TextField, toast, Toolbar, ToolbarSpacer } from "../ui";
 import { unpackClip, type MotionClip } from "./clip";
 import { changeAnimation, editAnimation, endAnimation, startAnimation, useAnimationChoices } from "./importState";
 import { animationName, askedName, fileStem, gameAnimationName, groupLabel, kindName, myAnimationDoc, useAnimations, whoHasIt, type GameAnimation, type Preview } from "./model";
@@ -193,6 +194,7 @@ export function NewAnimationDocument({ page }: { page: string }) {
   const all = useAnimations().data;
   const like = c.like || kFirstChoice;
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [whole, setWhole] = useState(0);  // the file's length, kept while a choice of times fails
   const [reading, setReading] = useState(false);
   const [trouble, setTrouble] = useState("");
   const [picking, setPicking] = useState(false);
@@ -220,6 +222,7 @@ export function NewAnimationDocument({ page }: { page: string }) {
       request<Preview>("animation.preview", { animation: spec }).then((p) => {
         if (asked.current !== mine) return;
         setPreview(p);
+        if (p.whole) setWhole(p.whole);
         setTrouble("");
         setReading(false);
       }, (e: Error) => {
@@ -246,6 +249,7 @@ export function NewAnimationDocument({ page }: { page: string }) {
 
   const pickFile = async () => {
     const file = await request<string | null>("dialog.pickFile", { title: t("Choose an animation"), kind: t("3D scene with animation"), patterns: "*.glb;*.gltf;*.fbx" });
+    if (file) setWhole(0);
     if (file) change({ source: file, clip: 0, recorded: null, from: 0, to: 0, title: c.title || fileStem(file.replace(/\\/g, "/")).replace(/\.(glb|gltf|fbx)$/i, "") });
   };
   const save = async () => {
@@ -267,9 +271,12 @@ export function NewAnimationDocument({ page }: { page: string }) {
     ...(preview?.slide && preview.slide > 3 ? [t("Feet that stand still in the file slide %1 cm a second here.", preview.slide.toFixed(1))] : []),
     ...(preview?.notes ?? []).map(say),
   ];
-  const whole = preview?.whole ?? 0;
-  const lacks = !preview?.clip ? (!c.source && !recorded && !again ? t("Choose a file first.") : "") : !c.replace.length && !c.name ? t("Say what it replaces, or give it a name for scripts.") : "";
-  const canSave = !!preview?.clip && (c.replace.length > 0 || !!c.name) && !busy;
+  // as the host has it: the end lies more than 0.03 s after the beginning, and leading over takes at most half of what is left
+  const down = (n: number) => Math.max(0, Math.floor(n * 100 + 1e-6) / 100);
+  const end = c.to || down(whole), half = down((end - c.from) / c.speed / 2);
+  const badName = !!c.name && !/^[a-z][a-z0-9_]*$/.test(c.name);
+  const lacks = !preview?.clip ? (!c.source && !recorded && !again ? t("Choose a file first.") : "") : !c.replace.length && !c.name ? t("Say what it replaces, or give it a name for scripts.") : badName ? t("Only a-z, 0-9 and _, starting with a letter") : "";
+  const canSave = !!preview?.clip && !badName && (c.replace.length > 0 || !!c.name) && !busy;
   return (
     <div className="entity-page">
       <Toolbar label={t("New animation")} className="entity-toolbar">
@@ -282,7 +289,7 @@ export function NewAnimationDocument({ page }: { page: string }) {
         <Cards>
           <Section title={t("The animation")} className="entity-section">
             <div className="animation-form">
-              <Field label={t("From")}>
+              <Field label={t("Made from")}>
                 {recorded ? <span>{t("recorded in X4Kit, %1 s", recorded.duration.toFixed(1))}</span>
                   : <div className="animation-file"><span className="character-file" title={c.source}>{c.source || t("no file chosen")}</span><Button icon={Glyph.Open} onClick={() => void pickFile()}>{t("Choose")}</Button></div>}
               </Field>
@@ -322,8 +329,8 @@ export function NewAnimationDocument({ page }: { page: string }) {
                   {c.replace.length > 0 && <Button variant="quiet" icon={Glyph.Cancel} onClick={() => change({ replace: [] })}>{t("None")}</Button>}
                 </div>
               </Field>
-              <Field label={t("Name for scripts")} hint={t("Optional: scripts start it by this name.")}>
-                <TextField value={c.name} onChange={(v) => change({ name: v.toLowerCase().replace(/[^a-z0-9_]/g, "_") })} placeholder="my_wave" />
+              <Field label={t("Name for scripts")} hint={t("Optional: scripts start it by this name.")} error={badName ? t("Only a-z, 0-9 and _, starting with a letter") : undefined}>
+                <TextField value={c.name} maxLength={60} invalid={badName} ariaLabel={t("Name for scripts")} onChange={(v) => change({ name: v.toLowerCase().replace(/[^a-z0-9_]/g, "_") })} placeholder="my_wave" />
               </Field>
               {c.name && !c.face && (
                 <Field label={t("Kind")}>
@@ -336,10 +343,20 @@ export function NewAnimationDocument({ page }: { page: string }) {
           </Section>
           <Section title={t("Timing")} className="entity-section">
             <div className="animation-form">
-              <Field label={t("Begins at")} hint={t("seconds of the file")}><NumberField value={c.from} min={0} max={whole} digits={2} step={0.1} onCommit={(v) => change({ from: v })} /></Field>
-              <Field label={t("Ends at")} hint={t("0: at the end, %1 s", whole.toFixed(2))}><NumberField value={c.to} min={0} max={whole} digits={2} step={0.1} onCommit={(v) => change({ to: v })} /></Field>
-              <Field label={t("Speed")} hint={t("in %")}><NumberField value={Math.round(c.speed * 100)} min={5} max={2000} step={5} onCommit={(v) => change({ speed: v / 100 })} /></Field>
-              <Field label={t("Loop")} hint={t("seconds at the end that lead over to the beginning; 0: none")}><NumberField value={c.loop} min={0} max={5} digits={2} step={0.1} onCommit={(v) => change({ loop: v })} /></Field>
+              <Field label={t("Begins at")} hint={t("seconds of the file")}>
+                {whole ? <NumberBar label={t("Begins at")} value={c.from} min={0} max={down(end - 0.04)} to={down(whole)} digits={2} step={0.1} unit={t("s")} onCommit={(v) => change({ from: v })} />
+                  : <NumberField ariaLabel={t("Begins at")} value={c.from} min={0} digits={2} onCommit={(v) => change({ from: v })} />}
+              </Field>
+              <Field label={t("Ends at")} hint={whole ? t("The file lasts %1 s.", formatDecimal(whole, 2)) : undefined}>
+                {/* (0 is the file's end, whatever its length) */}
+                {whole ? <NumberBar label={t("Ends at")} value={end} min={Math.min(down(whole), down(c.from + 0.05))} max={down(whole)} from={0} digits={2} step={0.1} unit={t("s")} onCommit={(v) => change({ to: v >= down(whole) ? 0 : v })} />
+                  : <NumberField ariaLabel={t("Ends at")} value={c.to || null} min={0} digits={2} onClear={() => change({ to: 0 })} onCommit={(v) => change({ to: v })} />}
+              </Field>
+              <Field label={t("Speed")}><span className="number-bar"><NumberField ariaLabel={t("Speed")} value={Math.round(c.speed * 1000) / 10} min={5} max={2000} step={5} onCommit={(v) => change({ speed: v / 100 })} /><span className="form-unit">%</span></span></Field>
+              <Field label={t("Loop")} hint={t("seconds at the end that lead over to the beginning; 0: none")}>
+                {whole ? <NumberBar label={t("Loop")} value={c.loop} min={0} max={half} to={Math.min(5, half)} digits={2} step={0.1} unit={t("s")} onCommit={(v) => change({ loop: v })} />
+                  : <NumberField ariaLabel={t("Loop")} value={c.loop} min={0} digits={2} onCommit={(v) => change({ loop: v })} />}
+              </Field>
               {!c.face && (
                 <Field label={t("Over the floor")}>
                   <SelectField value={c.way} onChange={(v) => change({ way: v as typeof c.way })} options={[

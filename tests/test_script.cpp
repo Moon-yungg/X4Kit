@@ -28,6 +28,8 @@ const char* kStory = R"~(<mdscript name="Story_Test"><cues>
 const char* kSchema = R"~(<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
 <xs:simpleType name="flag"><xs:restriction base="xs:string"><xs:enumeration value="true"/><xs:enumeration value="false"/></xs:restriction></xs:simpleType>
 <xs:simpleType name="expression"><xs:restriction base="xs:string"/></xs:simpleType>
+<xs:simpleType name="part"><xs:restriction base="xs:string"><xs:enumeration value="ammo"/><xs:enumeration value="units"/></xs:restriction></xs:simpleType>
+<xs:simpleType name="parts"><xs:list itemType="part"/></xs:simpleType>
 <xs:simpleType name="faction"><xs:annotation><xs:documentation>  A
   faction </xs:documentation></xs:annotation><xs:union memberTypes="expression"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="faction.argon"><xs:annotation><xs:documentation>Argon</xs:documentation></xs:annotation></xs:enumeration></xs:restriction></xs:simpleType></xs:union></xs:simpleType>
 <xs:group name="actions"><xs:choice>
@@ -42,7 +44,7 @@ const char* kSchema = R"~(<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
     <xs:element name="event_game_loaded"/><xs:element name="check_value"><xs:complexType><xs:attribute name="value"/></xs:complexType></xs:element></xs:choice></xs:complexType></xs:element>
   <xs:element name="actions" minOccurs="0"><xs:complexType><xs:choice maxOccurs="unbounded"><xs:group ref="actions"/></xs:choice></xs:complexType></xs:element>
   <xs:element name="cues" type="cues" minOccurs="0"/></xs:sequence>
-  <xs:attribute name="name" use="required"/><xs:attribute name="instantiate" type="flag"/><xs:attribute name="checkinterval"/></xs:complexType>
+  <xs:attribute name="name" use="required"/><xs:attribute name="instantiate" type="flag"/><xs:attribute name="checkinterval"/><xs:attribute name="parts" type="parts"/></xs:complexType>
 <xs:complexType name="cues"><xs:choice maxOccurs="unbounded"><xs:element name="cue" type="cue"/><xs:element name="library" type="cue"/></xs:choice></xs:complexType>
 <xs:element name="mdscript"><xs:complexType><xs:sequence><xs:element name="cues" type="cues"/></xs:sequence><xs:attribute name="name"/></xs:complexType></xs:element>
 </xs:schema>)~";
@@ -471,6 +473,17 @@ TEST(script_schema_description) {
     CHECK(e && e->attributes[0].required && e->attributes[1].expression && e->attributes[1].help == "A faction");
     CHECK(e->attributes[1].choices.size() == 1 && e->attributes[1].choices[0].help == "Argon");
     e = s.describe({"mdscript", "cues", "cue"});
-    CHECK(e && !e->attributes[1].expression && e->attributes[1].choices.size() == 2);
+    CHECK(e && !e->attributes[1].expression && !e->attributes[1].several && e->attributes[1].choices.size() == 2);
+    // a strange word a script has already stays while others change; a new one is refused, and named alone
+    const std::string strange = "<mdscript name='S'><cues><cue name='A' parts='ammo mine'/></cues></mdscript>";
+    auto o = op("set", "0/0");
+    o.values["parts"] = "ammo mine units";
+    auto r = s.apply(strange, o);
+    CHECK(!r.refused && r.text.find("\"ammo mine units\"") != std::string::npos);
+    o.values["parts"] = "ammo mine units other";
+    r = s.apply(strange, o);
+    CHECK(r.refused && r.refused->args == std::vector<std::string>({"parts", "mine other"}));
+    // a list gives the words it is made of
+    CHECK(e->attributes[3].several && !e->attributes[3].expression && e->attributes[3].choices.size() == 2 && e->attributes[3].choices[1].value == "units");
     CHECK(!s.describe({"mdscript", "nothing"}) && !s.describe({}) && !s.describe({"x"}));
 }

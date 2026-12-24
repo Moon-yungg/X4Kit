@@ -334,6 +334,28 @@ std::string resolve_text(const TextDb& db, std::string_view raw, std::uint32_t c
     return r.out;
 }
 
+std::string plain_text(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        if (s[i] != '\x1b') {
+            out += s[i];
+            continue;
+        }
+        const auto next = i + 1 < s.size() ? s[i + 1] : '\0';
+        if (next == '#' || next == '[') {
+            // a code that never closes is text: only its ESC goes
+            const auto end = s.find(next == '#' ? '#' : ']', i + 2);
+            const bool colour = end != std::string_view::npos && end - i - 2 >= 6 && end - i - 2 <= 8 &&
+                                s.substr(i + 2, end - i - 2).find_first_not_of("0123456789abcdefABCDEF") == std::string_view::npos;
+            if (next == '#' ? colour : end != std::string_view::npos) i = end;
+        } else if ((next >= 'A' && next <= 'Z') || (next >= 'a' && next <= 'z')) {
+            ++i;
+        }
+    }
+    return out;
+}
+
 std::string text(const TextDb& db, TextKey k, const ResolveOptions& opt) {
     const std::string* t = db.raw(k);
     if (!t && opt.fallback) t = opt.fallback->raw(k);

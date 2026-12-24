@@ -9,6 +9,8 @@ Games 8.00 and 9.00, the 7 Egosoft DLCs, 2026-12-24. Reader and writer: `core/sr
   byte.
 - **Code** (X4.exe 9.00): the keys' fields, how it goes from key to key, order and direction of the turns, how a part's place
   is put together from its key and the offsets.
+- Written for ships: X4Kit makes tracks from a glTF or FBX animation or from two poses (`core/src/own_motion.cpp`, SHIPS.md "Moving parts
+  of your own"), read back to the same poses in `tests/test_ship.cpp`.
 - **Not known**: how the game treats a file X4Kit wrote.
 
 ## Layout
@@ -70,3 +72,10 @@ first: mesh, pivot, the part's offset or the key, the connection's offset. That 
 proven by a picture; that a key replaces the part's own offset (so X4Kit does it) is less sure still. Of 7685 parts sampled 226 have an offset that
 is not zero (`turret_arg_m_shotgun_01_mk1`, `ship_arg_m_trans_container_01`, rooms, bridges) and 109 a pivot, 94 of them of more
 than 10 cm (data).
+
+## Which animation plays
+
+The connection's `<animations>` cuts one row of frames, 30 to the second, into animations; a track's duration is
+(end - start) / 30 (data). The first one listed is the state the part begins in (**code**, `1169300`). How one follows another is
+`libraries/animation_sequences.xml`; what sets them off on a ship is in SHIPS.md, "Moving parts of your own". X4Kit writes the
+layout the game's landing gears have: at rest 1-2, there, moved (two frames), back.

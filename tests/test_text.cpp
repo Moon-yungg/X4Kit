@@ -178,6 +178,14 @@ TEST(text_gender_forms) {
     CHECK(x4::has_gender_forms("[x] [ms:a|fs:b]"));
 }
 
+TEST(text_without_markup) {
+    CHECK_EQ(x4::plain_text("\x1b#989db6ec#IX-4 Cannon\x1bX \x1b#FFFF0000#R\x1bX"), std::string("IX-4 Cannon R"));
+    CHECK_EQ(x4::plain_text("\x1bU[XXL]\x1bX a \x1b[menu_recommended]b"), std::string("[XXL] a b"));
+    for (std::string s : {"#ff0000# [x]", ""}) CHECK_EQ(x4::plain_text(s), s);  // no ESC: text
+    CHECK_EQ(x4::plain_text("\x1b[open"), std::string("[open"));
+    CHECK_EQ(x4::plain_text("\x1b#zz#a\x1b"), std::string("#zz#a"));
+}
+
 TEST(text_folded) {
     CHECK_EQ(x4::folded("Station ARG_07"), std::string("station arg_07"));
     CHECK_EQ(x4::folded("\u00dcBER\u00c9 \u00d7 \u00df"), std::string("\u00fcber\u00e9 \u00d7 \u00df"));

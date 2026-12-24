@@ -36,6 +36,7 @@
 #include "x4/files.h"
 #include "x4/project.h"
 #include "x4/report.h"
+#include "x4/script.h"
 #include "x4/text.h"
 #include "x4/texture.h"
 #include "x4/xml_diff.h"
@@ -92,7 +93,7 @@ macros (index/macros.xml + index/components.xml merged: name -> file; docs/forma
 
 entities (wares, ships, factions ... as forms, docs/ENTITIES.md; --lang N names them, default English 44)
   entity --coverage [kind] [--all]   attributes of the game's rows (and macros) that no form field reaches, by rows
-  entity --kinds                     the kinds and the fields each has: key, name, place in the file, what it does
+  entity --kinds                     the kinds and the fields each has: key, name, type with its limits, place in the file, what it does
   entity <kind> [--find <text>]      every entity of a kind: id, name, group; * changed, + added by the project
   entity <kind> --table [<field>,...] [--sort [-]<field>]
                                      all of a kind side by side, tab-separated ("" for the usual fields; - sorts down)
@@ -149,6 +150,12 @@ scripts (all Mission Director and AI scripts, whatever they are about, docs/SCRI
   script --texts | script text <words>   the project's own texts for scripts; add one
   script --check                     read-only sweep over every script
 
+your own 3D models as ships, modules, weapons, cockpits (docs/SHIPS.md, docs/MODELS.md; all options: docs/CLI.md)
+  ship import <model> --project <mod> --as <id> --like <template> [--dry-run]   --dry-run: only how it fits
+    --move-clip "<animation>=<when>[,reverse]"   an animation of the file moves parts of the ship; when: landing |
+                                     always | travel | boost | script (travel, boost: the ship the player is in)
+    --move "<object>=<when>[,turn=x/y/z][,shift=x/y/z][,seconds=n]"   the same without an animation: degrees, metres
+
 spoken lines (their lip sync files; docs/ANIMATIONS.md, "Webcam")
   music [<id>]                       the pieces of music of the sound library; <id>: its recordings and their share
   voice [--lang N] [--find <text>]   the voices: page, number of lines, whose; --find: lines that contain <text>
@@ -164,8 +171,10 @@ map (the galaxy: clusters, sectors, gates; docs/MAP.md)
   map gate <sector> <sector>         a pair of gates; no-gate <connection> takes one out (--links names them)
   map region <sector> <region>       a resource region there; own-region | no-region <cluster> <connection>
   map remove <cluster | sector>      take out what the --project added, with its gates
-  map take-out <connection> [n]      take a cluster another mod brings off the map, by a patch of the --project; n: which
-                                     one of that name, from 0 (report clashes lists them)
+  map uses <cluster>                 what hangs on a cluster: game starts, scripts, stations, jobs, gates
+  map take-out <connection> [n]      take a cluster of the game or of another mod off the map, by a patch of the --project
+                                     (read map uses first); n: which one of that name, from 0 (report clashes lists them)
+  map put-back <connection>          a cluster taken out, with its gates and stations
 
 reports (tables over the whole game at its start; docs/REPORTS.md)
   report                             their names
@@ -198,8 +207,15 @@ models (*.xmf geometry, *.xac characters; OBJ is right-handed, y up; docs/format
                                      --no-connected: the component alone; --loadout: which loadout equips it
                                      (default: the macro's own, else its first in libraries/loadouts.xml)
         [--equip <slot>=<macro>] ... repeatable: this equipment in that slot instead (<slot>= leaves it empty)
+        [--doors]                    what opens: doors, hatches, lockers; by itself or by hand
   model <ship> --slots [--lang N]    the ship's equipment slots, what the game puts there, and every engine, weapon,
                                      turret and shield that fits (* no ware sells it)
+
+own ships, modules, weapons, bridges, cockpits, rooms (docs/CLI.md has every option)
+  ship templates | points|walk <ware|macro> | export <ware|macro> -o out.glb | list | remove <id>
+                                     walk [--point x,y,z]: where people can walk on a dock, in areas that hang together
+  ship import <model> --project <dir> --as <id> --like <ware|macro> [--piece <object>=<part>]... [--dry-run]
+                                     --piece on a dock or yard: floor (to walk on) or hull
 
 characters (*.xac to and from glTF, the format of Blender and other 3D programs; docs/CHARACTERS.md)
   character <macro> | --find <text>  a character macro's component and models | macro names containing <text>
@@ -1533,7 +1549,7 @@ int model_slots(const std::string& name, const std::string& loadout, int lang) {
 }
 
 int cmd_model(const Args& a) {
-    if (a.pos.size() < 2) throw x4::Error("usage: model <macro or component> [-o out.obj] [--lod N] [--collision] [--no-connected] [--loadout id|none] [--equip slot=macro] | --slots");
+    if (a.pos.size() < 2) throw x4::Error("usage: model <macro or component> [-o out.obj] [--lod N] [--collision] [--no-connected] [--loadout id|none] [--equip slot=macro] [--doors] | --slots");
     if (a.has("slots")) return model_slots(a.pos[1], a.get("loadout"), number_opt(a, "lang", x4::kEnglish));
     auto& fs = game();
     auto ix = x4::AssetIndex::load(fs);
@@ -1545,6 +1561,7 @@ int cmd_model(const Args& a) {
     }
     opt.collision = a.has("collision");
     opt.connected = !a.has("no-connected");
+    opt.doors = a.has("doors");
     opt.loadout = a.get("loadout");
     std::istringstream choices(a.get("equip"));
     for (std::string line; std::getline(choices, line);) {
@@ -1611,6 +1628,19 @@ int cmd_model(const Args& a) {
     if (!m.attachments.empty())
         std::cout << m.attachments.size() - failed << " of " << m.attachments.size() << " connected macros attached, "
                   << loaded << " of " << m.parts.size() << " parts loaded in all\n";
+    if (opt.doors) {
+        std::map<std::pair<std::string, std::string>, std::vector<const x4::ModelPart*>> doors;
+        for (auto& p : m.parts)
+            if (p.door) doors[{p.slot, p.door->id}].push_back(&p);
+        std::cout << doors.size() << " doors, hatches and lockers\n";
+        for (auto& [id, parts] : doors) {
+            const auto& d = *parts[0]->door;
+            std::cout << std::format("  {:<28} {:<28} {}  {:.1f} s ", id.first.empty() ? "-" : id.first, id.second.substr(id.second.find(' ') + 1),
+                                     d.nearby ? std::format("opens within {:.0f} m", d.range) : "when used", d.seconds);
+            for (auto p : parts) std::cout << " " << p->name;
+            std::cout << "\n";
+        }
+    }
     if (mixed) std::cout << mixed << " parts hold effect groups beside solid ones\n";
     if (effects) std::cout << effects << " parts are effects (drawn as light: exhaust plumes, light cones, holograms)\n";
     if (a.has("o")) {
@@ -1899,7 +1929,14 @@ int cmd_entity(const Args& a) {
     if (a.has("kinds")) {
         const std::function<void(const std::vector<x4::Field>&, std::string)> print = [&](const std::vector<x4::Field>& fields, const std::string& before) {
             for (auto& f : fields) {
-                std::cout << "    " << before << f.key << "\t" << f.label << (f.unit.empty() ? "" : " [" + f.unit + "]") << "\t" << f.path << "\t" << f.help << "\n";
+                static constexpr const char* kTypes[] = {"text", "name", "number", "integer", "bool", "choice", "ref", "tags", "rows"};
+                std::string type = kTypes[static_cast<int>(f.type)];
+                if (!f.ref.empty()) type += " " + f.ref;
+                if (std::isfinite(f.min) || std::isfinite(f.max))
+                    type += " " + (std::isfinite(f.min) ? std::format("{}", f.min) : "") + ".." + (std::isfinite(f.max) ? std::format("{}", f.max) : "");
+                if (f.percent) type += " percent";
+                if (f.bar) type += " bar";
+                std::cout << "    " << before << f.key << "\t" << f.label << (f.unit.empty() ? "" : " [" + f.unit + "]") << "\t" << type << "\t" << f.path << "\t" << f.help << "\n";
                 print(f.columns, before + f.key + "/");
             }
         };
@@ -2080,15 +2117,30 @@ int map_edit(const Args& a, int lang) {
     if (what == "no-region") return opened.write(x4::remove_region(store, arg(2), arg(3)));
     if (what == "no-gate") return opened.write(x4::remove_gate(store, arg(2)));
     if (what == "remove") return opened.write(x4::remove_place(store, arg(2)));
+    if (what == "uses") {
+        const auto u = x4::cluster_uses(store, arg(2), lang);
+        std::cout << u.name << "\t" << u.connection << "\t" << (u.owner.empty() ? "the game" : u.owner) << "\ngates\t" << u.gates << "\nof the project\t" << u.own << "\n";
+        auto list = [](const char* label, const std::vector<x4::ClusterUses::Named>& all) {
+            for (auto& x : all) std::cout << label << "\t" << x.id << "\t" << x.name << "\n";
+        };
+        list("cut off", u.cut_off), list("begins there", u.begin), list("named by the start", u.starts), list("station", u.stations), list("job", u.jobs);
+        auto missions = std::make_shared<const x4::MissionStore>(opened.with, opened.without, opened.project, opened.texts);
+        for (auto& s : x4::ScriptStore(missions, opened.with, opened.without, opened.project, opened.texts).naming(u.keys, lang)->scripts) std::cout << "script\t" << s.script.id << "\t" << s.count << "x\n";
+        return 0;
+    }
+    if (what == "put-back") return opened.write(store.put_back(*x4::find_entity_kind("clusterposition"), arg(2)));
     if (what == "take-out") {
         const int nth = a.pos.size() > 3 ? static_cast<int>(number(arg(3))) : 0;
         std::string owner;
         for (auto& c : x4::cluster_clashes(store, lang))
             for (auto* s : {&c.a, &c.b})
                 if (x4::normalize_path(s->connection) == x4::normalize_path(arg(2)) && s->nth == nth) owner = s->owner;
-        if (owner.empty()) throw x4::Error("map take-out: " + arg(2) + " is no cluster of a mod that is there twice (report clashes lists them)");
-        const int r = opened.write(x4::take_out_cluster(store, arg(2), nth));
-        if (owner != store.project() && x4::load_after(g_fs_options.extension_folders[0], owner)) std::cout << "content.xml\tloads after " << owner << "\n";
+        if (owner.empty() && nth) throw x4::Error("map take-out: " + arg(2) + " is not there twice (report clashes lists them)");
+        const auto out = x4::take_out_cluster(store, arg(2), nth);
+        const int r = opened.write(out.files);
+        for (auto& other : out.after)
+            if (other != store.project() && other != owner && x4::load_after(g_fs_options.extension_folders[0], other)) std::cout << "content.xml\tloads after " << other << "\n";
+        if (!owner.empty() && owner != store.project() && x4::load_after(g_fs_options.extension_folders[0], owner)) std::cout << "content.xml\tloads after " << owner << "\n";
         return r;
     }
     throw x4::Error("map " + what + ": no such command");
@@ -2281,7 +2333,7 @@ int main(int argc, char** argv) {
             else if (s == "--as" || s == "--title" || s == "--like" || s == "--skeleton" || s == "--slot" || s == "--rigid" || s == "--max-texture")
                 a.opt[s.substr(2)] = value();
             else if (s == "--forward" || s == "--up" || s == "--scale" || s == "--picture") a.opt[s.substr(2)] = value();  // ship import
-            else if (s == "--point" || s == "--piece" || s == "--part" || s == "--for") a.opt[s.substr(2)] += value() + "\n";  // repeatable
+            else if (s == "--point" || s == "--piece" || s == "--part" || s == "--for" || s == "--move" || s == "--move-clip") a.opt[s.substr(2)] += value() + "\n";  // repeatable
             else if (s == "--bullet" || s == "--kind") a.opt[s.substr(2)] = value();
             else if (s == "--blender" || s == "--background") a.opt[s.substr(2)] = value();
             else if (s == "--clip" || s == "--speed" || s == "--loop" || s == "--way" || s == "--glow") a.opt[s.substr(2)] = value();

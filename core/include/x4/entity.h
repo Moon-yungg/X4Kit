@@ -73,6 +73,8 @@ struct Field {
     double max = std::numeric_limits<double>::infinity();
     bool readonly = false;
     bool standing = false;       // a relation, -1 to 1 in the file: shown in the menu's points, -30 to 30
+    bool percent = false;        // a part or a factor, 1 in the file is the whole: shown as 100 %. Not for a file that counts in percent itself (unit "%")
+    bool bar = false;            // a slider beside the number, from min to max: both are set and the game's values spread over them
     bool ungrouped = false;      // a number shown without thousands separators (a year)
     bool quoted = false;         // Ref: the file writes the id as a script text, 'ter_defence'
     bool optional = false;       // Ref: may as well be nothing, the page offers to empty it

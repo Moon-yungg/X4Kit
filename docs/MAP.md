@@ -73,6 +73,20 @@ Taking a cluster out takes its sectors, gates (both ends), index entries, defaul
 is refused while a station of the game stands there. A connection of the game can be taken out (its gates stay, dead)
 and put back in "My mod". "Change it only here" gives one place of a resource region its own copy of the definition.
 
+### Deleting a cluster
+
+"Delete cluster" on the map and on the cluster's page takes out a cluster of the game, a DLC or another mod (`take_out_cluster`,
+CLI `map take-out`, host `map.takeOutCluster`): its connection, the gates to it with their objects on both sides, the stations
+placed in it, and the project's own sectors there. The macros stay, so nothing that names them reads a missing file. What else names
+it stays, too, and may break: the dialog shows it first (`cluster_uses`, CLI `map uses`): game starts that begin there, scripts, jobs, clusters that
+lose their only way. Of the game's 126 clusters 116 are named in mission scripts. **What the game does then is not tried.**
+"My mod" puts the cluster back with its gates and stations in their old order, so that nothing is left in the patch
+(`put_back_with_cluster`, CLI `map put-back`); a gate to a cluster that is gone as well comes back with that one. Swept over all
+126 clusters.
+
+The Star Wars mod deletes none: it brings a galaxy of its own (`maps/swgalaxy`), its game starts name that one, and the stories
+of the game are replaced by empty scripts.
+
 **All of it is checked offline only**: the merged game with the mod has the cluster, gate and region, no patch fails.
 
 ## Not covered

@@ -7,6 +7,7 @@
 //   without a game (or with --synthetic) only the built-in seeds are used (ctest runs that for a few seconds)
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -37,6 +38,8 @@
 #include "x4/xac.h"
 #include "x4/xmf.h"
 #include "x4/scene.h"
+#include "x4/ship.h"
+#include "x4/walkmap.h"
 #include "x4/xml.h"
 #include "x4/xml_diff.h"
 #include "x4/xml_patch.h"
@@ -287,6 +290,12 @@ void synthetic_seeds(std::vector<Target>& t) {
         g.clips.push_back({"wave", {{1, x4::GltfChannel::Path::Rotation, {0, 0.5f}, {0, 0, 0, 1, 0, 0.38268f, 0, 0.92388f}},
                                     {0, x4::GltfChannel::Path::Translation, {0, 1}, {0, 0.9f, 0, 0, 0.92f, 0.1f}}}});
         add("animation", x4::write_glb(g));
+        x4::GltfPrimitive p;
+        p.positions = {-1, 0, 0, 1, 0, 0, 0, 1, 2}, p.indices = {0, 1, 2};
+        g.meshes.push_back({"m", {p}, {}});
+        g.nodes[0].mesh = g.nodes[1].mesh = 0;
+        g.clips.push_back({"nod", {{1, x4::GltfChannel::Path::Translation, {0, 1}, {0, 0, 0, 1, 2, 3}}}});
+        add("shipmoves", x4::write_glb(g));
     }
 }
 
@@ -455,6 +464,18 @@ int main(int argc, char** argv) {
                            if (x4::write_ani(t) != b) throw std::runtime_error("written again, it differs");
                        }});
     targets.push_back({"fbx", {}, [](const Bytes& b) { x4::read_scene(b, x4::SceneFormat::Fbx); }});
+    // own floors (x4/walkmap.h): any corners in any order, stretched as a model file may stretch them
+    targets.push_back({"walk", {}, [](const Bytes& b) {
+                           x4::WalkPiece p;
+                           p.name = "floor";
+                           const auto n = std::min<std::size_t>(b.size() / 8, 300);  // (more triangles only take longer)
+                           p.mesh.positions.resize(n), p.mesh.indices.resize(n);
+                           std::memcpy(p.mesh.positions.data(), b.data(), p.mesh.positions.size() * 4);
+                           std::memcpy(p.mesh.indices.data(), b.data() + p.mesh.positions.size() * 4, p.mesh.indices.size() * 4);
+                           for (auto& i : p.mesh.indices) i %= static_cast<std::uint32_t>(p.mesh.positions.size() / 3 + 2);
+                           for (auto& f : p.mesh.positions) f = std::fmod(f, 60.0f);
+                           x4::walk_map(std::vector{p}, {});
+                       }});
     targets.push_back({"obj", {}, [](const Bytes& b) { x4::read_scene(b, x4::SceneFormat::Obj); }});
     targets.push_back({"xac", {}, [](const Bytes& b) {
                            // what reads can be written, and that reads again
@@ -497,6 +518,19 @@ int main(int argc, char** argv) {
                            x4::reduce_clip(r.clip);
                            if (!r.clip.bones.empty()) x4::write_motion(x4::skeletal_motion(r.clip, fuzz_skeleton));
                        }});
+    // a ship of any model whose animations all move something (x4/ship.h, OwnClip)
+    targets.push_back({"shipmoves", {}, [](const Bytes& b) {
+                           const auto g = x4::read_gltf(b, true);
+                           x4::ShipTemplate like;
+                           like.cls = "ship_s", like.size = "s";
+                           like.hull.positions = {-1, -1, -1, 1, 1, 1, 1, -1, 1}, like.hull.indices = {0, 1, 2};
+                           like.bounds = x4::bounds(like.hull);
+                           x4::ShipImportOptions o;
+                           const x4::MoveWhen when[] = {x4::MoveWhen::Landing, x4::MoveWhen::Always, x4::MoveWhen::Travel};
+                           for (std::size_t i = 0; i < g.clips.size(); ++i) o.clips[g.clips[i].name] = {when[i % 3], i % 2 == 1};
+                           for (std::size_t i = 0; i < g.nodes.size() && i < 8; ++i) o.poses[g.nodes[i].name] = {when[i % 3], {10, 20, 90}, {1, 0, 0}, 1};
+                           for (auto& p : x4::fit_ship(g, like, o).own) x4::read_ani(x4::write_ani(p.tracks));
+                       }});
     targets.push_back({"image", {}, [](const Bytes& b) { x4::decode_image(b); }});
 
     // a mod's own menu: what reads gives a script that parses, whatever its texts hold
@@ -529,6 +563,14 @@ int main(int argc, char** argv) {
                        }});
 
     synthetic_seeds(targets);
+    {
+        const float places[] = {0, 0, 0, 0, 0, 9, 9, 0, 9, 9, 3, 0, 9, 1, 20, 2, 0, 5};
+        const std::uint32_t corners[] = {0, 1, 2, 0, 2, 3, 3, 2, 4, 5, 1, 0, 2, 4, 5, 0, 1, 5};
+        Bytes b(sizeof places + sizeof corners);
+        std::memcpy(b.data(), places, sizeof places), std::memcpy(b.data() + sizeof places, corners, sizeof corners);
+        for (auto& t : targets)
+            if (std::string_view(t.name) == "walk") t.seeds.push_back(b);
+    }
     if (!synthetic) {
         try {
             auto fs = x4::GameFs::open(options);

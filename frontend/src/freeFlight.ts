@@ -2,7 +2,6 @@
 // and while the right one is held the mouse looks around and W A S D Q E fly. LargeView.tsx shows the keys.
 import { MOUSE, Vector3 } from "three";
 import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { readView, writeView } from "./services/viewState";
 
 // by the place of the key, not its letter: the same fingers on every keyboard
 const ways: Record<string, [number, number, number]> = {  // right, up, ahead
@@ -12,23 +11,6 @@ const ways: Record<string, [number, number, number]> = {  // right, up, ahead
 const kFast = new Set(["ShiftLeft", "ShiftRight"]);
 const kPace = 0.6;  // of the model's radius in a second
 const kUp = new Vector3(0, 1, 0), kSteepest = (89 * Math.PI) / 180;
-
-// --- the hint in the view goes once somebody has flown
-
-const kFlown = "flown";
-let flown: boolean | undefined;
-const listeners = new Set<() => void>();
-export const hasFlown = () => (flown ??= readView(kFlown, false));
-export const onFlown = (listener: () => void) => {
-  listeners.add(listener);
-  return () => void listeners.delete(listener);
-};
-function sayFlown() {
-  if (hasFlown()) return;
-  flown = true;
-  writeView(kFlown, true);
-  listeners.forEach((l) => l());
-}
 
 // the camera's direction after the mouse went by (x, y) pixels; never quite up or down, where left and right would swap
 export function turned(direction: Vector3, x: number, y: number, perPixel = 0.0025): Vector3 {
@@ -76,6 +58,13 @@ export class FreeFlight {
   // metres a second, until the wheel says something else (inside a carrier's bridge the carrier is no measure)
   set pace(speed: number) {
     this.factor = speed / (this.options.radius() * kPace);
+  }
+  get pace() {
+    return this.factor * this.options.radius() * kPace;
+  }
+  // as fast as the model is large
+  usual() {
+    this.factor = 1;
   }
   private get element() {
     return this.controls.domElement as HTMLElement;
@@ -168,7 +157,6 @@ export class FreeFlight {
     camera.position.add(way);
     target.add(way);
     this.moved = true;
-    sayFlown();
     this.controls.update();
     this.frame = requestAnimationFrame(this.step);
   };

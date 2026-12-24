@@ -150,7 +150,7 @@ export function ImportDocument({ id: page }: { id: string }) {
     return named.map(({ value, label }) => ({ value, label }));
   }, [preview?.gameBones]);
   const ready = !!preview && !preview.error && !!id && !reading && !busy;
-  const lacks = !c.source ? t("Choose a model first.") : !id ? t("Give it a name first.") : "";
+  const lacks = !c.source ? t("Choose a model first.") : !id ? (c.title.trim() ? t("The name needs at least one letter from a to z or a digit.") : t("Give it a name first.")) : "";
 
   const choose = (file: string) => {
     if (file === c.source) return;  // (Enter on the path as it is: the bones chosen for it stay)
@@ -218,7 +218,7 @@ export function ImportDocument({ id: page }: { id: string }) {
         <fieldset className="entity-sections character-import" disabled={busy}>
           <Section title={t("Your model")} className="entity-section entity-section-wide">
             <div className="form-row"><span className="form-label">{t("File")}</span><div className="form-control">
-              <TextField value={typed} onChange={setTyped} ariaLabel={t("File")} placeholder={t("a .glb file")}
+              <TextField value={typed} onChange={setTyped} ariaLabel={t("File")} placeholder={t("3D models (glTF, FBX, OBJ)")}
                 onBlur={() => choose(typed.trim())} onKeyDown={(e) => e.key === "Enter" && choose(typed.trim())} />
               <Button icon={Glyph.Folder} onClick={() => void pick().catch(fail)}>{t("Choose\u2026")}</Button>
               <Button icon={Glyph.Cube} disabled={!c.source} title={t("Every save there shows here at once")} onClick={() => void openInBlender(c.source).catch(fail)}>{t("Open in Blender")}</Button>
@@ -226,6 +226,7 @@ export function ImportDocument({ id: page }: { id: string }) {
             <div className="form-row"><span className="form-label">{t("Name")}</span><div className="form-control">
               <TextField value={c.title} onChange={(title) => change({ title })} ariaLabel={t("Name")} placeholder={t("e.g. Stormtrooper")} />
             </div></div>
+            {!id && c.title.trim() && <p className="form-warning" role="alert">{t("The name needs at least one letter from a to z or a digit.")}</p>}
             <div className="form-row"><span className="form-label">{t("In the game")}</span><div className="form-control">
               <Switch checked={c.randomName} onChange={(randomName) => change({ randomName })} label={c.randomName ? t("Everyone gets a random name") : t("Everyone is called %1", c.title || "\u2026")} />
             </div></div>

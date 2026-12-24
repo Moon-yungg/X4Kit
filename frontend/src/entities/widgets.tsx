@@ -1,6 +1,7 @@
 // The special editors of a section: prices, recipes, who sells it, how factions stand to each other. Each gets the
 // section's fields with their values and hands back whole new values; EntityDocument keeps drafts and undo.
 import { Fragment, useRef, useState, type ComponentType } from "react";
+import { request } from "../bridge";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { openDocument } from "../shell/workbench";
@@ -8,12 +9,12 @@ import { Button, cx, EntityLink, IconButton, NumberField, Picker, ValueButton } 
 import { entityDoc } from "./drafts";
 import { EntityIcon } from "./EntityIcon";
 import { EntityPicker } from "./EntityPicker";
-import { FieldControl, FieldLabel, FieldRow, numberText, showNumber } from "./fields";
+import { FieldControl, FieldLabel, FieldRow, numberText, showNumber, unitOf } from "./fields";
 import { shareText } from "../ui/numbers";
 import { fromPoints, toPoints } from "./loadout";
 import { ColourInput } from "./ColourInput";
 import { channels, freeColour, namedColour, ownColour } from "./colour";
-import { sameValue, textValue, twinsLeft, useSummary, type Entity, type Field, type Row, type Section, type Value } from "./model";
+import { pageOf, sameValue, textValue, twinsLeft, useSummary, type Entity, type Field, type Row, type Section, type Value } from "./model";
 import { PaintPattern } from "./paint";
 import { RangeWidget } from "./RangeWidget";
 import { ShotWidget } from "./ShotWidget";
@@ -33,6 +34,8 @@ export interface WidgetProps {
 }
 
 const num = (v: Value | undefined) => Number(v?.text) || 0;
+// as the game counts it: what is not there has a value of its own for some fields
+const effective = (f: Field, v: Value | undefined) => (v?.text ? num(v) : Number(f.fallback) || 0);
 
 export function PlainFields(props: WidgetProps) {
   const { section, value, game, dirty, onChange } = props;
@@ -131,10 +134,10 @@ function Twins({ field, value, saved, dirty, labelOf, onChanges }: WidgetProps &
 
 function PriceWidget(props: WidgetProps) {
   const { section, value, game, onChanges } = props;
-  const [min, avg, max] = section.fields.map((f) => num(value(f.key)));
+  const [min, avg, max] = section.fields.map((f) => effective(f, value(f.key)));
   const at = max > min ? Math.min(100, Math.max(0, ((avg - min) / (max - min)) * 100)) : 50;
   const valid = min <= avg && avg <= max;
-  const scale = (factor: number) => onChanges(Object.fromEntries(section.fields.map((f) => [f.key, textValue(numberText(Math.round(num(value(f.key)) * factor)))])));
+  const scale = (factor: number) => onChanges(Object.fromEntries(section.fields.map((f) => [f.key, textValue(numberText(Math.round(effective(f, value(f.key)) * factor)))])));
   const gameAvg = num(game(section.fields[1].key));
   return (
     <>
@@ -163,25 +166,25 @@ function PriceWidget(props: WidgetProps) {
   );
 }
 
-// a numeric cell of a row, with its unit
-
-const methods: Record<string, string> = { default: "Standard", recycling: "Recycling", teladi: "Teladi", terran: "Terran", closedloop: "Closed loop", research: "Research" };
-
 function RecipesWidget({ section, value, onChange }: WidgetProps) {
   const field = section.fields[0];
   const columns = Object.fromEntries((field.columns ?? []).map((c) => [c.key, c]));
   const amount = columns.ingredients?.columns?.[1];
   const [adding, setAdding] = useState<number | null>(null);
+  const [choosing, setChoosing] = useState(false);
+  const goods = columns.ingredients?.columns?.[0]?.ref ?? "ware";  // inventory items are made from items
+  const methods = columns.method?.choices ?? [];
   const recipes = value(field.key).rows ?? [];
   const update = (index: number, cells: Partial<Row>) =>
     onChange(field.key, { text: "", rows: recipes.map((r, i) => (i === index ? ({ ...r, ...cells } as Row) : r)) });
+  const left = methods.filter((m) => !recipes.some((r) => r.method.text === m.value));
+  const add = (method: string) => onChange(field.key, { text: "", rows: [...recipes, { method: textValue(method), time: textValue("60"), amount: textValue("1"),
+    ingredients: { text: "", rows: goods === "ware" ? [{ ware: textValue("energycells"), amount: textValue("10") }] : [] } }] });
   if (!recipes.length)
     return (
       <div className="empty-part">
         {t("This cannot be produced.")}{" "}
-        <Button icon={Glyph.Add} onClick={() => onChange(field.key, { text: "", rows: [{ method: textValue("default"), time: textValue("60"), amount: textValue("1"), ingredients: { text: "", rows: [{ ware: textValue("energycells"), amount: textValue("10") }] } }] })}>
-          {t("Add a recipe")}
-        </Button>
+        <Button icon={Glyph.Add} onClick={() => add("default")}>{t("Add a recipe")}</Button>
       </div>
     );
   return (
@@ -189,11 +192,11 @@ function RecipesWidget({ section, value, onChange }: WidgetProps) {
       {recipes.map((r, i) => {
         const parts = r.ingredients?.rows ?? [];
         const setParts = (rows: Row[]) => update(i, { ingredients: { text: "", rows } });
-        const time = num(r.time), out = num(r.amount);
+        const time = columns.time ? effective(columns.time, r.time) : 0, out = columns.amount ? effective(columns.amount, r.amount) : 0;
         return (
           <div key={r.method.text + i} className="recipe">
             <div className="recipe-head">
-              <span className="recipe-title">{r.name?.display || t(methods[r.method.text] ?? r.method.text)}</span>
+              <span className="recipe-title">{r.name?.display || t(methods.find((m) => m.value === r.method.text)?.label ?? r.method.text)}</span>
               {time > 0 && <span className="recipe-rate">{t("%1 per hour", showNumber(Math.round((out * 3600) / time)))}</span>}
               <IconButton icon={Glyph.Delete} label={t("Remove this recipe")} onClick={() => onChange(field.key, { text: "", rows: recipes.filter((_, x) => x !== i) })} />
             </div>
@@ -205,8 +208,8 @@ function RecipesWidget({ section, value, onChange }: WidgetProps) {
                   return (
                     <div key={p.ware.text} className="form-row" role="listitem">
                       <span className="form-label recipe-ware">
-                        <EntityIcon kind="ware" id={p.ware.text} />
-                        <EntityLink onClick={() => openDocument(entityDoc("ware", p.ware.text))}>{name}</EntityLink>
+                        <EntityIcon kind={goods} id={p.ware.text} />
+                        <EntityLink onClick={() => openDocument(entityDoc(goods, p.ware.text))}>{name}</EntityLink>
                       </span>
                       <div className="form-control form-control-field">
                         <div className="form-box">
@@ -228,7 +231,7 @@ function RecipesWidget({ section, value, onChange }: WidgetProps) {
               </div>
             </div>
             {adding === i && (
-              <EntityPicker kind="ware" exclude={parts.map((p) => p.ware.text)} onCancel={() => setAdding(null)}
+              <EntityPicker kind={goods} exclude={parts.map((p) => p.ware.text)} onCancel={() => setAdding(null)}
                 onPick={(id, name) => {
                   setAdding(null);
                   setParts([...parts, { ware: textValue(id, name), amount: textValue("10") }]);
@@ -237,6 +240,15 @@ function RecipesWidget({ section, value, onChange }: WidgetProps) {
           </div>
         );
       })}
+      {left.length > 0 && <Button variant="quiet" icon={Glyph.Add} onClick={() => setChoosing(true)}>{t("Add a recipe")}</Button>}
+      {choosing && (
+        <Picker title={t("Choose: %1", t(columns.method.label))} placeholder={t("Search by name")} entries={left.map((m) => ({ key: m.value, label: t(m.label), hint: m.value }))}
+          onCancel={() => setChoosing(false)}
+          onPick={(method) => {
+            setChoosing(false);
+            add(method);
+          }} />
+      )}
     </div>
   );
 }
@@ -330,6 +342,17 @@ export function RowsWidget({ section, value, onChange, group }: WidgetProps) {
   );
 }
 
+// what a row is about, with the way to its page where it has one (a box floating in space has none)
+function RowEntity({ kind, value }: { kind: string; value: Value }) {
+  const row = useSummary(kind, value.text), page = pageOf(kind, row, value.text), name = value.display || value.text;
+  return (
+    <>
+      <EntityIcon kind={kind} id={value.text} />
+      {page ? <EntityLink title={value.text} onClick={() => openDocument(entityDoc(page.kind, page.id))}>{name}</EntityLink> : <span title={value.text}>{name}</span>}
+    </>
+  );
+}
+
 function RowsGrid({ field, group, rows, onChange }: { field: Field; group?: string; rows: Row[]; onChange: (rows: Row[]) => void }) {
   const [picking, setPicking] = useState(false);
   const columns = field.columns ?? [];
@@ -358,10 +381,10 @@ function RowsGrid({ field, group, rows, onChange }: { field: Field; group?: stri
                       <div className="rows-cell">
                         {(n === 0 && !lists) || c.type === "name"
                           ? c.type === "ref" && c.ref && v.text
-                            ? <><EntityIcon kind={c.ref} id={v.text} /><EntityLink title={v.text} onClick={() => openDocument(entityDoc(c.ref!, v.text))}>{v.display || v.text}</EntityLink></>
+                            ? <RowEntity kind={c.ref} value={v} />
                             : <span title={c.choices && v.text}>{t(c.choices?.find((x) => x.value === v.text)?.label ?? "") || v.display || v.text || "\u2013"}</span>
                           : <FieldControl field={c} value={v} onChange={(x) => onChange(rows.map((y, k) => (k === i ? { ...y, [c.key]: x } : y)))} />}
-                        {n > 0 && c.unit && <span className="form-unit">{t(c.unit)}</span>}
+                        {(n > 0 || v.text) && unitOf(c) && <span className="form-unit">{unitOf(c)}</span>}
                         {c.share && <span className="rows-share" title={t("Its share of all entries of this list")}>{shareText(weight(r, c.key), rows.reduce((sum, x) => sum + weight(x, c.key), 0))}</span>}
                       </div>
                     </td>
@@ -424,6 +447,8 @@ function PlaceWidget(props: WidgetProps) {
   const name = areas.find((c) => c.value === area.text)?.label;
   const everywhere = areas.some((c) => c.value === "galaxy");
   const set = (cls: string, macro: Value) => onChanges({ location_class: textValue(cls), location_macro: macro });
+  // the galaxy most game starts use: a mod may bring its own instead of the game's
+  const setGalaxy = () => request<{ galaxy: string }>("map.members", { galaxy: "" }).then((m) => m.galaxy, () => "xu_ep2_universe_macro").then((macro) => set("galaxy", textValue(macro)));
   return (
     <>
       <div className="form-row" data-field="location_macro">
@@ -434,7 +459,7 @@ function PlaceWidget(props: WidgetProps) {
           </ValueButton>
           {name && area.text !== "galaxy" && <span className="form-unit" title={place.text}>{t(name)}</span>}
           {place.display && <IconButton icon={Glyph.Open} label={t("Open %1", place.display)} onClick={() => openDocument(entityDoc("sector", sectorOf(place.text)))} />}
-          {everywhere && area.text !== "galaxy" && <Button variant="quiet" onClick={() => set("galaxy", textValue("xu_ep2_universe_macro"))}>{t("Whole galaxy")}</Button>}
+          {everywhere && area.text !== "galaxy" && <Button variant="quiet" onClick={() => void setGalaxy()}>{t("Whole galaxy")}</Button>}
         </div>
       </div>
       {picking && (

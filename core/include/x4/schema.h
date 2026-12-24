@@ -36,6 +36,7 @@ struct SchemaAttribute {
     std::string help;
     bool required = false;
     bool expression = false;  // takes any expression beside its choices
+    bool several = false;     // a list: any number of its choices, with a space between them
     std::vector<SchemaChoice> choices;
 };
 struct SchemaChild {

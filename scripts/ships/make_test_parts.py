@@ -6,6 +6,8 @@ them comes from a game or another model.
     lantern.glb   a station module: a tube of eight sides along z with two flanges and a glowing ring, 100 m long
     thorn.glb     a turret in four pieces named like the game's own parts (part_socket, part_rotator, part_gun, part_barrel)
     spike.glb     a weapon in one piece, its front along z
+    terrace.glb   a floor to walk on beside the Argon M dock (module_arg_dock_m_01): a ramp of 20 degrees over the dock's
+                  railing, a step of 0.35 m down onto a terrace with a wall to walk round, places for four people
 
 glTF's space: right-handed, y up, the front along +z.
 """
@@ -145,6 +147,23 @@ def main():
 
     spike = Shape().box([-0.8, -0.8, 0], [0.8, 0.8, 5]).tube(12, [(0.7, 5), (0.35, 7), (0.35, 12), (0.5, 12), (0.5, 13)])
     glb(out / "spike.glb", [("spike", (0, 0, 0), spike, 0)], [HULL])
+
+    # in the dock's own space, metres; the game's right is the file's left. The dock's floor lies at 59.98 along its rail,
+    # whose top is at 63.0, x 61.9 to 62.6
+    ramp = Shape()
+    low, top, inner, rail, z0, z1 = 59.98, 63.1, -58.6, -61.8, -9.0, -0.43
+    ramp.quad([rail, low, z0], [rail, top, z1], [inner, top, z1], [inner, low, z0])
+    ramp.quad([inner, low, z0], [inner, top, z1], [inner, low, z1], [inner, low, z1])
+    ramp.quad([rail, low, z0], [rail, low, z1], [rail, top, z1], [rail, top, z1])
+    ramp.box([rail, low, z1], [inner, top, 5]).box([-64, 62.4, z1], [rail, top, 5])
+    deck = Shape().box([-84, 62.25, -12], [-64, 62.75, 12])
+    wall = Shape().box([-76.2, 62.75, -11.7], [-75.8, 65.25, 4])
+    rails = Shape().box([-84, 62.75, -12], [-83.7, 63.85, 12]).box([-83.7, 62.75, -12], [-64, 63.85, -11.7]).box([-83.7, 62.75, 11.7], [-64, 63.85, 12])
+    rails.box([-64.3, 62.75, -11.7], [-64, 63.85, z1]).box([-64.3, 62.75, 5], [-64, 63.85, 11.7])
+    rails.box([-64, top, z1 - 0.2], [rail, 64.2, z1]).box([-64, top, 5], [inner, 64.2, 5.2]).box([inner - 0.2, top, z1], [inner, 64.2, 5])
+    people = [(f"npc_stand_{i + 1}", place, None, 0) for i, place in enumerate([(-68, 62.75, -6), (-70, 62.75, 8), (-72, 62.75, -2), (-80, 62.75, -4)])]
+    glb(out / "terrace.glb", [("floor_ramp", (0, 0, 0), ramp, 0), ("floor_deck", (0, 0, 0), deck, 0), ("floor_wall", (0, 0, 0), wall, 1), ("floor_rails", (0, 0, 0), rails, 1)] + people,
+        [HULL, GLOW])
 
 
 if __name__ == "__main__":

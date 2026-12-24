@@ -6,9 +6,10 @@ import { gameLanguage, useGeneration } from "../game";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { Button, cx, IconButton, NumberField, Picker, SelectField, Switch, TextField } from "../ui";
-import { numberText } from "./fields";
-import { sameValue, textValue, type Row } from "./model";
-import { addable, controlOf, labelOf, sentence, startValue, type Order, type Setting } from "./taskSettings";
+import { FieldControl, FieldRow, numberText } from "./fields";
+import { kindById, sameValue, textValue, type Field, type Row } from "./model";
+import { addable, controlOf, factionsText, factionText, labelOf, sentence, startValue, taskChoices, type Order, type Setting } from "./taskSettings";
+import { splitTags } from "./tags";
 import type { WidgetProps } from "./widgets";
 
 let known: { generation: number; promise: Promise<Record<string, Order>> } | null = null;
@@ -26,6 +27,9 @@ function useOrders(): Record<string, Order> | null {
   return orders;
 }
 
+// (the page's own controls for a faction and for several)
+const factionField = (label: string, type: "ref" | "tags"): Field => ({ key: "faction", path: "", label, type, ref: "faction" });
+
 function Control({ setting, value, label, onChange }: { setting: Setting | undefined; value: string; label: string; onChange: (value: string) => void }) {
   const c = controlOf(setting, value);
   switch (c.kind) {
@@ -34,20 +38,27 @@ function Control({ setting, value, label, onChange }: { setting: Setting | undef
     case "number":
       return (
         <>
-          <NumberField value={c.number} min={setting?.min} max={setting?.max} digits={c.whole ? 0 : undefined} step={c.whole ? 1 : undefined} ariaLabel={label} onCommit={(n) => onChange(numberText(n) + c.unit)} />
+          {/* (the script's most is only where the slider in the player's own menu ends: the game's jobs go beyond it) */}
+          <NumberField value={c.number} min={setting?.min} digits={c.whole ? 0 : undefined} step={c.whole ? 1 : undefined} ariaLabel={label} onCommit={(n) => onChange(numberText(n) + c.unit)} />
           {c.unit && <span className="form-unit">{t(c.unit)}</span>}
         </>
       );
     case "choice":
       return <SelectField ariaLabel={label} value={value} options={c.choices.map((x) => ({ value: x.value, label: t(x.label) }))} onChange={onChange} />;
+    case "faction":
+      return <FieldControl field={factionField(label, "ref")} value={textValue(c.id)} onChange={(v) => v.text && onChange(factionText(v.text))} />;
+    case "factions":
+      return <FieldControl field={factionField(label, "tags")} value={textValue(c.ids.join(" "))} onChange={(v) => onChange(factionsText(splitTags(v.text)))} />;
     default:
       return <TextField ariaLabel={label} value={value} onCommit={(v) => (v.trim() ? onChange(v.trim()) : undefined)} />;
   }
 }
 
-export function TaskSettings({ section, value, game, onChange }: WidgetProps) {
+export function TaskSettings({ section, value, game, dirty, onChange }: WidgetProps) {
   const field = section.fields[0];
   const orders = useOrders();
+  // (from the kind: a section leaves out the fields its entity has nothing in, and 70 of the game's jobs have no task)
+  const task = kindById("job")?.sections.flatMap((s) => s.fields).find((f) => f.key === "order");
   const [adding, setAdding] = useState(false);
   const rows = value(field.key).rows ?? [];
   const before = new Map((game(field.key)?.rows ?? []).map((r) => [r.name.text, r]));
@@ -57,6 +68,8 @@ export function TaskSettings({ section, value, game, onChange }: WidgetProps) {
   const free = order ? addable(order).filter((s) => !rows.some((r) => r.name.text === s.name)) : [];
   return (
     <div className="task-settings">
+      {/* (a task of a script that is not loaded stays as it is and is shown by its id) */}
+      {task && <FieldRow own field={{ ...task, choices: taskChoices(task.choices ?? [], orders ?? {}) }} value={value("order")} game={game("order")} dirty={dirty("order")} onChange={(v) => onChange("order", v)} />}
       {rows.map((r, i) => {
         const s = settings.get(r.name.text), label = t(labelOf(r.name.text, s)), old = before.get(r.name.text);
         const change = (text: string) => set(rows.map((x, k) => (k === i ? { ...x, value: textValue(text) } : x)));

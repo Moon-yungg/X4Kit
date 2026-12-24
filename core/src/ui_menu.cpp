@@ -97,7 +97,7 @@ UiMenu read_ui_menu(std::string_view text) {
         m.width = static_cast<int>(num(j, "width", 600, 200, 1900));
         m.bar = j.value("bar", true);
         const auto rows = j.value("rows", json::array());
-        if (!rows.is_array() || rows.size() > kMaxRows) throw Error("a menu has at most 200 rows");
+        if (!rows.is_array() || rows.size() > kMaxRows) throw MessageError({L("There is room for %1 at most: take one out first."), {"200"}});
         std::set<std::string> ids;
         for (auto& o : rows) {
             UiMenuRow r;
@@ -120,7 +120,7 @@ UiMenu read_ui_menu(std::string_view text) {
             if (!r.value.empty() && !kValues.contains(r.value)) throw Error("no such value: " + r.value);
             if (!r.action.empty() && !kActions.contains(r.action)) throw Error("no such action: " + r.action);
             const auto effects = o.value("effects", json::array());
-            if (!effects.is_array() || effects.size() > kMaxEffects) throw Error("a button has at most 20 effects");
+            if (!effects.is_array() || effects.size() > kMaxEffects) throw MessageError({L("There is room for %1 at most: take one out first."), {"20"}});
             for (auto& e : effects) {
                 UiEffect x;
                 x.type = str(e, "type");
@@ -376,7 +376,7 @@ void save_ui_menu(const EntityStore& store, const GameFs& base, const std::files
     const auto before = project_menus(project);
     auto now = before;
     const auto old = std::find_if(now.begin(), now.end(), [&](auto& m) { return m.id == menu.id; });
-    if (now.size() >= 50 && old == now.end()) throw Error("a mod has at most 50 menus");
+    if (now.size() >= 50 && old == now.end()) throw MessageError({L("There is room for %1 at most: take one out first."), {"50"}});
     std::vector<std::string> ids;
     for (auto& m : now) ids.push_back(m.id);
     if (const auto problems = check_ui_menu(menu, store, ids); !problems.empty()) throw MessageError(problems[0]);

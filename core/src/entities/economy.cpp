@@ -11,15 +11,16 @@ bool ware_is(const pugi::xml_node& ware, std::initializer_list<const char*> tran
     return std::any_of(transports.begin(), transports.end(), [&](const char* x) { return t == x; });
 }
 
+// (what a price or a recipe leaves out comes from <defaults> at the top of wares.xml)
 Section ware_price_section() {
     Section s{"price", L("Price"), "price", {}};
     s.fields = {
         {.key = "price_min", .label = L("Minimum price"), .type = FieldType::Integer, .path = "price/@min", .unit = L("Cr"),
-         .help = L("The lowest price stations ask when their storage is full."), .min = 0},
+         .help = L("The lowest price stations ask when their storage is full."), .fallback = "1", .min = 0},
         {.key = "price_average", .label = L("Average price"), .type = FieldType::Integer, .path = "price/@average", .unit = L("Cr"),
-         .help = L("The reference price of the economy."), .min = 0},
+         .help = L("The reference price of the economy."), .fallback = "1", .min = 0},
         {.key = "price_max", .label = L("Maximum price"), .type = FieldType::Integer, .path = "price/@max", .unit = L("Cr"),
-         .help = L("The highest price stations pay when they run out."), .min = 0},
+         .help = L("The highest price stations pay when they run out."), .fallback = "1", .min = 0},
     };
     return s;
 }
@@ -34,14 +35,26 @@ static bool has_word(std::string_view list, std::string_view word) {
     return false;
 }
 
+std::vector<FieldChoice> words(std::initializer_list<const char*> all) {
+    std::vector<FieldChoice> out;
+    for (auto* w : all) out.push_back({w, w});
+    return out;
+}
+
+// the ways to build something the game knows; a mod may name others, which are shown as they are
+static std::vector<FieldChoice> methods() {
+    return {{"default", L("Standard")}, {"closedloop", L("Closed loop")}, {"terran", L("Terran")}, {"teladi", L("Teladi")}, {"boron", L("Boron")}, {"paranid", L("Paranid")},
+            {"split", L("Split")}, {"xenon", L("Xenon")}, {"recycling", L("Recycling")}, {"processing", L("Processing")}};
+}
+
 Section ware_recipes_section() {
     Section s{"recipes", L("Production"), "recipes", {}};
     Field f{.key = "production", .label = L("Recipes"), .type = FieldType::Rows, .path = "production"};
     f.columns = {
-        {.key = "method", .label = L("Method"), .path = "@method"},
+        {.key = "method", .label = L("Method"), .type = FieldType::Choice, .path = "@method", .choices = methods()},
         {.key = "name", .label = L("Name"), .type = FieldType::Name, .path = "@name"},
-        {.key = "time", .label = L("Cycle time"), .type = FieldType::Number, .path = "@time", .unit = L("s"), .min = 0},
-        {.key = "amount", .label = L("Output"), .type = FieldType::Integer, .path = "@amount", .min = 0},
+        {.key = "time", .label = L("Cycle time"), .type = FieldType::Number, .path = "@time", .unit = L("s"), .fallback = "10", .min = 0},
+        {.key = "amount", .label = L("Output"), .type = FieldType::Integer, .path = "@amount", .fallback = "1", .min = 0},
         {.key = "ingredients", .label = L("Ingredients"), .type = FieldType::Rows, .path = "primary/ware",
          .columns = {{.key = "ware", .label = L("Ware"), .type = FieldType::Ref, .path = "@ware", .ref = "ware"},
                      {.key = "amount", .label = L("Amount"), .type = FieldType::Integer, .path = "@amount", .min = 0}}},
@@ -78,15 +91,19 @@ void add_economy_kinds(std::vector<EntityKind>& kinds) {
         {"general", L("General"), "", {
             {.key = "name", .label = L("Name"), .type = FieldType::Name, .path = "@name"},
             {.key = "description", .label = L("Description"), .type = FieldType::Name, .path = "@description"},
-            {.key = "group", .label = L("Group"), .type = FieldType::Ref, .path = "@group", .ref = "waregroup"},
+            {.key = "group", .label = L("Group"), .type = FieldType::Ref, .path = "@group", .ref = "waregroup", .optional = true},
             {.key = "transport", .label = L("Storage type"), .type = FieldType::Choice, .path = "@transport",
              .choices = {{"container", L("Container")}, {"liquid", L("Liquid")}, {"solid", L("Solid")}, {"condensate", L("Condensate")}}},
-            {.key = "volume", .label = L("Volume"), .type = FieldType::Integer, .path = "@volume", .unit = L("m³"), .min = 0},
-            {.key = "tags", .label = L("Tags"), .type = FieldType::Tags, .path = "@tags"},
+            {.key = "volume", .label = L("Volume"), .type = FieldType::Integer, .path = "@volume", .unit = L("m³"), .fallback = "1", .min = 0},
+            {.key = "tags", .label = L("Tags"), .type = FieldType::Tags, .path = "@tags",
+             .choices = words({"economy", "equipment", "inventory", "crafting", "gift", "bribe", "research", "module", "ship", "paintmod", "equipmentmod", "clothingmod", "personalupgrade", "tradeonly", "missiononly",
+                               "hidden", "noblueprint", "noplayerblueprint", "nocustomgamestart", "disallowdrop", "deprecated"})},
             {.key = "illegal", .label = L("Illegal for"), .type = FieldType::Tags, .path = "@illegal", .ref = "faction",
              .help = L("The police of these factions confiscate it and fine whoever carries it.")},
-            {.key = "restriction", .label = L("Licence to buy it"), .path = "restriction/@licence",
-             .help = L("Its owners sell it only to who holds this licence of theirs, e.g. militaryequipment. Empty: to anyone they trade with.")},
+            {.key = "restriction", .label = L("Licence to buy it"), .type = FieldType::Choice, .path = "restriction/@licence",
+             .help = L("Its owners sell it only to who holds this licence of theirs. Not set: to anyone they trade with."),
+             .choices = {{"", L("not set")}, {"generaluseequipment", L("General use equipment")}, {"militaryequipment", L("Military equipment")},
+                         {"capitalequipment", L("Capital ship equipment")}}},
         }},
         ware_price_section(),
         ware_recipes_section(),
@@ -102,6 +119,8 @@ void add_economy_kinds(std::vector<EntityKind>& kinds) {
     item.glyph = "Project";
     item.accept = [](const pugi::xml_node& w) { return ware_is(w, {"inventory"}); };
     std::erase_if(item.sections[0].fields, [](auto& f) { return f.key == "transport"; });
+    for (auto& s : item.sections)
+        if (s.id == "recipes") s.fields[0].columns.back().columns[0].ref = "item";  // items are crafted from items
     item.compare = {"volume", "price_min", "price_average", "price_max"};
     kinds.push_back(item);
 
@@ -129,7 +148,8 @@ void add_economy_kinds(std::vector<EntityKind>& kinds) {
             {.key = "place", .label = L("Place in the menu"), .type = FieldType::Integer, .path = "@sortorder",
              .help = L("Rows are sorted by this number. Research that needs another stands behind it; each hundred is a block of its own."), .min = 0},
             {.key = "tags", .label = L("Tags"), .type = FieldType::Tags, .path = "@tags",
-             .help = L("hidden: not in the menu. missiononly: only a mission or script grants it. nocustomgamestart: not offered in custom game starts.")},
+             .help = L("hidden: not in the menu. missiononly: only a mission or script grants it. nocustomgamestart: not offered in custom game starts."),
+             .choices = words({"research", "hidden", "missiononly", "nocustomgamestart"})},
         }},
         {"needs", L("What must be researched first"), "warechips", {
             {.key = "needs", .label = L("What must be researched first"), .type = FieldType::Rows, .path = "research/research/ware",
@@ -157,7 +177,7 @@ void add_economy_kinds(std::vector<EntityKind>& kinds) {
         {.key = "name", .label = L("Name"), .type = FieldType::Name, .path = "@name"},
         {.key = "tier", .label = L("Tier"), .type = FieldType::Integer, .path = "@tier", .min = 0},
         {.key = "priority", .label = L("Priority"), .type = FieldType::Integer, .path = "@priority", .min = 0},
-        {.key = "tags", .label = L("Tags"), .type = FieldType::Tags, .path = "@tags"},
+        {.key = "tags", .label = L("Tags"), .type = FieldType::Tags, .path = "@tags", .choices = words({"tradable", "buildable", "craftable"})},
     }}};
     group.compare = {"tier", "priority"};
     kinds.push_back(group);
@@ -177,10 +197,23 @@ void add_economy_kinds(std::vector<EntityKind>& kinds) {
         }},
         {"wares", L("Wares"), "rows", {
             {.key = "wares", .label = L("Wares"), .type = FieldType::Rows, .path = "wares/ware",
-             .columns = {{.key = "ware", .label = L("Ware"), .type = FieldType::Ref, .path = "@ware", .ref = "ware"}}},
+             .columns = {{.key = "ware", .label = L("Ware"), .type = FieldType::Ref, .path = "@ware", .ref = "basketware"}}},
         }},
     };
     kinds.push_back(basket);
+
+    // what such a list may hold: a third of the game's entries are inventory items, some are research
+    EntityKind any;
+    any.id = "basketware";
+    any.label = L("Ware");
+    any.plural = L("Wares");
+    any.glyph = "Assets";
+    any.lookup = true;
+    any.file = ware.file;
+    any.rows = ware.rows;
+    any.icon = ware.icon;
+    any.accept = [trade = ware.accept](const pugi::xml_node& w) { return trade(w) || ware_is(w, {"inventory", "research"}); };
+    kinds.push_back(any);
 }
 
 }  // namespace x4

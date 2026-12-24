@@ -34,4 +34,9 @@ AniTrack ani_track(const std::string& part, const std::string& animation, float 
 // what the first key of a track adds to the part's place, its three angles turned as the game does (docs/formats/ani.md)
 Transform ani_pose(const AniTrack& track);
 
+// the same at a time, going from key to key as the game does (kinds 1, 2, 5; the two no file uses count as straight)
+Transform ani_pose(const AniTrack& track, float time);
+// a turn (x y z w) as the three angles a key holds; of the many ways the one nearest to `before`, so that keys in a row do not flip
+std::array<float, 3> ani_angles(const std::array<float, 4>& rot, const std::array<float, 3>& before = {});
+
 }  // namespace x4

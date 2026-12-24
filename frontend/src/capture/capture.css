@@ -13,7 +13,7 @@
 .ui-section-head .capture-controls { padding-top: 0; }
 .capture-said { margin: 0; font-size: var(--font-14); }
 .capture-line-now { padding: 0 var(--space-8) var(--space-8); }
-.capture-sliders { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--space-8) var(--space-24); padding: 0 var(--space-8) var(--space-8); }
+.capture-sliders { --number-bar-box: 64px; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--space-8) var(--space-24); padding: 0 var(--space-8) var(--space-8); }
 .capture-timeline { position: relative; padding: 0 var(--space-8) var(--space-8); user-select: none; }
 .capture-row { display: flex; align-items: stretch; height: var(--capture-row-height); }
 .capture-row-name { width: var(--capture-name-width); flex: none; border: 0; background: none; color: var(--text-dim); text-align: left; padding: 0 var(--space-8); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

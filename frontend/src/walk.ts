@@ -1,6 +1,7 @@
 // Walking through a bridge or a room at eye height: the triangles around are the floor and the walls. Metres, y up.
 import { Triangle, Vector3, type BufferAttribute, type InterleavedBufferAttribute, type Matrix4 } from "three";
 import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import type { Doors } from "./doors";
 import { heading, turned } from "./freeFlight";
 
 // what the game says about the player on foot: libraries/parameters.xml, <playerfirstperson> (9.00)
@@ -16,7 +17,8 @@ const kStep = 0.41;    // what a foot gets onto: `maxclimb` of <navmesh>
 const kDrop = 1.2;     // what one goes down at once; further down is an edge
 const kBody = kGame.wide;
 const kFlat = Math.cos((60 * Math.PI) / 180) ** 2;  // <maxslope normal="60">
-const kCell = 1;       // of the grid the triangles lie in
+const kCell = 0.5;     // of the grid the triangles lie in
+const kClosed = 20;    // as far as a wall may be to close somebody in
 const kReach = 60, kHeight = 12;  // what is taken along around the start
 // the body above the foot: balls from the knee to the head
 const bodyOf = (tall: number) => [kStep + kBody, (kStep + tall) / 2, tall - kBody].filter((h, i, all) => i === 0 || h > all[i - 1] + 0.01);
@@ -26,11 +28,14 @@ export interface Piece {
   index: ArrayLike<number>;
   ranges: { first: number; count: number }[];
   matrix: Matrix4;
+  door?: { index: number; open: boolean };  // there only while that door is shut, or while it is open
+  seat?: boolean;  // of the pilot: solid, but nothing that parts one place from another
 }
 
 // what stands around a place, in a grid seen from above
 export class Solid {
   private corners: number[] = [];  // nine a triangle
+  private owner: number[] = [];    // of a triangle: twice the door it belongs to, and one more where that stands open; else -1, a seat -2
   private cells = new Map<number, number[]>();
   private mark = new Uint32Array(0);
   private round = 0;
@@ -38,15 +43,16 @@ export class Solid {
   private point = new Vector3();
   private near = new Vector3();
 
-  constructor(pieces: readonly Piece[], private around: Vector3) {
+  // `passable`: whether one gets through that door now
+  constructor(pieces: readonly Piece[], private around: Vector3, private passable: (door: number) => boolean = () => false) {
     const a = new Vector3(), b = new Vector3(), c = new Vector3();
-    for (const { position, index, ranges, matrix } of pieces)
+    for (const { position, index, ranges, matrix, door, seat } of pieces)
       for (const { first, count } of ranges)
         for (let i = first; i + 2 < first + count; i += 3) {
           a.fromBufferAttribute(position, index[i]).applyMatrix4(matrix);
           b.fromBufferAttribute(position, index[i + 1]).applyMatrix4(matrix);
           c.fromBufferAttribute(position, index[i + 2]).applyMatrix4(matrix);
-          this.add(a, b, c);
+          this.add(a, b, c, door ? door.index * 2 + (door.open ? 1 : 0) : seat ? -2 : -1);
         }
     this.mark = new Uint32Array(this.corners.length / 9);
   }
@@ -54,13 +60,14 @@ export class Solid {
     return this.corners.length / 9;
   }
   private key = (x: number, z: number) => x * 4096 + z;
-  private add(a: Vector3, b: Vector3, c: Vector3) {
+  private add(a: Vector3, b: Vector3, c: Vector3, owner: number) {
     const { x, y, z } = this.around;
     if (Math.max(a.y, b.y, c.y) < y - kHeight || Math.min(a.y, b.y, c.y) > y + kHeight) return;
-    const cell = (v: number, middle: number) => Math.min(2 * kReach, Math.max(0, Math.floor((v - middle + kReach) / kCell)));
+    const cell = (v: number, middle: number) => Math.min((2 * kReach) / kCell, Math.max(0, Math.floor((v - middle + kReach) / kCell)));
     const x0 = Math.min(a.x, b.x, c.x), x1 = Math.max(a.x, b.x, c.x), z0 = Math.min(a.z, b.z, c.z), z1 = Math.max(a.z, b.z, c.z);
     if (!(x1 >= x - kReach && x0 <= x + kReach && z1 >= z - kReach && z0 <= z + kReach)) return;  // (nor what is no number)
     const id = this.corners.length / 9;
+    this.owner.push(owner);
     this.corners.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
     for (let i = cell(x0, x); i <= cell(x1, x); i++)
       for (let k = cell(z0, z); k <= cell(z1, z); k++) {
@@ -68,7 +75,8 @@ export class Solid {
         list ? list.push(id) : this.cells.set(at, [id]);
       }
   }
-  private each(x: number, z: number, reach: number, take: (first: number) => void) {
+  // (an open door is ground, like a ramp let down, but no wall: it would hold whoever it swings against)
+  private each(x: number, z: number, reach: number, ground: boolean, take: (first: number) => void) {
     const cell = (v: number, middle: number) => Math.floor((v - middle + kReach) / kCell);
     ++this.round;
     for (let i = cell(x - reach, this.around.x); i <= cell(x + reach, this.around.x); i++)
@@ -76,8 +84,17 @@ export class Solid {
         for (const id of this.cells.get(this.key(i, k)) ?? []) {
           if (this.mark[id] === this.round) continue;
           this.mark[id] = this.round;
+          const owner = this.owner[id];
+          if (owner >= 0 && (owner & 1 ? !ground || !this.passable(owner >> 1) : this.passable(owner >> 1))) continue;
           take(id * 9);
         }
+  }
+
+  // (most of a cell is further away than that: a cockpit has thousands of triangles on a square metre)
+  private beside(o: number, x: number, z: number, reach: number): boolean {
+    const p = this.corners, a = p[o], b = p[o + 3], c = p[o + 6], d = p[o + 2], e = p[o + 5], f = p[o + 8];
+    return (a > x + reach && b > x + reach && c > x + reach) || (a < x - reach && b < x - reach && c < x - reach) ||
+      (d > z + reach && e > z + reach && f > z + reach) || (d < z - reach && e < z - reach && f < z - reach);
   }
 
   // the highest floor below a point that is no deeper than `bottom`; a floor is what is flatter than 60 degrees, from either
@@ -85,7 +102,8 @@ export class Solid {
   floor(x: number, z: number, top: number, bottom: number): number | null {
     const p = this.corners;
     let best: number | null = null;
-    this.each(x, z, 0, (o) => {
+    this.each(x, z, 0, true, (o) => {
+      if (this.beside(o, x, z, 1e-6)) return;
       const ux = p[o + 3] - p[o], uy = p[o + 4] - p[o + 1], uz = p[o + 5] - p[o + 2];
       const vx = p[o + 6] - p[o], vy = p[o + 7] - p[o + 1], vz = p[o + 8] - p[o + 2];
       const ny = uz * vx - ux * vz;
@@ -105,7 +123,8 @@ export class Solid {
     const balls = bodyOf(tall), p = this.corners, out = foot.clone();
     for (let turn = 0; turn < 6; turn++) {
       let deepest = 0, px = 0, pz = 0;
-      this.each(out.x, out.z, kBody, (o) => {
+      this.each(out.x, out.z, kBody, false, (o) => {
+        if (this.beside(o, out.x, out.z, kBody)) return;
         const low = Math.min(p[o + 1], p[o + 4], p[o + 7]), high = Math.max(p[o + 1], p[o + 4], p[o + 7]);
         if (high < out.y + kStep || low > out.y + tall) return;
         this.triangle.a.fromArray(p, o);
@@ -130,6 +149,15 @@ export class Solid {
     return null;
   }
 
+  // whether the shut doors would leave room for a body
+  fits(foot: Vector3, tall = kGame.tall): boolean {
+    const passable = this.passable;
+    this.passable = () => false;
+    const at = this.free(foot, tall);
+    this.passable = passable;
+    return !!at && at.distanceTo(foot) < 0.02;
+  }
+
   // one step at most kBody / 2 long; along the wall where there is one. Where there is no floor nobody goes
   step(foot: Vector3, dx: number, dz: number, tall = kGame.tall, lift = 0): Vector3 {  // `lift`: in a jump, above the floor
     for (const [x, z] of [[dx, dz], [dx, 0], [0, dz]]) {
@@ -147,24 +175,83 @@ export class Solid {
 
   // the nearest place around the eyes where somebody can stand and walk about: on the deck the eyes belong to if it has one,
   // and rather with some room than between a seat and its desk
-  // `sure`: the eyes are where the game has them; else only somewhere in a room
+  // `sure`: the eyes are where the game has them, and only what they see counts: in a narrow cockpit the next floor with room is
+  // the hull outside. Else they are only somewhere in a room
   stand(eyes: Vector3, sure = true): Vector3 | null {
-    const y = eyes.y - kStart;
+    const y = eyes.y - kStart, small = new Set<string>(), tried = new Map<string, Vector3 | null>();  // (the same place comes up in every round)
     for (const [off, room, rings] of [[0.3, 3, 16], [kDrop, 3, 16], [kDrop, 0.75, 16], ...(sure ? [] : [[3, 3, 60]])])  // (a corridor round a corner)
       for (let ring = 0; ring <= rings; ring++)
         for (let k = 0, n = Math.max(1, ring * 6); k < n; k++) {
           const w = (k / n) * 2 * Math.PI + Math.PI / 2, r = ring * 0.3;  // (behind the seat first)
           const x = eyes.x + Math.cos(w) * r, z = eyes.z + Math.sin(w) * r;
           const floor = this.floor(x, z, y + (off > kDrop ? off : Math.min(off, 0.6)), y - off);
-          const at = floor === null ? null : this.free(new Vector3(x, floor, z));
-          if (at && this.reach(at, room) >= room) return at;
+          if (floor === null) continue;
+          const key = `${ring} ${k} ${floor}`;
+          let at = tried.get(key);
+          if (at === undefined) {
+            at = !sure || this.sees(eyes, new Vector3(x, floor, z)) ? this.free(new Vector3(x, floor, z)) : null;
+            if (at && sure && !(this.sees(eyes, at) && this.inside(at))) at = null;
+            tried.set(key, at);
+          }
+          if (at && this.reach(at, room, small) >= room) return at;
         }
     return null;
   }
-  // how many square metres can be walked to from here, as far as `most`
-  reach(from: Vector3, most: number): number {
+  // whether nothing but doors and the seat is between the eyes and somebody who stands there: their head, or their chest
+  private sees(eyes: Vector3, foot: Vector3): boolean {
+    return [kGame.tall - kGame.eyes, 1].some((h) => !this.between(eyes, new Vector3(foot.x, foot.y + h, foot.z)));
+  }
+  // whether what is around the head closes it in: 1 in a room, less than half on a hull or below a wing (measured on 196 ships and
+  // bridges)
+  inside(foot: Vector3): boolean {
+    const from = new Vector3(foot.x, foot.y + kGame.tall - kGame.eyes, foot.z);
+    let shut = 0, open = 0;
+    for (const up of [0.8, 0.35, 0, -0.3])
+      for (let k = 0; k < 12; k++) {
+        const w = (k * Math.PI) / 6, flat = Math.sqrt(1 - up * up);
+        this.between(from, new Vector3(Math.cos(w) * flat, up, Math.sin(w) * flat).multiplyScalar(kClosed).add(from), false) ? shut++ : open++;
+        if (open > 24) return false;
+        if (shut > 24) return true;
+      }
+    return true;
+  }
+  // `through`: doors and the seat do not count
+  private between(from: Vector3, to: Vector3, through = true): boolean {
+    const p = this.corners, dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
+    const place = (v: number, middle: number) => (v - middle + kReach) / kCell;
+    let i = Math.floor(place(from.x, this.around.x)), k = Math.floor(place(from.z, this.around.z));
+    const i1 = Math.floor(place(to.x, this.around.x)), k1 = Math.floor(place(to.z, this.around.z)), di = Math.sign(dx), dk = Math.sign(dz);
+    // when the line leaves the cell it is in, from 0 to 1
+    let ti = di ? ((i + (di > 0 ? 1 : 0)) - place(from.x, this.around.x)) * (kCell / dx) : Infinity;
+    let tk = dk ? ((k + (dk > 0 ? 1 : 0)) - place(from.z, this.around.z)) * (kCell / dz) : Infinity;
+    ++this.round;
+    for (let left = Math.abs(i1 - i) + Math.abs(k1 - k); left >= 0; left--) {
+      for (const id of this.cells.get(this.key(i, k)) ?? []) {
+        if (this.mark[id] === this.round) continue;
+        this.mark[id] = this.round;
+        const owner = this.owner[id], o = id * 9;
+        if (through ? owner !== -1 : owner >= 0 && (owner & 1) === 1) continue;
+        // where the line meets the plane of the three, and whether that is between them (Moller and Trumbore)
+        const ux = p[o + 3] - p[o], uy = p[o + 4] - p[o + 1], uz = p[o + 5] - p[o + 2], vx = p[o + 6] - p[o], vy = p[o + 7] - p[o + 1], vz = p[o + 8] - p[o + 2];
+        const nx = dy * vz - dz * vy, ny = dz * vx - dx * vz, nz = dx * vy - dy * vx, d = ux * nx + uy * ny + uz * nz;
+        if (Math.abs(d) < 1e-12) continue;
+        const ax = from.x - p[o], ay = from.y - p[o + 1], az = from.z - p[o + 2], s = (ax * nx + ay * ny + az * nz) / d;
+        if (s < 0 || s > 1) continue;
+        const qx = ay * uz - az * uy, qy = az * ux - ax * uz, qz = ax * uy - ay * ux, r = (dx * qx + dy * qy + dz * qz) / d;
+        if (r < 0 || r + s > 1) continue;
+        const t = (vx * qx + vy * qy + vz * qz) / d;
+        if (t > 0 && t < 1) return true;
+      }
+      if (ti < tk) (i += di), (ti += (di * kCell) / dx);
+      else (k += dk), (tk += (dk * kCell) / dz);
+    }
+    return false;
+  }
+  // how many square metres can be walked to from here, as far as `most`; `small`: places known to have less, 0 there
+  reach(from: Vector3, most: number, small?: Set<string>): number {
     const wide = 0.25, seen = new Set<string>(), open = [from];
-    const place = (p: Vector3) => `${Math.round((p.x - from.x) / wide)} ${Math.round((p.z - from.z) / wide)} ${Math.round(p.y)}`;
+    const place = (p: Vector3) => `${Math.round(p.x / wide)} ${Math.round(p.z / wide)} ${Math.round(p.y)}`;
+    if (small?.has(place(from))) return 0;
     seen.add(place(from));
     while (open.length && seen.size * wide * wide < most) {
       const at = open.shift()!;
@@ -173,6 +260,7 @@ export class Solid {
         if (!seen.has(key)) seen.add(key), open.push(to);
       }
     }
+    if (small && seen.size * wide * wide < most) for (const key of seen) small.add(key);
     return seen.size * wide * wide;
   }
 }
@@ -195,8 +283,11 @@ export class Walker {
   private drag: [number, number] | null = null;
   private locked = false;
   private over = false;
+  private reaches = false;
 
-  constructor(private solid: Solid, private foot: Vector3, private way: Vector3, private controls: OrbitControls, private draw: () => void, private ended: () => void) {
+  // `hand`: something that opens with a key has come within reach, or is no longer
+  constructor(private solid: Solid, private foot: Vector3, private way: Vector3, private controls: OrbitControls, private draw: () => void, private ended: () => void,
+              private doors: Doors | null = null, private hand: (reaches: boolean) => void = () => {}) {
     this.height = foot.y;
     controls.enabled = false;
     const el = this.element;
@@ -210,6 +301,7 @@ export class Walker {
     window.addEventListener("blur", this.still);
     this.hold();
     this.place();
+    this.run();  // (a door may be near)
   }
   private get element() {
     return this.controls.domElement as HTMLElement;
@@ -233,7 +325,16 @@ export class Walker {
     if (document.pointerLockElement === el) document.exitPointerLock();
     this.controls.enabled = true;
     this.controls.update();
+    this.hand(false);
     this.ended();
+  }
+  // open or shut what the eyes are on
+  private use() {
+    if (this.doors?.use(this.controls.object.position, this.way)) this.run();
+  }
+  // (UI automation)
+  get opened() {
+    return this.doors?.states ?? [];
   }
   // square metres within reach (UI automation)
   room() {
@@ -246,6 +347,8 @@ export class Walker {
     camera.position.set(this.foot.x, this.height + this.lift + this.tall - kGame.eyes + bob, this.foot.z);
     target.copy(camera.position).addScaledVector(this.way, Math.max(1, this.controls.minDistance * 1.5));
     camera.lookAt(target);
+    const reaches = (this.doors?.reach(camera.position, this.way) ?? -1) >= 0;
+    if (reaches !== this.reaches) this.hand((this.reaches = reaches));
     this.draw();
   }
   private hold() {
@@ -261,7 +364,7 @@ export class Walker {
   };
   private menu = (e: Event) => e.preventDefault();
   private down = (e: PointerEvent) => {
-    if (this.locked) return;
+    if (this.locked) return this.use();
     this.drag = [e.clientX, e.clientY];
     this.element.setPointerCapture(e.pointerId);
     this.hold();
@@ -283,6 +386,11 @@ export class Walker {
       e.preventDefault();
       e.stopImmediatePropagation();
       return this.dispose();
+    }
+    if (e.code === "KeyE" || e.code === "KeyF") {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return e.repeat ? undefined : this.use();
     }
     if (!/^(Key[WASD]|Arrow(Up|Down|Left|Right)|Shift(Left|Right)|Space|KeyC)$/.test(e.code)) return;
     e.preventDefault();
@@ -332,7 +440,8 @@ export class Walker {
     this.height += (this.foot.y - this.height) * (1 - Math.exp(-seconds * 12));
     if (Math.abs(this.foot.y - this.height) < 0.001) this.height = this.foot.y;
     this.bob = far > 1e-4 && !this.lift ? this.bob + seconds : 0;
+    const moves = this.doors?.step(seconds, this.foot, this.tall, () => !this.solid.fits(this.foot, this.tall)) ?? false;
     this.place();
-    if (far > 1e-4 || this.keys.size || this.height !== this.foot.y || this.lift || this.rise || this.tall !== kGame.tall) this.frame = requestAnimationFrame(this.step);
+    if (moves || far > 1e-4 || this.keys.size || this.height !== this.foot.y || this.lift || this.rise || this.tall !== kGame.tall) this.frame = requestAnimationFrame(this.step);
   };
 }

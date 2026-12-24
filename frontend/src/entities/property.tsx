@@ -28,7 +28,6 @@ function freeId(stem: string, rows: Row[]): string {
   return `${stem}_${n}`;
 }
 
-// a sector is a macro name: lower case, as the game's files have it
 // what else this start gives the player, to follow or to dock at
 function among(f: Field, self: Row, value: WidgetProps["value"]): Field {
   const own = (key: string) => (value(key).rows ?? []).filter((r) => r.id?.text && r.id.text !== self.id?.text)
@@ -37,6 +36,7 @@ function among(f: Field, self: Row, value: WidgetProps["value"]): Field {
   return { ...f, type: "choice", choices };
 }
 
+// a sector is a macro name: lower case, as the game's files have it
 const cell = (f: Field, v: Value): Value => (f.key === "sector" ? { ...v, text: v.text.toLowerCase() } : v);
 
 function Card({ title, icon, changed, open, onToggle, onRemove, children }: { title: string; icon: React.ReactNode; changed: boolean; open: boolean; onToggle: () => void; onRemove: () => void; children: React.ReactNode }) {

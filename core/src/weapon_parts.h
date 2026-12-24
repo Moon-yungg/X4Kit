@@ -45,6 +45,8 @@ std::map<std::string, std::string> moving_carriers(const pugi::xml_node& compone
 // their connections as the template has them, appended to the new `component`; the parts are left to be filled
 void build_moving_connections(pugi::xml_node component, const pugi::xml_node& from, const std::vector<WeaponPart>& kept, const std::vector<AniTrack>& animations,
                               const std::set<std::string>& filled);
+// the same for the parts of the modder's own (x4/ship.h, OwnPart)
+void build_own_connections(pugi::xml_node component, const std::vector<WeaponPart>& kept, const std::vector<ShipFit::OwnPart>& own, const std::set<std::string>& filled);
 // their tracks: the template's, the ways as long as `scale` makes them
 std::vector<AniTrack> build_moving_animations(const std::vector<AniTrack>& animations, const std::vector<WeaponPart>& kept, float scale);
 

@@ -80,6 +80,9 @@ std::string resolve_text(const TextDb& db, std::string_view raw, std::uint32_t c
 // the resolved text of {page,id}: from db, else opt.fallback, else missing_text()
 std::string text(const TextDb& db, TextKey k, const ResolveOptions& opt = {});
 
+// A resolved text without the game's markup, as names are read: ESC "#AARRGGBB#" (colour), ESC "[icon]", ESC and one letter.
+std::string plain_text(std::string_view resolved);
+
 // UTF-8 as searches compare it: lower case in Latin and Cyrillic, every Turkish i as one, no soft hyphens (folded.ts does the same in the page)
 std::string folded(std::string_view utf8);
 

@@ -1,11 +1,11 @@
 // One field of an entity form: its control by type, its unit, whether the mod changes it, and the way back to the
 // game's own value
 import { Translations } from "./Translations";
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useId, useState } from "react";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { openDocument } from "../shell/workbench";
-import { Button, cx, EntityLink, formatDecimal, IconButton, NumberField, SelectField, Switch, TextField, ValueButton } from "../ui";
+import { Button, cx, editMarked, EntityLink, formatDecimal, IconButton, NumberField, plainText, SelectField, Slider, Switch, TextField, ValueButton } from "../ui";
 import { entityDoc } from "./drafts";
 import { EntityIcon } from "./EntityIcon";
 import { EntityPicker } from "./EntityPicker";
@@ -24,33 +24,57 @@ const number = (v: Value | undefined): number | null => {
 };
 export const numberText = (n: number) => String(Math.round(n * 1e6) / 1e6);
 export const showNumber = (n: number) => n.toLocaleString(document.documentElement.lang || undefined, { maximumFractionDigits: 3 });
-export const showValue = (v: Value | undefined): string => {
+// a value as its field shows it: 0.125 of a percentage is "12.5 %"
+export const fromFile = (field: Field | undefined, n: number) => (field?.percent ? Math.round(n * 1e8) / 1e6 : n);
+export const toFile = (field: Field, n: number) => (field.percent ? n / 100 : n);
+export const unitOf = (field: Field) => (field.percent ? "%" : field.unit ? t(field.unit) : "");
+export const showValue = (v: Value | undefined, field?: Field): string => {
   const n = number(v);
-  return n !== null ? showNumber(n) : v?.display || v?.text || "\u2013";
+  return n !== null ? showNumber(fromFile(field, n)) + (field?.percent ? " %" : "") : plainText(v?.display || v?.text || "\u2013");
 };
 
-export function NumberInput({ field, value, onChange, label }: { field: Field; value: Value; onChange: (v: Value) => void; label?: string }) {
+// `bar`: room for the slider beside it (a form's row, not a table's cell)
+export function NumberInput({ field, value, onChange, label, bar }: { field: Field; value: Value; onChange: (v: Value) => void; label?: string; bar?: boolean }) {
+  const [sliding, setSliding] = useState<number | null>(null);  // under the mouse: one change when it is let go
   const n = number(value);
   const name = label ?? t(field.label);
   const clear = () => onChange(textValue(""));  // back to "not set"
   // the file's relation runs over orders of magnitude (0.01 is 10 points, 0.1 is 20): nobody reads it as it stands
   if (field.standing)
     return <NumberField value={n === null ? null : toPoints(n)} placeholder={t("not set")} min={field.min === 0 ? 0 : -30} max={30} digits={0} step={1} ariaLabel={name} onClear={clear} onCommit={(next) => onChange(textValue(fromPoints(next)))} />;
-  const step = field.type === "integer" ? Math.max(1, Math.round(Math.abs(n ?? 0) / 100)) : Math.abs(n ?? 0) >= 10 ? 1 : 0.1;
-  return (
+  const shown = n === null ? null : fromFile(field, n), size = Math.abs(shown ?? 0);
+  const step = field.type === "integer" ? Math.max(1, Math.round(size / 100)) : size >= 10 || field.percent ? 1 : 0.1;
+  const bound = (b: number | undefined) => (b === undefined ? undefined : fromFile(field, b));
+  // what the game takes instead, where that is known
+  const usual = field.fallback ? Number(field.fallback) : NaN;
+  const commit = (next: number) => onChange(textValue(numberText(toFile(field, next))));
+  const box = (
     <NumberField
-      value={n}
-      placeholder={t("not set")}
-      min={field.min}
-      max={field.max}
+      value={sliding ?? shown}
+      placeholder={Number.isFinite(usual) ? t("not set: %1", showValue(textValue(field.fallback!), field)) : t("not set")}
+      min={bound(field.min)}
+      max={bound(field.max)}
       digits={field.type === "integer" ? 0 : undefined}
       step={step}
       ariaLabel={name}
       disabled={field.readonly}
       ungrouped={field.ungrouped}
       onClear={clear}
-      onCommit={(next) => onChange(textValue(numberText(next)))}
+      onCommit={commit}
     />
+  );
+  const from = bound(field.min), to = bound(field.max);
+  if (!bar || !field.bar || from === undefined || to === undefined || field.readonly) return box;
+  return (
+    <span className="number-bar">
+      <Slider value={sliding ?? shown ?? (Number.isFinite(usual) ? fromFile(field, usual) : from)} unset={shown === null} min={from} max={to} whole={field.type === "integer"} label={name}
+        onSlide={setSliding}
+        onCommit={(next) => {
+          setSliding(null);
+          if (next !== shown) commit(next);
+        }} />
+      {box}
+    </span>
   );
 }
 
@@ -132,7 +156,9 @@ function EntityTags({ field, value, onChange }: { field: Field; value: Value; on
   );
 }
 
-export function TagsInput({ value, onChange, label, bracketed }: { value: Value; onChange: (v: Value) => void; label: string; bracketed?: boolean }) {
+// `offered`: the words the game knows; any other may be typed, too
+export function TagsInput({ value, onChange, label, bracketed, offered }: { value: Value; onChange: (v: Value) => void; label: string; bracketed?: boolean; offered?: Field["choices"] }) {
+  const list = useId();
   const [adding, setAdding] = useState("");
   const tags = splitTags(value.text);
   const set = (list: string[]) => onChange(textValue(joinTags(list, bracketed)));
@@ -149,6 +175,7 @@ export function TagsInput({ value, onChange, label, bracketed }: { value: Value;
       <input
         className="chip-input"
         value={adding}
+        list={offered && list}
         placeholder={t("Add tag")}
         aria-label={t("Add tag")}
         onChange={(e) => setAdding(e.target.value)}
@@ -161,16 +188,17 @@ export function TagsInput({ value, onChange, label, bracketed }: { value: Value;
           } else if (e.key === "Backspace" && !adding && tags.length) set(tags.slice(0, -1));
         }}
       />
+      {offered && <datalist id={list}>{offered.filter((c) => !tags.includes(c.value)).map((c) => <option key={c.value} value={c.value}>{c.label === c.value ? undefined : t(c.label)}</option>)}</datalist>}
     </div>
   );
 }
 
-export function FieldControl({ field, value, onChange }: { field: Field; value: Value; onChange: (v: Value) => void }) {
+export function FieldControl({ field, value, onChange, bar }: { field: Field; value: Value; onChange: (v: Value) => void; bar?: boolean }) {
   const label = t(field.label);
   switch (field.type) {
     case "number":
     case "integer":
-      return <NumberInput field={field} value={value} onChange={onChange} />;
+      return <NumberInput field={field} value={value} onChange={onChange} bar={bar} />;
     case "bool": {
       const words = value.text !== "0" && value.text !== "1";  // (a missing one is written as a word, as the game does)
       const on = ["1", "true"].includes(value.text || (field.fallback ?? ""));
@@ -178,17 +206,18 @@ export function FieldControl({ field, value, onChange }: { field: Field; value: 
     }
     case "choice": {
       const options = (field.choices ?? []).map((c) => ({ value: c.value, label: t(c.label) }));
-      if (!options.some((o) => o.value === value.text)) options.unshift({ value: value.text, label: value.text || t("not set") });
+      const usual = field.fallback && options.find((o) => o.value === field.fallback)?.label;  // what the game takes then
+      if (!options.some((o) => o.value === value.text)) options.unshift({ value: value.text, label: value.text || (usual ? t("not set: %1", usual) : t("not set")) });
       return <SelectField ariaLabel={label} value={value.text} options={options} onChange={(v) => onChange(textValue(v))} />;
     }
     case "ref":
       return <RefInput field={field} value={value} onChange={onChange} />;
     case "tags":
-      return field.ref ? <EntityTags field={field} value={value} onChange={onChange} /> : <TagsInput value={value} onChange={onChange} label={label} bracketed={field.bracketed} />;
+      return field.ref ? <EntityTags field={field} value={value} onChange={onChange} /> : <TagsInput value={value} onChange={onChange} label={label} bracketed={field.bracketed} offered={field.choices} />;
     case "name": {
-      const shown = value.source ?? value.display ?? value.text;
+      const marked = value.source ?? value.display ?? value.text, shown = plainText(marked);
       const long = shown.length > 70 || field.key === "description";
-      return <TextField ariaLabel={label} value={shown} multiline={long} rows={long ? 4 : undefined} onCommit={(v) => v === shown || !v.trim() ? undefined : onChange(textValue(v))} />;
+      return <TextField ariaLabel={label} value={shown} multiline={long} rows={long ? 4 : undefined} onCommit={(v) => v === shown || (!v.trim() && !field.optional) ? undefined : onChange(textValue(v.trim() ? editMarked(marked, v) : ""))} />;
     }
     default:
       return <TextField ariaLabel={label} value={value.text} readOnly={field.readonly} onCommit={(v) => onChange(textValue(v))} />;
@@ -230,19 +259,19 @@ export function FieldRow({ field, value, game, dirty, onChange, own = false }: {
 }) {
   const changed = game !== undefined && !sameValue(value, game);
   const refused = useContext(Refused), why = own && refused?.key === field.key ? refused.message : "";
-  const was = field.ungrouped ? (game?.text ?? "") : showValue(game);
+  const was = field.ungrouped ? (game?.text ?? "") : showValue(game, field);
   return (
     <div className={cx("form-row", changed && "form-row-changed", dirty && "form-row-dirty")} data-field={field.key}>
       <FieldLabel field={field} />
       <div className="form-control form-control-field">
-        <div className="form-box"><FieldControl field={field} value={value} onChange={onChange} /></div>
+        <div className="form-box"><FieldControl field={field} value={value} onChange={onChange} bar /></div>
         <div className="form-slot">
-          {field.unit ? <span className="form-unit">{t(field.unit)}</span> : own && field.type === "name" && <Translations field={field.key} label={t(field.label)} multiline={(value.source ?? value.display ?? value.text).length > 70} />}
+          {unitOf(field) ? <span className="form-unit">{unitOf(field)}</span> : own && field.type === "name" && <Translations field={field.key} label={t(field.label)} multiline={(value.source ?? value.display ?? value.text).length > 70} />}
         </div>
         {changed && !field.readonly && (
           <div className="form-changed">
             <span className="form-was" title={was}>{t("In the game: %1", was)}</span>
-            <Delta value={value} game={game} />
+            {!field.percent && <Delta value={value} game={game} />}
             <IconButton icon={Glyph.Reset} label={t("Back to the game's value: %1", was)} onClick={() => onChange(game!)} />
           </div>
         )}

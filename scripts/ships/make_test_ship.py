@@ -1,7 +1,10 @@
 """A small ship of X4Kit's own for testing the ship import ("Kestrel": an arrowhead hull, a canopy, two engine pods, two
 fins), written as .glb, .fbx and .obj with its pictures. Nothing in it comes from a game or another model.
 
-    blender --background --factory-startup --python scripts/ships/make_test_ship.py -- <out folder>
+    blender --background --factory-startup --python scripts/ships/make_test_ship.py -- <out folder> [--moving]
+
+--moving adds what moves (docs/SHIPS.md, "Moving parts of your own"): two wings that fold up, each with an animation of its
+own and its origin at the hinge, a flap on the left one, an empty for a gun below the right one; a ramp and a dish without an animation.
 
 Front is -Y and top +Z in Blender, as Blender's exporters expect: the files then face +Z with +Y up (glTF, FBX) and the
 import's defaults fit them. About 22 m long, like a fighter.
@@ -12,8 +15,11 @@ import sys
 
 import bpy
 import bmesh
+import mathutils
 
-out = sys.argv[sys.argv.index("--") + 1] if "--" in sys.argv else "."
+args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+moving = "--moving" in args
+out = next((a for a in args if not a.startswith("--")), ".")
 os.makedirs(out, exist_ok=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
@@ -144,6 +150,48 @@ bpy.ops.object.select_all(action="SELECT")
 bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
 for o in bpy.context.selected_objects:
     o.data.update()
+
+if moving:
+    scene.render.fps = 30
+
+    def box(name, size, middle, hinge, mat=hull_mat):
+        """a box whose origin is at `hinge`, its middle at `middle`"""
+        me = bpy.data.meshes.new(name)
+        b = bmesh.new()
+        bmesh.ops.create_cube(b, size=1)
+        for v in b.verts:
+            v.co = [v.co[k] * size[k] + middle[k] - hinge[k] for k in range(3)]
+        b.to_mesh(me)
+        b.free()
+        o = add(bpy.data.objects.new(name, me), mat)
+        o.location = hinge
+        scene.collection.objects.link(o)
+        uv_project(o)
+        return o
+
+    def turn(o, action, keys):
+        """keys: frame -> degrees round x, y, z"""
+        for frame, degrees in keys.items():
+            o.rotation_euler = [math.radians(d) for d in degrees]
+            o.keyframe_insert("rotation_euler", frame=frame)
+        o.animation_data.action.name = action
+
+    # (Blender's +x is the ship's left: the model looks along -y)
+    left = box("wing_left", (6, 3, 0.3), (9, 4, 0), (6, 4, 0))
+    right = box("wing_right", (6, 3, 0.3), (-9, 4, 0), (-6, 4, 0))
+    flap = box("flap_left", (4, 1, 0.2), (9, 6, 0), (9, 5.5, 0))
+    flap.parent = left
+    flap.matrix_parent_inverse = mathutils.Matrix.Translation((-6, -4, 0))
+    turn(left, "fold left", {1: (0, 0, 0), 31: (0, -20, 0), 61: (0, -100, 0)})
+    turn(right, "fold right", {1: (0, 0, 0), 31: (0, 20, 0), 61: (0, 100, 0)})
+    turn(flap, "flap", {1: (0, 0, 0), 46: (60, 0, 0)})
+    gun = bpy.data.objects.new("con_primaryweapon_01", None)
+    scene.collection.objects.link(gun)
+    gun.parent = right
+    gun.location = (-3, -1.5, -0.2)
+    box("ramp", (1.6, 3, 0.15), (0, 4.5, -1.1), (0, 3, -1.1))
+    box("dish", (1.6, 0.4, 0.4), (0, 2, 2.0), (0, 2, 2.0), glow_mat)
+    scene.frame_set(1)
 
 base = os.path.join(out, "kestrel")
 bpy.ops.export_scene.gltf(filepath=base + ".glb", export_format="GLB")

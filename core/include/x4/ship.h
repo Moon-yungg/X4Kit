@@ -22,6 +22,7 @@
 #include "x4/mesh.h"
 #include "x4/message.h"
 #include "x4/texture.h"
+#include "x4/walkmap.h"
 
 namespace x4 {
 
@@ -48,6 +49,7 @@ struct ShipPoint {
     Transform place;         // in the component, game space (left-handed, y up, z forward, metres)
     bool mirrored = false;   // has a partner on the other side (tags symmetry_left/right, or the same place mirrored in x)
     std::string partner;     // that partner's name
+    std::string on;          // of a fitted model: the moving part of its own (OwnPart) its empty hangs below; goes along with it
 };
 
 // one part of a weapon that a new one has as well: what stands still, turns, tilts or recoils; of a ship: what an animation moves
@@ -111,6 +113,8 @@ struct ShipTemplate {
     bool around = false;
     std::vector<ShellPart> shell;  // its own parts, those that always stay (What::Works) included
     std::vector<ShellZone> zones;
+    std::vector<WalkPiece> walk;   // of a module: what people may walk on, its rooms and landing places with it (walk_pieces)
+    WalkRules walk_rules;
     bool has_cockpit = false;      // a small ship with a pilot's seat in its own component (ShipImportOptions::cockpit)
 };
 // throws Error for a ware or macro that is none of `kind` with a model; MessageError for one whose parts an own model
@@ -133,6 +137,26 @@ OwnKind own_kind_of(const GameFs& fs, const AssetIndex& index, std::string_view 
 // the projectile a weapon `name` fires, or `name` itself when it is a projectile, for a new weapon like `like`; throws
 // MessageError when there is none, or when one of the two fires missiles and the other does not
 std::string weapon_bullet(const GameFs& fs, const AssetIndex& index, std::string_view name, const ShipTemplate& like);
+
+// ---- moving parts of the modder's own (docs/SHIPS.md, "Moving parts of your own") ----
+
+// the occasions something is known to play them. Landing: the game, for its landing gear. Always: over and over. Travel, Boost:
+// a mission script the import writes, for the ship the player flies (the game has no trigger for either). Script: another mod script
+enum class MoveWhen { Landing, Always, Travel, Boost, Script };
+const char* to_string(MoveWhen w);  // "landing", "always", "travel", "boost", "script"
+MoveWhen parse_move_when(std::string_view s);  // throws Error
+struct OwnClip {  // an animation of the file: it begins as the ship flies and ends as it is on the occasion
+    MoveWhen when = MoveWhen::Landing;
+    bool reverse = false;  // the file has it the other way round
+};
+struct OwnPose {  // the simple way: an object of the file and where it goes, about its own origin and axes
+    MoveWhen when = MoveWhen::Landing;
+    std::array<float, 3> turn{};   // degrees round the axes as the game has them (x right, y up, z front, if the object is not turned)
+    std::array<float, 3> shift{};  // metres along them
+    float seconds = 2;             // one way
+};
+inline constexpr float kMaxMoveSeconds = 60;
+inline constexpr std::size_t kMaxOwnParts = 64;
 
 enum class Axis { PlusX, MinusX, PlusY, MinusY, PlusZ, MinusZ };
 std::array<float, 4> looking_along(Axis a);  // the rotation that turns +z to it, up staying up where it can
@@ -157,8 +181,11 @@ struct ShipImportOptions {
     bool allow_outside = false;  // the model may read files outside its folder (x4/scene.h)
     // the ship's picture in the menus (PNG, JPEG), e.g. rendered from the editor's 3D view; empty: the template's
     std::vector<std::uint8_t> picture;
-    // a weapon or ship: which moving part a piece of the model (a node's name) belongs to; others by their names, see fit_ship
+    // a weapon or ship: which moving part a piece of the model (a node's name) belongs to; others by their names, see fit_ship.
+    // An `around` module: kFloorPart or kHullPart
     std::map<std::string, std::string> pieces;
+    std::map<std::string, OwnClip> clips;  // a ship: animations of the file by name; what they move becomes parts of their own
+    std::map<std::string, OwnPose> poses;  // a ship: objects of the file by name, moved without an animation
     std::string bullet;    // a weapon: another projectile (weapon_bullet); empty: the template's
     // a module: the factions that build the template build it, too (libraries/modules.xml); a room: stations have it
     // where they may have the template (libraries/roomgroups.xml)
@@ -167,6 +194,11 @@ struct ShipImportOptions {
     bool cockpit = false;  // a small ship: seat, cockpit and way in of the template stay, moved with the point "cockpit"
     std::vector<std::string> ships;  // a small ship's cockpit: the ship macros that get it; empty: the template
 };
+
+// what a piece of an `around` module's model is: a floor people walk on lies in a room of its own beside the hull, as the
+// game's own docks have theirs (docs/MODELS.md, "Own floors"). By its name when nothing is chosen: "floor", "floor.001", "floor_deck"
+inline constexpr const char* kFloorPart = "floor";
+inline constexpr const char* kHullPart = "hull";
 
 // the model in the game's space and place, with its points: what the editor previews and the import writes
 struct ShipFit {
@@ -185,15 +217,40 @@ struct ShipFit {
         std::string name, part;
         std::size_t triangles = 0;
     };
-    std::vector<Piece> pieces;      // with parts: the model's nodes with meshes and the part each belongs to
+    std::vector<Piece> pieces;      // of a ship or a dock, and with parts: the model's nodes with meshes and the part each belongs to
+    struct Clip {
+        std::string name;
+        float seconds = 0;
+        std::vector<std::string> moves;  // the objects
+    };
+    std::vector<Clip> clips;        // of a ship: the file's animations that move something with a mesh
+    struct OwnPart {
+        std::string part, object, clip;  // clip empty: an OwnPose
+        MoveWhen when = MoveWhen::Landing;
+        float seconds = 0;               // one way; Always: once round
+        std::vector<AniTrack> tracks;    // one for each state
+        std::vector<Transform> way;      // at even steps: what its shape as it lies in `hull` is moved by, before what its parent does
+    };
+    std::vector<OwnPart> own;       // each also in `parts`
+    struct Person {
+        std::string name;
+        bool sits = false;
+        Transform place;
+    };
+    std::vector<Person> people;     // empties "npc_stand...", "npc_sit..." of a module's model: people the game puts on an own floor
+    bool only_floors = false;       // all pieces are floors: the template's skin stays, and there is no hull
     bool on_template = false;       // the model holds the exported template: its own size and place count
 };
 // the node an export gathers what stays of an `around` template under; an import leaves out what is below it
 inline constexpr const char* kReferenceNode = "x4kit_reference";
-// Fits a model read by read_scene to a template; throws MessageError for a model without triangles. A weapon's pieces go
+// Fits a model read by read_scene (a ship's with its clips) to a template; throws MessageError for a model without triangles. A weapon's pieces go
 // to the parts of the same name (also ".001" behind it, or below a node of that name); the others stand still, but
 // when no piece has such a name, the model tilts and turns as a whole (a turret's only turns). A ship's stay in the hull then
 ShipFit fit_ship(const GltfFile& model, const ShipTemplate& like, const ShipImportOptions& options);
+
+// The mission script that plays Travel and Boost parts of the ship `macro`, `seconds` one way (0: has none); empty without both
+std::string movement_script(const std::string& ware, const std::string& macro, float travel_seconds, float boost_seconds);
+inline constexpr const char* kMoveGroup = "x4kit_";  // + "travel", "boost", "script": the connection group a script names
 
 // where a point the model places itself (an empty node named like the connection, at `model` in the file's own space)
 // lies on the ship fitted with `fit`'s scale and the options' axes and place

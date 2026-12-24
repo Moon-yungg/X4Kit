@@ -60,7 +60,7 @@ export interface ScriptNode {
 export interface ElementHelp {
   name: string;
   help: string;
-  attributes: { name: string; type: string; help?: string; required?: boolean; expression?: boolean; choices?: { value: string; help: string }[] }[];
+  attributes: { name: string; type: string; help?: string; required?: boolean; expression?: boolean; several?: boolean; choices?: { value: string; help: string }[] }[];
   children: { name: string; help: string; label: string }[];
 }
 export interface ScriptOp {
@@ -353,7 +353,7 @@ export function literalOf(kind: string, id: string, macro?: string): string {
   if (kind === "text") return id;
   if (kind === "faction" || kind === "race") return `${kind}.${id}`;
   if (kind === "sector" || kind === "cluster") return "macro." + id.toLowerCase();
-  if (kind === "job" || kind === "gamestart" || kind === "stationplan" || kind === "startstation") return `'${id}'`;
+  if (["job", "gamestart", "stationplan", "startstation", "music", "loadout", "droplist"].includes(kind)) return `'${id}'`;
   // a ship or module by its macro: that is what the game's scripts create; other wares by their id
   return macro && (kind === "ship" || kind === "module") ? "macro." + macro.toLowerCase() : "ware." + id;
 }
@@ -394,7 +394,7 @@ export function placeAt(before: string): CursorPlace | null {
 
 // "object" of an event is needed unless "group" is given: the schema says so in its words only, and would let an event
 // about nothing pass, which never happens
-export const neededUnless = (help: string | undefined) => /required if (\w+) attribute not supplied/i.exec(help ?? "")?.[1] ?? "";
+export const neededUnless = (help: string | undefined) => /(?:required if (\w+) attribute|must be present if (\w+)) not supplied/i.exec(help ?? "")?.slice(1).find(Boolean) ?? "";
 export function lacking(help: ElementHelp, values: Record<string, string>): string | null {
   const missing = help.attributes.find((a) => !values[a.name] && (a.required || (neededUnless(a.help) && !values[neededUnless(a.help)])));
   return missing ? t("lacks the attribute \"%1\"", missing.name) : null;

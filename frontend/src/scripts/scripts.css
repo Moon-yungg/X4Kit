@@ -50,6 +50,7 @@
 .script-value.ui-input { font-family: var(--font-mono); max-width: none; }
 .script-help, .script-pieces { width: 100%; padding-left: calc(var(--script-label) + var(--space-12)); box-sizing: border-box; font-size: var(--font-11); }
 .script-help { color: var(--text-disabled); }
+.script-flags { width: 100%; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-16); padding: var(--space-4) 0 var(--space-4) calc(var(--script-label) + var(--space-12)); box-sizing: border-box; }
 .script-pieces { color: var(--text-dim); font-size: var(--font-12); overflow-wrap: anywhere; }
 .script-named { color: var(--text); }
 .script-add-help { margin: 0 0 var(--space-8); color: var(--text-dim); }
@@ -57,7 +58,7 @@
 .script-add-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-16); height: var(--script-chooser-height); }
 .script-add-form { overflow: auto; }
 .script-add-form .form-label { width: 110px; }
-.script-add-form .script-help, .script-add-form .script-pieces { padding-left: calc(110px + var(--space-12)); }
+.script-add-form .script-help, .script-add-form .script-pieces, .script-add-form .script-flags { padding-left: calc(110px + var(--space-12)); }
 .script-chooser { display: flex; flex-direction: column; gap: var(--space-8); min-height: 0; }
 .script-choices { flex: 1; min-height: 0; overflow: auto; outline: none; }
 .script-choice { position: absolute; top: 0; left: 0; right: 0; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; padding: 0 var(--space-12); cursor: pointer; border-radius: var(--radius-field); }

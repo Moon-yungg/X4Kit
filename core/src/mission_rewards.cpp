@@ -113,6 +113,10 @@ MissionStore::Rewards MissionStore::rewards(int lang) const {
         v->label = s.label;
         v->min = 0;
         v->unit.clear();  // ("1.4f": a mark of the script's language, no measure)
+        const std::string_view label = s.label;
+        if (label.starts_with("Base sum")) v->unit = "Cr";
+        // (added to 1 for each level: Value * (1 + (level - 1) * increment))
+        v->percent = label.ends_with("per mission level");
         if (v->type == MissionValueType::Integer) v->type = MissionValueType::Number;
         // (the same place in the game's own file, as long as its list of cases is the same)
         for (auto& g : spots(*base))

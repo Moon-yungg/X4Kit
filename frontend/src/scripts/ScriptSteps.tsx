@@ -8,6 +8,7 @@ import { fail } from "../shell/documents";
 import { Button, cx, EmptyState, IconButton, SearchField, Skeleton, TextField, Tree, type TreeNode } from "../ui";
 import { AddDialog } from "./AddElement";
 import { AttributeForm, Pieces } from "./Attributes";
+import { sentence } from "../missions/model";
 import { attributeWords } from "./words";
 import { attributeOf, cuesOf, elementName, isAi, linesOf, namesTo, useDescribed, type CueRow, type ScriptNode, type ScriptOp } from "./model";
 import { folded } from "../folded";
@@ -64,7 +65,7 @@ function Line({ node, level, open, names, script, readonly, onToggle, run, onAdd
       <div className="script-line-head" onClick={onToggle}>
         <span className="script-line-name" title={node.name}>{elementName(node)}</span>
         <span className="script-line-values">
-          {node.words?.length ? <span>{node.words.map((w) => (typeof w === "string" ? w : t(w.key))).join(" ").replace(/\( /g, "(").replace(/ \)/g, ")")}</span>
+          {node.words?.length ? <span>{sentence(node.words)}</span>
             : attributes.filter((a) => a.name !== "comment").map((a) => (
               <span key={a.name} className="script-line-value"><span className="script-line-key" title={a.name}>{attributeWords.has(a.name) ? t(attributeWords.get(a.name)!) : a.name}</span> {a.pieces ? <Pieces pieces={a.pieces} script={script} /> : a.value}</span>
             ))}

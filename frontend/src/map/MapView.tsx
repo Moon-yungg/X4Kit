@@ -18,12 +18,12 @@ import { askForMod } from "../shell/ModDialogs";
 import { askRemoval } from "../shell/questions";
 import { untilReloaded, useWorking } from "../shell/reload";
 import { EntityPicker } from "../entities/EntityPicker";
+import { ClusterRemoval } from "./ClusterRemoval";
 import { NewPlaceDialog } from "./MapDialogs";
 import { Button, cx, ErrorState, SearchField, SelectField, Skeleton, IconButton, Toolbar, ToolbarSpacer, toast } from "../ui";
 import { limits, STEPS, stepColour, valueStep, yieldNames, yieldStep } from "./bands";
-import { showNumber } from "../entities/fields";
 import { hexagon, placeSectors, RADIUS, sameCell, snap, toGame, toMap, type Point } from "./hex";
-import { SectorSide, type Cluster, type Galaxy, type Placed, type Sector } from "./SectorSide";
+import { SectorSide, showShare, type Cluster, type Galaxy, type Placed, type Sector } from "./SectorSide";
 import { folded } from "../folded";
 import "./map.css";
 
@@ -90,6 +90,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
   const [ghost, setGhost] = useState<Point | null>(null);  // the cell a new cluster would get
   const [creating, setCreating] = useState<{ at: Point } | { cluster: Cluster } | null>(null);
   const [regionFor, setRegionFor] = useState("");
+  const [deleting, setDeleting] = useState<Cluster | null>(null);
   const [drag, setDrag] = useState<{ cluster: string; at: Point; free: boolean } | null>(null);
   const [view, setView] = useState<View | null>(null);
   const [size, setSize] = useState({ w: 800, h: 600 });
@@ -160,7 +161,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
   const stepName = (n: number) => {
     const bounds = limits[mode];
     if (!bounds) return t(yieldNames[n]);
-    return n === 0 ? t("None") : n === 1 ? t("up to %1", showNumber(bounds[0])) : n > bounds.length ? t("over %1", showNumber(bounds[n - 2])) : t("%1 to %2", showNumber(bounds[n - 2]), showNumber(bounds[n - 1]));
+    return n === 0 ? t("None") : n === 1 ? t("up to %1", showShare(bounds[0])) : n > bounds.length ? t("over %1", showShare(bounds[n - 2])) : t("%1 to %2", showShare(bounds[n - 2]), showShare(bounds[n - 1]));
   };
   // colour and strength of a sector in the chosen view
   const paint = (s: Sector): { color: string; strength: number } => {
@@ -308,7 +309,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
               return (
                 <g key={p.sector.macro} data-sector={p.sector.macro} data-cluster={p.cluster.connection} transform={`translate(${p.at.x} ${p.at.y})`}
                   className={cx("map-sector", p.sector.macro === selected && "map-sector-selected", ((words.length > 0 && !hit(p)) || (only !== null && stepOf(p.sector) !== only)) && "map-sector-dim")}>
-                  <title>{mode === "owner" ? p.sector.name : `${p.sector.name}: ${ware ? stepName(stepOf(p.sector)) : showNumber(amount(p.sector))}`}</title>
+                  <title>{mode === "owner" ? p.sector.name : `${p.sector.name}: ${ware ? stepName(stepOf(p.sector)) : showShare(amount(p.sector))}`}</title>
                   <polygon className="map-sector-back" points={hexagon(p.radius * 0.9)} />
                   <polygon points={hexagon(p.radius * 0.9)} style={{ fill: color, fillOpacity: strength, stroke: color, strokeOpacity: strength < 0.05 ? 0.45 : 1 }} />
                   {names && <SectorName name={bothNames.get(p.cluster.connection) ?? p.sector.name} radius={p.radius} scale={v.scale} />}
@@ -358,6 +359,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
               onNoRegion={(connection) => void change("map.removeRegion", { cluster: current.cluster.macro, connection }, t("The resources were taken out"))}
               onOwnRegion={(connection) => void change<{ id: string }>("map.ownRegion", { cluster: current.cluster.macro, connection }, t("These resources are this sector's own now")).then((r) => r && openDocument(entityDoc("region", r.id)))}
               onSector={() => setCreating({ cluster: current.cluster })}
+              onDelete={() => setDeleting(current.cluster)}
               onRemove={(macro) => {
                 const kind = macro === current.cluster.macro ? "cluster" : "sector", name = kind === "cluster" ? current.cluster.name : current.sector.name;
                 void askRemoval(name).then((yes) => {
@@ -375,7 +377,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
                   <button key={p.sector.macro} type="button" className="map-legend" onClick={() => show(p)}>
                     <span className="map-step" style={{ background: stepColour(step) }} />
                     <span>{p.sector.name}</span>
-                    <span className="map-count">{ware ? stepName(step) : showNumber(amount(p.sector))}</span>
+                    <span className="map-count">{ware ? stepName(step) : showShare(amount(p.sector))}</span>
                   </button>
                 ))}
             </>
@@ -410,6 +412,14 @@ export function MapView({ onSave }: { onSave: () => void }) {
               setCreating(null);
               setTool("");
               setSelected("at" in creating ? made.id.replace(/_macro$/, "_Sector001_macro") : made.id);
+            }} />
+        )}
+        {deleting && (
+          <ClusterRemoval cluster={deleting.connection} name={deleting.name} doc={kMap} onClose={() => setDeleting(null)}
+            onDone={() => {
+              discard(positionDoc(deleting));  // (an unsaved move of it)
+              setDeleting(null);
+              setSelected("");
             }} />
         )}
         {regionFor && (

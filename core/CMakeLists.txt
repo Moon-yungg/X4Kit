@@ -1,5 +1,7 @@
 add_library(x4_core STATIC
     src/catalog.cpp
+    src/walkmap.cpp
+  src/floor.cpp
     src/entity.cpp
     src/entities/economy.cpp
     src/entities/ships.cpp
@@ -73,6 +75,7 @@ add_library(x4_core STATIC
     src/ship_fit.cpp
     src/ship_project.cpp
     src/shell.cpp
+    src/own_motion.cpp
     src/weapon_parts.cpp
 )
 target_include_directories(x4_core PUBLIC include PRIVATE src)

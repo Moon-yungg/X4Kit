@@ -145,6 +145,53 @@ what moves them ("moves with landinggears"). A piece of the model takes one over
   of its own, in one piece: nothing of it moves then; the kept parts of the template do.
 - **Not tried in the game.**
 
+## Moving parts of your own
+
+Objects of the model that the template does not know can move, too: folding wings, a ramp, a dish. Core: `core/src/own_motion.cpp`;
+page: "Movements of your own"; CLI: `--move-clip`, `--move`. Not with "Keep the template's cockpit" (the hull is one piece then).
+
+**How a modder does it.** Either an animation in the file (one per movement; `.glb`, since Blender's FBX export writes every action
+for every object): it begins as the ship flies and ends as it should be on the occasion ("The other way round" turns that about).
+Or no animation: choose the object, say by how much it turns and shifts about its origin, and how long that takes. Both then ask when:
+
+| When (CLI) | What happens in the game | How sure |
+| --- | --- | --- |
+| On landing, with the landing gear (`landing`) | the engine plays it itself, on every ship, whoever flies it | **code**, **data** |
+| Always, over and over (`always`) | an endless `loop` | **code**, **data** |
+| While the travel drive runs, while it boosts (`travel`, `boost`) | the engine has no such trigger; the import writes a Mission Director script that asks for it, for the ship the player is in | parts **code** and **data**, the whole not seen |
+| When a script asks for it (`script`) | `<trigger_animation object="$Ship" group="'x4kit_script'" trigger="activate"/>`, back with `deactivate` | **code** |
+
+**What the engine does** (X4.exe 9.00, addresses in scripts/re/exe/README.md):
+
+- `libraries/animation_sequences.xml` is the state machine: `landinggears_inactive` - `activate_landinggears` -> `_activating` -
+  end -> `_active` - `deactivate_landinggears` -> `_deactivating` -> `_inactive`; the same with `deactivated`, `activating`,
+  `active`, `deactivating` for `activate`/`deactivate`; `loop` follows itself (data). The first `<animation>` a connection lists is the
+  state it begins in (code).
+- A trigger counts only for the state a part is in; one that comes while it is on its way is lost, not kept (code). So the script
+  asks again and again what the ship does, and waits until the part has arrived.
+- Landing gear: out when the ship enters the inside of a station or larger ship, in again when it leaves; it stays out in
+  a bay unless the bay's `<dock uselandinggear="0">` (17 bay macros) says otherwise (code, data).
+- A connection with a `group` does not hear a trigger for the whole object, only one for its group (code). X4Kit's parts for
+  `travel`, `boost` and `script` have the groups `x4kit_travel`, `x4kit_boost`, `x4kit_script`, so nothing else of the ship moves with them.
+- Such a trigger reaches parts above and below the one it is for (code): a flap on a wing cannot have another of these three
+  occasions than the wing. X4Kit says so. Landing and always mix with everything.
+- **No ship of the game folds anything for travel drive or boost** (data), and the triggers are a fixed list without them (code).
+
+Looked at and not offered: canopy (who opens it was not found), turret hatches (tied to a turret's slot), docking bay doors
+(tied to a bay), `activate_cockpit` (4 Xenon ships only), `flaps_*` (nothing found that plays them), stances (the library is
+empty in 9.00), and flames that follow the thrust (`scaling_range`: understood for XS ships, not verified for S to L).
+
+**What is written**: a part `part_own_<object>` at the object's origin, its connection with the frames, its tracks in the ship's own
+`.ani` beside the template's; for `travel` and `boost` also `md/x4kit_<ware>.xml`. Points below a moving object (a gun on a wing) go with
+it. A ship can have 64 such parts, each up to 60 s one way. Collision stays as in flight.
+The choices are in the notes of the import, so "Read again", "Change the import" and "Open in Blender" keep them; objects and
+animations are found by their names. The page's 3D view plays exactly the way that is written ("Show it moving").
+
+**Proven offline** (2026-12-24): each step of a clip moves the part where the model itself stands at that moment, with turned and
+mirrored parents, other axes and scale, and through the written file (tests/test_ship.cpp); fuzz target `shipmoves`; the
+Kestrel with two folding wings, a flap on one, a gun below the other, a ramp and a dish (`make_test_ship.py -- <folder> --moving`)
+imports, `check` finds 0 errors, the editor shows it moving.
+
 ## In the editor
 
 Ships area: "Import a ship" (also Start page "Your own ship", command "Import a ship"); below it the mod's imported
@@ -197,10 +244,15 @@ Argon Nova, see the report of 2026-12-21):
 4. It docks at a station and on a carrier; the player can board it, sit and get out; the pilot NPC sits somewhere inside.
 5. It collides with stations and ships at its hull, not at the Nova's; it can be shot.
 6. The log (`x4kit-cli log`) has no complaint about its files, shapes or materials.
+7. Moving parts of its own (a Kestrel made with `--moving`): in flight every part stands as built; the left wing folds as it nears a
+   dock, stays folded there and opens after undocking; the dish turns without a jerk and the flap goes with the wing.
+8. The right wing folds as the player's travel drive starts and opens as it ends, also when it is stopped at once; the ramp the
+   same with boost; after loading a saved game, too. The gun below the wing goes with it.
 
 ## Open
 
-- Own lights: dropped with the template's parts. Animations of one's own (other ways, other parts than the template's) cannot be made.
+- Own lights: dropped with the template's parts.
+- Moving parts of one's own: collision does not move with them; ships flown by others do not play `travel` and `boost`.
 - Paint: masks are 0, so faction paint does not touch an imported hull.
 - Cockpit interiors: without `--keep-cockpit` (page: "Keep the template's cockpit") an S/M ship has the template's virtual
   cockpit only, its chair and airlock parts are dropped (as in the known-working Star Wars hulls); with it they stay

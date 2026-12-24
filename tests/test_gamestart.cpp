@@ -318,6 +318,24 @@ TEST(gamestart_further_ships_and_modifications) {
     CHECK(!w.patched());
 }
 
+TEST(gamestart_numbers_of_a_faction_in_percent) {
+    World w;
+    auto quota = [&](const char* tag, const char* factor) { return std::map<std::string, x4::EntityValue>{{"faction", val("argon")}, {"tag", val(tag)}, {"factor", val(factor)}}; };
+    // one faction, once for each tag; the file keeps its factor
+    w.save(w.store().edit(start(), "fight", {{"quota_jobs", rows({quota("trader", "2"), quota("miner", "0.5")})}, {"intro", val("gamestart3")}}, 44));
+    auto doc = w.store().document("libraries/gamestarts.xml");
+    auto row = doc->select_node("//gamestart[@id='fight']").node();
+    CHECK_EQ(row.select_nodes("universe/jobs/quotas/quota[@faction='argon']").size(), std::size_t(2));
+    CHECK_EQ(std::string(row.select_node("universe/jobs/quotas/quota[@tag='miner']/@factor").attribute().value()), std::string("0.5"));
+    CHECK_THROWS(w.store().edit(start(), "fight", {{"quota_jobs", rows({quota("trader", "-1")})}}, 44));
+    CHECK_THROWS(w.store().edit(start(), "fight", {{"at_docked", val("perhaps")}}, 44));
+    // the camera flight can be taken out again, and so can the film
+    w.save(w.store().edit(start(), "fight", {{"quota_jobs", rows({})}, {"intro", val("")}}, 44));
+    CHECK(!w.patched());
+    w.save(w.store().edit(start(), "fight", {{"cutscene", val("")}}, 44));
+    CHECK_EQ(w.store().read(start(), "fight", 44)->values["cutscene"].text, std::string());
+}
+
 TEST(tasks_and_their_settings) {
     World w;
     w.put("aiscripts/patrol.xml", "<aiscript name='p'><order id='Patrol' name='{1,3}'><params>"

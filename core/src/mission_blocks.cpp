@@ -485,13 +485,15 @@ const std::vector<MissionBlock>& mission_blocks() {
         const auto task = text_field("text", L("Task"), L("What the player reads in the briefing."));
         const auto space = ref_field("sector", L("Sector"), "sector", true, L("Empty: anywhere in the galaxy."));
         const auto station_of = ref_field("faction", L("Station of"), "faction", false, L("The game picks one of this faction's stations."));
+        // (few enough that a slider says how much it is)
+        const auto dragged = [](Field f) { f.bar = true; return f; };
         std::vector<MissionBlock> b;
         // actions, for every script
         b.push_back({"wait", L("Wait"), L("Lets time pass before the next step."), "actions", {time(86400)},
                      "md/story_paranid.xml: <actions/><delay exact=\"3s\"/><actions/>"});
         b.push_back({"notify", L("Notification"), L("A short message on the screen."), "actions", {text_field("text", L("Text"))},
                      "md/mc_management.xml: show_notification"});
-        b.push_back({"hint", L("Hint on screen"), L("A box with a longer text."), "actions", {text_field("text", L("Text")), time(120)},
+        b.push_back({"hint", L("Hint on screen"), L("A box with a longer text."), "actions", {text_field("text", L("Text")), dragged(time(120))},
                      "md/rml_deliver_fleet.xml: show_help custom="});
         b.push_back({"logbook", L("Logbook entry"), L("An entry in the player's logbook."), "actions",
                      {text_field("title", L("Title")), text_field("text", L("Text"))}, "md/genericmissions.xml: GenericNewsLogbookEntry"});
@@ -506,19 +508,19 @@ const std::vector<MissionBlock>& mission_blocks() {
                       relation_field("value", L("Change"), -1)},
                      "md/diplomacy.xml: add_faction_relation"});
         b.push_back({"ships", L("Ships appear"), L("New ships that patrol a sector."), "actions",
-                     {ref_field("ship", L("Ship"), "ship"), number_field("amount", L("Amount"), 1, 30), ref_field("faction", L("Faction"), "faction"),
+                     {ref_field("ship", L("Ship"), "ship"), dragged(number_field("amount", L("Amount"), 1, 30)), ref_field("faction", L("Faction"), "faction"),
                       ref_field("sector", L("Sector"), "sector")},
                      "md/story_paranid.xml: create_ship ... safepos, create_order Patrol; md/story_diplomacy_intro.xml: get_safe_pos"});
         // steps of a mission of one's own
         b.push_back({"visit", L("Fly to a sector"), L("Done when the player is there."), "step", {task, ref_field("sector", L("Sector"), "sector")},
                      "md/gm_escort.xml: FlyTo_Ref (md.RML_FlyTo.FlyTo)"});
         b.push_back({"station", L("Fly to a station"), L("Done when the player is near it."), "step",
-                     {task, station_of, space, number_field("distance", L("Distance"), 1, 50, "km")}, "md/gm_escort.xml: FlyTo_Ref (md.RML_FlyTo.FlyTo)"});
+                     {task, station_of, space, dragged(number_field("distance", L("Distance"), 1, 50, "km"))}, "md/gm_escort.xml: FlyTo_Ref (md.RML_FlyTo.FlyTo)"});
         b.push_back({"deliver", L("Deliver wares"), L("The station buys them at the average price; the player's ships bring them."), "step",
                      {task, ref_field("ware", L("Ware"), "ware"), number_field("amount", L("Amount"), 1, 1e6), station_of, space},
                      "md/story_diplomacy_intro.xml: Pt1_Trade_Run_Start, Pt1_Deliver_Wares_Ref (md.RML_Deliver_Wares.DeliverWares)"});
         b.push_back({"destroy", L("Destroy ships"), L("The ships appear when the step begins."), "step",
-                     {task, ref_field("ship", L("Ship"), "ship"), number_field("amount", L("Amount"), 1, 30), ref_field("faction", L("Faction"), "faction"),
+                     {task, ref_field("ship", L("Ship"), "ship"), dragged(number_field("amount", L("Amount"), 1, 30)), ref_field("faction", L("Faction"), "faction"),
                       ref_field("sector", L("Sector"), "sector")},
                      "md/gm_destroy_objects.xml: DestroyComponentsRef (md.RML_Destroy_Components.DestroyComponents)"});
         b.push_back({"escort", L("Escort a ship"),
@@ -526,7 +528,7 @@ const std::vector<MissionBlock>& mission_blocks() {
                      "step",
                      {task, ref_field("ship", L("Ship"), "ship"), ref_field("faction", L("Faction"), "faction", false, L("Who owns the ship and the station it flies to.")),
                       ref_field("sector", L("Start"), "sector"), ref_field("target", L("Destination"), "sector", false, L("The game picks one of the faction's stations there.")),
-                      ref_field("enemy", L("Attacked by"), "faction"), number_field("amount", L("Attackers"), 1, 20)},
+                      ref_field("enemy", L("Attacked by"), "faction"), dragged(number_field("amount", L("Attackers"), 1, 20))},
                      "md/gm_escort.xml: FlyTo_Ref, Escort_Ref (md.RML_Escort.Escort), CleanUp"});
         b.push_back({"talk", L("Talk to a station manager"), L("Done when the player has chosen your answer in the conversation."), "step",
                      {task, station_of, space, text_field("answer", L("Answer of the player")), text_field("line", L("Reply"), L("Shown as a message: there is no recording for it."))},
@@ -547,10 +549,10 @@ const std::vector<Field>& new_mission_fields() {
         who.choices = {{"any", L("everybody")}, {"noenemy", L("everybody but enemies")}, {"friend", L("friends of the faction")}};
         std::vector<Field> all{
             text_field("name", L("Name")), text_field("description", L("Description")), difficulty,
-            ref_field("faction", L("Faction"), "faction", false, L("Who offers it, at one of its stations.")),
+            ref_field("faction", L("Offered by"), "faction", false, L("Who offers it, at one of its stations.")),
             ref_field("sector", L("Sector"), "sector", true, L("Empty: anywhere in the galaxy.")), who,
-            number_field("minimum", L("Player needs"), 0, 1e12, "Cr"), number_field("money", L("Reward"), 0, 1e12, "Cr"),
-            relation_field("reputation", L("Relation"), 0)};
+            number_field("minimum", L("Money the player needs"), 0, 1e12, "Cr"), number_field("money", L("Reward: money"), 0, 1e12, "Cr"),
+            relation_field("reputation", L("Reward: relation"), 0)};
         add_help("mission.new", "mission.*", all);
         return all;
     }();

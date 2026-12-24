@@ -14,7 +14,8 @@ namespace x4host {
 
 using nlohmann::json;
 
-json handle_map(const x4::EntityStore& store, const x4::AssetIndex& index, const WriteFiles& write, const std::string& method, const json& params) {
+json handle_map(const x4::EntityStore& store, const x4::AssetIndex& index, const WriteFiles& write, const MapHelp& help, const std::string& method,
+                const json& params) {
     const int lang = params.value("lang", x4::kEnglish);
     auto text = [&](const char* key) { return params.value(key, std::string()); };
     auto made = [&](x4::MapEdit e) { return json{{"files", write(e.files)}, {"id", e.id}}; };
@@ -27,6 +28,28 @@ json handle_map(const x4::EntityStore& store, const x4::AssetIndex& index, const
     if (method == "map.addRegion") return made(x4::add_region(store, text("sector"), text("region")));
     if (method == "map.ownRegion") return made(x4::own_region(store, text("cluster"), text("connection"), lang));
     if (method == "map.removeRegion") return write(x4::remove_region(store, text("cluster"), text("connection")));
+    if (method == "map.clusterUses") {
+        const auto u = x4::cluster_uses(store, text("cluster"), lang);
+        auto named = [](const std::vector<x4::ClusterUses::Named>& list) {
+            json out = json::array();
+            for (auto& x : list) out.push_back({{"id", x.id}, {"name", x.name}});
+            return out;
+        };
+        json out = {{"connection", u.connection}, {"macro", u.macro}, {"name", u.name}, {"owner", u.owner}, {"gates", u.gates}, {"own", u.own}, {"cutOff", named(u.cut_off)},
+                    {"stations", named(u.stations)}, {"jobs", named(u.jobs)}, {"begin", named(u.begin)}, {"starts", named(u.starts)}};
+        // (the page asks again while the scripts are read, as for script.uses)
+        const auto scripts = help.naming(u.keys, lang);
+        if (!scripts) out["pending"] = true;
+        out["scripts"] = json::array();
+        if (scripts)
+            for (auto& s : scripts->scripts) out["scripts"].push_back({{"id", s.script.id}, {"name", s.script.name}, {"nameKey", s.script.name_key}});
+        return out;
+    }
+    if (method == "map.takeOutCluster") {
+        const auto edit = x4::take_out_cluster(store, text("connection"), 0);
+        for (auto& mod : edit.after) help.load_after(mod);  // (first: a patch before the other mod's would find nothing)
+        return write(edit.files);
+    }
     if (method != "map.get" && method != "map.members") throw x4::Error("unknown method " + method);
     auto own = [&](const std::string& macro) {
         auto m = index.macros.resolve(macro);

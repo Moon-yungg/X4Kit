@@ -83,11 +83,12 @@ struct World {
         add("maps/xu_ep2_universe/sectors.xml",
             "<macros><macro name='Cluster_01_Sector001_macro' class='sector'><connections><connection name='z' ref='zones'>"
             "<macro ref='Zone_A_macro'/></connection></connections></macro><macro name='Cluster_02_Sector001_macro' class='sector'/></macros>");
+        add("maps/xu_ep2_universe/zones.xml", "<macros><macro name='Zone_A_macro' class='zone'><connections><connection name='g' ref='gates'/></connections></macro></macros>");
         add("libraries/icons.xml", "<icons><icon name='ship_*' texture='pics\\*.tga'/></icons>");
         add("pics/ship_a_macro.gz", "x");
         add("libraries/races.xml", "<races/>");
         add("index/macros.xml", "<index><entry name='ship_a_macro' value='assets\\ship_a_macro'/><entry name='xu_ep2_universe_macro' value='maps\\xu_ep2_universe\\galaxy'/>"
-            "<entry name='cluster_01_sector*' value='maps\\xu_ep2_universe\\sectors'/><entry name='cluster_02_sector*' value='maps\\xu_ep2_universe\\sectors'/><entry name='cluster_*' value='maps\\xu_ep2_universe\\clusters'/></index>");
+            "<entry name='cluster_01_sector*' value='maps\\xu_ep2_universe\\sectors'/><entry name='cluster_02_sector*' value='maps\\xu_ep2_universe\\sectors'/><entry name='zone_*' value='maps\\xu_ep2_universe\\zones'/><entry name='cluster_*' value='maps\\xu_ep2_universe\\clusters'/></index>");
         add("index/components.xml", "<index/>");
         add("assets/ship_a_macro.xml",
             "<macros><macro name='ship_a_macro' class='ship_s'><properties><identification name='{20101,1}'/><hull max='3100'/></properties></macro></macros>");
@@ -1170,16 +1171,26 @@ TEST(entity_a_store_takes_over_what_a_save_did_not_touch) {
 // --- reports, and clusters two mods put in one place
 
 namespace {
-// a mod by somebody else with one cluster and a gate from Cluster_01 to it
-void other_mod(World& w, const std::string& dir, const std::string& cluster, const char* x, const char* z) {
-    const std::string at = "ext/" + dir + "/";
+// a mod by somebody else with one cluster (a sector, a zone, a gate in it) and a gate from Cluster_01 to it, whose near end
+// stands in the game's zone; `own_gate`: it uses the game's gate there instead of one of its own
+void other_mod(World& w, const std::string& dir, const std::string& cluster, const char* x, const char* z, bool own_gate = true) {
+    const std::string at = "ext/" + dir + "/", maps = at + "maps/xu_ep2_universe/", near = own_gate ? dir + "_g" : "g", sector = cluster + "_" + dir, zone = "Zone_" + sector;
     w.put(at + "content.xml", "<content id='" + dir + "' name='Mod " + dir + "' enabled='1'/>");
-    w.put(at + "maps/xu_ep2_universe/galaxy.xml",
+    w.put(maps + "galaxy.xml",
           "<diff><add sel=\"/macros/macro[@name='XU_EP2_universe_macro']/connections\"><connection name='" + cluster + "_connection' ref='clusters'><offset><position x='" + x +
               "' y='0' z='" + z + "'/></offset><macro ref='" + cluster + "_macro' connection='galaxy'/></connection>"
-              "<connection name='" + dir + "_gate' ref='destination' path='../Cluster_01_connection/S1_connection/Z/g'><macro connection='destination' path='../../../" + cluster +
-              "_connection/S1_connection/Z/g'/></connection></add></diff>");
-    w.put(at + "maps/xu_ep2_universe/clusters.xml", "<diff><add sel='/macros'><macro name='" + cluster + "_macro' class='cluster'><connections/></macro></add></diff>");
+              "<connection name='" + dir + "_gate' ref='destination' path='../Cluster_01_connection/S1_connection/z/" + near + "'><macro connection='destination' path='../../../" + cluster +
+              "_connection/" + dir + "_connection/Z/g'/></connection></add></diff>");
+    w.put(maps + "clusters.xml", "<diff><add sel='/macros'><macro name='" + cluster + "_macro' class='cluster'><connections><connection name='" + dir +
+                                     "_connection' ref='sectors'><macro ref='" + sector + "_macro'/></connection></connections></macro></add></diff>");
+    w.put(maps + "zones.xml", "<diff><add sel='/macros'><macro name='" + sector + "_macro' class='sector'><connections><connection name='Z' ref='zones'><macro ref='" + zone +
+                                  "_macro'/></connection></connections></macro><macro name='" + zone + "_macro' class='zone'><connections><connection name='g' ref='gates'/></connections></macro></add>" +
+                                  (own_gate ? "<add sel=\"/macros/macro[@name='Zone_A_macro']/connections\"><connection name='" + near + "' ref='gates'/></add>" : "") + "</diff>");
+    w.put(at + "index/macros.xml", "<diff><add sel='/index'><entry name='" + sector + "_macro' value='maps\\xu_ep2_universe\\zones'/></add></diff>");
+}
+// the gates in the game's zone, the near ends
+int near_gates(const World& w, const std::string& name) {
+    return static_cast<int>(w.store().document("maps/xu_ep2_universe/zones.xml")->select_nodes(("//macro[@name='Zone_A_macro']/connections/connection[@name='" + name + "']").c_str()).size());
 }
 int connections(const World& w, const std::string& name) {
     return static_cast<int>(w.store().document("maps/xu_ep2_universe/galaxy.xml")->select_nodes(("//connection[@name='" + name + "']").c_str()).size());
@@ -1198,10 +1209,12 @@ TEST(report_clusters_of_two_mods_in_one_place) {
     CHECK_EQ(found[0].a.owner + " " + found[0].b.owner, std::string("aa bb"));
     CHECK(!found[0].same_macro && found[0].a.removable && found[0].b.removable);
 
-    w.save(x4::take_out_cluster(w.store(), "Cluster_70_connection", 0));
+    w.save(x4::take_out_cluster(w.store(), "Cluster_70_connection", 0).files);
     CHECK(x4::cluster_clashes(w.store(), 44).empty());
     CHECK_EQ(connections(w, "Cluster_70_connection") + connections(w, "aa_gate"), 0);
     CHECK_EQ(connections(w, "Cluster_71_connection") + connections(w, "bb_gate") + connections(w, "Gate"), 3);
+    CHECK_EQ(near_gates(w, "aa_g"), 0);  // (it would stand there dead)
+    CHECK_EQ(near_gates(w, "bb_g") + near_gates(w, "g"), 2);
     CHECK_THROWS(x4::take_out_cluster(w.store(), "Cluster_70_connection", 0));  // it is gone
 
     CHECK(x4::load_after(w.root / "mod", "aa"));
@@ -1221,13 +1234,66 @@ TEST(report_the_same_cluster_from_two_mods) {
         CHECK_EQ(found.size(), std::size_t(1));
         CHECK(found[0].same_macro);
         CHECK_EQ(found[0].a.owner + " " + found[0].b.owner, std::string("aa bb"));
-        w.save(x4::take_out_cluster(w.store(), "Cluster_70_connection", nth));
+        w.save(x4::take_out_cluster(w.store(), "Cluster_70_connection", nth).files);
         CHECK(x4::cluster_clashes(w.store(), 44).empty());
         CHECK_EQ(connections(w, "Cluster_70_connection"), 1);
         CHECK_EQ(connections(w, "aa_gate") + connections(w, "bb_gate"), 2);  // both still lead somewhere
         const auto left = w.store().document("maps/xu_ep2_universe/galaxy.xml")->select_node("//connection[@name='Cluster_70_connection']/offset/position").node();
         CHECK_EQ(std::string(left.attribute("x").value()), std::string(nth ? "30000000" : "60000000"));
     }
+}
+
+TEST(report_a_cluster_goes_and_the_games_gate_stays) {
+    World w;
+    other_mod(w, "aa", "Cluster_70", "30000000", "0", false);
+    other_mod(w, "bb", "Cluster_71", "30000000", "0");
+    // a third mod's gate to the cluster, in that mod's own file
+    w.put("ext/cc/content.xml", "<content id='cc' enabled='1'/>");
+    w.put("ext/cc/maps/xu_ep2_universe/galaxy.xml", "<diff><add sel=\"/macros/macro/connections\"><connection name='cc_gate' ref='destination' path='../Cluster_70_connection/aa_connection/Z/g'>"
+          "<macro connection='destination' path='../../../Cluster_01_connection/S1_connection/z/cc_g'/></connection></add></diff>");
+    w.put("ext/cc/maps/xu_ep2_universe/zones.xml", "<diff><add sel=\"/macros/macro[@name='Zone_A_macro']/connections\"><connection name='cc_g' ref='gates'/></add></diff>");
+    w.reload();
+    auto out = x4::take_out_cluster(w.store(), "Cluster_70_connection", 0);
+    CHECK_EQ(out.after.size(), std::size_t(2));
+    CHECK_EQ(out.after.back(), std::string("cc"));
+    w.save(std::move(out.files));
+    CHECK_EQ(connections(w, "aa_gate") + connections(w, "cc_gate") + near_gates(w, "cc_g"), 0);
+    CHECK_EQ(near_gates(w, "g") + near_gates(w, "bb_g"), 2);
+    // "My mod" tells the cluster and the two gates, not the map files, and puts a gate back with its near end
+    CHECK_EQ(w.store().project_changes(44).size(), std::size_t(3));
+    w.save(w.store().put_back(kind("clusterposition"), "Cluster_70_connection"));
+    CHECK_EQ(connections(w, "cc_gate") + near_gates(w, "cc_g") + connections(w, "aa_gate"), 3);  // all at once
+    CHECK_EQ(w.store().project_changes(44).size(), std::size_t(0));
+}
+
+TEST(map_delete_a_cluster_of_the_game_and_put_it_back) {
+    World w;
+    w.put("mod/libraries/god.xml", "<diff><add sel='/god/stations'><station id='mine'><location class='sector' macro='cluster_01_sector001_macro'/></station></add></diff>");
+    w.reload();
+    const auto u = x4::cluster_uses(w.store(), "cluster_01_macro", 44);
+    CHECK_EQ(u.connection, std::string("Cluster_01_connection"));
+    CHECK_EQ(u.owner, std::string());
+    CHECK_EQ(u.gates, 1);
+    CHECK_EQ(u.own, 1);
+    CHECK_EQ(u.stations.size(), std::size_t(2));
+    CHECK_EQ(u.cut_off.size(), std::size_t(1));
+    CHECK_EQ(u.keys.size(), std::size_t(3));
+    CHECK_THROWS(x4::cluster_uses(w.store(), "nowhere", 44));
+    auto out = x4::take_out_cluster(w.store(), "Cluster_01_connection", 0);
+    CHECK(out.after.empty());
+    w.save(std::move(out.files));
+    CHECK_EQ(connections(w, "Cluster_01_connection") + connections(w, "Gate"), 0);
+    CHECK(!w.store().document("libraries/god.xml")->select_node("//station[@id='a' or @id='mine']"));
+    w.save(w.store().put_back(kind("clusterposition"), "Cluster_01_connection"));
+    CHECK_EQ(w.store().project_changes(44).size(), std::size_t(0));
+    // of two neighbours the gate comes with the second
+    w.save(x4::take_out_cluster(w.store(), "Cluster_01_connection", 0).files);
+    w.save(x4::take_out_cluster(w.store(), "Cluster_02_connection", 0).files);
+    w.save(w.store().put_back(kind("clusterposition"), "Cluster_01_connection"));
+    CHECK_EQ(connections(w, "Gate"), 0);
+    w.save(w.store().put_back(kind("clusterposition"), "Cluster_02_connection"));
+    CHECK_EQ(connections(w, "Gate"), 1);
+    CHECK_EQ(w.store().project_changes(44).size(), std::size_t(0));
 }
 
 TEST(report_a_mod_on_a_place_of_the_game) {
@@ -1380,6 +1446,23 @@ TEST(entity_changes_survive_a_file_that_cannot_be_read) {
     CHECK(told && kept);
 }
 
+TEST(percentages_and_sliders_are_whole) {
+    std::string wrong;
+    const std::function<void(const std::string&, const std::vector<x4::Field>&)> look = [&](const std::string& where, const std::vector<x4::Field>& fields) {
+        for (auto& f : fields) {
+            const bool number = f.type == x4::FieldType::Number || f.type == x4::FieldType::Integer;
+            if (f.percent && (f.type != x4::FieldType::Number || !f.unit.empty() || f.standing)) wrong += " " + where + f.key;
+            if (f.bar && (!number || f.readonly || !std::isfinite(f.min) || !std::isfinite(f.max) || f.min >= f.max)) wrong += " " + where + f.key;
+            if (f.min > f.max) wrong += " " + where + f.key;
+            look(where + f.key + "/", f.columns);
+        }
+    };
+    for (auto& k : x4::entity_kinds())
+        for (auto& s : k.sections) look(k.id + ".", s.fields);
+    for (auto& b : x4::mission_blocks()) look("mission." + std::string(b.id) + ".", b.fields);
+    look("mission.new.", x4::new_mission_fields());
+    CHECK_EQ(wrong, std::string());
+}
 TEST(every_field_says_what_it_does) {
     std::string without;
     const std::function<void(const std::string&, const std::vector<x4::Field>&)> look = [&](const std::string& where, const std::vector<x4::Field>& fields) {

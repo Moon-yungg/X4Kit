@@ -9,15 +9,16 @@ import { entityDoc, setUnfinished } from "../entities/drafts";
 import { gameLanguage, gameState } from "../game";
 import { GameIcon } from "../GameIcon";
 import { anglesOf, mirrored, rotationOf, type Angles } from "../angles";
-import { AngleFields } from "../entities/Mounts";
+import { AngleFields, SpotFields } from "../entities/Mounts";
 import { t } from "../i18n";
 import { Glyph } from "../icons";
 import { askForMod } from "../shell/ModDialogs";
 import { fail, requestClose } from "../shell/documents";
 import { closeDocument, openDocument } from "../shell/workbench";
-import { Button, Checkbox, cx, IconButton, EmptyState, ErrorState, Picker, RangeField, Section, SelectField, Skeleton, Spinner, Switch, TextField, toast, Toolbar, ToolbarSpacer } from "../ui";
+import { Button, Checkbox, cx, formatDecimal, IconButton, EmptyState, ErrorState, NumberField, Picker, Section, SelectField, Skeleton, Slider, Spinner, Switch, TextField, toast, Toolbar, ToolbarSpacer } from "../ui";
 import { useLargeView } from "../LargeView";
-import { ShipStage, type ShipPoint, type ShipZone } from "./shipStage";
+import { OwnMoves, type FileClip, type Moves } from "./OwnMoves";
+import { ShipStage, type OwnWay, type ShipPoint, type ShipZone } from "./shipStage";
 import "./ships.css";
 
 export type OwnKind = "ship" | "module" | "weapon" | "cockpit";  // the entity kinds' ids; a cockpit, bridge or room is none
@@ -45,6 +46,9 @@ interface Part {
 interface Preview {
   pieces?: { name: string; part: string; triangles: number }[];
   parts?: Part[];
+  clips?: FileClip[];  // of a ship: the animations of the file, and its own moving parts
+  own?: OwnWay[];
+  onlyFloors?: boolean;  // of a dock's model: the template's skin stays then
   glb?: string;
   points?: ShipPoint[];
   fromModel?: string[];
@@ -79,7 +83,7 @@ interface TemplateView {
   ships?: { macro: string; name: string }[];
   macro: string;
 }
-interface Options {
+interface Options extends Moves {
   shell: Record<string, Fate>;
   cockpit: boolean;
   ships: string[];
@@ -161,6 +165,7 @@ const kindLabel = (k: string) => ({
 const fileName = (path: string) => path.replace(/\\/g, "/").split("/").pop() ?? "";
 // a ship is as long as its hull; the others may stand or lie: their longest side
 const extent = (kind: OwnKind, b: NonNullable<Preview["bounds"]>) => (kind === "ship" ? b.max[2] - b.min[2] : Math.max(...b.max.map((v, i) => v - b.min[i])));
+const percentOf = (scale: number) => Math.round(scale * 1e6) / 1e4;
 const idFrom = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").replace(/^([0-9])/, "s$1").slice(0, 30);
 const pointLabel = (p: ShipPoint) => (p.name.startsWith("trail:") ? t("Trail %1", Number(p.name.slice(6)) + 1) : p.name.startsWith("part:") ? p.name.slice(5) : p.name.replace(/^con_/, "").replace(/_/g, " "));
 
@@ -170,7 +175,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
   const again = page !== "new";
   const [source, setSource] = useState("");
   const [typed, setTyped] = useState("");
-  const [o, setO] = useState<Options>({ id: "", like: kFirst[kind], forward: "+z", up: "+y", fit: true, scale: 1, centre: true, points: {}, name: "", description: "", allowOutside: false, pieces: {}, bullet: "", factions: true, shell: {}, cockpit: false, ships: [] });
+  const [o, setO] = useState<Options>({ id: "", like: kFirst[kind], forward: "+z", up: "+y", fit: true, scale: 1, centre: true, points: {}, name: "", description: "", allowOutside: false, pieces: {}, bullet: "", factions: true, clips: {}, poses: {}, shell: {}, cockpit: false, ships: [] });
   const change = (next: Partial<Options>) => setO((old) => ({ ...old, ...next }));
   const [templates, setTemplates] = useState<Template[] | null>(null);
   const [picking, setPicking] = useState<"" | "like" | "bullet">("");
@@ -184,6 +189,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
   const [selected, setSelected] = useState("");
   const [mirror, setMirror] = useState(true);
   const [beside, setBeside] = useState(true);
+  const [playing, setPlaying] = useState(false);
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState("");
   const box = useRef<HTMLDivElement>(null);
@@ -224,20 +230,23 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
       stage.current = null;
     };
   }, [box.current]);  // eslint-disable-line react-hooks/exhaustive-deps
+  // dragged in the view or typed (its partner on the other side goes along)
+  const movePoint = (name: string, position: readonly [number, number, number]) =>
+    setO((old) => {
+      const points = { ...old.points, [name]: [...position, ...(old.points[name]?.slice(3) ?? [])] };
+      const p = preview?.points?.find((x) => x.name === name);
+      if (mirror && p?.partner) points[p.partner] = [-position[0], position[1], position[2], ...(old.points[p.partner]?.slice(3) ?? [])];
+      return { ...old, points };
+    });
   useEffect(() => {
     if (!stage.current) return;
     stage.current.onSelect = setSelected;
-    stage.current.onMove = (name, position) => {
-      setO((old) => {
-        const points = { ...old.points, [name]: [...position, ...(old.points[name]?.slice(3) ?? [])] };
-        const p = preview?.points?.find((x) => x.name === name);
-        if (mirror && p?.partner) points[p.partner] = [-position[0], position[1], position[2], ...(old.points[p.partner]?.slice(3) ?? [])];
-        return { ...old, points };
-      });
-    };
-  }, [preview, mirror]);
+    stage.current.onMove = movePoint;
+  }, [preview, mirror]);  // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => stage.current?.select(selected), [selected]);
   useEffect(() => stage.current?.setBeside(beside), [beside]);
+  const moving = playing && !!preview?.own?.length;
+  useEffect(() => stage.current?.play(moving), [moving]);
 
   // the template in 3D: once per choice
   useEffect(() => {
@@ -265,11 +274,13 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
     return () => { stale = true; };
   }, [view, o.cockpit]);  // eslint-disable-line react-hooks/exhaustive-deps
   const shell = view?.around ? view.shell : undefined;
-  const fateOf = (p: ShellPart): Fate => o.shell[p.name] ?? p.fate;
+  const onlyFloors = !!preview?.onlyFloors;
+  const usual = (p: ShellPart): Fate => (onlyFloors ? "keep" : p.fate);
+  const fateOf = (p: ShellPart): Fate => o.shell[p.name] ?? usual(p);
   useEffect(() => {
-    const own = new Map((shell?.parts ?? []).map((p) => [p.name, o.shell[p.name] ?? p.fate]));
+    const own = new Map((shell?.parts ?? []).map((p) => [p.name, o.shell[p.name] ?? (onlyFloors ? "keep" : p.fate)]));
     stage.current?.setKeeps((name) => (own.get(name) ?? "keep") === "keep");
-  }, [shell, o.shell]);
+  }, [shell, o.shell, onlyFloors]);
   const needed = (view?.around ? view.shell : seat)?.zones ?? [];
   useEffect(() => stage.current?.setZones(needed, zones), [view, seat, zones]);  // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -281,7 +292,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
     setTyped(file);
     setSaves((n) => n + 1);
   });
-  const question = JSON.stringify([saves, source, o.like, o.forward, o.up, o.fit, o.scale, o.centre, o.points, o.allowOutside, o.pieces, o.shell, o.cockpit]);
+  const question = JSON.stringify([saves, source, o.like, o.forward, o.up, o.fit, o.scale, o.centre, o.points, o.allowOutside, o.pieces, o.clips, o.poses, o.shell, o.cockpit]);
   useEffect(() => {
     const mine = ++asked.current;
     if (!source) {
@@ -295,6 +306,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
         if (asked.current !== mine) return;
         setPreview(p);
         setReading(false);
+        stage.current?.setOwn(p.own ?? []);
         if (p.glb) void stage.current?.showModel(p.glb);
         if (p.points && p.bounds) stage.current?.setPoints(p.points, extent(kind, p.bounds), stays);
       }, (e: Error) => {
@@ -388,7 +400,9 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
 
   const length = preview?.bounds ? extent(kind, preview.bounds) : 0;
   const chosen = preview?.points?.find((p) => p.name === selected);
-  const parts = preview?.parts ?? [];
+  const own = preview?.own ?? [], moves = new Set(own.map((p) => p.part));
+  const parts = (preview?.parts ?? []).filter((p) => !moves.has(p.name));  // the template's
+  const pieces = (preview?.pieces ?? []).filter((p) => !moves.has(p.part));
   return (
     <div className="entity-page">
       <Toolbar label={text.title} className="entity-toolbar">
@@ -416,7 +430,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
               <TextField value={o.name} onChange={(name) => change({ name })} ariaLabel={t("Name")} placeholder={text.example} disabled={again} />
             </div></div>
             <div className="form-row"><span className="form-label">{t("Description")}</span><div className="form-control">
-              <TextField value={o.description} onChange={(description) => change({ description })} ariaLabel={t("Description")} placeholder={t("What the encyclopedia says about it")} disabled={again} />
+              <TextField multiline rows={3} value={o.description} onChange={(description) => change({ description })} ariaLabel={t("Description")} placeholder={t("What the encyclopedia says about it")} disabled={again} />
             </div></div>
             {preview?.notes?.some((n) => n.text.includes("outside its folder")) && (
               <div className="form-row"><span className="form-label">{t("Other folders")}</span><div className="form-control">
@@ -474,9 +488,9 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
           <Section title={t("How it will look")} className="entity-section entity-section-wide"
             actions={<Checkbox checked={beside} onChange={setBeside} label={t("Beside the template")} />}>
             <div className="form-row"><span className="form-label">{t("Front of the model")}</span><div className="form-control">
-              <SelectField ariaLabel={t("Front of the model")} value={o.forward} onChange={(forward) => change({ forward })} options={axes.map((a) => ({ value: a, label: a }))} />
+              <SelectField ariaLabel={t("Front of the model")} value={o.forward} onChange={(forward) => change({ forward, up: forward[1] === o.up[1] ? o.forward : o.up })} options={axes.map((a) => ({ value: a, label: a }))} />
               <span className="form-label ship-inline">{t("Top")}</span>
-              <SelectField ariaLabel={t("Top")} value={o.up} onChange={(up) => change({ up })} options={axes.map((a) => ({ value: a, label: a }))} />
+              <SelectField ariaLabel={t("Top")} value={o.up} onChange={(up) => change({ up })} options={axes.filter((a) => a[1] !== o.forward[1] || a === o.up).map((a) => ({ value: a, label: a }))} />
             </div></div>
             <div className="form-row"><span className="form-label">{t("Size")}</span><div className="form-control">
               <Switch checked={o.fit} onChange={(fit) => change({ fit })} label={o.fit ? text.length : t("As the file says (metres)")} />
@@ -486,8 +500,15 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
                 <Switch checked={o.centre} onChange={(centre) => change({ centre })} label={o.centre ? t("Where the template is") : t("As in the file, around its zero point")} />
               </div></div>
             )}
-            <RangeField label={t("Larger or smaller")} ariaLabel={t("Larger or smaller")} min={0.25} max={4} step={0.05} value={o.scale} onChange={(scale) => change({ scale })}
-              displayValue={length ? t("%1 m long", length.toFixed(length < 10 ? 2 : 1)) : `${Math.round(o.scale * 100)} %`} />
+            {/* (the box goes further than the slider: a file in centimetres is a hundred times too large) */}
+            <div className="form-row"><span className="form-label">{t("Larger or smaller")}</span><div className="form-control">
+              <span className="number-bar">
+                <Slider label={t("Larger or smaller")} min={25} max={400} whole value={percentOf(o.scale)} onSlide={(v) => change({ scale: v / 100 })} onCommit={(v) => change({ scale: v / 100 })} />
+                <NumberField ariaLabel={t("Larger or smaller")} min={0.1} max={100000} step={1} value={percentOf(o.scale)} onCommit={(v) => change({ scale: v / 100 })} />
+              </span>
+              <span className="form-unit">%</span>
+              {length > 0 && <span className="form-note">{t("%1 m long", formatDecimal(length, length < 10 ? 2 : 1))}</span>}
+            </div></div>
             {trouble ? <ErrorState title={t("This model could not be read")} error={trouble} />
               : preview?.error ? <p className="form-warning" role="alert">{say(preview.error)}</p>
               : !source ? <EmptyState icon={fallback[kind]} title={t("Choose a model to see it here")} />
@@ -518,7 +539,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
                   <div key={p.name} className="form-row"><span className="form-label" title={p.name}>{p.name}</span><div className="form-control">
                     <SelectField ariaLabel={t("What happens to %1", p.name)} value={fateOf(p)} onChange={(f) => {
                       const next = { ...o.shell };
-                      if (f === p.fate) delete next[p.name];
+                      if (f === usual(p)) delete next[p.name];
                       else next[p.name] = f as Fate;
                       change({ shell: next });
                     }} options={[{ value: "keep", label: t("Stays") }, ...(p.collides ? [{ value: "solid", label: t("Unseen, but still solid") }] : []), { value: "drop", label: t("Your model takes its place") }]} />
@@ -528,11 +549,25 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
               </div>
             </Section>
           )}
-          {parts.length > 1 && !!preview?.pieces?.length && (
+          {kind === "module" && view?.around && !!preview?.pieces?.length && (
+            <Section title={t("Floors to walk on")} className="entity-section entity-section-wide"
+              hint={t("What people and the player can walk on. Objects whose name begins with \"floor\" are floors by themselves. A floor has to touch the walkways of the template; a model of floors alone keeps its size and place, and the template keeps its shell. Empties named npc_stand or npc_sit are places for people.")}>
+              <div className="ship-pieces">
+                {preview.pieces.map((p) => (
+                  <div key={p.name} className="form-row"><span className="form-label" title={p.name}>{p.name || t("without a name")}</span><div className="form-control">
+                    <SelectField ariaLabel={t("Part of %1", p.name)} value={p.part} onChange={(part) => change({ pieces: { ...o.pieces, [p.name]: part } })}
+                      options={[{ value: "hull", label: t("Hull") }, { value: "floor", label: t("Floor to walk on") }]} />
+                    <span className="form-note">{t("%1 triangles", p.triangles.toLocaleString(document.documentElement.lang || undefined))}</span>
+                  </div></div>
+                ))}
+              </div>
+            </Section>
+          )}
+          {parts.length > 1 && pieces.length > 0 && (
             <Section title={t("Moving parts")} className="entity-section entity-section-wide"
               hint={kind === "ship" ? t("Which moving part of the template each piece of your model takes over. Objects named like a part go there by themselves and turn about their own origin. Build them as they are in flight: landing gear in, hatches closed.") : t("Which part of the weapon each piece of your model belongs to. Objects named like a part go there by themselves and turn about their own origin.")}>
               <div className="ship-pieces">
-                {preview.pieces.map((p) => (
+                {pieces.map((p) => (
                   <div key={p.name} className="form-row"><span className="form-label" title={p.name}>{p.name || t("without a name")}</span><div className="form-control">
                     <SelectField ariaLabel={t("Part of %1", p.name)} value={p.part} onChange={(part) => change({ pieces: { ...o.pieces, [p.name]: part } })}
                       options={parts.map((x) => ({ value: x.name, label: `${x.name} (${x.role === "moves" ? motionLabel(x.motion) : roleLabel(x.role)})` }))} />
@@ -548,6 +583,10 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
                 ))}
               </div>
             </Section>
+          )}
+          {kind === "ship" && !!preview?.pieces?.length && (!(o.cockpit && view?.hasCockpit) || Object.keys({ ...o.clips, ...o.poses }).length > 0) && (
+            <OwnMoves clips={preview.clips ?? []} objects={[...new Set(preview.pieces.map((p) => p.name))]} own={own} moves={o} playing={moving} onPlay={setPlaying} onChange={change}
+              onPoint={(part) => { setPlaying(false); setSelected("part:" + part); }} />
           )}
           {groups.length > 0 && (
             <Section title={t("Points")} className="entity-section entity-section-wide"
@@ -568,6 +607,11 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
                   <AngleFields value={anglesOf(chosen.rotation)} onChange={(a) => turn(chosen, a)} />
                 </div></div>
               )}
+              {chosen && !stays && !view?.around && (
+                <div className="form-row"><span className="form-label">{t("Where %1 is", pointLabel(chosen))}</span><div className="form-control">
+                  <SpotFields at={chosen.position} onMove={(at) => movePoint(chosen.name, at)} />
+                </div></div>
+              )}
               <div className="ship-points">
                 {groups.map(([k, list]) => (
                   <div key={k} className="ship-point-group">
@@ -576,7 +620,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
                       <div key={p.name} className={cx("ship-point", selected === p.name && "ship-point-on")} role="button" tabIndex={0}
                         onClick={() => setSelected(selected === p.name ? "" : p.name)} onKeyDown={(e) => e.key === "Enter" && setSelected(p.name)}>
                         <span>{pointLabel(p)}</span>
-                        <span className="form-note">{p.position.map((v) => v.toFixed(1)).join(" / ")}</span>
+                        <span className="form-note">{p.position.map((v) => formatDecimal(v, 1)).join(" / ")}</span>
                         {o.points[p.name] && (
                           <IconButton icon={Glyph.Reset} label={t("Back to where the template has it")} onClick={(e) => {
                             e.stopPropagation();

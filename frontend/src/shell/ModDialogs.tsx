@@ -1,6 +1,6 @@
 // Making and opening a mod. `askForMod` is the way in from Save: it resolves once a mod is open.
 import { useState, useSyncExternalStore } from "react";
-import { gameWhen } from "../game";
+import { gameWhen, useGame } from "../game";
 import { t } from "../i18n";
 import { Glyph } from "../icons";
 import { newProject, openProject, pickFolder, type ProjectInfo } from "../project";
@@ -59,13 +59,19 @@ export function OpeningNote({ folder }: { folder: string }) {
 }
 // the host answers at once and loads in the background: done when the game is read with the mod in it, or cannot be
 const opened = (mod: ProjectInfo) => gameWhen((g) => g.state === "error" || (g.state === "ready" && !!g.extensions?.some((e) => e.id === mod.id)));
-const idFrom = (name: string) =>
-  name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\u00df/g, "ss").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+// The mod's id, which is its folder's name, too. A leading ego_ is Egosoft's: such folders load before every other mod
+// (docs/formats/extensions.md); Windows makes no folder with the name of a device
+export function modId(name: string): string {
+  const id = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\u00df/g, "ss").toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 60).replace(/^_+|_+$/g, "");
+  return /^(ego_|(con|prn|aux|nul|com\d|lpt\d)$)/.test(id) ? "mod_" + id : id;
+}
+const wholePath = (folder: string) => /^([a-z]:)?[\\/]/i.test(folder);  // (another would lie beside the program)
 
 // without a folder in the settings: where the last mod lies, unless that is where the game looks for its extensions
 const besideLast = (last = "") => (/[\\/]extensions[\\/][^\\/]+[\\/]*$/i.test(last) ? "" : last.replace(/[\\/]+[^\\/]+[\\/]*$/, ""));
 
 export function ModDialogs() {
+  const installed = useGame().installed;
   const [open, setOpen] = useState<{ saving: boolean; done: (ok: boolean) => void } | null>(null);
   const [name, setName] = useState("");
   const [author, setAuthor] = useState("");
@@ -87,8 +93,9 @@ export function ModDialogs() {
     setOpen(null);
     setBusy(false);
   };
-  const id = idFrom(name);
-  const lacks = !name.trim() ? t("Give the mod a name.") : !id ? t("The name needs at least one letter from a to z or a digit: the folder of the mod is named after it.") : !folder.trim() ? t("Choose the folder your mods are kept in.") : "";
+  const id = modId(name);
+  const lacks = !name.trim() ? t("Give the mod a name.") : !id ? t("The name needs at least one letter from a to z or a digit: the folder of the mod is named after it.") : !folder.trim() ? t("Choose the folder your mods are kept in.") : !wholePath(folder.trim()) ? t("Give the folder with its whole path.")
+    : installed?.some((e) => e.id.toLowerCase() === id) ? t("An extension with the id %1 is installed already: choose another name.", id) : "";
   const create = () => run(newProject({ path: `${folder.trim()}/${id}`, id, name: name.trim(), author: author.trim() }));
   const run = (action: Promise<ProjectInfo>) => {
     setBusy(true);

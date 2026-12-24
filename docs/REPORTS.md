@@ -43,8 +43,12 @@ none. It is shown where one meets it: in the mod check, as a mark on the map, an
 
 "Take out this one" (`take_out_cluster`, CLI `map take-out <connection> [n]`) leaves both mods as they are. The open project
 gets a `<remove>` for the connection, the gates that lead there and the stations placed in it, and an optional dependency
-on that mod, so that it loads after it (`load_after`). Without that mod the patch finds nothing and does nothing. Gates and
-stations stay when a second cluster of that name is left. A cluster of the game or a DLC cannot be taken out here.
+on that mod, so that it loads after it (`load_after`). A gate is two things: its connection in `galaxy.xml` and, at each end,
+an object in a zone. The object in the neighbour's zone goes too, else it would stand there dead (a user's report); the game's
+own gate stays when only a mod's connection used it, and so does one another connection uses. Mods whose gates went are loaded before as well (`TakenOut::after`).
+Without that mod the patch finds nothing and does nothing. When a second cluster of that name is left, its stations stay and
+of the gates only those go whose path ends nowhere now. The report offers this for clusters of
+mods only; any cluster can be deleted on the map ([MAP.md](MAP.md), "Deleting a cluster").
 
 ## Versions
 

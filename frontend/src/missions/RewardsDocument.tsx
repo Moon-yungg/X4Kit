@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { request } from "../bridge";
 import { discard, endStep, forgetSaved, isDirty, justSaved, missionDoc, redo, setField, undo, useDraft, useSaving } from "../entities/drafts";
 import { PatchDialog } from "../entities/EntityDocument";
-import { FieldRow, NumberInput, showNumber } from "../entities/fields";
+import { FieldRow, NumberInput, showNumber, showValue } from "../entities/fields";
 import type { Field, Value } from "../entities/model";
 import { gameLanguage, useGame, useGeneration } from "../game";
 import { t } from "../i18n";
@@ -63,7 +63,7 @@ export function RewardsDocument() {
     pinDocument(doc);
     setField(doc, v.key, { text: next.text, was: v.text }, saved(v));
   };
-  const field = (v: MissionValue): Field => ({ key: v.key, label: v.label, type: "number", path: v.key, unit: v.unit, min: v.min, max: v.max });
+  const field = (v: MissionValue): Field => ({ key: v.key, label: v.label, type: "number", path: v.key, unit: v.unit, min: v.min, max: v.max, percent: v.percent });
   const rule = (label: string) => rewards.values.find((x) => x.group === "rules" && x.value.label === label)?.value;
   const number = (v: MissionValue | undefined, fallback: number) => (v ? Number(value(v).text) : fallback);
   const low = number(rule("Base sum, at least"), 0), high = number(rule("Base sum, at most"), 0);
@@ -78,7 +78,7 @@ export function RewardsDocument() {
   const dirty = isDirty(doc);
   const modified = all.some((v) => v.game !== undefined && v.text !== v.game.text);
   const back = (v: MissionValue) =>
-    changed(v) && <IconButton icon={Glyph.Reset} label={t("Back to the game's value: %1", showNumber(Number(v.game!.text)))} onClick={() => change(v, { text: v.game!.text })} />;
+    changed(v) && <IconButton icon={Glyph.Reset} label={t("Back to the game's value: %1", showValue({ text: v.game!.text }, field(v)))} onClick={() => change(v, { text: v.game!.text })} />;
   const revert = () =>
     untilReloaded(doc, () => request("mission.revert", { id: kRewards, lang: gameLanguage() })).then(() => {
       discard(doc);

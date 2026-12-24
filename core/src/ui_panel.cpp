@@ -105,7 +105,7 @@ UiPanel read_ui_panel(std::string_view text) {
         p.side = str(j, "side", "left");
         if (!kSides.contains(p.side)) throw Error("no such side: " + p.side);
         const auto items = j.value("items", json::array());
-        if (!items.is_array() || items.size() > kMaxItems) throw Error("a panel has at most 100 parts");
+        if (!items.is_array() || items.size() > kMaxItems) throw MessageError({L("There is room for %1 at most: take one out first."), {"100"}});
         std::set<std::string> ids;
         for (auto& o : items) {
             UiPanelItem i;
@@ -298,7 +298,7 @@ void save_ui_panel(const EntityStore& store, const GameFs& base, const std::file
     const auto before = project_panels(project);
     auto now = before;
     const auto old = std::find_if(now.begin(), now.end(), [&](auto& p) { return p.id == panel.id; });
-    if (now.size() >= kMaxPanels && old == now.end()) throw Error("a mod has at most 20 panels");
+    if (now.size() >= kMaxPanels && old == now.end()) throw MessageError({L("There is room for %1 at most: take one out first."), {"20"}});
     if (const auto problems = check_ui_panel(panel, store); !problems.empty()) throw MessageError(problems[0]);
     auto texts = words_to_texts(store, panel, old != now.end() ? &*old : nullptr, lang, [](auto& p, auto f) { each_text(p, f); });
     if (old != now.end()) *old = panel;

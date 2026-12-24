@@ -45,11 +45,11 @@ export function patternName(value: string): string {
 }
 
 const kChannels = ["red", "green", "blue"] as const;
-// (the game takes 255 for one that is missing)
+const kMissing = { red: 255, green: 0, blue: 255 };  // (the program's own colour for a pattern without one)
 const hexOf = (value: (key: string) => Value | undefined) =>
-  "#" + kChannels.map((k) => Math.max(0, Math.min(255, Math.round(Number(value(k)?.text || 255)) || 0)).toString(16).padStart(2, "0")).join("");
+  "#" + kChannels.map((k) => Math.max(0, Math.min(255, Math.round(Number(value(k)?.text || kMissing[k])) || 0)).toString(16).padStart(2, "0")).join("");
 
-// what the shaders get for the form's values; what is missing counts as the game counts it (core/src/material.cpp)
+// what the shaders get for the form's values; what is missing counts as the game counts it (core/src/entities/masterdata.cpp)
 export function paintOf(value: (key: string) => Value | undefined, patterns: readonly Pattern[]): Paint {
   const n = (key: string, missing = 0) => {
     const v = value(key)?.text ? Number(value(key)!.text) : NaN;
@@ -59,8 +59,8 @@ export function paintOf(value: (key: string) => Value | undefined, patterns: rea
   return {
     faction: "", hue: n("hue"), brightness: n("brightness"), saturation: n("saturation"), metal: n("metal"), smooth: n("smooth"),
     dirt: n("dirt"), extradirt: n("extradirt"), pattern: wanted ? (patterns.find((p) => plain(p.value) === wanted)?.file ?? "") : "",
-    scale: n("scale", 1), strength: n("strength", 1), sharpness: n("sharpness", 1), invert: ["1", "true"].includes(value("invert")?.text ?? ""),
-    color: [n("red", 255) / 255, n("green", 255) / 255, n("blue", 255) / 255, 1],
+    scale: n("scale", 5), strength: n("strength", 1), sharpness: n("sharpness", 100), invert: ["1", "true"].includes(value("invert")?.text ?? ""),
+    color: [n("red", kMissing.red) / 255, n("green", kMissing.green) / 255, n("blue", kMissing.blue) / 255, 1],
   };
 }
 

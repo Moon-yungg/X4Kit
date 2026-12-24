@@ -108,6 +108,12 @@
   margin: 0;
   accent-color: var(--accent);
 }
+input.ui-range.ui-range-way::-webkit-slider-runnable-track {
+  background: linear-gradient(to right, var(--accent) var(--way), var(--border) var(--way));
+}
+.ui-range-unset {
+  opacity: 0.55;
+}
 .ui-range:disabled {
   opacity: 0.55;
 }

@@ -3,10 +3,12 @@ import { useState, type ReactNode } from "react";
 import { discard, isDirty, redo, undo, useDraft } from "../entities/drafts";
 import { EntityPicker } from "../entities/EntityPicker";
 import { EntityIcon } from "../entities/EntityIcon";
+import { fromPoints, toPoints } from "../entities/loadout";
 import { useEntities } from "../entities/model";
 import { GameIcon } from "../GameIcon";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
+import { NumberBar } from "../NumberBar";
 import { fail, saveDocument } from "../shell/documents";
 import { askRemoval } from "../shell/questions";
 import { closeDocument } from "../shell/workbench";
@@ -169,7 +171,7 @@ export function MenuPage({ id }: { id: string }) {
               {!["space", "picture"].includes(row.type) && <Field label={t("Text")}><TextField value={row.text ?? ""} multiline={row.type === "text"} rows={4} onChange={(text) => change({ text }, "text")} ariaLabel={t("Text")} /></Field>}
               {row.type === "text" && <Field label={t("Colour")}><Choice kind="uiplace" id={row.colour ?? ""} empty={t("The usual one")} onPick={(colour) => change({ colour })} onClear={() => change({ colour: "" })} /></Field>}
               {(row.type === "picture" || row.type === "button") && <Field label={t("Picture")}><Choice kind="picture" id={row.picture ?? ""} empty={row.type === "button" ? t("No picture") : undefined} onPick={(p) => change({ picture: p })} onClear={row.type === "button" ? () => change({ picture: "" }) : undefined} /></Field>}
-              {(row.type === "picture" || row.type === "space") && <Field label={row.type === "space" ? t("Height") : t("Size")}><NumberField value={row.size ?? 64} min={1} max={1000} digits={0} step={4} ariaLabel={t("Size")} onCommit={(size) => change({ size }, "size")} /></Field>}
+              {(row.type === "picture" || row.type === "space") && <Field label={row.type === "space" ? t("Height") : t("Size")}><span className="field-row"><NumberField value={row.size ?? 64} min={1} max={1000} digits={0} step={4} ariaLabel={row.type === "space" ? t("Height") : t("Size")} onCommit={(size) => change({ size }, "size")} /><span className="form-unit">px</span></span></Field>}
               {row.type === "value" && <Field label={t("Shows")}><SelectField value={row.value ?? ""} options={options(values)} ariaLabel={t("Shows")} onChange={(value) => change({ value })} /></Field>}
               {row.type === "value" && row.value === "relation" && <Field label={t("Faction")}><Choice kind="faction" id={row.faction ?? ""} onPick={(faction) => change({ faction })} /></Field>}
               {row.type === "button" && (
@@ -184,10 +186,15 @@ export function MenuPage({ id }: { id: string }) {
                       <p className="form-note">{t("What happens, one after the other:")}</p>
                       {effects.map((e, i) => (
                         <div key={i} className="menu-effect" data-effect={i}>
-                          <SelectField value={e.type} options={options(effectTypes)} ariaLabel={t("What happens")} onChange={(type) => effect(i, { type: type as Effect["type"], target: "", text: "", amount: type === "relation" ? 0.1 : 1 })} />
+                          <SelectField value={e.type} options={options(effectTypes)} ariaLabel={t("What happens")} onChange={(type) => effect(i, { type: type as Effect["type"], target: "", text: "", amount: type === "relation" ? 0.01 : type === "credits" ? 1000 : 1 })} />
                           {(e.type === "item" || e.type === "relation") && <Choice kind={e.type === "item" ? "item" : "faction"} id={e.target ?? ""} onPick={(target) => effect(i, { target })} />}
                           {e.type === "message" ? <TextField value={e.text ?? ""} ariaLabel={t("Message")} placeholder={t("Message")} onChange={(text) => effect(i, { text }, "text")} />
-                            : <NumberField value={e.amount ?? 0} {...(e.type === "relation" ? { min: -1, max: 1, digits: 2, step: 0.05 } : { min: -1e6 * (e.type === "credits" ? 1e6 : 1), max: 1e6 * (e.type === "credits" ? 1e6 : 1), digits: 0, step: 1 })} ariaLabel={t("Amount")} title={e.type === "relation" ? t("From -1 to 1, not in the points of the menu: from neutral, 0.01 leads to 10 points and 0.1 to 20") : t("Less than 0 takes away")} onCommit={(amount) => effect(i, { amount }, "amount")} />}
+                            : e.type === "relation" ? (
+                              // (the script takes -1 to 1, over orders of magnitude: 0.01 is 10 points, 0.1 is 20)
+                              <span className="field-row"><NumberField className="ui-input ui-number menu-amount" value={toPoints(e.amount ?? 0)} min={-30} max={30} digits={0} step={1} ariaLabel={t("Amount")} title={t("In points, counted from a neutral 0. The further the relation already is from it, the less the same amount changes.")} onCommit={(n) => effect(i, { amount: Number(fromPoints(n)) }, "amount")} /><span className="form-unit">{t("Points")}</span></span>
+                            ) : (
+                              <span className="field-row"><NumberField className="ui-input ui-number menu-amount" value={e.amount ?? 0} min={e.type === "credits" ? -1e12 : -1e6} max={e.type === "credits" ? 1e12 : 1e6} digits={0} step={e.type === "credits" ? 1000 : 1} ariaLabel={t("Amount")} title={t("Less than 0 takes away")} onCommit={(amount) => effect(i, { amount }, "amount")} />{e.type === "credits" && <span className="form-unit">Cr</span>}</span>
+                            )}
                           <IconButton icon={Glyph.Delete} label={t("Remove")} onClick={() => change({ effects: effects.filter((_, k) => k !== i) })} />
                         </div>
                       ))}
@@ -199,8 +206,8 @@ export function MenuPage({ id }: { id: string }) {
             </Section>
           )}
           <Section title={t("The menu")}>
-            <Field label={t("Title")}><TextField value={menu.title} ariaLabel={t("Title")} onChange={(title) => set({ ...menu, title }, "title")} /></Field>
-            <Field label={t("Width")}><NumberField value={menu.width} min={200} max={1900} digits={0} step={20} ariaLabel={t("Width")} onCommit={(width) => set({ ...menu, width }, "width")} /></Field>
+            <Field label={t("Title")} error={menu.title ? undefined : t("The menu needs a title.")}><TextField value={menu.title} ariaLabel={t("Title")} onChange={(title) => set({ ...menu, title }, "title")} /></Field>
+            <Field label={t("Width")}><NumberBar live value={menu.width} min={200} max={1900} digits={0} step={20} unit="px" label={t("Width")} onCommit={(width) => set({ ...menu, width }, "width")} /></Field>
             <Field label="" hint={t("All mods made with X4Kit share one entry there; with several menus it opens a list. Without it the menu opens only from a button of another menu.")}><Switch checked={menu.bar} label={t("In the bar at the top of the screen")} onChange={(bar) => set({ ...menu, bar })} /></Field>
             {menu.bar && <Field label={t("Symbol")}><Choice kind="picture" id={menu.picture} empty={t("The usual one")} onPick={(p) => set({ ...menu, picture: p })} onClear={() => set({ ...menu, picture: "" })} /></Field>}
           </Section>

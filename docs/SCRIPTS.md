@@ -26,7 +26,12 @@ A script has two views of one unsaved text:
 - **Steps**: the cues as a tree, beside each what sets it going; for one cue its lines (conditions, actions, nested
   blocks). A line opens into a form of its attributes, made from the schema: names, help, choices. The help is Egosoft's
   own and English; the most used elements have a name in the editor's language. "Add" offers what the schema allows at that
-  place, the most used first. What the schema refuses is not done.
+  place, the most used first. What the schema refuses is not done. An attribute the game computes takes any expression;
+  what the schema or the game's own scripts say about it only adds a quicker way to write one
+  (`frontend/src/scripts/inputs.ts`): yes or no, a list of choices with "Something else" for an expression, or a thing by its name.
+  Where the schema has a list (`flags="ammo units drones"`: words with a space between them, no brackets), its words are checked
+  one by one below the text; a word the schema does not know that a script
+  has already stays when others change; a new one goes in as source only, like everything the schema refuses.
 - **Source**: the text in the code editor; suggestions from the schema, problems underlined, names marked. `Ctrl`+click on a
   name opens it. A text with new problems is saved only after a question; a broken one never.
 

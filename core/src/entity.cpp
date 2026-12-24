@@ -1215,16 +1215,23 @@ std::optional<double> number(std::string_view s) {
     return v;
 }
 
+// the number as the form shows it: "12.5 %" for 0.125 of a Field::percent; empty: no number or no percentage
+std::string percent_text(const Field& f, std::string_view text) {
+    const auto n = f.percent ? number(text) : std::nullopt;
+    return n ? std::format("{} %", std::round(*n * 1e8) / 1e6) : std::string();
+}
+
 void check_value(const Field& f, const EntityValue& v) {
     if (v.text.empty()) return;  // cleared: the attribute goes
-    const std::string shown = v.text.substr(0, 80);
+    const std::string part = percent_text(f, v.text), shown = part.empty() ? v.text.substr(0, 80) : part;
+    auto limit = [&](double n) { return f.percent ? percent_text(f, std::format("{}", n)) : std::format("{}", n); };
     auto bad = [&](Message why) { throw MessageError(std::move(why), f.key); };
     if (f.type == FieldType::Number || f.type == FieldType::Integer) {
         auto n = number(v.text);
         if (!n) bad({L("%1 is not a number."), {shown}});
         if (f.type == FieldType::Integer && std::floor(*n) != *n) bad({L("%1 is not a whole number."), {shown}});
-        if (*n < f.min) bad({L("%1 is too small: the least is %2."), {shown, std::format("{}", f.min)}});
-        if (*n > f.max) bad({L("%1 is too large: the most is %2."), {shown, std::format("{}", f.max)}});
+        if (*n < f.min) bad({L("%1 is too small: the least is %2."), {shown, limit(f.min)}});
+        if (*n > f.max) bad({L("%1 is too large: the most is %2."), {shown, limit(f.max)}});
     } else if (f.type == FieldType::Bool) {
         if (v.text != "0" && v.text != "1" && v.text != "true" && v.text != "false") bad({L("%1 is neither yes nor no."), {shown}});
     }
@@ -1379,8 +1386,10 @@ static void set_rows(pugi::xml_node element, const Field& f, const EntityValue& 
                 if (!is_reference(cell->second.text))
                     set_path(target, c.path, name(get_path(target, c.path).value_or(""), cell->second.text));
             } else {
+                // (what stands there already is never refused: a list is sent whole, with rows nobody touched)
+                if (get_path(target, c.path).value_or("") == cell->second.text) continue;
                 check_value(c, cell->second);
-                if (get_path(target, c.path).value_or("") != cell->second.text) set_path(target, c.path, cell->second.text);
+                set_path(target, c.path, cell->second.text);
             }
         }
         last = target;
@@ -1668,7 +1677,7 @@ void set_fixed_rows(pugi::xml_node element, const pugi::xml_node& base, const Fi
             const bool angles = steps.back().angles;
             const bool as_game = game && get_path(game, c.path).value_or("") == text;
             if (now == text && !as_game) continue;
-            check_value(c, to->second);
+            if (!as_game) check_value(c, to->second);  // (the game's own value is never refused)
             if (!angles) {
                 if (now == text) continue;
                 if (!text.empty()) make_way(target, c, kind);
@@ -1824,9 +1833,9 @@ void EntityStore::edit_into(EditedFiles& files, const EntityKind& kind, std::str
                     place.append_attribute("value").set_value("-1");
                 }
             } else {
-                check_value(*f, change.value);
                 if (base_component && same_input(change.value, value_of(*f, base_component, lang))) restore(component, base_component, *f, kind);
                 else {
+                    check_value(*f, change.value);
                     if (!change.value.text.empty()) make_way(component, *f, kind);
                     set_path(component, f->path, change.value.text);
                 }
@@ -2099,15 +2108,21 @@ EditedFiles EntityStore::put_back(const EntityKind& kind, std::string_view id) c
     if (find_row(doc, kind, id)) throw MessageError({kExists, {std::string(id)}});
     auto slash = kind.rows.rfind('/');
     auto parent = doc.select_node(kind.rows.substr(0, slash).c_str()).node();
+    auto with_it = [&] {
+        if (kind.id == "gate") put_back_gate_ends(*this, old, files);
+        if (kind.id == "clusterposition") put_back_with_cluster(*this, old, files);
+    };
     // at its old place: behind the nearest neighbour before it that is still there
     for (auto n = old.previous_sibling(); n; n = n.previous_sibling()) {
         if (n.type() != pugi::node_element) continue;
         if (auto here = find_row(doc, kind, n.attribute(kind.id_attribute.c_str()).value())) {
             parent.insert_copy_after(old, here);
+            with_it();
             return files;
         }
     }
     parent.prepend_copy(old);
+    with_it();
     return files;
 }
 
@@ -2301,10 +2316,17 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
         if (f.type == FieldType::Bool && !v.text.empty()) return v.text == "1" || v.text == "true" ? L("Yes") : L("No");
         for (auto& c : f.choices)
             if (c.value == v.text) return c.label;
+        if (auto part = percent_text(f, v.text); !part.empty()) return part;
         return !v.display.empty() ? v.display : v.text;
     };
+    auto shown_cell = [](const Field& f, const std::string& key, const EntityValue& cell) {
+        for (auto& c : f.columns)
+            if (c.key == key)
+                if (auto part = percent_text(c, cell.text); !part.empty()) return part;
+        return cell.display.empty() ? cell.text : cell.display;
+    };
     // the rows of `v` that `other` does not have, as text: "Energy Cells 10, Water 4"
-    auto other_rows = [](const EntityValue& v, const EntityValue& other) {
+    auto other_rows = [&](const Field& f, const EntityValue& v, const EntityValue& other) {
         std::string out;
         std::size_t listed = 0;
         for (auto& row : v.rows) {
@@ -2312,7 +2334,7 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
             if (++listed > 4) return out + " ...";
             std::string text;
             for (auto& [key, cell] : row)  // (a slot's path says nothing to a reader)
-                if (auto& s = cell.display.empty() ? cell.text : cell.display; !s.empty() && !s.starts_with("../")) text += (text.empty() ? "" : " ") + s;
+                if (auto s = shown_cell(f, key, cell); !s.empty() && !s.starts_with("../")) text += (text.empty() ? "" : " ") + s;
             out += (out.empty() ? "" : ", ") + text;
         }
         return out;
@@ -2395,8 +2417,8 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
                         }
                     }
                 } else if (f.type == FieldType::Rows && fc.before == fc.after) {  // as many rows as before: which ones differ
-                    fc.before = other_rows(game->second, now->second);
-                    fc.after = other_rows(now->second, game->second);
+                    fc.before = other_rows(f, game->second, now->second);
+                    fc.after = other_rows(f, now->second, game->second);
                 }
                 // the same thing said in another place of the file (a sector, or a zone in it)
                 for (auto& other : s.fields)

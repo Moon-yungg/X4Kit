@@ -104,11 +104,20 @@ Field world_switch(const char* key, const char* label, const char* path, const c
 }
 
 Field quota(const char* key, const char* label, const char* path, const char* help) {
-    return {.key = key, .label = label, .type = FieldType::Rows, .path = path, .help = help,
+    return {.key = key, .label = label, .type = FieldType::Rows, .path = path, .help = help, .repeats = true,  // (a faction once for each tag)
             .columns = {ware_ref("faction", L("Faction"), "faction", "@faction"),
                         {.key = "tag", .label = L("Tag"), .path = "@tag", .help = L("Only entries with this tag. Empty: all of the faction.")},
                         {.key = "factor", .label = L("Factor"), .type = FieldType::Number, .path = "@factor",
-                         .help = L("2 is twice as many, 0.5 half as many, 0 none."), .fallback = "1", .min = 0}}};
+                         .help = L("200 % is twice as many, 50 % half as many, 0 % none."), .fallback = "1", .min = 0, .percent = true}}};
+}
+
+Field station_is(const char* key, const char* label, const char* path) {
+    return {.key = key, .label = label, .type = FieldType::Bool, .path = path, .goes_with = "aboard"};
+}
+
+Field crew_fill(const char* path) {
+    return {.key = "crew_fill", .label = L("Crew quarters filled"), .type = FieldType::Integer, .path = path, .unit = L("%"),
+            .help = L("How much of the ship's room for crew the template fills."), .min = 0, .max = 100, .bar = true};
 }
 
 Field coordinate(const char* key, const char* label, const char* path) {
@@ -121,7 +130,7 @@ Field angle(const char* key, const char* label, const char* path) {
 
 // a ship or station the player owns besides the one they begin in: where it is
 std::vector<Field> property_place() {
-    return {{.key = "sector", .label = L("Sector"), .type = FieldType::Ref, .path = "location/@sector", .ref = "sector"},
+    return {{.key = "sector", .label = L("Sector"), .type = FieldType::Ref, .path = "location/@sector", .ref = "sector", .optional = true},
             coordinate("x", L("East"), "location/position/@x"),
             coordinate("y", L("Height"), "location/position/@y"),
             coordinate("z", L("North"), "location/position/@z")};
@@ -133,16 +142,17 @@ Field modification(const char* key, const char* label, const char* path, const c
 
 Field skill(const char* key, const char* label, const char* type) {
     return {.key = key, .label = label, .type = FieldType::Integer, .path = std::string("player/ship/pilot/skills/skill[@type='") + type + "']/@value",
-            .help = L("From 0 to 15; three make a star."), .min = 0, .max = 15};
+            .help = L("From 0 to 15; three make a star."), .fallback = "0", .min = 0, .max = 15, .bar = true};
 }
 
-// a budget of the custom editor: what the player did in earlier games fills it
-Section budget(const char* id, const char* label, const std::string& path) {
+// A budget of the custom editor: what the player did in earlier games fills it. The one for money counts in credits (customgame.lua)
+Section budget(const char* id, const char* label, const std::string& path, bool money = false) {
+    const char* unit = money ? L("Cr") : "";
     return {id, label, "startbudget", {{.key = id, .label = label, .type = FieldType::Rows, .path = path,
         .help = L("What the player did in earlier games fills the budget: points for each time, at most the limit. With a value, only once."),
         .columns = {{.key = "ref", .label = L("What counts"), .path = "@ref"},
-                    {.key = "score", .label = L("Points"), .type = FieldType::Number, .path = "@score"},
-                    {.key = "limit", .label = L("Limit"), .type = FieldType::Number, .path = "@limit"},
+                    {.key = "score", .label = money ? L("Money") : L("Points"), .type = FieldType::Number, .path = "@score", .unit = unit, .fallback = "1"},
+                    {.key = "limit", .label = L("Limit"), .type = FieldType::Number, .path = "@limit", .unit = unit},
                     {.key = "value", .label = L("Value"), .type = FieldType::Integer, .path = "@value"}}}}};
 }
 
@@ -287,27 +297,32 @@ void add_gamestart_kinds(std::vector<EntityKind>& kinds) {
         {"loadout", kLoadoutOrder},
         {"universe", {"highways", "regions", "hiddenobjects", "jobs", "god", "masstraffic", "factions", "accesslicences", "stories"}},
     };
-    std::vector<Field> station;  // which station, by every means the file has
-    static constexpr std::pair<const char*, const char*> kAt[] = {
-        {"station", L("Station")}, {"stationgodentry", L("Station")}, {"room", L("Room")}, {"faction", L("Station of")}, {"docked", L("Docked")},
-        {"wharf", L("Wharf")}, {"shipyard", L("Shipyard")}, {"equipmentdock", L("Equipment dock")}, {"tradestation", L("Trading station")},
-        {"defencestation", L("Defence station")}};
-    for (auto& [a, label] : kAt) station.push_back({.key = std::string("at_") + a, .label = label, .path = std::string("location/@") + a, .goes_with = "aboard"});
+    std::vector<Field> station = {  // which station, by every means the file has
+        {.key = "at_station", .label = L("Kind of station"), .path = "location/@station", .goes_with = "aboard"},
+        {.key = "at_stationgodentry", .label = L("Station"), .type = FieldType::Ref, .path = "location/@stationgodentry", .ref = "dockstation", .goes_with = "aboard", .optional = true},
+        {.key = "at_room", .label = L("Room"), .path = "location/@room", .goes_with = "aboard"},
+        {.key = "at_faction", .label = L("Station of"), .type = FieldType::Ref, .path = "location/@faction", .ref = "faction", .goes_with = "aboard", .optional = true},
+        station_is("at_docked", L("Docked"), "location/@docked"),
+        station_is("at_wharf", L("Wharf"), "location/@wharf"),
+        station_is("at_shipyard", L("Shipyard"), "location/@shipyard"),
+        station_is("at_equipmentdock", L("Equipment dock"), "location/@equipmentdock"),
+        station_is("at_tradestation", L("Trading station"), "location/@tradestation"),
+        station_is("at_defencestation", L("Defence station"), "location/@defencestation"),
+    };
     Section ship{"ship", L("Ship"), "startship", {
         macro_ref("ship", L("Ship"), "ship", "player/ship/@macro"),
-        {.key = "ship_name", .label = L("Name of the ship"), .type = FieldType::Name, .path = "player/ship/@name"},
+        {.key = "ship_name", .label = L("Name of the ship"), .type = FieldType::Name, .path = "player/ship/@name", .optional = true},
         {.key = "loadout", .label = L("Loadout"), .type = FieldType::Ref, .path = "player/ship/loadout/@ref", .ref = "loadout", .goes_with = "ship"},
     }};
     for (auto& f : loadout_fields("player/ship/loadout/")) ship.fields.push_back(std::move(f));
     ship.fields.push_back({.key = "people", .label = L("Crew template"), .type = FieldType::Ref, .path = "player/ship/people/@people", .ref = "people",
                            .help = L("Who the crew is made of: their people, trade and experience. With it, the numbers of the crew above do not count."), .optional = true});
-    ship.fields.push_back({.key = "crew_fill", .label = L("Crew quarters filled"), .type = FieldType::Integer, .path = "player/ship/people/@fillpercent", .unit = L("%"),
-                           .help = L("How much of the ship's room for crew the template fills."), .min = 0, .max = 100});
+    ship.fields.push_back(crew_fill("player/ship/people/@fillpercent"));
     Field ships{.key = "property_ships", .label = L("Further ships"), .type = FieldType::Rows, .path = "player/property/ship",
                 .help = L("Ships the player owns from the start."),
                 .columns = {{.key = "id", .label = L("Id"), .path = "@id"}, macro_ref("ship", L("Ship"), "ship"),
                             {.key = "ship_name", .label = L("Name of the ship"), .type = FieldType::Name, .path = "@name"},
-                            amount("count", L("Number"), "@count")}};
+                            {.key = "count", .label = L("Number"), .type = FieldType::Integer, .path = "@count", .fallback = "1", .min = 0}}};
     for (auto& f : property_place()) ships.columns.push_back(std::move(f));
     ships.columns.push_back({.key = "commander", .label = L("Follows"), .path = "@commander",
                              .help = L("The ship it is a subordinate of from the start. Empty: it is on its own.")});
@@ -316,6 +331,7 @@ void add_gamestart_kinds(std::vector<EntityKind>& kinds) {
     ships.columns.push_back({.key = "loadout", .label = L("Loadout"), .type = FieldType::Ref, .path = "loadout/@ref", .ref = "loadout"});
     for (auto& f : loadout_fields("loadout/")) ships.columns.push_back(std::move(f));
     ships.columns.push_back({.key = "people", .label = L("Crew template"), .type = FieldType::Ref, .path = "people/@people", .ref = "people", .optional = true});
+    ships.columns.push_back(crew_fill("people/@fillpercent"));
     Field stations{.key = "property_stations", .label = L("Own stations"), .type = FieldType::Rows, .path = "player/property/station",
                    .help = L("Stations the player owns from the start, built by one of the game's plans."),
                    .columns = {{.key = "id", .label = L("Id"), .path = "@id"},
@@ -329,36 +345,39 @@ void add_gamestart_kinds(std::vector<EntityKind>& kinds) {
             {.key = "description", .label = L("Description"), .type = FieldType::Name, .path = "@description"},
             ware_ref("group", L("Group"), "startgroup", "@group"),
             ware_ref("image", L("Picture"), "startpicture", "@image"),
-            {.key = "tags", .label = L("Tags"), .type = FieldType::Tags, .path = "@tags",
-             .help = L("What sort of start it is, e.g. nosave: the player cannot save.")},
-            {.key = "debug", .label = L("Only for testing"), .type = FieldType::Bool, .path = "@debug",
-             .help = L("A test start for developers."), .fallback = "false"},
             {.key = "type_name", .label = L("Kind of start"), .type = FieldType::Name, .path = "type/@name"},
             {.key = "type_description", .label = L("Kind of start, explained"), .type = FieldType::Name, .path = "type/@description"},
             {.key = "recommendation", .label = L("Recommendation"), .type = FieldType::Integer, .path = "type/@recommendation",
-             .help = L("The two starts with the highest number are marked as recommended for new players. 0 or less: never.")},
+             .help = L("The two starts with the highest number are marked as recommended for new players. 0 or less: never."), .fallback = "0"},
+            {.key = "tags", .label = L("Tags"), .type = FieldType::Tags, .path = "@tags",
+             .help = L("What sort of start it is. nosave: the player cannot save. Others the game knows: tutorial, customeditor, budget, stationdesigner, mapeditor, timelineshub, usetimelinesplayercharacter."),
+             .choices = {{"nosave", "nosave"}, {"tutorial", "tutorial"}, {"customeditor", "customeditor"}, {"budget", "budget"}, {"stationdesigner", "stationdesigner"}, {"mapeditor", "mapeditor"}, {"timelineshub", "timelineshub"}, {"usetimelinesplayercharacter", "usetimelinesplayercharacter"}}},
+            {.key = "debug", .label = L("Only for testing"), .type = FieldType::Bool, .path = "@debug",
+             .help = L("A test start for developers."), .fallback = "false"},
         }},
         {"story", L("Date and film"), "", {
             {.key = "startyear", .label = L("Year"), .type = FieldType::Integer, .path = "info/@startyear", .help = L("When the start takes place, in our calendar. The game's menus show it minus 2170."), .ungrouped = true},
             {.key = "startmonth", .label = L("Month"), .type = FieldType::Integer, .path = "info/@startmonth", .min = 1, .max = 12},
             {.key = "startday", .label = L("Day"), .type = FieldType::Integer, .path = "info/@startday", .min = 1, .max = 31},
-            {.key = "cutscene", .label = L("Film in the menu"), .type = FieldType::Ref, .path = "cutscene/@ref", .ref = "film"},
-            {.key = "cutscene_voice", .label = L("Voice of that film"), .type = FieldType::Ref, .path = "cutscene/@voice", .ref = "voicesequence", .optional = true},
-            {.key = "intro", .label = L("Film at the beginning"), .type = FieldType::Choice, .path = "intro/@ref",
+            {.key = "cutscene", .label = L("Film in the menu"), .type = FieldType::Ref, .path = "cutscene/@ref", .ref = "film", .optional = true},
+            {.key = "cutscene_voice", .label = L("Voice in the menu"), .type = FieldType::Ref, .path = "cutscene/@voice", .ref = "voicesequence", .optional = true},
+            {.key = "intro", .label = L("Camera flight at the beginning"), .type = FieldType::Choice, .path = "intro/@ref",
              .help = L("Not a video: the camera flies through the menu's scene before the game begins. Only when it is started from the main menu."),
-             .choices = {{"gamestart1", L("Camera flight 1")}, {"gamestart3", L("Camera flight 3")}, {"gamestart4", L("Camera flight 4")}, {"gamestart5", L("Camera flight 5")}}},
+             .choices = {{"", L("none")}, {"gamestart1", L("Camera flight 1")}, {"gamestart3", L("Camera flight 3")}, {"gamestart4", L("Camera flight 4")}, {"gamestart5", L("Camera flight 5")}}},
             {.key = "intro_voice", .label = L("Voice at the beginning"), .type = FieldType::Ref, .path = "intro/@voice", .ref = "voicesequence", .optional = true},
-            {.key = "intro_length", .label = L("Length of that film"), .type = FieldType::Number, .path = "intro/@length", .unit = L("s"),
+            {.key = "intro_length", .label = L("Length of the camera flight"), .type = FieldType::Number, .path = "intro/@length", .unit = L("s"),
              .help = L("How long the camera flies before the game begins. Empty: 30 seconds."), .fallback = "30", .min = 0},
-            {.key = "intro_fadeout", .label = L("Fade at its end"), .type = FieldType::Number, .path = "intro/@fadeout", .unit = L("s"),
+            {.key = "intro_fadeout", .label = L("Fade after the camera flight"), .type = FieldType::Number, .path = "intro/@fadeout", .unit = L("s"),
              .help = L("How long the picture takes to go dark after the camera flight. Empty: 2 seconds."), .fallback = "2", .min = 0},
         }},
         {"player", L("Player"), "startplayer", {
             ware_ref("character", L("Character"), "playercharacter", "player/@macro"),
-            {.key = "player_name", .label = L("Name of the player"), .type = FieldType::Name, .path = "player/@name"},
+            {.key = "player_name", .label = L("Name of the player"), .type = FieldType::Name, .path = "player/@name", .optional = true},
             {.key = "female", .label = L("Female"), .type = FieldType::Bool, .path = "player/@female",
              .help = L("Has to match the character; it is set along with it."), .fallback = "false"},
             {.key = "money", .label = L("Money"), .type = FieldType::Integer, .path = "player/@money", .unit = L("Cr"), .min = 0},
+            modification("clothing", L("Clothing of the player"), "player/modification/@clothing", "clothing"),
+            {.key = "paint_theme", .label = L("Paint theme"), .type = FieldType::Ref, .path = "player/theme/@paint", .ref = "painttheme", .help = L("The paint of everything the player owns."), .optional = true},
         }},
         {"facts", L("Facts in the menu"), "startfacts", {
             {.key = "facts", .label = L("Facts in the menu"), .type = FieldType::Rows, .path = "info/item",
@@ -379,24 +398,22 @@ void add_gamestart_kinds(std::vector<EntityKind>& kinds) {
             {.key = "galaxy", .label = L("Galaxy"), .path = "location/@galaxy", .readonly = true},
             // a start that has its player away from the ship, aboard a station: only to be ended as a whole
             {.key = "aboard", .label = L("Begins aboard a station"), .type = FieldType::Rows, .path = "location/player",
-             .columns = {{.key = "disembarked", .label = L("Left the ship"), .path = "@disembarked"}}},
-            {.key = "interior", .label = L("Room"), .type = FieldType::Rows, .path = "location/interior", .goes_with = "aboard",
+             .columns = {{.key = "disembarked", .label = L("Left the ship"), .type = FieldType::Bool, .path = "@disembarked"}}},
+            {.key = "interior", .label = L("Added room"), .type = FieldType::Rows, .path = "location/interior", .goes_with = "aboard",
              .columns = {{.key = "room", .label = L("Room"), .path = "@room"}}},
         }},
         ship,
         {"modifications", L("Modifications"), "startmods", {
-            modification("paint", L("Paint"), "player/ship/modification/@paint", "paintmod"),
+            modification("paint", L("Paint of the ship"), "player/ship/modification/@paint", "paintmod"),
             modification("mod_ship", L("Hull modification"), "player/ship/modification/equipment/ship/@ware", "shipmod"),
             modification("mod_engine", L("Engine modification"), "player/ship/modification/equipment/engine/@ware", "enginemod"),
             modification("mod_shield", L("Shield modification"), "player/ship/modification/equipment/shield/@ware", "shieldmod"),
             modification("mod_weapon", L("Weapon modification"), "player/ship/modification/equipment/weapon/@ware", "weaponmod"),
-            modification("clothing", L("Clothing of the player"), "player/modification/@clothing", "clothing"),
-            {.key = "paint_theme", .label = L("Paint theme"), .type = FieldType::Ref, .path = "player/theme/@paint", .ref = "painttheme", .help = L("The paint of everything the player owns."), .optional = true},
         }},
         {"pilot", L("Pilot of the ship"), "startmods", {
-            {.key = "pilot_race", .label = L("Race"), .type = FieldType::Ref, .path = "player/ship/pilot/@race", .ref = "race",
+            {.key = "pilot_race", .label = L("Race of the pilot"), .type = FieldType::Ref, .path = "player/ship/pilot/@race", .ref = "race",
              .help = L("Who flies the ship when the player does not."), .optional = true},
-            {.key = "pilot_name", .label = L("Name"), .type = FieldType::Name, .path = "player/ship/pilot/@name"},
+            {.key = "pilot_name", .label = L("Name of the pilot"), .type = FieldType::Name, .path = "player/ship/pilot/@name", .optional = true},
             skill("skill_piloting", L("Piloting"), "piloting"),
             skill("skill_morale", L("Morale"), "morale"),
             skill("skill_management", L("Management"), "management"),
@@ -407,7 +424,7 @@ void add_gamestart_kinds(std::vector<EntityKind>& kinds) {
         {"property_stations", L("Own stations"), "startstations", {stations}},
         {"inventory", L("Inventory"), "warechips", {
             {.key = "inventory", .label = L("Inventory"), .type = FieldType::Rows, .path = "player/inventory/ware",
-             .columns = {ware_ref("ware", L("Ware"), "item"), amount("amount", L("Amount"), "@amount")}},
+             .columns = {ware_ref("ware", L("Ware"), "item"), {.key = "amount", .label = L("Amount"), .type = FieldType::Integer, .path = "@amount", .fallback = "1", .min = 0}}},
         }},
         ware_list("blueprints", L("Blueprints"), "player/blueprints/ware", "blueprint", L("What the player can build from the start.")),
         ware_list("research", L("Finished research"), "player/research/ware", "research", ""),
@@ -420,10 +437,10 @@ void add_gamestart_kinds(std::vector<EntityKind>& kinds) {
             {.key = "relations", .label = L("Relations"), .type = FieldType::Rows, .path = "universe/factions/relations/relation",
              .help = L("Only what differs from the factions' own relations."),
              .columns = {ware_ref("faction", L("Faction"), "faction", "@faction"), ware_ref("otherfaction", L("Other faction"), "faction", "@otherfaction"),
-                         {.key = "relation", .label = L("Relation"), .type = FieldType::Number, .path = "@relation", .min = -1, .max = 1}}},
+                         {.key = "relation", .label = L("Relation"), .type = FieldType::Number, .path = "@relation", .min = -1, .max = 1, .standing = true}}},
         }},
         {"universe", L("Universe"), "", {
-            {.key = "seed", .label = L("Fixed seed"), .path = "universe/@seed", .help = L("The same seed gives the same universe each time. Empty: a new one for every game.")},
+            {.key = "seed", .label = L("Fixed seed"), .path = "universe/@seed", .help = L("A number or any word: the same seed gives the same universe each time. Empty: a new one for every game.")},
             world_switch("jobs", L("NPC ships"), "universe/jobs/@enabled", L("Off: the game creates no ships of its own.")),
             world_switch("god", L("NPC stations"), "universe/god/@enabled", L("Off: the game places no stations of its own.")),
             world_switch("masstraffic", L("Mass traffic"), "universe/masstraffic/@enabled", L("The small civilian ships around stations.")),
@@ -440,7 +457,7 @@ void add_gamestart_kinds(std::vector<EntityKind>& kinds) {
                          {.key = "comparison", .label = L("Comparison"), .type = FieldType::Choice, .path = "@comparison",
                           .help = L("How the noted number must stand to the value. Exactly: once the player goes past it, the start is locked again."), .fallback = "0",
                           .choices = {{"1", L("At least")}, {"0", L("Exactly")}, {"-1", L("At most")}}},
-                         {.key = "value", .label = L("Value"), .type = FieldType::Integer, .path = "@value"},
+                         {.key = "value", .label = L("Value"), .type = FieldType::Integer, .path = "@value", .fallback = "1"},
                          {.key = "text", .label = L("Text"), .type = FieldType::Name, .path = "@text", .help = L("What the menu says is missing while the start is locked.")}}},
         }},
         {"quota_jobs", L("Number of NPC ships"), "startquotas", {quota("quota_jobs", L("Number of NPC ships"), "universe/jobs/quotas/quota",
@@ -448,7 +465,7 @@ void add_gamestart_kinds(std::vector<EntityKind>& kinds) {
         {"quota_god", L("Number of NPC stations"), "startquotas", {quota("quota_god", L("Number of NPC stations"), "universe/god/quotas/quota",
             L("Changes how many stations the game places for a faction in this start. Without entries: as always."))}},
     };
-    start.sections.push_back(budget("budget_money", L("Budget: money"), "budget/money/states/state"));
+    start.sections.push_back(budget("budget_money", L("Budget: money"), "budget/money/states/state", true));
     start.sections.push_back(budget("budget_known", L("Budget: knowledge"), "budget/known/states/state"));
     start.sections.push_back(budget("budget_people", L("Budget: people"), "budget/people/states/state"));
     start.sections.push_back(budget("budget_relations", L("Budget: relations"), "budget/relations/states/state"));
@@ -479,7 +496,9 @@ void add_gamestart_kinds(std::vector<EntityKind>& kinds) {
                                   {"shippeople", L("Crew")},
                                   {"shippeoplefillpercent", L("Size of the crew")},
                                   {"universefactionrelations", L("Relations")},
-                                  {"universestorystates", L("Story progress")}}},
+                                  {"universestorystates", L("Story progress")},
+                                  {"universeringhighways", L("Ring highways")},
+                                  {"universelinearhighways", L("Other highways")}}},
                      {.key = "state", .label = L("Allowed"), .type = FieldType::Choice, .path = "@state",
                       .choices = {{"standard", L("Freely")}, {"budgeted", L("Within the budget")}, {"modified", L("Freely, as a modified game")}}}}},
     }});

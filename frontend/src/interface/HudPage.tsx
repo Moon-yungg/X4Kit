@@ -3,6 +3,7 @@ import { useState } from "react";
 import { isDirty, redo, undo } from "../entities/drafts";
 import { t } from "../i18n";
 import { Glyph } from "../icons";
+import { NumberBar } from "../NumberBar";
 import { fail, saveDocument } from "../shell/documents";
 import { Banner, Button, ErrorState, Field, IconButton, NumberField, Section, SidePane, Skeleton, Toolbar } from "../ui";
 import { uiRequest } from "./model";
@@ -43,9 +44,9 @@ export function HudPage() {
     const part = partOf(p.id), name = t(p.label);
     return (
       <Section key={p.id} title={name} actions={<IconButton icon={Glyph.Reset} label={t("Back to the game's place: %1", name)} disabled={still(part)} onClick={() => change([p.id], () => ({ id: p.id, x: 0, y: 0, scale: 1 }))} />}>
-        <Field label={t("To the right")}><NumberField value={part.x} min={-4000} max={4000} digits={0} step={5} ariaLabel={`${name}: ${t("To the right")}`} onCommit={(x) => change([p.id], (q) => ({ ...q, x }), "x")} /></Field>
-        <Field label={t("Down")}><NumberField value={part.y} min={-4000} max={4000} digits={0} step={5} ariaLabel={`${name}: ${t("Down")}`} onCommit={(y) => change([p.id], (q) => ({ ...q, y }), "y")} /></Field>
-        <Field label={t("Size")}><span className="field-row"><NumberField value={Math.round(part.scale * 100)} min={20} max={300} digits={0} step={5} ariaLabel={`${name}: ${t("Size")}`} onCommit={(n) => change([p.id], (q) => ({ ...q, scale: n / 100 }), "scale")} /><span className="form-unit">%</span></span></Field>
+        <Field label={t("To the right")}><span className="field-row"><NumberField value={part.x} min={-4000} max={4000} digits={0} step={5} ariaLabel={`${name}: ${t("To the right")}`} onCommit={(x) => change([p.id], (q) => ({ ...q, x }), "x")} /><span className="form-unit">px</span></span></Field>
+        <Field label={t("Down")}><span className="field-row"><NumberField value={part.y} min={-4000} max={4000} digits={0} step={5} ariaLabel={`${name}: ${t("Down")}`} onCommit={(y) => change([p.id], (q) => ({ ...q, y }), "y")} /><span className="form-unit">px</span></span></Field>
+        <Field label={t("Size")}><NumberBar live value={Math.round(part.scale * 100)} min={20} max={300} digits={0} step={5} unit="%" label={`${name}: ${t("Size")}`} onCommit={(n) => change([p.id], (q) => ({ ...q, scale: n / 100 }), "scale")} /></Field>
       </Section>
     );
   };

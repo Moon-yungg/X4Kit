@@ -19,7 +19,8 @@ import { askRemoval } from "../shell/questions";
 import { untilReloaded, useWorking } from "../shell/reload";
 import { pinDocument, useWorkbench } from "../shell/workbench";
 import { readView, writeView } from "../services/viewState";
-import { Banner, Button, Checkbox, IconButton, RangeField, Section, Select, toast, Toolbar, ToolbarSpacer } from "../ui";
+import { NumberBar } from "../NumberBar";
+import { Banner, Button, Checkbox, IconButton, Section, Select, toast, Toolbar, ToolbarSpacer } from "../ui";
 import { arkit, readCsv, writeCsv, type ArkitTake } from "./arkit";
 import { cameras, closeCamera, openCamera, type Camera } from "./camera";
 import { clipOf, restOf } from "./clip";
@@ -587,10 +588,13 @@ export function FaceRecorder({ doc }: { doc: string }) {
   const saveRuns = useSaving(), working = useWorking(doc);
   const busy = phase === "countdown" || phase === "recording" || phase === "reading";
   const length = duration(shown ?? original ?? { length: 1, values: {}, turns: null });
-  const region = (r: Region | "head", label: string) => (
-    <RangeField label={label} ariaLabel={label} min={0} max={2} step={0.05} value={settings.strength[r]} displayValue={`${Math.round(settings.strength[r] * 100)} %`}
-      onChange={(v) => setSettings((s) => ({ ...s, strength: { ...s.strength, [r]: v } }))} />
+  const percent = (label: string, value: number, max: number, set: (v: number) => void) => (
+    <div className="ui-range-field">
+      <span>{label}</span>
+      <NumberBar live label={label} value={Math.round(value * 100)} min={0} max={max} digits={0} step={5} unit="%" onCommit={(v) => set(v / 100)} />
+    </div>
   );
+  const region = (r: Region | "head", label: string) => percent(label, settings.strength[r], 200, (v) => setSettings((s) => ({ ...s, strength: { ...s.strength, [r]: v } })));
 
   return (
     <div className="entity-page capture-page" data-phase={phase}>
@@ -693,8 +697,7 @@ export function FaceRecorder({ doc }: { doc: string }) {
             {region("eyes", t("Eyes"))}
             {region("brows", t("Brows"))}
             {region("head", t("Turning the head"))}
-            <RangeField label={t("Smoothness")} ariaLabel={t("Smoothness")} min={0} max={1} step={0.05} value={settings.calm} displayValue={`${Math.round(settings.calm * 100)} %`}
-              onChange={(v) => setSettings((s) => ({ ...s, calm: v }))} />
+            {percent(t("Smoothness"), settings.calm, 100, (calm) => setSettings((s) => ({ ...s, calm })))}
           </div>
           {lineKey && <p className="form-note">{t("A spoken line moves only the mouth in the game, whoever says it; turning the head stays in free recordings.")}</p>}
         </Section>

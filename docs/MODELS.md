@@ -122,11 +122,10 @@ replaced: the own component is the template's, copied whole, with the skin's par
   cellwidth="0.13" cellheight="0.11" maxslope="60" maxclimb="0.41">`). So the game makes it from collision meshes while it
   runs (**code**, not seen in the running game): in memory, when the player comes near, from the `-collision.xmf` meshes of a dock
   and all that stands on it, together. Areas join where the floor goes on (steps to 0.41 m, slopes to 60 degrees); it knows no
-  ladder, lift or door. Left out: `walk_exclude`, `nocollision`, `nocollision_jolt`, `triggerpart`, and components over a size of
-  500. `navmesh_blocking` makes it anew around a part that moves; `walk_stairway` is for the player's own walking.
+  ladder, lift or door. Left out: `walk_exclude`, `nocollision`, `nocollision_jolt`, `triggerpart`, and components with a half size
+  over 500 (more than 1 km across). `navmesh_blocking` makes it anew around a part that moves; `walk_stairway` is for the player's own walking.
 - People follow this map, the player collides with the `.jcs` shapes: a floor of one's own needs both files.
-- So an own walkable area (game bays, rooms and props placed anew, or an own floor) should work; **not tried in the game**, and
-  X4Kit has no page for it yet.
+- So an own walkable area should work: "Own floors" below; **not tried in the game**.
 - `collisiononly` on a connection (3294 uses, e.g. `bridge_tfm_l_01`) means solid but not drawn; `geometryinvisible` (107)
   not drawn.
 - `<part ref="component.part">` (7821 uses) takes a part from a component with `referenceable="1"` (131 of class
@@ -167,6 +166,35 @@ it; shows its outside to those within; nothing of the floor stays. The 3D view s
 to a landing place is tried in 26 straight lines: a bent way a ship could fly is not found, so that check can be too strict.
 They are warnings, not refusals.
 
+### Own floors
+
+A dock or yard can get a floor of one's own to walk on, beside or instead of an own hull.
+
+What the game needs (**code**: X4.exe 9.00; **data**: its files):
+
+- **data** The floor of the Argon docks is no part of the dock: its `part_main` is `walk_exclude`, and a room macro (`class="room"`) hangs
+  on a connection tagged `room`. X4Kit does the same: component `<ware>_floor`, macro `<ware>_floor_macro`, connection `con_floor_x4kit`.
+- **code** All walkable rooms and bays below one dock make one map, so areas join by touching. No waypoint, no connection between them.
+- **code** People use `-collision.xmf`, the player both `.jcs` files. X4Kit writes them from the finest mesh, triangle for triangle.
+- **code** A step is counted in cells of 0.11 m, rounded up: 0.44 m passes for people. Slopes to 60 degrees; areas under 64 cells
+  (1.1 m²) are dropped; a person needs 1.65 m of height, and edges lose 2 cells (0.26 m).
+- **code** A component whose half size, children included, is over 500 is left out whole.
+- **data** Places for people are connections tagged `npc stand npc_generic` (or `sit`); `md/npc_instantiation.xml` fills them.
+- **data** The Argon docks have a wall round their pads (top 3 m above the floor). A floor outside has to go over it, by a ramp.
+
+How: name objects `floor`, `floor_deck` ... or choose "Floor to walk on" on the import page (`--piece <object>=floor|hull`); empties
+`npc_stand*` and `npc_sit*` are places for people. A model of floors alone keeps its own size and place, and the template keeps its
+skin. `scripts/ships/make_test_parts.py` writes `terrace.glb` as an example for `module_arg_dock_m_01`.
+
+`core/src/walkmap.cpp` reckons the map offline with the figures of `libraries/parameters.xml`. The checks say when nobody gets
+from the landing places onto the floor, and how far it is off (aside, up); when it is too steep or too large; when a place for people
+cannot be reached. `ship walk <ware|macro>` lists the areas. **Offline**: the ramp, step and deck of `terrace.glb` lie in one area with
+the M pad (460 of 35 566 m²). It is a likeness, not the game's own code: it counts the fence round a pad as lowered, and does not know
+doors. The import reckons only the ground round the own floor, so it works on every template. `ship walk` takes a whole dock, and
+refuses the 13 largest of 82 (the M yards, the Boron, Xenon and venture docks, the showrooms, a trading station).
+
+Whether the game takes such a floor, and whether people come, **only the running game can show**.
+
 ### Bridges, cockpits, rooms
 
 | Template | What it becomes | Who gets it |
@@ -205,9 +233,14 @@ compared with the running game):
 The pilot's chair faces whoever comes in and turns when they sit down; it is hidden in this view. Shells that only keep light out are
 never drawn, also under their misspelt name `part_shadwocaster` (19 rooms).
 
-"Walk around" goes on foot (`frontend/src/walk.ts`): the triangles within 60 m, seen parts without light, lie in a grid of 1 m; the highest
+"Walk around" goes on foot (`frontend/src/walk.ts`): the triangles within 60 m, seen parts without light, lie in a grid of 0.5 m; the highest
 one flatter than 60 degrees under the foot is the floor, everything between knee and head within 0.25 m pushes back. A foot gets up
 0.41 m and down 1.2 m; where no floor is, nobody goes. All 47 bridges and rooms can be walked (measured, 4 to 500 m²).
+
+Where one stands up is the nearest place beside the seat that the eyes see (doors and the seat do not count) and that is closed in (of 48 rays
+from the head more than half meet something within 20 m). Without that a narrow cockpit ended on the hull outside (A-wing of the Star Wars mod) or
+between cockpit and hull (Theseus). Of 196 S and M ships and bridges measured, 34 lost their place this way; there one stays in the seat and a line says so.
+Whoever stops walking gets the view from before back, with the doors shut.
 
 The numbers are the game's, from `libraries/parameters.xml` `<playerfirstperson>` (**data**; X4.exe's reader was not found):
 
@@ -221,7 +254,22 @@ The numbers are the game's, from `libraries/parameters.xml` `<playerfirstperson>
 
 Guesses: `width` is the radius, `eyeoffset` counts from the top of the head, and the turning values are upper limits (how far a mouse
 turns is a setting of the player's). Space jumps, C crouches. Walking is X4Kit's own on what is drawn, not the game's (which has collision
-meshes of its own): doors do not open.
+meshes of its own).
+
+Doors open (`x4::ModelDoor`, `model <macro> --doors` lists them; `frontend/src/doors.ts`). **Data**: a door is a part with a track in its
+component's `.ani`; what sets it off stands in the tags of its connection, of the part it is taken from (`<part ref>`: the lift doors of most
+ships are `interiors_arg_airlock_01_body`) or of another part of its connection `group`, which moves together. What hangs on it goes along.
+
+| Track | Tag | In the view |
+| --- | --- | --- |
+| `activating` | `trigger_nearby` | by itself within 2 m (`range_near` 1, `range_far` 5; `<triggerranges>` of `libraries/parameters.xml`) |
+| `activating` | `trigger_interact` | with E or a click, at the part with the tag: lockers, showers, the switch of a shutter |
+| `activating` | neither | stays shut: a script's |
+| `doors_opening` | - | by itself (cabins of lifts) |
+| `cockpit_opening`, `dockingbay_opening` | - | with E: cockpit doors, canopies, ramps, hatches. The game opens them by itself; when, was not read |
+
+Guesses: how near is measured from the box of the shut door, and shutting is opening backwards. Shut doors are walls, open ones none, but a
+ramp let down is ground. Behind many doors is nothing to walk on: the game puts rooms there while it runs.
 
 ### How the game lights rooms
 

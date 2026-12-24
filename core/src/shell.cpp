@@ -444,7 +444,7 @@ std::vector<Message> shell_checks(const ShipFit& fit, const ShipTemplate& like, 
             };
             // (measured by the template: some points lie far off their module's skin)
             const float size = far / 4, theirs = end(like.hull), ours = end(fit.hull), reach = ours > 0 ? ours - std::max(theirs, 0.0f) : std::min(ours - std::min(theirs, 0.0f), 0.0f);
-            if (reach < -0.1f * size) out.push_back({L("The model ends %1 m before the connection point %2: the next module would hang beside it."), {std::format("{:.0f}", -reach), p.name}});
+            if (reach < -0.1f * size && !fit.only_floors) out.push_back({L("The model ends %1 m before the connection point %2: the next module would hang beside it."), {std::format("{:.0f}", -reach), p.name}});
             if (reach > 0.02f * size) out.push_back({L("The model stands out %1 m past the connection point %2: it would reach into the next module."), {std::format("{:.0f}", reach), p.name}});
         }
     const bool small = like.cls.starts_with("ship_");
@@ -542,14 +542,9 @@ void build_shell(pugi::xml_node comp, const ShipTemplate& like, const ShipImport
     comp.attribute("name").set_value(name.c_str());
     auto connections = comp.child("connections");
     std::set<std::string> gone, solid;
-    const ShellPart* largest = nullptr;  // of what the hull stands for: its tags say how it is walked on and lit
-    auto volume = [](const ShellPart& p) { return (p.bounds.max[0] - p.bounds.min[0]) * (p.bounds.max[1] - p.bounds.min[1]) * (p.bounds.max[2] - p.bounds.min[2]); };
-    for (auto& p : like.shell) {
-        const auto fate = shell_fate(p, o);
-        if (fate == ShellFate::Keep) continue;
-        (fate == ShellFate::Solid ? solid : gone).insert(p.name);
-        if (p.what == ShellPart::What::Skin && p.collides && (!largest || volume(p) > volume(*largest))) largest = &p;
-    }
+    for (auto& p : like.shell)
+        if (const auto fate = shell_fate(p, o); fate != ShellFate::Keep) (fate == ShellFate::Solid ? solid : gone).insert(p.name);
+    const ShellPart* largest = stood_for(like, o);
     std::string tags = "part ";
     if (largest) {
         const auto of = words(connections.find_child_by_attribute("connection", "name", largest->connection.c_str()));
@@ -564,7 +559,22 @@ void build_shell(pugi::xml_node comp, const ShipTemplate& like, const ShipImport
         for (auto p : c.child("parts").children("part"))
             if (solid.contains(p.attribute("name").value())) add_tags(c, {"collisiononly", "noshadowcaster"});
     take_out(connections, gone);
-    add_hull(connections, hull, tags);
+    if (!hull.empty()) add_hull(connections, hull, tags);
+}
+
+const ShellPart* stood_for(const ShipTemplate& like, const ShipImportOptions& o) {
+    const ShellPart* largest = nullptr;
+    auto volume = [](const ShellPart& p) { return (p.bounds.max[0] - p.bounds.min[0]) * (p.bounds.max[1] - p.bounds.min[1]) * (p.bounds.max[2] - p.bounds.min[2]); };
+    for (auto& p : like.shell)
+        if (p.what == ShellPart::What::Skin && p.collides && shell_fate(p, o) != ShellFate::Keep && (!largest || volume(p) > volume(*largest))) largest = &p;
+    return largest;
+}
+
+ShipImportOptions shell_options(const ShipFit& fit, const ShipTemplate& like, const ShipImportOptions& o) {
+    auto out = o;
+    if (fit.only_floors)
+        for (auto& p : like.shell) out.shell.try_emplace(p.name, ShellFate::Keep);
+    return out;
 }
 
 void build_with_cockpit(pugi::xml_node comp, const ShipTemplate& like, const ShipFit& fit, const std::string& name, const std::string& hull) {

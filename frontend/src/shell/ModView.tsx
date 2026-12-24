@@ -64,7 +64,7 @@ export function useChanges(): Change[] | null {
 }
 
 const shown = (text: string) => {
-  const measured = /^(-?\d+(?:\.\d+)?) ([A-Za-z]+)$/.exec(text);  // a mission's "50000 Cr"
+  const measured = /^(-?\d+(?:\.\d+)?) ([A-Za-z]+|%)$/.exec(text);  // a mission's "50000 Cr"
   if (measured) return `${showNumber(Number(measured[1]))} ${measured[2]}`;
   const n = Number(text);
   return text === "" ? "\u2013" : Number.isFinite(n) ? showNumber(n) : text.length > 60 ? text.slice(0, 57) + "\u2026" : text;

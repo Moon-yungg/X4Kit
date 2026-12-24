@@ -26,8 +26,12 @@ std::string sector_of(std::string_view macro) {
     return s;
 }
 
+// the conditions of a place, with the limits of its schema (libraries.xsd): sunlight to 20 times the normal, the others a part of the whole
+Field sunlight(const char* help) {
+    return {.key = "sunlight", .label = L("Sunlight"), .type = FieldType::Number, .path = "properties/area/@sunlight", .help = help, .min = 0, .max = 20, .percent = true};
+}
 Field share(const char* key, const char* label, const char* path, const char* help) {
-    return {.key = key, .label = label, .type = FieldType::Number, .path = path, .help = help, .min = 0};
+    return {.key = key, .label = label, .type = FieldType::Number, .path = path, .help = help, .min = 0, .max = 1, .percent = true, .bar = true};
 }
 
 EntityKind place(const char* id, const char* label, const char* plural, const char* glyph) {
@@ -48,6 +52,11 @@ EntityKind place(const char* id, const char* label, const char* plural, const ch
 }
 
 }  // namespace
+
+// what the game's own sectors are tagged; the schema names none
+std::vector<FieldChoice> sector_tags() {
+    return words({"allowrandomanomaly", "noaggressivespawn", "anarchy", "boronborder", "boroncore", "boronpirate"});
+}
 
 void add_universe_kinds(std::vector<EntityKind>& kinds) {
     const Field name{.key = "name", .label = L("Name"), .type = FieldType::Name, .path = "properties/identification/@name"};
@@ -83,10 +92,10 @@ void add_universe_kinds(std::vector<EntityKind>& kinds) {
             {.key = "centre_z", .label = L("Middle: north"), .type = FieldType::Number, .path = "properties/resourcebounds/center/@z", .unit = L("m")},
         }, 900},
         {"area", L("Conditions"), "", {
-            share("sunlight", L("Sunlight"), "properties/area/@sunlight", L("How much energy solar power plants make here; 1 is normal. Empty: the value of the cluster.")),
-            share("economy", L("Economy"), "properties/area/@economy", L("How busy the sector is, from 0 to 1. Empty: the value of the cluster.")),
-            share("security", L("Security"), "properties/area/@security", L("How safe the sector is, from 0 to 1: the lower, the more often pirates turn up near the player. Empty: the value of the cluster.")),
-            {.key = "tags", .label = L("Tags"), .type = FieldType::Tags, .path = "properties/area/@tags"},
+            sunlight(L("How much energy solar power plants make here; 100 % is normal. Empty: the value of the cluster.")),
+            share("economy", L("Economy"), "properties/area/@economy", L("How busy the sector is, from 0 to 100 %. Empty: the value of the cluster.")),
+            share("security", L("Security"), "properties/area/@security", L("How safe the sector is, from 0 to 100 %: the lower, the more often pirates turn up near the player. Empty: the value of the cluster.")),
+            {.key = "tags", .label = L("Tags"), .type = FieldType::Tags, .path = "properties/area/@tags", .choices = sector_tags()},
         }},
         {"rules", L("Rules"), "", {
             {.key = "jobs", .label = L("NPC ships appear here"), .type = FieldType::Bool, .path = "properties/area/@jobs", .fallback = "true"},
@@ -98,8 +107,8 @@ void add_universe_kinds(std::vector<EntityKind>& kinds) {
         {"worlds", L("Planet of the sector"), "rows", {
             {.key = "worlds", .label = L("Planet of the sector"), .type = FieldType::Rows, .path = "properties/worlds/world",
              .help = L("Whose people come to work here: the more live there, the faster the workforce of stations grows. Without a planet there is no such bonus."),
-             .columns = {{.key = "part", .label = L("Planet"), .path = "@part", .help = L("The planet's model in the cluster, by its internal name, usually planet.")},
-                         {.key = "factor", .label = L("Share"), .type = FieldType::Number, .path = "@factor", .help = L("Which part of its people counts for this sector, 0 to 1. Empty: all."), .fallback = "1", .min = 0, .max = 1}}},
+             .columns = {{.key = "part", .label = L("Planet"), .path = "@part", .help = L("The planet's model in the cluster, by its internal name, e.g. planet001c.")},
+                         {.key = "factor", .label = L("Share"), .type = FieldType::Number, .path = "@factor", .help = L("Which part of its people counts for this sector; more than 100 % is possible. Empty: all."), .fallback = "1", .min = 0, .percent = true}}},
         }},
     };
     sector.alias = sector_of;
@@ -113,13 +122,14 @@ void add_universe_kinds(std::vector<EntityKind>& kinds) {
             {.key = "music", .label = L("Music"), .type = FieldType::Ref, .path = "properties/sounds/music/@ref", .ref = "music", .optional = true},
         }},
         {"area", L("Conditions of all its sectors"), "", {
-            share("sunlight", L("Sunlight"), "properties/area/@sunlight", L("For each sector without a value of its own: how much energy solar power plants make; 1 is normal.")),
-            share("economy", L("Economy"), "properties/area/@economy", L("For each sector without a value of its own: how busy it is, from 0 to 1.")),
-            share("security", L("Security"), "properties/area/@security", L("For each sector without a value of its own: how safe it is, from 0 to 1.")),
+            sunlight(L("For each sector without a value of its own: how much energy solar power plants make; 100 % is normal.")),
+            share("economy", L("Economy"), "properties/area/@economy", L("For each sector without a value of its own: how busy it is, from 0 to 100 %.")),
+            share("security", L("Security"), "properties/area/@security", L("For each sector without a value of its own: how safe it is, from 0 to 100 %.")),
         }},
         {"planets", L("Planets"), "rows", {
             {.key = "planets", .label = L("Planets"), .type = FieldType::Rows, .path = "properties/system/planets/planet",
              .columns = {{.key = "name", .label = L("Name"), .type = FieldType::Name, .path = "@name"},
+                         {.key = "part", .label = L("Internal name"), .path = "@part", .help = L("By this name a sector says that the planet is its own.")},
                          {.key = "maxpopulation", .label = L("Population"), .type = FieldType::Integer, .path = "@maxpopulation", .min = 0}}},
         }},
     };
@@ -135,7 +145,11 @@ void add_universe_kinds(std::vector<EntityKind>& kinds) {
     music.file = "libraries/sound_library.xml";
     music.rows = "/soundlibrary/sound";
     music.name = "@description";  // "Music selection for Paranid core sectors": the library's own words, English only
-    music.accept = [](const pugi::xml_node& s) { return std::string_view(s.attribute("id").value()).starts_with("music"); };
+    // (mods call theirs "sw_general_music"; the music of a bar or a market comes from a place in the room, `is3d`)
+    music.accept = [](const pugi::xml_node& s) {
+        const std::string_view id = s.attribute("id").value();
+        return id.starts_with("music") || (id.find("music") != std::string_view::npos && std::string_view(s.attribute("is3d").value()) == "0");
+    };
     kinds.push_back(music);
 
     EntityKind region;
@@ -170,7 +184,7 @@ void add_universe_kinds(std::vector<EntityKind>& kinds) {
                          {.key = "yield", .label = L("Yield"), .type = FieldType::Choice, .path = "@yield", .choices = yields}}},
         }},
         {"shape", L("Extent"), "", {
-            {.key = "density", .label = L("Density"), .type = FieldType::Number, .path = "@density", .min = 0},
+            {.key = "density", .label = L("Density"), .type = FieldType::Number, .path = "@density", .fallback = "1", .min = 0},
             {.key = "radius", .label = L("Radius"), .type = FieldType::Number, .path = "boundary/size/@r", .unit = L("m"), .min = 0},
         }},
     };
@@ -220,7 +234,7 @@ void add_universe_kinds(std::vector<EntityKind>& kinds) {
          .columns = {{.key = "name", .label = L("Yield"), .type = FieldType::Choice, .path = "@name", .choices = yields},
                      {.key = "density", .label = L("Density"), .type = FieldType::Number, .path = "@resourcedensity", .min = 0},
                      {.key = "replenish", .label = L("Time to grow back"), .type = FieldType::Number, .path = "@replenishtime", .unit = L("min"), .min = 0},
-                     {.key = "speed", .label = L("Mining speed"), .type = FieldType::Number, .path = "@gatherspeedfactor", .min = 0}}},
+                     {.key = "speed", .label = L("Mining speed"), .type = FieldType::Number, .path = "@gatherspeedfactor", .min = 0, .percent = true}}},
     }}};
     kinds.push_back(amounts);
 
@@ -237,7 +251,7 @@ void add_universe_kinds(std::vector<EntityKind>& kinds) {
          .help = L("How much an area of this step holds, and how long after it was mined empty a new one appears."),
          .columns = {{.key = "ware", .label = L("Ware"), .type = FieldType::Ref, .path = "@id", .ref = "ware"},
                      {.key = "yield", .label = L("Amount in an area"), .type = FieldType::Integer, .path = "@yield", .min = 1},
-                     {.key = "respawn", .label = L("Comes back after"), .type = FieldType::Number, .path = "@respawndelay", .unit = L("min"), .min = -1}}},
+                     {.key = "respawn", .label = L("Comes back after"), .type = FieldType::Number, .path = "@respawndelay", .unit = L("min"), .fallback = "0", .min = -1}}},
     }}};
     kinds.push_back(step);
 
@@ -248,8 +262,8 @@ void add_universe_kinds(std::vector<EntityKind>& kinds) {
     speed.glyph = "Timer";
     speed.rows = "/regionyields/gatherspeeds/gatherspeed";
     speed.sections = {{"general", L("General"), "", {
-        {.key = "factor", .label = L("Mining speed"), .type = FieldType::Number, .path = "@factor", .help = L("1 is normal, 2 twice as fast."), .min = 0},
-        {.key = "rating", .label = L("Rating"), .type = FieldType::Integer, .path = "@rating", .help = L("The stars the game shows: 3 for each, 15 at most."), .min = 0, .max = 15},
+        {.key = "factor", .label = L("Mining speed"), .type = FieldType::Number, .path = "@factor", .help = L("100 % is normal, 200 % twice as fast."), .fallback = "1", .min = 0, .percent = true},
+        {.key = "rating", .label = L("Rating"), .type = FieldType::Integer, .path = "@rating", .help = L("The stars the game shows: 3 for each, 15 at most."), .min = 0, .max = 15, .bar = true},
     }}};
     speed.compare = {"factor", "rating"};
     kinds.push_back(speed);

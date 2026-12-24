@@ -131,11 +131,12 @@ std::map<std::string, Paint> read_paints(const GameFs& fs) {
             paint.metal = get("metal"), paint.smooth = get("smooth");
             paint.dirt = get("dirt"), paint.extradirt = get("extradirt");
             paint.pattern = texture_file(fs, p.attribute("pattern").as_string());
-            paint.scale = std::max(get("scale", 1), 0.01f);
-            paint.strength = get("strength", 1), paint.sharpness = std::clamp(get("sharpness", 1), 0.0f, 100.0f);
+            // (missing ones as the program takes them: core/src/entities/masterdata.cpp)
+            paint.scale = std::max(get("scale", 5), 0.01f);
+            paint.strength = get("strength", 1), paint.sharpness = std::clamp(get("sharpness", 100), 0.0f, 100.0f);
             paint.invert = p.attribute("invert").as_bool();
             const char* channel[] = {"red", "green", "blue", "alpha"};
-            for (int i = 0; i < 4; ++i) paint.color[i] = get(channel[i], 255) / 255.0f;
+            for (int i = 0; i < 4; ++i) paint.color[i] = get(channel[i], i == 1 ? 0.0f : 255.0f) / 255.0f;
             out.emplace(paint.id, std::move(paint));
         }
     return out;

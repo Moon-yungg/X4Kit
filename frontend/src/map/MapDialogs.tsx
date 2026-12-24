@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { EntityPicker } from "../entities/EntityPicker";
 import { t } from "../i18n";
-import { Button, Dialog, NumberField, TextField, ValueButton } from "../ui";
+import { Button, Dialog, NumberField, Slider, TextField, ValueButton } from "../ui";
 
 export interface NewPlace {
   name: string;
@@ -27,12 +27,20 @@ export function NewPlaceDialog({ title, sky, onCreate, onClose }: {
     setBusy(true);
     void onCreate({ name: name.trim(), like: like?.id, ...area }).finally(() => setBusy(false));
   };
-  const value = (key: "sunlight" | "economy" | "security", label: string) => (
-    <div className="form-row">
-      <span className="form-label">{label}</span>
-      <div className="form-control"><NumberField value={area[key]} min={0} max={key === "sunlight" ? 20 : 1} step={0.1} ariaLabel={label} onCommit={(v) => setArea({ ...area, [key]: v })} /></div>
-    </div>
-  );
+  // in percent, with the limits the sector's own form has (universe.cpp)
+  const value = (key: "sunlight" | "economy" | "security", label: string) => {
+    const shown = Math.round(area[key] * 1e4) / 100, set = (v: number) => setArea((a) => ({ ...a, [key]: v / 100 }));
+    const box = <NumberField value={shown} min={0} max={key === "sunlight" ? 2000 : 100} step={1} ariaLabel={label} onCommit={set} />;
+    return (
+      <div className="form-row">
+        <span className="form-label">{label}</span>
+        <div className="form-control map-share">
+          {key === "sunlight" ? box : <span className="number-bar"><Slider value={shown} min={0} max={100} label={label} onSlide={set} onCommit={set} />{box}</span>}
+          <span className="form-unit">%</span>
+        </div>
+      </div>
+    );
+  };
   if (picking)
     return (
       <EntityPicker kind="cluster" current={like?.id} onCancel={() => setPicking(false)}

@@ -48,6 +48,8 @@ struct MissionValue {
     std::string via;           // the value is a variable's: the cue that sets it
     std::string ref;           // Ref: the entity kind ("ware", "faction", "sector", "ship" ...)
     bool standing = false;     // a relation, -1 to 1 in the script: shown in the menu's points (Field::standing)
+    bool percent = false;      // a share, 1 in the script is 100 %: shown as percent (Field::percent)
+    bool bar = false;          // a slider beside the number (Field::bar): `min` and `max` are its ends
     bool spoken = false;       // GameText: a voice recording says it, which stays as it is
     double min = -std::numeric_limits<double>::infinity();
     double max = std::numeric_limits<double>::infinity();

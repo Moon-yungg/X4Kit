@@ -194,12 +194,12 @@ std::optional<ScriptThing> ScriptStore::thing(const std::string& key, int lang) 
     auto words = [&](std::string_view raw) {
         ResolveOptions opt;
         opt.fallback = reader.english.get();
-        return raw.empty() ? std::string() : editable_text(resolve_text(*reader.db, raw, 0, opt));
+        return raw.empty() ? std::string() : editable_text(plain_text(resolve_text(*reader.db, raw, 0, opt)));
     };
     auto look = [&]() -> std::optional<ScriptThing> {
         if (auto text = parse_text_ref(key)) {
             if (!reader.db->raw(*text) && !reader.english->raw(*text)) return std::nullopt;
-            return ScriptThing{"text", key, reader.text_of(*text)};
+            return ScriptThing{"text", key, reader.said(*text)};
         }
         const auto dot = key.find('.');
         if (dot == std::string::npos) return std::nullopt;
@@ -378,11 +378,15 @@ std::shared_ptr<const ScriptStore::Index> ScriptStore::index(bool wait, double* 
 std::map<std::string, std::uint32_t> ScriptStore::element_counts(bool ai) const { return index(true)->elements[ai]; }
 
 std::optional<ScriptUses> ScriptStore::uses(std::string_view kind, std::string_view id, int lang, bool wait) const {
+    std::string macro;
+    const auto keys = keys_of(kind, id, &macro);
+    return uses_of(keys, macro, lang, wait);
+}
+
+std::optional<ScriptUses> ScriptStore::uses_of(const std::vector<std::string>& keys, const std::string& macro, int lang, bool wait) const {
     ScriptUses out;
     const auto all = index(wait, &out.seconds);
     if (!all) return std::nullopt;
-    std::string macro;
-    const auto keys = keys_of(kind, id, &macro);
     std::map<std::string, ScriptSummary> summaries;
     auto collect_uses = [&](const std::vector<std::string>& names) {
         std::map<std::string, ScriptUse> found;

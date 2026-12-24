@@ -185,7 +185,7 @@ int cmd_script(const CommandLine& a, const x4::GameFsOptions& options) {
         if (!e) throw x4::Error("the schema has no such element there");
         std::cout << e->name << "\t" << e->help << "\n";
         for (auto& x : e->attributes) {
-            std::cout << "  " << x.name << (x.required ? " (required)" : "") << "\t" << x.type << "\t" << x.help << "\n";
+            std::cout << "  " << x.name << (x.required ? " (required)" : "") << (x.several ? " (any number of)" : "") << "\t" << x.type << "\t" << x.help << "\n";
             for (auto& c : x.choices) std::cout << "      " << c.value << "\t" << c.help << "\n";
         }
         for (auto& c : e->children) std::cout << "  <" << c.name << ">\t" << c.help << "\n";

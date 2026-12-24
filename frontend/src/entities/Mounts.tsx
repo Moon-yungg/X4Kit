@@ -43,13 +43,13 @@ export function AngleFields({ value, onChange }: { value: Angles; onChange: (nex
 }
 
 // where a place is
-function SpotFields({ row, onMove }: { row: Row; onMove: (at: Point) => void }) {
+export function SpotFields({ at, onMove }: { at: Point; onMove: (at: Point) => void }) {
   return (
     <div className="mount-angles">
-      {([["x", t("To the right")], ["y", t("Height")], ["z", t("To the front")]] as const).map(([axis, label]) => (
-        <label key={axis}>
+      {[t("To the right"), t("Height"), t("To the front")].map((label, i) => (
+        <label key={label}>
           <span className="form-note">{label}</span>
-          <NumberField value={number(row[axis])} min={-100000} max={100000} digits={2} step={0.5} ariaLabel={label} onCommit={(v) => onMove(placeOf({ ...row, [axis]: textValue(String(v)) }))} />
+          <NumberField value={at[i]} min={-100000} max={100000} digits={2} step={0.5} ariaLabel={label} onCommit={(v) => onMove([i === 0 ? v : at[0], i === 1 ? v : at[1], i === 2 ? v : at[2]])} />
           <span className="form-unit">{t("m")}</span>
         </label>
       ))}
@@ -194,7 +194,7 @@ export function ShipView({ macro, value, game, onChange, play }: {
         <div className="mounts">
           <div className="mounts-head">
             <span>{t("Places for equipment")}</span>
-            <Checkbox checked={both} onChange={setBoth} label={t("Both sides together")} />
+            <Checkbox checked={both} onChange={setBoth} label={t("Mirror")} title={t("What you move or turn here happens on the other side of the ship too, mirrored.")} />
             {!adding && <Button icon={Glyph.Add} data-add-place onClick={() => add("turret")}>{t("Add a place")}</Button>}
           </div>
           {adding && (
@@ -250,7 +250,7 @@ export function ShipView({ macro, value, game, onChange, play }: {
                         )}
                       </div>
                       {on && <AngleFields value={readAngles(r.turn?.text)} onChange={turn} />}
-                      {on && <SpotFields row={r} onMove={(at) => onChange({ ...value, rows: placedTogether(rows, r, also, { at }, both) })} />}
+                      {on && <SpotFields at={placeOf(r)} onMove={(at) => onChange({ ...value, rows: placedTogether(rows, r, also, { at }, both) })} />}
                       {on && isOwnPlace(r) && <PlaceFields row={r} rows={rows} labels={labels} gear={gear} onTake={(tags) => onChange({ ...value, rows: taking(rows, r, tags, both) })} onChange={(next) => replace(r, next)} />}
                     </div>
                   );

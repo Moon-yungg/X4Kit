@@ -2,7 +2,7 @@
 // connection points, one of which can be dragged with a gizmo. Space is glTF's as the host sends it: the game's x
 // mirrored (host ship.preview / ship.template), so points arrive and leave in game space and are mirrored here.
 import {
-  Box3, BoxGeometry, Color, ConeGeometry, DirectionalLight, EdgesGeometry, GridHelper, Group, HemisphereLight, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, MeshStandardMaterial, NeutralToneMapping, PerspectiveCamera,
+  Box3, BoxGeometry, Color, ConeGeometry, DirectionalLight, EdgesGeometry, GridHelper, Group, HemisphereLight, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, NeutralToneMapping, PerspectiveCamera,
   PMREMGenerator, Quaternion, Scene, SphereGeometry, Sphere, Texture, Vector3, WebGLRenderer, type Object3D,
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -29,6 +29,17 @@ export interface ShipZone {
   position: [number, number, number];  // game space
   rotation: [number, number, number, number];
   bounds: { min: [number, number, number]; max: [number, number, number] };
+}
+
+// a moving part of the modder's own and its way: what its shape is moved by at even steps, in game space, before its parent's
+export interface OwnWay {
+  part: string;
+  object: string;
+  clip: string;
+  when: string;
+  seconds: number;  // one way; "always": once round
+  parent: string;
+  way: number[][];  // x y z, then the rotation x y z w
 }
 
 const token = (name: string, fallback = "gray") => new Color(getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback);
@@ -200,6 +211,64 @@ export class ShipStage {
     return null;
   }
 
+  // ---- moving parts of the modder's own ----
+  private own: OwnWay[] = [];
+  private ownNodes = new Map<string, Object3D>();
+  private playing = false;
+  private began = 0;
+  private tick = 0;
+
+  // for the model shown next
+  setOwn(own: OwnWay[]) {
+    this.own = own;
+  }
+  play(on: boolean) {
+    if (on === this.playing) return;
+    this.playing = on;
+    this.began = performance.now();
+    cancelAnimationFrame(this.tick);
+    if (on) this.tick = requestAnimationFrame(this.step);
+    else this.pose(null);
+  }
+  private step = () => {
+    this.pose((performance.now() - this.began) / 1000);
+    this.tick = requestAnimationFrame(this.step);
+  };
+  // seconds since it began; null: in flight. There, a rest, back again and a rest; what always moves goes on and on
+  private pose(time: number | null) {
+    const rest = 0.7;
+    for (const p of this.own) {
+      const node = this.ownNodes.get(p.part);
+      if (!node || !p.way.length) continue;
+      let at = 0;
+      if (time !== null && p.when === "always") at = (time % p.seconds) / p.seconds;
+      else if (time !== null) {
+        const s = time % (2 * (p.seconds + rest));
+        at = Math.min(1, s < p.seconds + rest ? s / p.seconds : Math.max(0, 1 - (s - p.seconds - rest) / p.seconds));
+      }
+      const x = at * (p.way.length - 1), i = Math.min(p.way.length - 1, Math.floor(x)), a = p.way[i], b = p.way[Math.min(p.way.length - 1, i + 1)];
+      const from = new Quaternion(a[3], -a[4], -a[5], a[6]).slerp(new Quaternion(b[3], -b[4], -b[5], b[6]), x - i);  // (game space mirrored in x)
+      const place = new Vector3(-a[0], a[1], a[2]).lerp(new Vector3(-b[0], b[1], b[2]), x - i);
+      node.matrixAutoUpdate = false;
+      node.matrix.copy(new Matrix4().compose(place, from, new Vector3(1, 1, 1)));
+      node.matrixWorldNeedsUpdate = true;
+    }
+    this.draw();
+  }
+  private linkOwn(model: Object3D) {
+    this.ownNodes.clear();
+    model.traverse((o) => {
+      const name = String(o.userData.name ?? o.name);
+      if (name.startsWith("part:")) this.ownNodes.set(name.slice(5), o);
+    });
+    for (const p of this.own) {
+      const above = this.ownNodes.get(p.parent), node = this.ownNodes.get(p.part);
+      if (above && node) above.add(node);
+    }
+    this.pose(null);
+    model.updateMatrixWorld(true);
+  }
+
   async showModel(glb: string) {
     const next = await this.latest("model", glb);
     if (!next) return;
@@ -209,6 +278,7 @@ export class ShipStage {
     }
     this.model = next;
     this.scene.add(next);
+    this.linkOwn(next);
     this.place();
   }
   async showTemplate(glb: string | null) {
@@ -349,6 +419,7 @@ export class ShipStage {
 
   // the ship alone from the front left above, for the menus' picture: PNG as base64
   picture(size = 256): string {
+    this.pose(null);
     const keep = { bg: this.scene.background, w: this.renderer.domElement.width, h: this.renderer.domElement.height, aspect: this.camera.aspect };
     const hidden = [this.template, this.floor, this.markers, this.zones, this.gizmo.getHelper()].filter(Boolean) as Object3D[];
     const was = hidden.map((o) => o.visible);
@@ -387,6 +458,7 @@ export class ShipStage {
     this.setZones([], false);
     if (this.model) free(this.model);
     if (this.template) free(this.template);
+    cancelAnimationFrame(this.tick);
     cancelAnimationFrame(this.frame);
     this.resize.disconnect();
     this.flight.dispose();

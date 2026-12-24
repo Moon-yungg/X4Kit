@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <map>
 #include <numbers>
 #include <optional>
+#include <set>
 
 #include "project_text.h"
 #include "x4/error.h"
@@ -83,6 +85,7 @@ public:
     }
 
     EditedFiles files;
+    std::set<std::string> after;  // other mods whose things were taken out: the project has to load after them
     const std::string& mark() const { return mark_; }
 
     pugi::xml_node root(const std::string& path) { return editable_document(files, source_, path).document_element(); }
@@ -130,16 +133,33 @@ public:
         if (auto e = named(index, "entry", "name", name)) index.remove_child(e);
     }
 
+    // The file a macro is in, empty: none. The index sends some to a file without them (a "zone*" of a DLC over the game's); the
+    // game still has them, as it keeps every macro of a file it loads (index.cpp, find_macro)
+    std::string file_of(std::string_view name) {
+        const auto key = lower(name);
+        if (key.empty()) return {};
+        auto holds = [&](const std::string& path) {
+            auto [it, fresh] = holds_.try_emplace(path);
+            if (fresh)
+                for (auto m : store_.document(path)->document_element().children("macro")) it->second.insert(lower(m.attribute("name").value()));
+            return it->second.contains(key);
+        };
+        if (auto m = store_.index().macros.resolve(key); m && m->exists && holds(m->path)) return m->path;
+        for (auto& e : store_.index().macros.entries())
+            if (e.exists && e.path.find("maps/xu_ep2_universe/") != std::string::npos && holds(e.path)) return e.path;
+        return {};
+    }
+
     // a macro in whatever file holds it, to edit
     pugi::xml_node macro(std::string_view name) {
-        auto m = store_.index().macros.resolve(std::string(name));
+        const auto path = file_of(name);
         // (made in this very edit: not in the index yet)
         for (auto what : {"clusters", "sectors", "zones"})
             if (auto it = files.find(own_path(what)); it != files.end() && it->second)
                 if (auto n = named(it->second->document_element(), "macro", "name", name)) return n;
-        if (!m || !m->exists) throw Error("the macro " + std::string(name) + " is not in the game");
-        auto n = named(root(m->path), "macro", "name", name);
-        if (!n) throw Error("the macro " + std::string(name) + " is not in " + m->path);
+        if (path.empty()) throw Error("the macro " + std::string(name) + " is not in the game");
+        auto n = named(root(path), "macro", "name", name);
+        if (!n) throw Error("the macro " + std::string(name) + " is not in " + path);
         return n;
     }
     // the same to read, without a copy of its file
@@ -147,10 +167,10 @@ public:
         for (auto what : {"clusters", "sectors", "zones"})
             if (auto it = files.find(own_path(what)); it != files.end() && it->second)
                 if (auto n = named(it->second->document_element(), "macro", "name", name)) return n;
-        auto m = store_.index().macros.resolve(std::string(name));
-        if (!m || !m->exists) return {};
-        if (auto it = files.find(m->path); it != files.end() && it->second) return named(it->second->document_element(), "macro", "name", name);
-        held_.push_back(store_.document(m->path));
+        const auto path = file_of(name);
+        if (path.empty()) return {};
+        if (auto it = files.find(path); it != files.end() && it->second) return named(it->second->document_element(), "macro", "name", name);
+        held_.push_back(store_.document(path));
         return named(held_.back()->document_element(), "macro", "name", name);
     }
     bool own_place(std::string_view name) {
@@ -258,28 +278,116 @@ public:
         return here.cluster_connection + "/" + here.sector_connection + "/" + zone_name + "_connection/" + connection;
     }
 
-    // takes out a zone the project made for a gate's end
-    void drop_gate_end(std::string_view path) {
+    // which extension's file brings the connection `name` at `path`; empty: the game, and nullopt: nobody says so
+    std::optional<std::string> brought_by(const std::string& path, std::string_view name) {
+        auto it = brought_.find(path);
+        if (it == brought_.end()) {
+            it = brought_.emplace(path, std::map<std::string, std::string>()).first;
+            if (auto vf = store_.game().find(path)) {
+                auto note = [&](const FileRef& file) {
+                    const auto bytes = store_.game().read(file);
+                    pugi::xml_document doc;
+                    if (!doc.load_buffer(bytes.data(), bytes.size())) return;
+                    for (auto n : doc.select_nodes("//connection[@name]")) it->second.emplace(lower(n.node().attribute("name").value()), file.owner);
+                };
+                if (vf->base) note(*vf->base);
+                for (auto& f : vf->patches) note(f);
+            }
+        }
+        auto found = it->second.find(lower(name));
+        return found == it->second.end() ? std::nullopt : std::optional(found->second);
+    }
+    static bool of_a_mod(const std::optional<std::string>& owner) { return owner && !owner->empty() && !lower(*owner).starts_with("ego_dlc_"); }
+
+    // Takes out one end of a gate that is to lead nowhere: the gate itself stands in a zone, and without its connection in the
+    // galaxy the game would still show it, dead. A zone made here for it goes whole; of another mod's only the gate; the game's
+    // own gate stays, unless its own cluster goes. `gone`: a cluster on its way out, whose files need no change
+    void drop_gate_end(std::string_view path, std::string_view gone, const pugi::xml_node& connection) {
         auto names = path_names(path);
         if (names.size() < 3) return;
-        const std::string zone_macro = std::string(names[2]).substr(0, names[2].rfind("_connection")) + "_macro";
-        if (!own_place(zone_macro)) return;
-        for (auto c : galaxy().children("connection")) {
-            if (!same(c.attribute("name").value(), names[0])) continue;
-            auto cluster = look(c.child("macro").attribute("ref").value());
-            auto s = named(cluster.child("connections"), "connection", "name", names[1]);
-            const std::string sector_macro = s.child("macro").attribute("ref").value();
-            auto list = macro(sector_macro).child("connections");
-            if (auto z = named(list, "connection", "name", names[2])) list.remove_child(z);
-            break;
+        const std::string zone_base = names[2].substr(0, names[2].rfind("_connection")), own_zone = zone_base + "_macro";
+        const bool made_here = own_place(own_zone) && lower(own_zone).starts_with("zone_" + mark_ + "_gate");
+        if (!made_here && (names.size() < 4 || (!gone.empty() && same(names[0], gone)))) return;
+        std::string sector_macro, zone_macro;
+        for (auto c : galaxy().children("connection"))
+            if (std::string_view(c.attribute("ref").value()) == "clusters" && same(c.attribute("name").value(), names[0])) {
+                auto s = named(look(c.child("macro").attribute("ref").value()).child("connections"), "connection", "name", names[1]);
+                sector_macro = s.child("macro").attribute("ref").value();
+                break;
+            }
+        if (!sector_macro.empty()) zone_macro = named(look(sector_macro).child("connections"), "connection", "name", names[2]).child("macro").attribute("ref").value();
+        if (made_here) {
+            if (!zone_macro.empty()) {
+                auto list = macro(sector_macro).child("connections");
+                list.remove_child(named(list, "connection", "name", names[2]));
+            }
+            drop_own_macro("zones", own_zone);
+            return;
         }
-        drop_own_macro("zones", zone_macro);
+        if (zone_macro.empty()) return;
+        const auto file = file_of(zone_macro);
+        if (file.empty() || !named(look(zone_macro).child("connections"), "connection", "name", names[3])) return;
+        const auto owner = brought_by(file, names[3]);
+        // (with a cluster of the game its own connections go: their gates, too, else each would stand there dead)
+        const bool with_its_cluster = !gone.empty() && owner && !of_a_mod(brought_by(kGalaxyFile, connection.attribute("name").value()));
+        if (!of_a_mod(owner) && !with_its_cluster) return;
+        // another connection may use the same gate
+        for (auto c : galaxy().children("connection")) {
+            if (c == connection) continue;
+            for (auto other : {c.attribute("path").value(), c.child("macro").attribute("path").value()}) {
+                const auto o = path_names(other);
+                if (o.size() >= 4 && std::equal(names.begin(), names.begin() + 4, o.begin(), [](auto& x, auto& y) { return same(x, y); })) return;
+            }
+        }
+        auto list = macro(zone_macro).child("connections");
+        list.remove_child(named(list, "connection", "name", names[3]));
+        if (of_a_mod(owner)) after.insert(*owner);
     }
 
-    void drop_gate(pugi::xml_node connection) {
+    void drop_gate(pugi::xml_node connection, std::string_view gone = {}) {
         const std::string a = connection.attribute("path").value(), b = connection.child("macro").attribute("path").value();
-        drop_gate_end(a), drop_gate_end(b);
+        drop_gate_end(a, gone, connection), drop_gate_end(b, gone, connection);
+        if (const auto owner = brought_by(kGalaxyFile, connection.attribute("name").value()); of_a_mod(owner)) after.insert(*owner);
         galaxy().remove_child(connection);
+    }
+
+    // does a gate's path still end at a gate? Of several macros with one name any may have it
+    bool leads_somewhere(std::string_view path) {
+        const auto names = path_names(path);
+        if (names.empty()) return true;  // (not for us to judge)
+        std::vector<pugi::xml_node> at = {galaxy()};
+        for (auto& name : names) {
+            std::vector<pugi::xml_node> next;
+            for (auto& list : at)
+                for (auto c : list.children("connection")) {
+                    if (!same(c.attribute("name").value(), name)) continue;
+                    if (&name == &names.back()) return true;
+                    const auto m = c.child("macro");
+                    const std::string ref = m.attribute("ref").value();
+                    if (ref.empty()) {
+                        next.push_back(m.child("connections"));
+                        continue;
+                    }
+                    const auto first = look(ref);
+                    for (auto one : first.parent().children("macro"))
+                        if (same(one.attribute("name").value(), ref)) next.push_back(one.child("connections"));
+                }
+            at = std::move(next);
+        }
+        return false;
+    }
+
+    // a cluster with its sectors and their zones, lower case
+    std::vector<std::string> places_in(const std::string& cluster_macro) {
+        std::vector<std::string> out = {lower(cluster_macro)};
+        for (auto s : look(cluster_macro).child("connections").children("connection")) {
+            if (std::string_view(s.attribute("ref").value()) != "sectors") continue;
+            const std::string sector = s.child("macro").attribute("ref").value();
+            out.push_back(lower(sector));
+            for (auto z : look(sector).child("connections").children("connection")) out.push_back(lower(z.child("macro").attribute("ref").value()));
+        }
+        std::erase(out, "");
+        return out;
     }
 
     void drop_sector(const std::string& sector_macro) {
@@ -334,6 +442,8 @@ private:
     DocumentSource source_;
     std::string mark_;
     std::vector<std::shared_ptr<const pugi::xml_document>> held_;
+    std::map<std::string, std::set<std::string>> holds_;  // file -> its macros, lower case
+    std::map<std::string, std::map<std::string, std::string>> brought_;  // file -> connection -> extension
 };
 
 void check_name(const std::string& name) {
@@ -507,6 +617,150 @@ EditedFiles remove_gate(const EntityStore& store, std::string_view connection) {
     return std::move(e.files);
 }
 
+namespace {
+// the clusters a connection of the galaxy joins, by their connections' names; empty: none
+std::pair<std::string, std::string> joined(const pugi::xml_node& c) {
+    if (std::string_view(c.attribute("ref").value()) == "clusters") return {};
+    const auto from = path_names(c.attribute("path").value()), to = path_names(c.child("macro").attribute("path").value());
+    return {from.empty() ? "" : from[0], to.empty() ? "" : to[0]};
+}
+// `old` at its old place: behind the nearest one before it that is still there
+void put_in_order(pugi::xml_node parent, const pugi::xml_node& old, const char* id) {
+    for (auto n = old.previous_sibling(); n; n = n.previous_sibling()) {
+        if (n.type() != pugi::node_element) continue;
+        // (highway entries of the game's zones have no name)
+        auto here = n.attribute(id) ? named(parent, n.name(), id, n.attribute(id).value()) : parent.find_child([&](const pugi::xml_node& x) { return !x.attribute(id) && xml_equal(x, n); });
+        if (here) return void(parent.insert_copy_after(old, here));
+    }
+    parent.prepend_copy(old);
+}
+}  // namespace
+
+void put_back_gate_ends(const EntityStore& store, const pugi::xml_node& connection, EditedFiles& files) {
+    Editor e(store);
+    e.files = std::move(files);
+    for (std::string_view path : {connection.attribute("path").value(), connection.child("macro").attribute("path").value()}) {
+        const auto names = path_names(path);
+        if (names.size() < 4) continue;
+        std::string zone;
+        for (auto c : e.galaxy().children("connection"))
+            if (std::string_view(c.attribute("ref").value()) == "clusters" && same(c.attribute("name").value(), names[0])) {
+                auto s = named(e.look(c.child("macro").attribute("ref").value()).child("connections"), "connection", "name", names[1]);
+                auto z = named(e.look(s.child("macro").attribute("ref").value()).child("connections"), "connection", "name", names[2]);
+                zone = z.child("macro").attribute("ref").value();
+                break;
+            }
+        const auto file = e.file_of(zone);
+        if (file.empty() || store.own_file(file)) continue;
+        const auto before = store.document(file, false);
+        const auto was = named(named(before->document_element(), "macro", "name", zone).child("connections"), "connection", "name", names[3]);
+        if (!was || named(e.look(zone).child("connections"), "connection", "name", names[3])) continue;
+        put_in_order(e.macro(zone).child("connections"), was, "name");
+    }
+    files = std::move(e.files);
+}
+
+void put_back_with_cluster(const EntityStore& store, const pugi::xml_node& connection, EditedFiles& files) {
+    Editor e(store);
+    e.files = std::move(files);
+    const std::string name = connection.attribute("name").value();
+    auto g = e.galaxy();
+    auto there = [&](const std::string& cluster) {
+        return std::any_of(g.begin(), g.end(), [&](const pugi::xml_node& c) { return std::string_view(c.attribute("ref").value()) == "clusters" && same(c.attribute("name").value(), cluster); });
+    };
+    for (auto c : connection.parent().children("connection")) {
+        const auto [from, to] = joined(c);
+        if ((!same(from, name) && !same(to, name)) || !there(from) || !there(to) || named(g, "connection", "name", c.attribute("name").value())) continue;
+        put_in_order(g, c, "name");
+        put_back_gate_ends(store, c, e.files);
+        g = e.galaxy();
+    }
+    if (store.exists(kGodFile)) {
+        const auto places = e.places_in(connection.child("macro").attribute("ref").value());
+        const auto before = store.document(kGodFile, false), now = store.document(kGodFile);
+        for (auto kind : before->document_element().children())
+            for (auto s : kind.children()) {
+                if (std::count(places.begin(), places.end(), lower(s.child("location").attribute("macro").value())) == 0) continue;
+                if (named(now->document_element().child(kind.name()), s.name(), "id", s.attribute("id").value())) continue;
+                if (auto list = e.root(kGodFile).child(kind.name())) put_in_order(list, s, "id");
+            }
+    }
+    files = std::move(e.files);
+}
+
+ClusterUses cluster_uses(const EntityStore& store, std::string_view which, int lang) {
+    Editor e(store);
+    ClusterUses out;
+    const auto galaxy = store.document(kGalaxyFile), before = store.document(kGalaxyFile, false);
+    const auto of = [](const pugi::xml_document& d) { return named(d.document_element(), "macro", "name", kGalaxyMacro).child("connections"); };
+    const auto g = of(*galaxy), g_before = of(*before);
+    std::map<std::string, std::string> clusters;  // connection -> macro
+    for (auto c : g.children("connection")) {
+        if (std::string_view(c.attribute("ref").value()) != "clusters") continue;
+        const std::string name = c.attribute("name").value(), macro = c.child("macro").attribute("ref").value();
+        clusters.emplace(lower(name), macro);
+        if (out.connection.empty() && (same(name, which) || same(macro, which))) out.connection = name, out.macro = macro;
+    }
+    if (out.connection.empty()) throw MessageError({L("This cluster is not on the map of the main game."), {}});
+    auto name_of = [&](const char* kind, const std::string& id) {
+        const auto d = store.read(*find_entity_kind(kind), id, lang);
+        return ClusterUses::Named{id, d && !d->summary.name.empty() ? d->summary.name : id};
+    };
+    out.name = name_of("cluster", out.macro).name;
+    out.owner = e.brought_by(kGalaxyFile, out.connection).value_or("");
+
+    std::map<std::string, int> elsewhere;  // neighbours, and how many ways else they have
+    for (auto c : g.children("connection")) {
+        const auto [from, to] = joined(c);
+        if (same(from, out.connection) == same(to, out.connection)) continue;
+        ++out.gates;
+        elsewhere.emplace(lower(same(from, out.connection) ? to : from), 0);
+        if (!named(g_before, "connection", "name", c.attribute("name").value())) ++out.own;
+    }
+    for (auto c : g.children("connection")) {
+        const auto [from, to] = joined(c);
+        if (same(from, to) || same(from, out.connection) || same(to, out.connection)) continue;
+        for (auto& end : {from, to})
+            if (auto n = elsewhere.find(lower(end)); n != elsewhere.end()) ++n->second;
+    }
+    for (auto& [n, ways] : elsewhere)
+        if (auto c = clusters.find(n); !ways && c != clusters.end()) out.cut_off.push_back(name_of("cluster", c->second));
+
+    const auto places = e.places_in(out.macro);
+    auto here = [&](std::string_view macro) { return std::count(places.begin(), places.end(), lower(macro)) > 0; };
+    for (auto& p : places) {
+        out.keys.push_back("macro." + p);
+        if (p != places[0] && e.own_place(p) && std::string_view(e.look(p).attribute("class").value()) == "sector") ++out.own;
+    }
+    if (store.exists(kGodFile)) {
+        const auto god = store.document(kGodFile), god_before = store.document(kGodFile, false);
+        for (auto s : god->document_element().child("stations").children("station")) {
+            if (!here(s.child("location").attribute("macro").value())) continue;
+            const std::string id = s.attribute("id").value();
+            out.stations.push_back(name_of("startstation", id));
+            if (!named(god_before->document_element().child("stations"), "station", "id", id)) ++out.own;
+        }
+    }
+    if (store.exists("libraries/jobs.xml"))
+        for (auto j : store.document("libraries/jobs.xml")->document_element().children("job"))
+            for (auto l : j.select_nodes(".//location[@macro]"))
+                if (here(l.node().attribute("macro").value())) {
+                    out.jobs.push_back(name_of("job", j.attribute("id").value()));
+                    break;
+                }
+    if (store.exists("libraries/gamestarts.xml"))
+        for (auto s : store.document("libraries/gamestarts.xml")->document_element().children("gamestart")) {
+            bool begins = false, named_there = false;
+            for (auto a : s.select_nodes(".//@*")) {
+                if (!here(a.attribute().value())) continue;
+                named_there = true;
+                begins |= std::string_view(a.parent().name()) == "location" && a.parent().parent() == s;
+            }
+            if (named_there) (begins ? out.begin : out.starts).push_back(name_of("gamestart", s.attribute("id").value()));
+        }
+    return out;
+}
+
 EditedFiles remove_place(const EntityStore& store, std::string_view macro) {
     Editor e(store);
     if (!e.own_place(macro)) throw Error(std::string(macro) + " is not of this mod: only what it added can be taken out");
@@ -534,7 +788,7 @@ EditedFiles remove_place(const EntityStore& store, std::string_view macro) {
     return std::move(e.files);
 }
 
-EditedFiles take_out_cluster(const EntityStore& store, std::string_view connection, int nth) {
+TakenOut take_out_cluster(const EntityStore& store, std::string_view connection, int nth) {
     Editor e(store);
     auto g = e.galaxy();
     pugi::xml_node cluster;
@@ -544,24 +798,38 @@ EditedFiles take_out_cluster(const EntityStore& store, std::string_view connecti
             if (++of_name; at++ == nth) cluster = c;
     if (!cluster) throw MessageError({L("There is no %1 any more."), {std::string(connection)}});
     const std::string macro = cluster.child("macro").attribute("ref").value();
-    if (e.own_place(macro)) return remove_place(store, macro);
-    g.remove_child(cluster);
-    // what else led there goes only when nothing of that name is left to lead to
-    if (of_name > 1) return std::move(e.files);
+    if (e.own_place(macro)) return {remove_place(store, macro), {}};
+    auto done = [&] { return TakenOut{std::move(e.files), std::vector<std::string>(e.after.begin(), e.after.end())}; };
+    auto leads_there = [&](const pugi::xml_node& c) {
+        const auto [from, to] = joined(c);
+        return same(from, connection) || same(to, connection);
+    };
+    // the project's own sectors there go first, with their files
+    if (of_name == 1) {
+        std::vector<std::pair<std::string, std::string>> own;
+        for (auto c : e.look(macro).child("connections").children("connection"))
+            if (const std::string s = c.child("macro").attribute("ref").value(); std::string_view(c.attribute("ref").value()) == "sectors" && e.own_place(s))
+                own.emplace_back(s, c.attribute("name").value());
+        for (auto& [sector, name] : own) {
+            e.drop_sector(sector);
+            auto list = e.macro(macro).child("connections");
+            list.remove_child(named(list, "connection", "name", name));
+        }
+    }
+    if (const auto owner = e.brought_by(kGalaxyFile, cluster.attribute("name").value()); e.of_a_mod(owner)) e.after.insert(*owner);
+    // with a second cluster of that name left, only the gates go that end at nothing there
+    const bool last = of_name == 1;
+    if (!last) g.remove_child(cluster);
     for (auto c = g.first_child(); c;) {
         auto next = c.next_sibling();
-        const auto from = path_names(c.attribute("path").value()), to = path_names(c.child("macro").attribute("path").value());
-        if ((!from.empty() && same(from[0], connection)) || (!to.empty() && same(to[0], connection))) g.remove_child(c);
+        if (std::string_view(c.attribute("ref").value()) != "clusters" && leads_there(c) &&
+            (last || !e.leads_somewhere(c.attribute("path").value()) || !e.leads_somewhere(c.child("macro").attribute("path").value())))
+            e.drop_gate(c, connection);
         c = next;
     }
-    std::vector<std::string> places = {lower(macro)};
-    for (auto s : e.look(macro).child("connections").children("connection")) {
-        if (std::string_view(s.attribute("ref").value()) != "sectors") continue;
-        const std::string sector = s.child("macro").attribute("ref").value();
-        places.push_back(lower(sector));
-        for (auto z : e.look(sector).child("connections").children("connection")) places.push_back(lower(z.child("macro").attribute("ref").value()));
-    }
-    std::erase(places, "");
+    if (!last) return done();
+    g.remove_child(cluster);
+    const auto places = e.places_in(macro);
     auto stands_there = [&](const pugi::xml_node& s) { return std::count(places.begin(), places.end(), lower(s.child("location").attribute("macro").value())) > 0; };
     bool any = false;
     if (store.exists(kGodFile))
@@ -569,7 +837,7 @@ EditedFiles take_out_cluster(const EntityStore& store, std::string_view connecti
     if (any)
         for (auto s : e.root(kGodFile).select_nodes("*/*[location]"))
             if (stands_there(s.node())) s.node().parent().remove_child(s.node());
-    return std::move(e.files);
+    return done();
 }
 
 bool only_map_additions(const EntityStore& store, const std::string& path, std::vector<MapAddition>& regions) {
@@ -594,7 +862,19 @@ bool only_map_additions(const EntityStore& store, const std::string& path, std::
             c = next;
         }
     }
-    return xml_equal(now.document_element(), store.document(path, false)->document_element());
+    // (a gate that is gone is told by its connection in the galaxy)
+    pugi::xml_document before;
+    before.reset(*store.document(path, false));
+    for (auto m : before.document_element().children("macro")) {
+        auto list = m.child("connections"), left = named(now.document_element(), "macro", "name", m.attribute("name").value()).child("connections");
+        if (!left) continue;
+        for (auto c = list.first_child(); c;) {
+            auto next = c.next_sibling();
+            if (std::string_view(c.attribute("ref").value()) == "gates" && !named(left, "connection", "name", c.attribute("name").value())) list.remove_child(c);
+            c = next;
+        }
+    }
+    return xml_equal(now.document_element(), before.document_element());
 }
 
 }  // namespace x4
