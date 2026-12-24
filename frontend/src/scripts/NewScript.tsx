@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { request } from "../bridge";
 import { scriptDoc } from "../entities/drafts";
-import { gameState } from "../game";
+import { gameLanguage, gameState } from "../game";
 import { t } from "../i18n";
 import { askForMod } from "../shell/ModDialogs";
 import { openDocument } from "../shell/workbench";
@@ -18,6 +18,8 @@ const starts = [
   { id: "repeat", label: "Again and again", help: L("Every so many seconds, as long as the game runs.") },
   { id: "count", label: "A value that changes regularly", help: L("Sets a value at the start and adds to it every so many seconds.") },
   { id: "empty", label: "Empty", help: L("One step without anything in it.") },
+  { id: "order", label: "A new order for ships", help: L("An AI script the player can give as an order: at first it flies to a place and waits there.") },
+  { id: "aiscript", label: "An AI script for others to run", help: L("What a ship or a person does, called by other scripts with \"Run another script\".") },
 ];
 const place = ["mdscript", "cues", "cue", "conditions"];
 const isEvent = (name: string) => name.startsWith("event_");
@@ -43,7 +45,7 @@ export function NewScriptDialog({ onClose }: { onClose: () => void }) {
     setBusy(true);
     try {
       const { id } = await request<{ id: string }>("script.create", {
-        file, start, event, values: start === "event" ? values : Object.fromEntries(Object.entries(numbers).map(([k, v]) => [k, String(v)])),
+        file, start, event, title: name.trim(), lang: gameLanguage(), values: start === "event" ? values : Object.fromEntries(Object.entries(numbers).map(([k, v]) => [k, String(v)])),
       });
       toast(t("Saved to your mod"), { severity: "success" });
       onClose();
@@ -61,7 +63,7 @@ export function NewScriptDialog({ onClose }: { onClose: () => void }) {
       footer={<><Button disabled={busy} onClick={onClose}>{t("Cancel")}</Button><Button variant="primary" disabled={busy || !ready} onClick={() => void create()}>{t("Create script")}</Button></>}>
       <div className="script-new-body">
       <div className="form-row"><span className="form-label">{t("Name")}</span><div className="form-control"><TextField value={name} onChange={setName} autoFocus ariaLabel={t("Name")} /></div></div>
-      <p className="form-note">{file ? t("The file in your mod: %1", `md/${file}.xml`) : t("Only you see it: it names the file in your mod.")}</p>
+      <p className="form-note">{file ? t("The file in your mod: %1", start === "order" ? `aiscripts/order.….${file}.xml` : start === "aiscript" ? `aiscripts/x4k.….${file}.xml` : `md/${file}.xml`) : t("Only you see it: it names the file in your mod.")}</p>
       <div className="section-title script-new-title">{t("What sets it going?")}</div>
       {starts.map((s) => (
         <div key={s.id} className="script-start" data-start={s.id}>

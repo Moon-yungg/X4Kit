@@ -20,6 +20,7 @@ import { kindById, plainEntity, sameValue, useEntities, useKinds, useRemoved, ty
 import { startWidgets } from "./starts";
 import { PlainFields, RowsWidget, widgets } from "./widgets";
 import { ShipView } from "./Mounts";
+import { PaintPreview } from "./paint";
 import { rangeOf } from "./RangeWidget";
 import { shotFieldShown } from "./ShotWidget";
 import { Cards } from "./Cards";
@@ -258,17 +259,20 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
                 : <div className="entity-model"><Suspense fallback={<Skeleton />}><ModelView name={entity.macro} panel={false} range={range} play={play} /></Suspense></div>}
             </Section>
           )}
+          {kindId === "paint" && (
+            <Section title={t("Preview")} className="entity-section entity-section-wide"><PaintPreview value={value} /></Section>
+          )}
           {kind.sections.map((s) => {
             // a macro value the entity does not have at all stays out of the way
             const own = startWidgets[s.widget];
             if (own?.hidden?.(value, game)) return null;
             if (s.widget === "mounts") return null;  // below the 3D model
-            const fields = s.fields.filter((f) => s.widget === "shot" ? shotFieldShown(f.key, value, (k) => entity.game[k]) || f.key in draft.changes : (!f.ifThere || value(f.key).text !== "") && (own || f.type === "rows" || !s.widget || ["price", "place", "colour", "factionlook"].includes(s.widget) || value(f.key).text !== "" || (entity.game[f.key]?.text ?? "") !== ""));
+            const fields = s.fields.filter((f) => s.widget === "shot" ? shotFieldShown(f.key, value, (k) => entity.game[k]) || f.key in draft.changes : (!f.ifThere || value(f.key).text !== "") && (own || f.type === "rows" || !s.widget || ["price", "place", "colour", "factionlook", "paintpattern"].includes(s.widget) || value(f.key).text !== "" || (entity.game[f.key]?.text ?? "") !== ""));
             if (!fields.length) return null;
             const Widget = own?.widget ?? (s.widget ? (widgets[s.widget] ?? RowsWidget) : PlainFields);
             return (
               <Section key={s.id} title={t(s.label)} className={cx("entity-section", !own?.narrow && s.widget !== "owners" && s.fields.some((f) => f.type === "rows") && "entity-section-wide")}>
-                <Widget section={{ ...s, fields }} value={value} game={game} dirty={(k) => k in draft.changes} onChange={change} onChanges={changeAll} sameShot={entity.sameShot} saved={(k) => entity.values[k] ?? { text: "" }} labelOf={labelOf} />
+                <Widget section={{ ...s, fields }} value={value} game={game} dirty={(k) => k in draft.changes} onChange={change} onChanges={changeAll} sameShot={entity.sameShot} saved={(k) => entity.values[k] ?? { text: "" }} labelOf={labelOf} group={entity.summary.group} />
               </Section>
             );
           })}

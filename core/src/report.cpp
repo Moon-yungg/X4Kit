@@ -680,6 +680,7 @@ std::string escaped(std::string_view s) {
 std::string plain(std::string_view s) {
     std::string out;
     for (std::size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '\r') continue;  // as escaped() leaves it out: names that differ by it alone are one
         if (s[i] != '\\' || i + 1 == s.size()) out += s[i];
         else ++i, out += s[i] == 'n' ? '\n' : s[i] == 't' ? '\t' : s[i];
     }

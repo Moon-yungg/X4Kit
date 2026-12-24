@@ -177,8 +177,14 @@ loadout is used as it is; only where a ship is built, a ware with the tag `allow
   c + (1 - c) · quantity (c: its `chance`, 0.9 without), and at least one piece. Single slots need a quantity above 0 or the tag
   `mandatory`. Mirrored slots get the same piece (`59bc40`); once a weapon is a launcher, the other `missile` slots get it, too. Each
   fitting software with 0.9.
-- Not found: what a group's own value is that is held against the group threshold (0.5) of `parameters.xml`; the exact numbers of
-  ammunition and drones.
+- The group threshold (0.5) of `parameters.xml` is held against a constant 1 (`5112c0`): it always passes, and only 1 or more leaves the
+  groups empty (`5060d0`).
+- **Numbers** (all **code**; Q: the quantity with its variation, 0 to 1): a group has max(1, slots · Q, rounded) pieces. Drones: capacity · Q
+  with Q from 0.2 on, cut off (`503570`), spread by the `<unit>` rules of `libraries/loadoutrules.xml`: one for each `important` rule, the rest by weight
+  (`503000`). Deployables and countermeasures: storage · Q, cut off (`5045a0`, `5060d0`), countermeasures all of one type. Missiles: (storage + what
+  the launchers hold themselves) · Q, cut off (`504a90`), one type for each type of launcher. Without variation each type gets its
+  weighted share, at least 1; with it each is there with 0.9 and gets 0.8 to 1 of its share, which comes from a division of whole
+  numbers, so that of several types each often gets 1 missile.
 
 ## In the game
 

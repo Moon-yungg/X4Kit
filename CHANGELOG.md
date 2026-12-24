@@ -3,6 +3,31 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.12]
+
+- AI scripts can be changed, and new ones made: what ships do, what they react to, and orders of your own for the ship's menu. Every
+  part says what it is for, and names of scripts, orders and shared reactions are offered and linked. X4Kit raises the script's
+  version and marks new steps by itself, so ships in a saved game go on where they were; it warns when an edit cannot keep that.
+- Look at cockpits, bridges and rooms from inside: a page of its own under "Ships", and "From inside" in the 3D view of every ship.
+- "Walk around" puts you on foot in there: W A S D to walk, Shift to run, Space to jump, C to crouch, with floors, stairs
+  and walls and at the height and speed of the game; Esc ends it.
+- Fly through every 3D view as in Unreal Engine or Unity: hold the right mouse button, look around with the mouse and fly with W A S D
+  (Q and E down and up, Shift faster, the wheel sets the speed). The view is now shifted with the middle button. "?" shows the keys.
+- Which rooms and corridors are found on whose stations and ships can be changed: "Kinds of rooms" and "Room selections" under "Stations".
+- "Try out": the travel drive speeds up as the game does it.
+- Paints show on a ship of your choice, with every change at once. Their pattern is picked from pictures, its colour with a colour picker.
+- "As ZIP" in "My mod" makes one file of your mod for Nexus, a forum or friends. It holds nothing about your computer.
+- Searching for something of a mod that is installed but not loaded now says so, and why, e.g. another mod it needs is missing.
+- Extra effects of equipment modifications can be added, not only removed: X4Kit offers those that suit the piece. The same goes for
+  other lists that had no "Add", such as the names of a crew role by skill.
+- A number field you empty is "not set" again; it said "This is not a number." before.
+- Large ships and stations show whole in 3D, docking bays included, and in finer detail: what repeats is loaded once. Two of the
+  game's largest stations, which were "too large to show", can be looked at now.
+- Fixed: animations of your own (also those from the webcam) distorted the arms and legs of Split and Teladi. Import such an
+  animation again to get it right.
+- Fixed: headgear and other rigid parts of a character stayed where they were when it moved, in the preview and in the exported file.
+- Corridors and some rooms are no longer hidden inside a pink box in the 3D view.
+
 ## [0.9.11]
 
 - Turrets on small (S) ships can fire. The game gives ships of that size no defence officer, and only that officer gives turrets

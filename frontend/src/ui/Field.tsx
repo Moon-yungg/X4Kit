@@ -128,6 +128,7 @@ export function TextField({ value, onChange, onCommit, multiline, readOnly, disa
 export interface NumberFieldProps {
   value: number | null;  // null: none yet
   onCommit: (value: number) => void;
+  onClear?: () => void;  // the value may be missing: an emptied field takes it away
   min?: number;
   max?: number;
   digits?: number;  // shown with this many decimals; a change below their rounding is no change
@@ -147,7 +148,7 @@ export interface NumberFieldProps {
 // value is taken on blur or Enter, never per keystroke (a controlled type="number" input with `Number(v) || 1` turned
 // "0." into 1 before the 5 could be typed). What cannot be taken - no number, too small, too large, a part of a whole - stays
 // as it was typed, marked, with the reason beneath it; Escape brings the old value back.
-export function NumberField({ value, onCommit, min, max, digits, step, ungrouped, live, disabled, placeholder, title, ariaLabel, id, className, style }: NumberFieldProps) {
+export function NumberField({ value, onCommit, onClear, min, max, digits, step, ungrouped, live, disabled, placeholder, title, ariaLabel, id, className, style }: NumberFieldProps) {
   const [draft, setDraft] = useState<string | null>(null);  // (null: not being typed in, the value shown)
   const focused = useRef(false);
   const [editing, setEditing] = useState(false);  // plain digits while the caret is in it, separators otherwise
@@ -158,7 +159,7 @@ export function NumberField({ value, onCommit, min, max, digits, step, ungrouped
   const format = (n: number | null) => n === null ? '' : formatDecimal(n, digits, undefined, !editing && !ungrouped);
   const whyNot = (text: string): string => {
     const n = parseDecimal(text);
-    if (n === null) return value === null && !text.trim() ? '' : t('This is not a number.');
+    if (n === null) return (value === null || onClear) && !text.trim() ? '' : t('This is not a number.');
     if (min !== undefined && n < min) return t('At least %1.', formatDecimal(min));
     if (max !== undefined && n > max) return t('At most %1.', formatDecimal(max));
     return digits === 0 && !Number.isInteger(n) ? t('Only a whole number.') : '';
@@ -172,7 +173,9 @@ export function NumberField({ value, onCommit, min, max, digits, step, ungrouped
     if (whyNot(draft)) return setChecked(true);
     const n = parseDecimal(draft);
     setDraft(null);
-    if (n !== null && differs(n)) onCommit(n);
+    if (n === null) {
+      if (value !== null) onClear?.();
+    } else if (differs(n)) onCommit(n);
   };
   const nudge = (sign: number) => {
     const base = draft !== null ? (parseDecimal(draft) ?? value ?? 0) : value ?? 0;

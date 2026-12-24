@@ -13,6 +13,7 @@ import { allCommands, shortcutText } from "./commands";
 import { fail } from "./documents";
 import { openMod } from "./ModDialogs";
 import { UpdateSection } from "./updates";
+import { leftWhy } from "./notLoaded";
 
 
 function refusal(what: Refused): string {
@@ -64,15 +65,6 @@ function Folder({ label, hint, place, option, setting, title, busy, onSet }: {
 }
 
 const byName = (a: Installed, b: Installed) => (a.name || a.id).localeCompare(b.name || b.id);
-
-function leftWhy({ why, detail = "" }: NonNullable<Installed["left"]>): string {
-  if (why === "missing") return t("needs %1, which is not installed", detail);
-  if (why === "off") return t("needs %1, which is not loaded either", detail);
-  if (why === "ring") return t("its dependencies go round in a circle");
-  if (why === "double") return t("the same extension is there twice");
-  if (why === "reserved") return t("names beginning with ego_ belong to Egosoft's own extensions");
-  return t("its files cannot be read");
-}
 
 // the extensions X4Kit reads, in the order the game loads them: on or off for X4Kit alone; the game keeps the choice in its
 // own menu. What is not loaded has no place in that order and stands below by name, with the reason when it is switched on

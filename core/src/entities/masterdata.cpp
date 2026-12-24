@@ -124,7 +124,7 @@ static void add_modifications(std::vector<EntityKind>& kinds) {
         {.key = "bonus", .label = L("Extra effects"), .type = FieldType::Rows, .path = "bonus/*",
          .help = L("From these the game draws when a piece is modified. Without any here, the chance above does nothing."),
          .columns = {{.key = "effect", .label = L("Effect"), .type = FieldType::Choice, .path = "name()", .help = L("The game takes only effects that suit what is modified: a weapon, an engine, a shield or a ship."),
-                      .choices = {{"damage", L("Damage")}, {"cooling", L("Cooling")}, {"reload", L("Rate of fire")}, {"speed", L("Speed of the shots")}, {"lifetime", L("Lifetime of the shots")}, {"chargetime", L("Charge time")}, {"mining", L("Mining")}, {"rotationspeed", L("Turn rate")}, {"sticktime", L("Time a mine sticks")}, {"beamlength", L("Length of the beam")}, {"surfaceelement", L("Damage to equipment")}, {"forwardthrust", L("Forward thrust")}, {"strafethrust", L("Sideways thrust")}, {"rotationthrust", L("Turning thrust")}, {"strafeacc", L("Sideways acceleration")}, {"boostacc", L("Boost acceleration")}, {"boostduration", L("Boost duration")}, {"boostthrust", L("Boost thrust")}, {"travelattacktime", L("Travel drive: time to full speed")}, {"travelchargetime", L("Travel drive: charge time")}, {"travelstartthrust", L("Travel drive: thrust at the start")}, {"travelthrust", L("Travel drive: thrust")}, {"capacity", L("Capacity")}, {"rechargerate", L("Recharge rate")}, {"rechargedelay", L("Recharge delay")}, {"maxhull", L("Hull")}, {"drag", L("Drag")}, {"mass", L("Mass")}, {"radarrange", L("Radar range")}, {"radarcloak", L("Harder to see on radar")}, {"countermeasurecapacity", L("Countermeasure storage")}, {"deployablecapacity", L("Deployable storage")}, {"missilecapacity", L("Missile storage")}, {"unitcapacity", L("Drone storage")}}},
+                      .choices = {{"damage", L("Damage"), "Weapons"}, {"cooling", L("Cooling"), "Weapons"}, {"reload", L("Rate of fire"), "Weapons"}, {"speed", L("Speed of the shots"), "Weapons"}, {"lifetime", L("Lifetime of the shots"), "Weapons"}, {"chargetime", L("Charge time"), "Weapons"}, {"mining", L("Mining"), "Weapons"}, {"rotationspeed", L("Turn rate"), "Weapons"}, {"sticktime", L("Time a mine sticks"), "Weapons"}, {"beamlength", L("Length of the beam"), "Weapons"}, {"surfaceelement", L("Damage to equipment"), "Weapons"}, {"forwardthrust", L("Forward thrust"), "Engines"}, {"strafethrust", L("Sideways thrust"), "Engines"}, {"rotationthrust", L("Turning thrust"), "Engines"}, {"strafeacc", L("Sideways acceleration"), "Engines"}, {"boostacc", L("Boost acceleration"), "Engines"}, {"boostduration", L("Boost duration"), "Engines"}, {"boostthrust", L("Boost thrust"), "Engines"}, {"travelattacktime", L("Travel drive: time to full speed"), "Engines"}, {"travelchargetime", L("Travel drive: charge time"), "Engines"}, {"travelstartthrust", L("Travel drive: thrust at the start"), "Engines"}, {"travelthrust", L("Travel drive: thrust"), "Engines"}, {"capacity", L("Capacity"), "Shields"}, {"rechargerate", L("Recharge rate"), "Shields"}, {"rechargedelay", L("Recharge delay"), "Shields"}, {"maxhull", L("Hull"), "Ships"}, {"drag", L("Drag"), "Ships"}, {"mass", L("Mass"), "Ships"}, {"radarrange", L("Radar range"), "Ships"}, {"radarcloak", L("Harder to see on radar"), "Ships"}, {"countermeasurecapacity", L("Countermeasure storage"), "Ships"}, {"deployablecapacity", L("Deployable storage"), "Ships"}, {"missilecapacity", L("Missile storage"), "Ships"}, {"unitcapacity", L("Drone storage"), "Ships"}}},
                      number("min", L("At least"), "@min", L("A factor: 1.2 is 20 % more, 0.8 is 20 % less. For capacities a number of pieces.")),
                      number("max", L("At most"), "@max", L("A factor: 1.2 is 20 % more, 0.8 is 20 % less. For capacities a number of pieces.")),
                      {.key = "weight", .label = L("Weight"), .type = FieldType::Number, .path = "@weight", .help = L("How often this one is drawn, compared to the others."), .fallback = "1", .min = 0, .share = true}}},
@@ -142,8 +142,8 @@ static void add_modifications(std::vector<EntityKind>& kinds) {
             number("hue", L("Hue"), "@hue"), number("saturation", L("Saturation"), "@saturation"), number("brightness", L("Brightness"), "@brightness"),
             number("metal", L("Metallic"), "@metal"), number("smooth", L("Smoothness"), "@smooth"), number("dirt", L("Dirt"), "@dirt"), number("extradirt", L("Extra dirt"), "@extradirt"),
         }},
-        {"pattern", L("Pattern"), "", {
-            {.key = "pattern", .label = L("Picture"), .path = "@pattern"},
+        {"pattern", L("Pattern"), "paintpattern", {
+            {.key = "pattern", .label = L("Picture"), .path = "@pattern", .help = L("Laid over the painted places of the hull in the colour below.")},
             {.key = "red", .label = L("Red"), .type = FieldType::Integer, .path = "@red", .min = 0, .max = 255},
             {.key = "green", .label = L("Green"), .type = FieldType::Integer, .path = "@green", .min = 0, .max = 255},
             {.key = "blue", .label = L("Blue"), .type = FieldType::Integer, .path = "@blue", .min = 0, .max = 255},
@@ -209,12 +209,36 @@ static void add_crews(std::vector<EntityKind>& kinds) {
     job("post", L("Post"), L("Posts"), "libraries/posts.xml", "/posts/post");
 }
 
+// The rooms behind the doors of stations and ships are put there while the game runs: a script asks for a kind of room by tag
+// and race (rooms.xml), and one of its group (roomgroups.xml) is drawn.
+static void add_rooms(std::vector<EntityKind>& kinds) {
+    auto room = list("room", L("Kind of room"), L("Kinds of rooms"), "stations", "Building", "libraries/rooms.xml", "/rooms/room");
+    room.name = "";
+    room.sections = {{"general", L("General"), "", {
+        {.key = "group", .label = L("Drawn from"), .type = FieldType::Ref, .path = "@group", .ref = "roomgroup", .help = L("The selection one room is drawn from when a script asks for this kind.")},
+        {.key = "race", .label = L("Races"), .type = FieldType::Tags, .path = "category/@race", .ref = "race", .help = L("On whose stations and ships it is found."), .bracketed = true},
+        {.key = "tags", .label = L("Tags"), .type = FieldType::Tags, .path = "category/@tags", .help = L("What scripts ask for: room or corridor, and what it is used for, such as bar, office or crewquarters."), .bracketed = true},
+    }}};
+    room.compare = {"group"};
+    kinds.push_back(room);
+
+    auto group = list("roomgroup", L("Room selection"), L("Room selections"), "stations", "Boxes", "libraries/roomgroups.xml", "/groups/group");
+    group.id_attribute = "name";
+    group.name = "";
+    group.sections = {{"rooms", L("Rooms"), "rows", {
+        {.key = "rooms", .label = L("Rooms"), .type = FieldType::Rows, .path = "select", .help = L("One of these is drawn, each as likely as the others."),
+         .columns = {{.key = "macro", .label = L("Room"), .type = FieldType::Ref, .path = "@macro", .ref = "roommodel", .help = L("The room or corridor itself. \"Look at cockpits and rooms\" shows what it looks like.")}}},
+    }}};
+    kinds.push_back(group);
+}
+
 void add_masterdata_kinds(std::vector<EntityKind>& kinds) {
     add_colours(kinds);
     add_loot(kinds);
     add_unlocks(kinds);
     add_modifications(kinds);
     add_crews(kinds);
+    add_rooms(kinds);
 }
 
 }  // namespace x4

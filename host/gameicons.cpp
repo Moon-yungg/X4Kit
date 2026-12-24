@@ -60,7 +60,8 @@ public:
         }
         std::string png;  // empty: no picture
         try {
-            auto icon = index_->find(name);  // (the index never changes once built)
+            // (the index never changes once built); a texture itself instead of an icon's name: "texture:assets\..."
+            auto icon = name.starts_with("texture:") ? x4::IconMatch{nullptr, name, index_->texture_file(name.substr(8))} : index_->find(name);
             if (!icon.file.empty())
                 png = base64(x4::write_png(x4::load_icon(game, icon, static_cast<std::uint32_t>(size))));
         } catch (const x4::Error&) {

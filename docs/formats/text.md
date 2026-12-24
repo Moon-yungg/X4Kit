@@ -13,7 +13,8 @@
 - How DLC and mod texts combine: **offline** for what the installed DLCs do (see below); later-page-wins per `{page,id}`
   when pages repeat is **research** (no repeated page in the data).
 - Fallback language: the game has **none** (**code**): it reads the file of the language set, for each extension
-  `t/0001-lNNN.xml`, else `t/0001.xml`. A mod with only `t/0001-l044.xml` shows `=ReadText...=` to everybody who does not play in
+  `t/0001-lNNN.xml`, else `t/0001.xml`, never both (`14ce190`). The numbers are fixed (`1223e50`, `125bd50`): `t/0002` before the extensions, `t/0001`,
+  then `t/0000` if there; a file with another number is never read, and another `<language id>` inside is only logged. A mod with only `t/0001-l044.xml` shows `=ReadText...=` to everybody who does not play in
   English; its texts belong in a `t/0001.xml` beside it. `pack` makes that file from the pages the mod adds, and
   puts what another language file of the mod lacks into it in English (`fill_languages`, core/src/project.cpp). Egosoft's files miss no id in any language, but where Egosoft has no translation it writes the English text into the file: Bulgarian (359) differs from English in
   only 1 366 of 71 096 texts, Ukrainian (380) in 8 200 (`text 20201 701 --lang 359` reads "Energy Cells"). X4Kit

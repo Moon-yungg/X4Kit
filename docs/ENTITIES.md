@@ -254,10 +254,11 @@ rests on the name; the sign beside it appears only with the mouse over the row, 
 Under every form stands which scripts name the thing ("Used in scripts", SCRIPTS.md).
 
 The game's basic lists are in `core/src/entities/masterdata.cpp` (colours, loot, discounts and commissions, equipment
-modifications, paints, ship selections, crews, roles, posts) and `universe.cpp` (`regionyield`). Each stands in the area
+modifications, paints, ship selections, crews, roles, posts, kinds of rooms and what they are drawn from) and `universe.cpp` (`regionyield`). Each stands in the area
 of its topic; the area `basics` holds only what belongs to none. `rows` may end in `/*/*` where the file names its rows
 after what they do (`equipmentmods.xml`); a list may end in `/*` and have the row's own name as a column, `name()` (the extra
-effects of a modification, `bonus/*`). Not covered: loot written
+effects of a modification, `bonus/*`). A choice with a `group` is offered only for entities of that group (`group_of`): the game's
+file has every extra effect under one of weapon, engine, shield and ship only. Not covered: loot written
 straight into a drop, `diplomacy.xml`, `terraforming.xml`, `experiences.xml`, `parameters.xml`.
 
 ## Versions of the game

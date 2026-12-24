@@ -1,6 +1,7 @@
 #pragma once
-// Freely written scripts: every Mission Director script (md/*.xml, merged) as a text and as cues with their triggers and
-// actions, what they name (wares, factions, sectors ...) and the way back from a thing to the scripts that name it.
+// Freely written scripts: every Mission Director script (md/*.xml, merged) and AI script (aiscripts/*.xml: how ships and
+// people carry out orders) as a text and as cues or sections with their triggers and actions, what they name (wares,
+// factions, sectors ...) and the way back from a thing to the scripts that name it.
 // The missions (x4/mission.h) show what a player notices of some of these scripts; here is all of all of them.
 // docs/SCRIPTS.md
 #include <cstdint>
@@ -9,6 +10,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -68,6 +70,7 @@ struct ScriptProblem {
     std::string message;            // catalog key with %1, %2 for `args`
     std::vector<std::string> args;
     bool known = false;  // the saved script has it as well: not this change's doing
+    bool warning = false;  // allowed by the game, but it upsets saved games (AI scripts)
 };
 struct ScriptAnalysis {
     bool readable = false;  // it is XML; else one problem says where it breaks
@@ -84,7 +87,7 @@ struct ScriptSummary {
     std::string group;   // a catalog key, or an extension's name (`group_key` false)
     bool group_key = true;
     std::string source;  // the extension that brings it; empty: the base game
-    bool ai = false;     // an AI script: shown, not edited
+    bool ai = false;     // an AI script
     bool mission = false, modified = false, own = false;
     std::vector<std::string> missions;  // the names of the missions in it, for the search
 };
@@ -113,7 +116,8 @@ struct ScriptNode {  // an element or a comment, in the script's order
 struct ScriptOp {
     std::string kind;  // "set", "insert", "remove", "move", "duplicate", "rename" (a cue, with what names it)
     std::string at;    // insert: the parent
-    std::string into;  // insert: a part of the cue at `at`, made when it is missing: "conditions", "actions", "cues"
+    std::string into;  // insert: a part of the cue at `at`, made when it is missing: "conditions", "actions", "cues"; of an
+                       // AI script's handler or attention likewise, "interrupts", "params" of the script or its order
     int index = -1;    // insert: before the n-th element; -1: at the end
     std::string name;  // insert: the element; rename: the new name
     std::map<std::string, std::optional<std::string>> values;  // set, insert: attributes; nullopt takes one away
@@ -123,9 +127,10 @@ struct ScriptOp {
 // where a new script begins (docs/SCRIPTS.md, "New scripts")
 struct NewScript {
     std::string file;                 // letters, digits, _
-    std::string start;                // "empty", "start", "event", "repeat", "count"
+    std::string start;                // "empty", "start", "event", "repeat", "count"; AI scripts: "order", "aiscript"
     std::string event;                // event: the element, with its attributes
     std::map<std::string, std::string> values;  // of the event; "interval", "begin", "step" in the others
+    std::string title{};              // order: its name for the player
 };
 
 // a readable name for an element, as a catalog key; empty: it has none
@@ -136,6 +141,7 @@ const char* script_element_label(std::string_view element);
 // what a script names, without its document: kept for every script
 struct ScriptScan {
     std::string name;  // mdscript/@name
+    std::set<std::string> handlers, actions, conditions, orders;  // an AI script's: what its library offers all others, its order
     std::map<std::string, std::map<std::string, std::uint32_t>> names;  // ScriptLiteral::key -> cue -> how often
     std::map<std::string, std::uint32_t> elements;                      // how often each element is used
 };
@@ -193,7 +199,8 @@ public:
         std::string at;  // the element it was about, where it stands now
         std::optional<ScriptProblem> refused;
     };
-    Applied apply(std::string_view text, const ScriptOp& op) const;
+    // `id`: the script the text is of; what an insertion into an AI script needs for saved games is added by it
+    Applied apply(std::string_view text, const ScriptOp& op, std::string_view id = {}) const;
 
     // Turns an edited text into the files to write. `version`: what the text was made from; another script there by now is an
     // Error. Problems that are not `known` are an Error too unless `force`; text that is no script always is.
@@ -202,13 +209,13 @@ public:
         std::string id;
         EditedFiles files;
     };
-    Created create(const NewScript& script) const;
+    Created create(const NewScript& script, int lang = kEnglish) const;  // lang: of the texts it writes
     EditedFiles remove(std::string_view id) const;  // an own script
     EditedFiles revert(std::string_view id) const;  // the game's script without the project's changes
 
     // what the game's schema offers at a place, by element names from the root; ai: the AI scripts' schema
     std::optional<SchemaElement> describe(const std::vector<std::string>& path, bool ai = false) const;
-    std::map<std::string, std::uint32_t> element_counts() const;  // how often the game's MD scripts use each element
+    std::map<std::string, std::uint32_t> element_counts(bool ai = false) const;  // how often the game's scripts use each element
 
     // The scripts that name an entity. Builds the index of all scripts first when it is not there; `wait` false: nullopt
     // while another call builds it
@@ -231,10 +238,13 @@ private:
     std::shared_ptr<const Schema> schema(bool ai) const;
     std::shared_ptr<const ScriptScan> scan(const std::string& path) const;
     bool touched(const std::string& path) const;
+    std::vector<std::pair<SchemaProblem, std::string>> ai_problems(const pugi::xml_document& doc) const;  // with the element's name
     std::vector<std::string> keys_of(std::string_view kind, std::string_view id, std::string* macro) const;
     // problems of `after` that `before` does not have, `known` ones too when asked
     std::vector<ScriptProblem> problems(const pugi::xml_document* before, const pugi::xml_document& after, std::string_view text, bool known) const;
     std::uint32_t own_page() const;
+    Created create_ai(const NewScript& script, const std::string& dir, int lang) const;
+    void refuse_problems(const pugi::xml_document& doc) const;
 
     std::shared_ptr<const MissionStore> missions_;
     std::shared_ptr<const GameFs> game_, base_;

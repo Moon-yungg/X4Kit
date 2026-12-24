@@ -18,7 +18,7 @@ export interface ScriptSummary {
   groupName?: boolean;
   source?: string;
   missions?: string[];
-  ai?: boolean;  // shown, not edited
+  ai?: boolean;  // an AI script: how ships and people carry out orders
   mission?: boolean;
   modified?: boolean;
   own?: boolean;
@@ -31,6 +31,7 @@ export interface Problem {
   message: string;  // catalog key for `args`
   args: string[];
   known: boolean;  // the saved script has it, too
+  warning?: boolean;  // the game allows it, but it upsets saved games
 }
 export interface Thing {
   kind: string;  // an entity kind, "text", "script", "cue", "character"; empty: no page
@@ -65,7 +66,7 @@ export interface ElementHelp {
 export interface ScriptOp {
   kind: "set" | "insert" | "remove" | "move" | "duplicate" | "rename";
   at: string;
-  into?: "conditions" | "actions" | "cues";
+  into?: "conditions" | "actions" | "cues" | "interrupts" | "params";
   index?: number;
   name?: string;
   values?: Record<string, string | null>;
@@ -176,6 +177,7 @@ export function useAnswer<T>(method: string, id: string, text: string | null, wa
 // what the schema has at a place. Steps in steps offer what a step offers: their path is that of the innermost one
 const described = new Map<string, Promise<ElementHelp | null>>();
 export function schemaPath(names: string[]): string[] {
+  if (names[0] === "aiscript") return names;  // (its <library> is no step)
   const cue = Math.max(names.lastIndexOf("cue"), names.lastIndexOf("library"));
   return cue < 0 ? names : ["mdscript", "cues", ...names.slice(cue)];
 }
@@ -183,7 +185,7 @@ export function describe(names: string[]): Promise<ElementHelp | null> {
   const path = schemaPath(names), key = path.join("/");
   let answer = described.get(key);
   if (!answer) {
-    described.set(key, (answer = request<ElementHelp | null>("script.describe", { path })));
+    described.set(key, (answer = request<ElementHelp | null>("script.describe", { path, ai: path[0] === "aiscript" })));
     answer.catch(() => described.delete(key));
   }
   return answer;
@@ -201,12 +203,15 @@ export function useDescribed(names: string[] | null): ElementHelp | null {
   }, [key]);
   return state.key === key ? state.help : null;
 }
-let counts: Promise<Record<string, number>> | null = null;
+const counts: Record<string, Promise<Record<string, number>>> = {};
 // how often the game's scripts use each element: what is common stands first
-export const elementCounts = (): Promise<Record<string, number>> => (counts ??= request<Record<string, number>>("script.counts").catch(() => {
-  counts = null;
-  return {} as Record<string, number>;
-}));
+export const elementCounts = (names: string[]): Promise<Record<string, number>> => {
+  const ai = names[0] === "aiscript";
+  return (counts[String(ai)] ??= request<Record<string, number>>("script.counts", { ai }).catch(() => {
+    delete counts[String(ai)];
+    return {} as Record<string, number>;
+  }));
+};
 
 export const elementName = (n: { name?: string; label?: string }) => {
   const label = n.label || elementWords.get(n.name ?? "");
@@ -281,7 +286,34 @@ export interface CueRow {
   first: number;  // its own elements: nodes[first, last), steps below it left out by `linesOf`
   last: number;
 }
+export const isAi = (nodes: ScriptNode[]) => nodes.find((n) => n.at === "")?.name === "aiscript";
+// An AI script has no steps but sections: the script itself, its order, each of its reactions, what it does while it runs ...
+function sectionsOf(nodes: ScriptNode[]): CueRow[] {
+  const out: CueRow[] = [];
+  const end = (i: number) => {
+    let last = i + 1;
+    while (last < nodes.length && nodes[last].depth > nodes[i].depth) last++;
+    return last;
+  };
+  let group = "", library = -1;
+  nodes.forEach((node, i) => {
+    if (node.at === undefined) return;
+    if (node.depth === 1) group = node.name === "interrupts" ? node.at : "";
+    if (node.depth <= 2) library = node.depth === 2 && group && node.name === "library" ? i : -1;
+    const top = node.depth === 0 || (node.depth === 1 && !/^(documentation|signature)$/.test(node.name!));
+    const inner = (node.depth === 2 && group && node.name === "handler") || (node.depth === 3 && library >= 0);
+    if (top || inner) out.push({ node, level: inner ? 1 : 0, parent: inner ? group : "", first: i + 1, last: end(i) });
+  });
+  return out;
+}
+// the section a place lies in
+export function sectionAt(nodes: ScriptNode[], at: string): string {
+  let found = "";
+  for (const s of sectionsOf(nodes)) if (at === s.node.at || at.startsWith(s.node.at + "/")) found = s.node.at!;
+  return found;
+}
 export function cuesOf(nodes: ScriptNode[]): CueRow[] {
+  if (isAi(nodes)) return sectionsOf(nodes);
   const out: CueRow[] = [];
   const open: CueRow[] = [];
   nodes.forEach((node, i) => {
@@ -296,6 +328,7 @@ export function cuesOf(nodes: ScriptNode[]): CueRow[] {
 // a step's own lines: without its steps below, and without the comments that stand among those
 export function linesOf(nodes: ScriptNode[], cue: CueRow): ScriptNode[] {
   const out: ScriptNode[] = [];
+  if (cue.node.name === "aiscript" || (cue.node.name === "interrupts" && cue.node.depth === 1)) return out;  // (its parts are sections of their own)
   let skip = Infinity;
   for (let i = cue.first; i < cue.last; i++) {
     const n = nodes[i];

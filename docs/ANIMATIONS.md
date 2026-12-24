@@ -50,18 +50,26 @@ voice-lNNN/<page>/lipsync/<id>.xpm   the lip sync of each spoken line
 
 What X4.exe 9.00 does with them (**code** unless marked; the sums are in formats/xsm.md, "In the game"):
 
-- **Defaults** of `<animation>` (`3758d0`): `reposition` 1, `retargetanim` 1, `mix` 0, `lookat` 1, `<offset initial>` 0; `carry` 0 (**guess**,
-  the default was not visible). Without `ref`, `type` is the name and `name` the file. The second `<animation>` of a name is skipped;
+- **Defaults** of `<animation>` (`3758d0`): `reposition` 1, `retargetanim` 1, `mix` 0, `lookat` 1, `<offset initial>` 0; `carry` 0. Without `ref`, `type` is the name and `name` the file. The second `<animation>` of a name is skipped;
   `<overrideanimations>` replaces one.
 - **Bodies of other sizes**: the lengths of the bones are the character's, the angles the file's, unless `retargetanim="false"`.
   The height of the hips stays the file's.
-- **Blending**: a sequence fades in over the transition's `blendtime`, or 0.5 s when that is missing or 0, and only with
-  `reposition` on. One that is not looped stays on its last frame. `mix` of an `<animation>` does **not** count when a sequence
+- **Blending** (`15c54d0`, `15c5660`): a sequence fades in over the transition's `blendtime`, or 0.5 s when that is **missing**; an explicit 0
+  is a hard cut (`3741f0`, `380ef0`). The weight grows in a straight line; positions and scales are mixed linearly, rotations as a
+  normalized mix. It is a hard cut, too, when no sequence plays yet, when `reposition` is off, when the new animation has an
+  `<offset initial="1">` that is not zero, and when the one before had an offset without `initial` (`37b7d0`, `37d310`, `12a4c20`). An
+  `<emotion>` fades in and out over `blendintime` and `blendouttime`, 0.5 s each when not given.
+- **The end**: one that is not looped stays on its last frame, a gesture (`.xsm` emotion) as well: it does not fade out by itself, but goes when
+  the next animation of the body has its full weight. So an own gesture ends in the pose it began with. A loop jumps from its
+  last frame to its first (`15c5880`): both must be the same, which `loop_clip` does.
+- `mix` of an `<animation>` does **not** count when a sequence
   plays it (`37b7d0`), only for tentacles (`380ef0`). An `<emotion>`'s `mix` counts for `.xpm`; an `.xsm` emotion is always mixed.
 - **Mixed** means that the bones the file names are overwritten, resting ones too. So a gesture must hold only the bones it moves.
 - **Faces**: lip sync (priority 110) lies over emotions (90; the ones the game picks at random 80) and leaves the shapes it does
   not name.
-- **Travel over the floor**: with `reposition="false"` it moves the character, so a walk's speed comes from its file; else it
+- **Travel over the floor**: with `reposition="false"` it moves the character, so a walk's speed comes from its file, played as much
+  faster or slower as the speed wanted differs from that of the race in `libraries/races.xml` (`6c2cf0`, `6be560`; Argon, Split and Terran: 0.8,
+  1.15 and 2.6 m/s for a slow walk, a walk, a run): a replaced walk is as fast as meant only when its file travels at that speed. Else it
   stays in the pose, and `<offset>` (in cm) moves the character.
 - `carry="0"` with something in the hand: a looped, mixed hand animation is laid over it (`37b7d0`). `lookat` sets a mark on the
   body; what reads it was not followed.
@@ -114,6 +122,10 @@ Other kinds of character need a name of their own each (research: the game looks
    direction says nothing). The hips go where the file's go, scaled by the leg length (hips over feet at rest). Each leg is
    then solved (two bones, the knee in the plane it bends in) so that the ball of the foot is where the file's is, scaled:
    what stands still in the file stands still here.
+   **Twist helpers** (Split, Teladi: `LUpArmTwist`, `L ForeTwist`, `LThighTwist`, `LCalfTwist`, each with a `...1` below it)
+   carry the flesh but are siblings of the limb, so no parent moves them. Measured in the game's own animations: a helper
+   points exactly as its limb and takes the limb's turn about its length by thirds (upper arm, thigh, calf: a third, then
+   two; forearm: the hand's turn, a third, then two). The import writes them so.
 4. Trimming, speed, loop (the last seconds lead over to the beginning: a turn and a shift that grow smoothly; a body that
    travels keeps its travel), travel (as in the file, on the spot, as far as the game's), then keys that lie on the line
    between their neighbours within 0.02 degrees and 0.0001 m are dropped.
@@ -152,11 +164,12 @@ x4kit-cli pack testmod testmod_built
    back): steps do not slide, they do not walk on the spot or float.
 3. The debug log names no missing animation or bone (`x4kit-cli log`).
 4. What X4.exe says and the game should show: women with the men's file keep their own bone lengths; a 2 s idle fades into
-   the next over the transition's `blendtime`, else 0.5 s; a replaced walk is as fast as its file.
+   the next over the transition's `blendtime`, else 0.5 s; a replaced walk is as fast as its file when that travels at the race's speed.
 
 ## Open
 
-- What the game asks before `reposition="false"` moves a character (formats/xsm.md), and what reads the mark of `lookat`.
+- What reads the mark of `lookat`.
+- A warning when an own gesture does not end where it began, and when an own walk travels at another speed than its race.
 - FBX input: glTF only here; the model import layer is to hand FBX scenes to `import_clip`.
 - Motion events (4 old files) are kept, not shown.
 
@@ -267,11 +280,14 @@ from a game head with known shapes (`scripts/re/capture/clip.js`).
   line is a file of its own: a replacement needs all four (the filters would have to be made, e.g. with ffmpeg).
 - Replacing a voice: the same paths in the mod's `subst/` (as the lip sync), the lip sync made from the new recording;
   the recorder could record the microphone in the same take (it asks for none today).
+- A line is a sound of `libraries/sound_library.xml`, `<page>_<kind>` (a fifth kind there is `normal_npc`); its `<sample start="voice\...">` names the folder,
+  where a leading `voice` becomes `voice-lNNN` (`561450`, `128c9c0`, `14ee710`; **code**). A new page needs these entries, or the game writes a line into the
+  log and stays silent (`14e9030`).
 - A new line: a text on a page with `voice="yes"` (a new id on an existing voice's page, or a page of the mod), its four
   `.ogg` and the lip sync under the mod's own new paths (into `subst_01`: the game asks for the plain path, and files of `ext_01` are only found
   below `extensions/<mod>/`; **code**, `37c760`, `125cc70`), and a script that
-  says it: MD `<speak actor="..." page="..." line="..."/>` or `libraries/voicesequences.xml`. The code was read for the lip sync;
-  where the game looks for the `.ogg` was not traced, that the same holds is a **guess**.
+  says it: MD `<speak actor="..." page="..." line="..."/>` or `libraries/voicesequences.xml`. The `.ogg` is opened by the same function
+  as the lip sync (`14ce190`; **code**).
 - Which lip sync file the game takes (**code**, `37c760`, `14ee710`, `125cc70`, `14ce190`): `voice-lNNN/<page>/lipsync/<id>.xpm`, NNN the
   language of the voices. For texts with forms by gender first the name with the suffix `fp`, `fs`, `fr` or `ft` (player, speaker,
   recipient, third), then without; each first with `-lNNN` of the game's language, then without. No other language is tried. The

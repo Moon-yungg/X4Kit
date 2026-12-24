@@ -12,6 +12,7 @@
 #endif
 
 #include "check.h"
+#include "x4/inflate.h"
 #include "x4/blender.h"
 #include "x4/catalog.h"
 #include "x4/extension.h"
@@ -191,6 +192,37 @@ TEST(pack_refuses_xml_the_game_cannot_load) {
     f.put("m/libraries/wares.xml", "<diff><!-- a -- b --></diff>");
     CHECK(refusal([&] { x4::pack_project(f.root / "m", f.root / "out"); }).contains("wares.xml:1:"));
     CHECK(!std::filesystem::exists(f.root / "out/m"));
+}
+
+TEST(zip_of_a_mod_to_hand_on) {
+    Folder f;
+    f.put("src/my_mod/content.xml", "<content id='my_mod' version='105'/>");
+    f.put("src/my_mod/ui.xml", "<addon name='z'/>");
+    f.put("src/my_mod/libraries/wares.xml", "<diff/>");
+    const auto z = x4::zip_project(f.root / "src/my_mod", f.root / "out");
+    CHECK_EQ(z.file.filename().string(), std::string("my_mod-1.05.zip"));
+    CHECK_EQ(z.files, std::size_t(4));  // content.xml, the catalog's two, ui.xml
+    const auto bytes = f.get("out/my_mod-1.05.zip");
+    CHECK_EQ(z.bytes, std::uint64_t(bytes.size()));
+    CHECK(bytes.starts_with("PK\3\4") && bytes.contains("my_mod/content.xml") && bytes.contains("my_mod/ext_01.dat"));
+    CHECK(!bytes.contains(".x4kit"));  // nothing of X4Kit's own, nothing about the author's computer
+    // the first file, unpacked again
+    auto field = [&](std::size_t at, int n) {
+        std::uint32_t v = 0;
+        for (int i = n; i-- > 0;) v = v << 8 | static_cast<std::uint8_t>(bytes[at + i]);
+        return v;
+    };
+    const std::size_t data = 30 + field(26, 2);
+    const auto text = x4::raw_inflate({reinterpret_cast<const std::uint8_t*>(bytes.data()) + data, field(18, 4)}, field(22, 4));
+    CHECK_EQ(std::string(text.begin(), text.end()), std::string("<content id='my_mod' version='105'/>"));
+    // one that is there stays
+    CHECK_EQ(x4::zip_project(f.root / "src/my_mod", f.root / "out").file.filename().string(), std::string("my_mod-1.05 (2).zip"));
+    std::size_t left = 0;
+    for ([[maybe_unused]] auto& e : std::filesystem::directory_iterator(f.root / "out")) ++left;
+    CHECK_EQ(left, std::size_t(2));
+    // not into the mod itself: the next build would hold it
+    CHECK_THROWS(x4::zip_project(f.root / "src/my_mod", f.root / "src/my_mod/sub"));
+    CHECK(!std::filesystem::exists(f.root / "src/my_mod/sub"));
 }
 
 TEST(pack_and_install_leave_the_source_alone) {

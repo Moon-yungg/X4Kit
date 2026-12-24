@@ -138,7 +138,7 @@ describe("flight", () => {
       for (let i = 0; i < seconds * 100; ++i) m = fly(f, m, { ...on, throttle: 0, travel: true }, 0.01);
       return m.speed;
     };
-    // faster from the first moment, without a rest at the usual top speed, and there after charge + attack
+    // faster from the first moment, without a rest at the usual top speed, and there after the charge and the even rise
     expect(travel(1)).toBeGreaterThan(0);
     const early = travel(4);
     expect(early).toBeLessThan(travel(1));

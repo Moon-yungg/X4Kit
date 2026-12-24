@@ -75,5 +75,16 @@ pefile capstone numpy` and `X4EXE=<a copy of X4.exe>`; addresses are RVAs of tha
 | EMotionFX: a bone with retargeting, without a track | `15b9040`, `15c1270` | |
 | EMotionFX: root motion, its root | `15cc8a0`, `15c5230`; `12a0c40`, `159a670` | `reposition` |
 | EMotionFX: face shapes, reader of `.xpm` | `15cc190`, `1590010` | |
+| AI script: files, reading, orders, reactions | `1068030`, `12483a0`; `10689d0`, `1071e00`; `1070fe0`; `1070c70`, `1071700`, `106d370` | "Skipping AI script" |
+| AI script: which actions stand where, attention | `1074710`, `b61ec0`; `1074970`, `b5a050` | "non-existing label" |
+| AI script in a saved game: written, read, patches | `b5a8b0`, `b5a180`; `1066cc0`, `1069120`, `106b0d0` | "Invalid blocking action index" |
+| AI script: what `refreshai` compares | `1074050`, `106c790` | "aicompat" |
+| travel and boost: speed limit, acceleration, taken by the motion | `6d9b90`, `6d9b40`, `6d9be0`, `6d9c80`; `6d8bc0`, `6d8c20`; `7d5e10` | called from `6dc730` |
+| throttle as a mode | `ea77f0`, `d8c770` | |
+| loadout: drones, deployables, countermeasures, missiles | `503570`, `503000`; `5045a0`; `5060d0`; `504a90` | `loadoutrules.xml` |
+| HUD scenes: `.bgf`, `.bsg` | `13a5070`; `13a9a40`, `13bb7c0`, `13bba60` | "AnarkBGF" |
+| sound of a spoken line | `561450`, `14e9030`, `128c9c0`, `14ee710` | "voice-l" |
+| character: blending; walking speed; agent of the crowd | `15c54d0`, `15c5660`; `6be560`; `55e1c0`, `1086af0` | |
+| crew in a saved game | `448be0`, `6c8ff0`, `7b7dc0`; written `6c9230` | |
 | EMotionFX: nodes of an actor, a new actor instance | `15a9470`, `1593ab0` | level masks |
 | lip sync: name of a line's file | `14ee710`, `125cc70` | "lipsync" |

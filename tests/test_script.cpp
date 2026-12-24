@@ -47,6 +47,36 @@ const char* kSchema = R"~(<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
 <xs:element name="mdscript"><xs:complexType><xs:sequence><xs:element name="cues" type="cues"/></xs:sequence><xs:attribute name="name"/></xs:complexType></xs:element>
 </xs:schema>)~";
 
+const char* kAiSchema = R"~(<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+<xs:group name="actions"><xs:sequence><xs:choice minOccurs="0" maxOccurs="unbounded">
+  <xs:element name="set_value"><xs:complexType><xs:attribute name="name" use="required"/></xs:complexType></xs:element>
+  <xs:element name="debug_text"><xs:complexType><xs:attribute name="text"/><xs:attribute name="chance"/></xs:complexType></xs:element>
+  <xs:element name="wait"><xs:complexType><xs:attribute name="exact"/><xs:attribute name="sinceversion"/></xs:complexType></xs:element>
+  <xs:element name="run_script"><xs:complexType><xs:attribute name="name" use="required"/><xs:attribute name="sinceversion"/></xs:complexType></xs:element>
+  <xs:element name="label"><xs:complexType><xs:attribute name="name" use="required"/></xs:complexType></xs:element>
+  <xs:element name="resume"><xs:complexType><xs:attribute name="label"/></xs:complexType></xs:element>
+  <xs:element name="do_if"><xs:complexType><xs:group ref="actions"/><xs:attribute name="value"/></xs:complexType></xs:element>
+</xs:choice></xs:sequence></xs:group>
+<xs:complexType name="part"><xs:group ref="actions"/><xs:attribute name="name"/><xs:attribute name="ref"/></xs:complexType>
+<xs:complexType name="handler"><xs:sequence><xs:element name="conditions" minOccurs="0"><xs:complexType><xs:choice maxOccurs="unbounded"><xs:element name="event_object_attacked"><xs:complexType><xs:attribute name="object" use="required"/></xs:complexType></xs:element></xs:choice></xs:complexType></xs:element>
+  <xs:element name="actions" type="part" minOccurs="0"/></xs:sequence><xs:attribute name="ref"/><xs:attribute name="name"/><xs:attribute name="consume"/></xs:complexType>
+<xs:complexType name="params"><xs:sequence><xs:element name="param" minOccurs="0" maxOccurs="unbounded"><xs:complexType><xs:sequence><xs:element name="patch" minOccurs="0"><xs:complexType><xs:attribute name="value"/><xs:attribute name="sinceversion"/></xs:complexType></xs:element></xs:sequence>
+  <xs:attribute name="name" use="required"/><xs:attribute name="default"/><xs:attribute name="comment"/></xs:complexType></xs:element></xs:sequence></xs:complexType>
+<xs:element name="aiscript"><xs:complexType><xs:sequence>
+  <xs:choice minOccurs="0"><xs:element name="order"><xs:complexType><xs:sequence><xs:element name="params" type="params" minOccurs="0"/></xs:sequence><xs:attribute name="id" use="required"/></xs:complexType></xs:element><xs:element name="params" type="params"/></xs:choice>
+  <xs:element name="interrupts" minOccurs="0"><xs:complexType><xs:sequence><xs:element name="library" minOccurs="0"><xs:complexType><xs:choice minOccurs="0" maxOccurs="unbounded"><xs:element name="handler" type="handler"/><xs:element name="actions" type="part"/></xs:choice></xs:complexType></xs:element>
+    <xs:element name="handler" type="handler" minOccurs="0" maxOccurs="unbounded"/></xs:sequence></xs:complexType></xs:element>
+  <xs:element name="init" type="part" minOccurs="0"/>
+  <xs:element name="attention" minOccurs="0" maxOccurs="unbounded"><xs:complexType><xs:sequence><xs:element name="actions" type="part"/></xs:sequence><xs:attribute name="min" use="required"/></xs:complexType></xs:element>
+</xs:sequence><xs:attribute name="name" use="required"/><xs:attribute name="version"/></xs:complexType></xs:element>
+</xs:schema>)~";
+const char* kFly = "aiscripts/order.fly.xml";
+const char* kFlyText = R"~(<aiscript name="order.fly" version="4">
+  <order id="Fly"><params><param name="to" default="null"/></params></order>
+  <interrupts><library><handler name="Shared"><conditions><event_object_attacked object="this"/></conditions></handler></library><handler ref="Shared"/></interrupts>
+  <attention min="unknown"><actions><label name="start"/><wait exact="1s"/><do_if value="$to"><run_script name="'order.get'"/></do_if><resume label="start"/></actions></attention>
+</aiscript>)~";
+
 struct World {
     std::filesystem::path root;
     std::shared_ptr<const x4::GameFs> game, base;
@@ -68,6 +98,8 @@ struct World {
         add("libraries/factions.xml", "<factions><faction id='argon' name='Argon'/></factions>");
         add("libraries/jobs.xml", "<jobs><job id='argon_job' name='Argon job'/></jobs>");
         add("libraries/md.xsd", kSchema);
+        add("libraries/aiscripts.xsd", kAiSchema);
+        add(kFly, kFlyText);
         x4::write_catalog(root / "01.cat", in);
         put("mod/content.xml", "<content id='mod'/>");
         open();
@@ -298,6 +330,77 @@ TEST(script_saved_as_a_patch) {
     CHECK(!error_of([&] { w.store().edit("aiscripts/order.get.xml", "<aiscript/>", "", true); }).empty());
     w.save(w.store().revert(kStoryId));
     CHECK(!w.store().find(kStoryId, x4::kEnglish)->modified);
+}
+
+TEST(script_ai) {
+    World w;
+    auto source = w.store().source(kFly);
+    auto analyze = [&](const std::string& text) { return w.store().analyze(kFly, text, x4::kEnglish).problems; };
+    auto place = [&](const std::string& text, std::string_view name) {
+        for (auto& n : w.store().outline(text, x4::kEnglish))
+            if (n.name == name) return n.at;
+        return std::string();
+    };
+    CHECK(analyze(source.text).empty());
+    // what it calls by name leads to the script that has it
+    const auto a = w.store().analyze(kFly, source.text, x4::kEnglish);
+    CHECK(a.things.contains("aiscript.order.get") && a.things.at("aiscript.order.get").id == "aiscripts/order.get.xml" && a.things.contains("aihandler.Shared"));
+    CHECK_EQ(w.store().uses("script", "aiscripts/order.get.xml", x4::kEnglish)->scripts.size(), std::size_t(1));
+    CHECK(!w.store().describe({"aiscript", "interrupts", "handler"}, true)->attributes[0].choices.empty());
+    auto with = [&](std::string_view from, std::string_view to) {
+        auto t = source.text;
+        t.replace(t.find(from), from.size(), to);
+        return t;
+    };
+    // names nobody has, places that are not there
+    for (auto& bad : {with("ref=\"Shared\"", "ref=\"Gone\""), with("'order.get'", "'order.none'"), with("resume label=\"start\"", "resume label=\"end\"")}) {
+        const auto p = analyze(bad);
+        CHECK(p.size() == 1 && !p[0].known && !p[0].warning);
+    }
+    // an action that takes time: as typed it upsets saved games, put in by X4Kit it says since when it is there
+    const auto typed = analyze(with("<wait exact=\"1s\"", "<wait exact=\"2s\"/><wait exact=\"1s\""));
+    CHECK(typed.size() == 1 && typed[0].warning && typed[0].args == std::vector<std::string>{"5"});
+    CHECK(analyze(with("exact=\"1s\"", "exact=\"2s\"")).empty());
+    CHECK(analyze(with("<resume", "<debug_text text=\"'x'\"/><resume")).empty());
+    const auto gone = w.store().apply(source.text, op("remove", place(source.text, "wait")), kFly);
+    CHECK(!gone.refused && analyze(gone.text).size() == 1 && analyze(gone.text)[0].warning);
+    auto o = op("insert", "2");
+    o.into = "actions";
+    o.name = "wait";
+    o.values["exact"] = "3s";
+    auto r = w.store().apply(source.text, o, kFly);
+    CHECK(!r.refused && r.text.find("sinceversion=\"5\"") != std::string::npos && r.text.find("version=\"5\"") != std::string::npos && analyze(r.text).empty());
+    r = w.store().apply(r.text, op("duplicate", place(r.text, "do_if")), kFly);  // still the same version
+    CHECK(!r.refused && r.text.find("\"6\"") == std::string::npos && analyze(r.text).empty());
+    // a parameter of the order, for orders given before
+    o = op("insert", "0");
+    o.into = "params";
+    o.name = "param";
+    o.values = {{"name", "slow"}, {"default", "false"}};
+    r = w.store().apply(r.text, o, kFly);
+    CHECK(!r.refused && r.text.find("<patch value=\"false\" sinceversion=\"5\"") != std::string::npos);
+    // a reaction by its event, behind the others
+    o = op("insert", "");
+    o.into = "interrupts";
+    o.name = "event_object_attacked";
+    o.values = {{"object", "this"}};
+    r = w.store().apply(r.text, o, kFly);
+    CHECK(!r.refused && r.at == "1/2" && r.text.find("<handler consume=\"false\">") != std::string::npos);
+    // (its <library> is no step: a name in it is not made up or renamed)
+    w.save(w.store().edit(kFly, r.text, source.version, false));
+    const auto patch = w.file("mod/aiscripts/order.fly.xml");
+    CHECK(patch.find("<diff>") != std::string::npos && patch.find("order.get") != std::string::npos && patch.find("Shared") == std::string::npos);
+    CHECK_EQ(w.store().source(kFly).text, r.text);
+    CHECK(!error_of([&] { w.store().edit(kFly, "<mdscript name='order.fly'/>", w.store().source(kFly).version, true); }).empty());
+    w.save(w.store().revert(kFly));
+    CHECK(!w.store().find(kFly, x4::kEnglish)->modified);
+    // a new one, its name the project's
+    const auto made = w.store().create({"Home", "aiscript", {}, {}});
+    CHECK_EQ(made.id, std::string("extensions/mod/aiscripts/x4k.mod.home.xml"));
+    w.save(made.files);
+    CHECK(w.store().find(made.id, x4::kEnglish)->own);
+    CHECK(!error_of([&] { w.store().create({"Home", "aiscript", {}, {}}); }).empty());
+    w.save(w.store().remove(made.id));
 }
 
 TEST(script_uses) {

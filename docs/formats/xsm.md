@@ -76,8 +76,12 @@ scale rotations at 20 bytes, which matches 146 game files exactly. The game cann
   plays no skeletal motion at all (`12a4c20`).
 - **Travel** (`15cc8a0`, `15c5230`, `37b7d0`): with `reposition` true (the default) it stays in the pose, and `<offset>` moves the
   character afterwards (`initial="1"`: before the start). With `reposition="false"` (54: data) it is taken out of the pose and moves
-  the character, but only while the character passes a check whose meaning is not known (**guess**: that it walks by itself);
-  else it counts as true. The walking code (`6c2cf0`) reads the place after the animation, so a walk's speed comes from its file.
+  the character, on all three axes, but only while the character is an agent of the crowd that walks the room's navigation mesh
+  (`37b7d0`, `55e1c0`, `1086af0`) and is an NPC or the player; else it counts as true. So on a seat, in a cockpit or in a room without
+  such a mesh it moves nobody (**guess**, from that check). Walking plays the file at the wanted speed / the race's speed in
+  `libraries/races.xml` (`6c2cf0`, `6be560`).
+- **No inverse kinematics** in the retargeting: with other proportions feet slide and hands miss what they reach for (later steps were
+  not followed).
 - **Lip sync and faces** (`15cc190`, `1590010`): a shape **without** phonemes takes the track of its name, in a lip sync file as
   well. A shape **with** phonemes takes only sounds: the average of all tracks that share one with it and have keys, 0 when there
   is none. A shape that `<facemods>` sets is skipped. A lip sync file is `.xpm`, shapes only: nothing in it turns the head

@@ -15,6 +15,7 @@
 //                                       field does not happen by itself: Enter commits it)
 //   ["text", "monaco"]                  prints that editor's text
 //   ["drag", selector, dx, dy]         press, move and release the page's mouse there (0, 0: a real click)
+//   ["fly", selector, dx, dy, codes, ms]  the right button held in a 3D view: looks around by dx, dy, then keys held
 //   ["eval", "js expression"]           prints the JSON result
 //   ["text", selector]                  prints the element's innerText
 //   ["screenshot", "file.png"]          the page as PNG
@@ -165,6 +166,18 @@ try {
       if (a[1] || a[2]) for (let i = 1; i <= 8; i++) await mouse("mouseMoved", x + (a[1] * i) / 8, y + (a[2] * i) / 8, 1);
       await mouse("mouseReleased", x + (a[1] ?? 0), y + (a[2] ?? 0), 0);
       console.log(`drag ${a[0]}: ok`);
+    } else if (cmd === "fly") {
+      const [x, y] = await evalPage(`(() => { const r = document.querySelector(${JSON.stringify(a[0])}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+      const mouse = (type, px, py, buttons) => send("Input.dispatchMouseEvent", { type, x: px, y: py, button: "right", buttons, clickCount: 1 });
+      const keys = [a[3] ?? []].flat(), key = (type) => keys.reduce((p, code) => p.then(() => send("Input.dispatchKeyEvent", { type, code, key: code.slice(3).toLowerCase(), windowsVirtualKeyCode: code.charCodeAt(code.length - 1) })), Promise.resolve());
+      await send("Emulation.setFocusEmulationEnabled", { enabled: true });
+      await mouse("mousePressed", x, y, 2);
+      for (let i = 1; i <= 8; i++) await mouse("mouseMoved", x + (a[1] * i) / 8, y + (a[2] * i) / 8, 2);
+      await key("rawKeyDown");
+      await sleep(a[4] ?? 500);
+      await key("keyUp");
+      await mouse("mouseReleased", x + a[1], y + a[2], 0);
+      console.log(`fly ${a[0]}: ok`);
     } else if (cmd === "focus") {
       // the page believes its window has the focus (popups such as Monaco's suggestions need it); the real focus stays where it is
       await send("Emulation.setFocusEmulationEnabled", { enabled: true });

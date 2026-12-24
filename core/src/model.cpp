@@ -345,7 +345,7 @@ struct Loader {
         // ("geometryinvisible": 127 parts of game 8.00, bounding boxes, dummies and triggers)
         p.invisible = tags.contains("collisiononly") || tags.contains("geometryinvisible") || normalize_path(p.name).starts_with("triggerpart") ||
                       normalize_path(p.name).starts_with("damagearea");
-        for (auto shadow : {"shadow_box", "shadowbox", "shadowcaster", "shadow_catcher", "shadowcatcher"})
+        for (auto shadow : {"shadow_box", "shadowbox", "shadowcaster", "shadwocaster", "shadow_catcher", "shadowcatcher"})
             if (normalize_path(p.name).find(shadow) != std::string::npos) p.invisible = true;
         p.uv_animations = read_uv_animations(con.node, part);
         pugi::xml_node lods = part.child("lods");
@@ -548,6 +548,30 @@ Model load_model(const GameFs& fs, const AssetIndex& ix, std::string_view name, 
     l.check_choices(*c);
     l.connect(mac, *c, {}, {}, l.root_loadout(mac), 0);
     return std::move(l.model);
+}
+
+std::optional<std::array<float, 3>> inside_view(const GameFs& fs, const pugi::xml_node& component) {
+    const std::string_view cls = component.attribute("class").value();
+    const bool room = cls == "room";
+    if (!room && cls != "cockpit" && !cls.starts_with("ship_")) return std::nullopt;
+    ComponentDoc c;
+    c.node = component;
+    c.ready = ready_places(fs, component);
+    place_connections(c);
+    const ComponentDoc::Connection *seat = nullptr, *stand = nullptr, *head = nullptr;
+    for (auto& con : c.connections) {
+        const auto tags = words(con.node.attribute("tags").as_string());
+        // the game hangs the cockpit where the pilot's eyes are. Some bridges have it at their origin, under the floor: there it is
+        // the one who stands at the controls
+        if (!room && !seat && tags.contains("cockpit") && con.world.pos != std::array<float, 3>{}) seat = &con;
+        if (!room && !head && tags.contains("player")) head = &con;  // (behind the seat, on a bridge under the ceiling: better than nothing)
+        if (tags.contains("npc") && (room || tags.contains("pilot")) && (!stand || (!words(stand->node.attribute("tags").as_string()).contains("stand") && tags.contains("stand")))) stand = &con;
+    }
+    if (seat) return seat->world.pos;
+    if (!stand) return head ? std::optional(head->world.pos) : std::nullopt;
+    auto at = stand->world.pos;
+    at[1] += 1.7f;  // (the place is the floor under the feet)
+    return at;
 }
 
 EquipmentSlots equipment_slots(const GameFs& fs, const AssetIndex& ix, std::string_view name, const std::string& loadout,

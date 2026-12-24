@@ -136,7 +136,7 @@ geometry is 106 MB; as text in a message it took about 1.3 s longer to show (23 
 | `project.close` | | `true`; the game reloads without it |
 | `project.author` | `{path, text, was}` | `{ops, file, written, taken, removed?, created?}` (`removed`: back at the game's own, the earlier patch is gone): the mod's patch for `path` so that it gives `text`; operations of the author's that still fit stay as written, comments and `if` too. `was`: the merged text the edit was made from. A stale one, or a patch file that came or went on disk since, is refused; without `was` an edit that takes out the author's operations is, too. A path nobody has becomes a new file; the game view reloads |
 | `project.check` | | `{loadPosition, loadCount, applied, errors, ownFiles, files[], overlaps[], problems[]}` (as `x4kit-cli check`; a problem `contradiction` names an entity's field and carries `message: {text, args}`) |
-| `project.pack` | `{out}` | `{folder, ext, subst, loose}` (as `x4kit-cli pack`) |
+| `project.pack` | `{out, zip?}` | `{folder, ext, subst, loose}` (as `x4kit-cli pack`); with `zip` `{file, files, bytes}` |
 | `files.icon` | `{name, directory}` | `{width,height,rgba}` (base64) or null |
 | `files.search` | `{query, limit?, mine?}` | `{total, results[]}`: virtual paths containing the text, name hits and short paths first; at most 10 000 (the page scrolls them virtually) |
 | `hover.info` | `{word, lang}` | the code editor's hover: `{kind:"text", ref, text}` for `{page,id}`, `{kind:"macro", name, path, exists, owner, class, component, display}` or `{kind:"component", ...}` via the merged macro/component index (built once per game view), or null |
@@ -188,7 +188,8 @@ geometry is 106 MB; as text in a message it took about 1.3 s longer to show (23 
 | `character.update` | `{id, changes: {title?, randomName?, replace?, groups?, look?}, lang}` | the same without reading the model |
 | `character.remove`, `character.setGroups` | `{id}` / `{id, groups[]}` | an imported one out of the mod; the groups of a character of the game |
 | `map.get` | `{lang}` | the galaxy ([MAP.md](MAP.md)) |
-| `icon.get`, `icon.many` | `{name}` / `{names}`, `size?` | PNGs as base64, null where the game has none |
+| `icon.get`, `icon.many` | `{name}` / `{names}`, `size?` | PNGs as base64, null where the game has none; a name `texture:<path>` is a texture itself |
+| `model.patterns` | | `{patterns: [{value, file}]}`: the pictures for a paint |
 | `model.mesh` | `{name | path, lod?}` | `{positions, normals, indices, vertices, triangles, bounds, parts[], unit, lod, reduced}` ("Models" below) |
 | `model.info` | `{name | path, lang}` | `{kind: macro|component|file, name, display, class, component, names[], files:[{role,path,source}], parts:[{name,parent,ref}]}`; `names`: every macro or component the XML file at `path` defines |
 | `capture.allow` | | `true`: the camera is given to this page for 5 s (the button was pressed; answered by the window, host/capture.h) |
@@ -234,7 +235,13 @@ Status: **working** (2026-12-21, background driver, offscreen; WebGL renders and
 | `ship_arg_xl_carrier_02_a_macro`, LOD 1 (3.2 s) | 2 891 529 | 1 650 393 | equal (`--lod 1`) |
 | `landmarks_gen_piratestation_02_ring_01` (ego_dlc_pirate), 5 s to show | 2 643 694 | 1 473 946 | equal |
 
-`frontend/src/ModelView.tsx`: orbit, pan and zoom, fit, grid, wireframe, LOD 0-3, a tick per part, and the side panel.
+Every 3D view moves the same way (`frontend/src/freeFlight.ts`, as in Unreal Engine and Unity): left button turns, middle button shifts,
+wheel zooms; while the **right** button is held the mouse looks around, W A S D fly, Q E go down and up, Shift is four times as fast and
+the wheel sets the speed. Keys count by their place, and only while that button is held, so they do not clash with "Try out".
+(On foot the mouse is held by the view and Esc gives it back; where that is refused, dragging looks around.) The "?"
+beside "Large view" lists them (`LargeView.tsx`); a hint at the bottom stays until somebody has flown once.
+
+`frontend/src/ModelView.tsx`: turn, shift, zoom and fly, "From inside", "Walk around" (docs/MODELS.md), fit, grid, wireframe, LOD 0-3, a tick per part, and the side panel.
 It opens from the file tree (`.xmf` / `.xac` directly, macro and component XML files in their "3D" tab, with a picker
 when a file defines several) and `ModelBrowser` (search by macro or component name) is there for the shell to place. It shows what the
 game loads with the open project, not unwritten edits of the XML text. three.js is loaded on first use and draws only
@@ -316,7 +323,12 @@ says where it is attached (empty: the model's own), `hidden` that the game never
 group with `effect` is light; `light`: every group is; `solid`: the bounds without them (null when nothing is left).
 Params for a macro: `connected` (default false), `equip` `{slot: macro}` (empty macro: an empty slot; one that does not
 fit is an error), `only` `[slots]` (just what hangs there, for exchanging a slot). The answer's `left` says what was too
-large to attach (below), `limit` how much one answer may hold.
+large to attach (below), `limit` how many vertices or triangles one answer may hold (3 million), `drawnLimit` how many triangles
+may be drawn (8 million).
+A mesh file that comes again (docking bays, turrets, a station's modules) is sent once: the later part has the first one's
+`first`, `count` and `groups`, `like` (that part's index) and `place` `{at, turn}`, which moves the first one to where this
+one is (rigid, game space); `bounds` and `solid` are its own. Compared with sending each (2026-12-24): all 104 L and XL
+ships with a model, no part further off than 1 mm; a carrier holds a third, and big stations that were refused now show.
 `model.slots {name, lang}` gives `{macro, loadout, slots:[{name, kind, size, group, macro, fits}], fits:[[item]],
 items:[{macro, name, icon, sold}]}`: `fits` indexes the lists of `items`, `macro` is what the game's data puts in the
 slot, `loadout` where that comes from (empty: nowhere). The first call per game view reads every piece of equipment

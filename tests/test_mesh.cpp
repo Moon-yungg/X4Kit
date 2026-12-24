@@ -743,3 +743,29 @@ TEST(uv_animations_of_a_loop) {
     }
     CHECK(m.parts[1].uv_animations.empty());  // no loop: it waits for the game
 }
+
+TEST(model_inside_view) {
+    const x4::GameFs none;
+    auto view = [&](const char* text) {
+        pugi::xml_document doc;
+        doc.load_string(text);
+        return x4::inside_view(none, doc.document_element());
+    };
+    // the pilot's head hangs on the part of another connection
+    auto ship = view(R"(<component class="ship_s"><connections>
+        <connection name="a" tags="part"><offset><position x="0" y="1" z="5"/></offset><parts><part name="anim_cockpit"/></parts></connection>
+        <connection name="con_cockpit" tags="cockpit"/>
+        <connection name="con_player01" tags="player " parent="anim_cockpit"><offset><position y="0.5" z="0.25"/></offset></connection>
+        </connections></component>)");
+    CHECK(ship && *ship == (std::array<float, 3>{0, 1.5f, 5.25f}));
+    auto bridge = view(R"(<component class="cockpit"><connections><connection name="p" tags="player"><offset><position y="5"/></offset></connection>
+        <connection name="con_cockpit" tags="cockpit component"><offset><position y="1.7" z="1"/></offset></connection></connections></component>)");
+    CHECK(bridge && *bridge == (std::array<float, 3>{0, 1.7f, 1}));
+    auto origin = view(R"(<component class="cockpit"><connections><connection name="con_cockpit" tags="cockpit component"/>
+        <connection name="c" tags="pilot npc stand"><offset><position y="-1" z="9"/></offset></connection></connections></component>)");
+    CHECK(origin && std::abs((*origin)[1] - 0.7f) < 1e-5f && (*origin)[2] == 9);
+    auto room = view(R"(<component class="room"><connections><connection name="s" tags="npc sit"/>
+        <connection name="n" tags="npc stand"><offset><position x="2"/><quaternion qx="0" qy="1" qz="0" qw="0"/></offset></connection></connections></component>)");
+    CHECK(room && *room == (std::array<float, 3>{2, 1.7f, 0}));
+    CHECK(!view(R"(<component class="turret"><connections/></component>)") && !view(R"(<component class="room"/>)"));
+}

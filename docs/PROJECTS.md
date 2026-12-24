@@ -29,6 +29,10 @@ Packing (`x4kit-cli pack my_mod out`) writes `out/my_mod/`: `content.xml`, `ext_
 replaces only a folder with that marker. When the project has texts and no `t/0001.xml`, the build gets one with the English
 texts: the game reads it for every language the mod has no file for, and knows no other fallback ([text.md](formats/text.md)). Every XML file must parse, or nothing is built.
 
+`x4kit-cli pack my_mod out --zip` ("As ZIP" in My mod) writes the same build as `out/my_mod-1.05.zip` (`version="105"`) to hand on:
+the folder `my_mod/` to unpack into `extensions`, without X4Kit's own dot files. An existing file stays, the new one becomes
+`... (2).zip`; the folder must lie outside the mod. `core/src/zip.cpp` streams the files (deflate, UTF-8 names, no ZIP64: 4 GB at most).
+
 `x4kit-cli new` makes the project depend on the installed game version and on every installed DLC as optional, so it
 loads after them (their content is what most patches change).
 

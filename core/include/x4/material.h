@@ -47,6 +47,13 @@ private:
 // empty when there is none
 std::string texture_file(const GameFs& fs, std::string_view texture);
 
+// the pictures a paint can lay over a hull: what is in assets/textures/pattern of the game and of every extension
+struct PatternFile {
+    std::string value;  // as paintmods.xml writes it: assets\textures\pattern\pattern_41_diff
+    std::string file;   // the virtual file
+};
+std::vector<PatternFile> pattern_files(const GameFs& fs);
+
 // a paint mod's effect on the parts a mesh marks as painted (Mesh::masks, red): the shaders' U_override_* values
 struct Paint {
     std::string id;       // "paintmod_0002"; empty: none, the material's own colours

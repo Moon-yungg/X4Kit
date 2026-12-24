@@ -26,6 +26,14 @@ private:
     mutable std::uint32_t last_units_ = 0;
 };
 
+// AI scripts and saved games (script_saves.cpp)
+bool is_blocking(std::string_view action);  // it takes time: the script waits until it is done
+// after `added` came into a script that was `saved` before: its version goes up, and what is new says since when
+void keep_saves(pugi::xml_node added, const pugi::xml_document& saved);
+std::vector<ScriptProblem> save_warnings(const pugi::xml_document& before, const pugi::xml_document& after, std::string_view text);
+
+inline bool is_ai_root(const pugi::xml_node& root) { return std::string_view(root.name()) == "aiscript"; }
+
 // the text as a document whose nodes know their offsets in it; null: `problem` says where it breaks
 XmlDoc parse(std::string_view text, ScriptProblem& problem);
 

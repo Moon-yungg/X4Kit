@@ -50,6 +50,7 @@ registerCommands([
   { id: "importModule", label: "Import a station module", glyph: Glyph.Factory, run: () => openDocument("newmodule:new") },
   { id: "importWeapon", label: "Import a weapon", glyph: Glyph.Import, run: () => openDocument("newweapon:new") },
   { id: "importCockpit", label: "Import a cockpit, bridge or room", glyph: Glyph.Import, run: () => openDocument("newcockpit:new") },
+  { id: "interiors", label: "Look at cockpits and rooms", glyph: Glyph.Eye, run: () => openDocument("interiors") },
   { id: "newMod", label: "New mod", glyph: Glyph.Add, run: () => void newMod() },
   { id: "openMod", label: "Open mod", glyph: Glyph.Folder, run: () => void openMod().catch(fail) },
   { id: "settings", label: "Settings", glyph: Glyph.Settings, shortcut: "Ctrl+,", run: () => openDocument("settings") },

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <format>
 #include <map>
+#include <tuple>
 
 #include "x4/entity.h"  // L()
 #include "x4/error.h"
@@ -724,6 +725,28 @@ ClipImport import_clip(const GltfFile& g, const XacActor& skeleton, const ClipOp
     if (!(scale > 1e-5 && scale < 1e5)) throw Error("the animation's skeleton has no size");
     out.scale = static_cast<float>(scale);
 
+    // ---- twist helpers ----
+    // Split and Teladi hang the flesh of arms and thighs on helpers that sit beside the bone ("LThighTwist" next to "L Thigh"),
+    // so no parent moves them. Measured in the game's own files: a helper points as its limb does and takes a share of the turn
+    // about the limb's length, by thirds: upper arm and thigh from the trunk outwards, the forearm towards the hand
+    struct Twist { int limb = -1, end = -1, first = -1, second = -1; };
+    std::vector<Twist> twists;
+    for (const char* side : {"l", "r"})
+        for (auto [helper, limb, end] : {std::tuple("{}uparmtwist", "bip01 {} upperarm", ""), std::tuple("{}thightwist", "bip01 {} thigh", ""),
+                                         std::tuple("{}calftwist", "bip01 {} calf", ""), std::tuple("{} foretwist", "bip01 {} forearm", "bip01 {} hand")}) {
+            auto named = [&](const std::string& n) { auto it = bone_named.find(n); return it == bone_named.end() ? -1 : it->second; };
+            auto fill = [&](const char* f) { return std::vformat(f, std::make_format_args(side)); };
+            Twist w{named(fill(limb)), *end ? named(fill(end)) : -1, -1, -1};
+            for (const char* pre : {"bip01 ", "bip "}) {  // (the Teladi's are "bip LThighTwist" under "Bip01" bones)
+                if (w.first < 0) w.first = named(pre + fill(helper));
+                if (w.second < 0) w.second = named(pre + fill(helper) + "1");
+            }
+            if (w.limb < 0 || w.first < 0 || node_of[static_cast<std::size_t>(w.first)] >= 0 || (*end && w.end < 0)) continue;
+            if (w.second >= 0 && (skeleton.nodes[static_cast<std::size_t>(w.second)].parent != w.first || node_of[static_cast<std::size_t>(w.second)] >= 0)) w.second = -1;
+            twists.push_back(w);
+        }
+    auto about_x = [](double angle) { return Q{std::sin(angle / 2), 0, 0, std::cos(angle / 2)}; };
+
     // ---- every moment ----
     const int frames = std::max(1, static_cast<int>(std::ceil(duration * 30 - 1e-3)));
     std::vector<char> write(skeleton.nodes.size(), 0);
@@ -732,6 +755,9 @@ ClipImport import_clip(const GltfFile& g, const XacActor& skeleton, const ClipOp
         write[b] = in[b] && plain[b] && (node_of[b] >= 0 || name.ends_with(" thigh") || name.ends_with(" clavicle") || skeleton.nodes[b].parent < 0);
         // what hangs on a joint another bone carries moves against its parent although no bone of the file says so
     }
+    for (auto& w : twists)
+        for (int b : {w.first, w.second})
+            if (b >= 0) write[static_cast<std::size_t>(b)] = plain[static_cast<std::size_t>(b)];
     std::vector<MotionClip::Bone> made(skeleton.nodes.size());
     std::vector<Q> before(skeleton.nodes.size());
     std::array<V3, 2> foot_source{}, foot_game{};
@@ -820,6 +846,20 @@ ClipImport import_clip(const GltfFile& g, const XacActor& skeleton, const ClipOp
                 if (f && length(here - foot_source[s]) * 30 < 0.05) slid += length((there - foot_game[s]) - (here - foot_source[s])) * 30, ++planted;
                 foot_source[s] = here, foot_game[s] = there;
             }
+        for (auto& w : twists) {
+            const Place& limb = game[static_cast<std::size_t>(w.limb)];
+            // how far `b` turned about its length since rest, seen from the bone that carries it
+            auto turned_by = [&](int b, int from) {
+                Q q = (rest(from).r.inverse() * rest(b).r).inverse() * (game[static_cast<std::size_t>(from)].r.inverse() * game[static_cast<std::size_t>(b)].r);
+                if (q.w < 0) q = {-q.x, -q.y, -q.z, -q.w};
+                return 2 * std::atan2(q.x, q.w);
+            };
+            const int on = carrier[static_cast<std::size_t>(w.limb)];
+            const double by = (w.end >= 0 ? turned_by(w.end, w.limb) : on >= 0 ? turned_by(w.limb, on) : 0) / 3;
+            Place& one = game[static_cast<std::size_t>(w.first)];
+            one = limb * Place{about_x(w.end >= 0 ? by : -2 * by), {}} * (rest(w.limb).inverse() * rest(w.first));
+            if (w.second >= 0) game[static_cast<std::size_t>(w.second)] = one * (rest(w.first).inverse() * rest(w.second)) * Place{about_x(by), {}};
+        }
         for (std::size_t b = 0; b < made.size(); ++b) {
             if (!write[b]) continue;
             const int up = skeleton.nodes[b].parent;

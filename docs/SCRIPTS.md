@@ -19,7 +19,7 @@ edit.
 ## The area
 
 "Scripts" lists all `md/*.xml`, not only missions: one's own first, then by topic or by the extension that brings them.
-`aiscripts/*.xml` are listed and linked but not changed: their changes were not looked into.
+AI scripts (`aiscripts/*.xml`) are in the same list and edited the same way; what is different about them stands under "AI scripts".
 
 A script has two views of one unsaved text:
 
@@ -36,9 +36,40 @@ scripts are not changed, so only steps of one's own scripts can be renamed in th
 
 An event about an object needs `object` or `group`. The schema says so only in its help; the editor asks for it.
 
+## AI scripts
+
+What a ship or a person does is an AI script: an **order** the player or a job gives, or a plain script that others call.
+Its steps view has its own sections: what it is called with (parameters), what it reacts to (reactions), what it does at which
+attention, what it shares with other scripts (library), and what runs once at the start or for old saved games. The schema is
+`libraries/aiscripts.xsd`. Names of scripts, orders and shared reactions, conditions and actions are linked, checked, and offered as choices.
+
+Read in X4.exe 9.00 (**code**, not watched running):
+
+- Only the `name` in the file counts (`10689d0`). Of two scripts with one name the later is skipped, the game's own wins over a mod's; of
+  two orders with one `id` the later is refused (`1070fe0`). So X4Kit names its own `x4k.<mod>.<file>` and `order.<mod>.<file>`.
+- A broken action is left out with a line in the log; what stands around it runs (`b5b250`, `b61ec0`).
+- `shoot_at` needs a block for the attention `visible` or higher; labels stand directly in `<actions>`, and every attention block needs the same ones,
+  or a ship that comes into sight loses its place (`1074970`, `b5a050`).
+- Of the reactions that apply, the script with the highest `priority` above the running one's wins; the default is 0, so one without it never
+  runs (`106d370`). At most 32 reactions. One without conditions is logged.
+- An order is seen by the player when its category is not `internal`; one used as a default behaviour needs `infinite="true"`.
+
+### Saved games
+
+A saved game keeps of a running script: name, version, the last label, and **how many actions that take time** it had behind it
+(`b5a8b0`). When it is loaded, the count runs over those actions again (`b5a180`). So:
+
+- X4Kit puts `sinceversion` on every new action that takes time and raises the script's `version` by one, once until the mod is saved.
+- A new parameter of an order with a value gets a `<patch>` with that value for orders given before.
+- Removing or moving such an action cannot be made safe: X4Kit does it, and a banner says that ships which are at it just then go on at
+  another step. New reactions go to the end, as a save names the running one by its place (`1063870`).
+- `<init>` runs only at a fresh start. What a running script needs from now on belongs into a `<patch>`.
+
+`script --check` finds 28 problems in the game's own AI and mission scripts, which are shown as known.
+
 ## New scripts
 
-Written as `md/<file>.xml` of the mod; the script's name is `X4K_<mod>_<file>`, so that two mods do not collide.
+A mission script is written as `md/<file>.xml` of the mod; the script's name is `X4K_<mod>_<file>`, so that two mods do not collide.
 
 | Start | What is written |
 | --- | --- |
@@ -48,7 +79,10 @@ Written as `md/<file>.xml` of the mod; the script's name is `X4K_<mod>_<file>`, 
 | Again and again | a cue with `instantiate="true" checkinterval="<n>s"`, as `md/boarding.xml` does it |
 | A value that changes regularly | `$Value` set in the first cue, a repeating cue below that adds to `Start.$Value` |
 
-All but the empty one write a line into the game's log (`debug_text`, filter `scripts`), to see them at work.
+| An order for ships | `aiscripts/<file>.xml`: an order with a name of its own in the ship's order menu, one parameter (where to) and the flight there |
+| An AI script | `aiscripts/<file>.xml` without an order: run by `run_script` or a job |
+
+All mission scripts but the empty one write a line into the game's log (`debug_text`, filter `scripts`), to see them at work.
 
 ## What the game asks of a mission script
 

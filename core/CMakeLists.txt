@@ -37,10 +37,12 @@ add_library(x4_core STATIC
     src/mission_words.cpp
     src/model.cpp
     src/project.cpp
+    src/zip.cpp
     src/project_text.cpp
     src/schema.cpp
     src/script.cpp
     src/script_edit.cpp
+    src/script_saves.cpp
     src/script_text.cpp
     src/text.cpp
     src/texture.cpp

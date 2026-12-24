@@ -41,6 +41,15 @@ struct PackResult {
 // earlier pack made it (marker file), never otherwise. Throws Error.
 PackResult pack_project(const std::filesystem::path& project, const std::filesystem::path& out);
 
+// The same build as one file to hand on (Nexus, a forum, a friend): <out>/<folder>-<version>.zip with the mod's folder in
+// it, to be unpacked into X4's extensions folder. X4Kit's own notes stay out. Never replaces a file: "... (2).zip"
+struct ZipResult {
+    std::filesystem::path file;
+    std::size_t files = 0;
+    std::uint64_t bytes = 0;  // of the ZIP
+};
+ZipResult zip_project(const std::filesystem::path& project, const std::filesystem::path& out);
+
 struct UnpackResult {
     std::size_t ext = 0, subst = 0, loose = 0;  // files written
     std::uint64_t bytes = 0;

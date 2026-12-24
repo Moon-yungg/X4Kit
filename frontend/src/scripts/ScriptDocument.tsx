@@ -14,7 +14,7 @@ import { askRemoval } from "../shell/questions";
 import { untilReloaded, useWorking } from "../shell/reload";
 import { closeDocument, openDocument, pinDocument } from "../shell/workbench";
 import { Banner, Button, cx, Dialog, EntityLink, ErrorState, IconButton, Skeleton, Spinner, Tabs, toast, Toolbar, ToolbarSpacer, ToolbarText } from "../ui";
-import { kSource, onPlace, problemText, takePlace, useAnswer, useScript, type Analysis, type Problem, type ScriptNode, type ScriptOp } from "./model";
+import { isAi, kSource, onPlace, sectionAt, problemText, takePlace, useAnswer, useScript, type Analysis, type Problem, type ScriptNode, type ScriptOp } from "./model";
 import { ScriptSource } from "./ScriptSource";
 import { ScriptSteps } from "./ScriptSteps";
 import "./scripts.css";
@@ -25,13 +25,12 @@ export function ScriptDocument({ id }: { id: string }) {
   const saving = useSaving(), working = useWorking(doc);
   const { script, error, missing } = useScript(id);
   const project = useGame().project;
-  const [kept, setView] = useViewState("scriptView", "steps");
+  const [view, setView] = useViewState("scriptView", "steps");
   const [patch, setPatch] = useState(false);
   const [chosen, setChosen] = useState({ cue: "", line: "" });
   const [place, setPlace] = useState<{ line: number; column: number; key: number } | null>(null);
   const [asking, setAsking] = useState<{ problems: Problem[]; done: (save: boolean) => void } | null>(null);
   const ai = !!script?.summary.ai;
-  const view = ai ? "source" : kept;
   const savedText = justSaved(doc)?.[kSource]?.text ?? script?.text ?? null;
   const text = draft.changes[kSource]?.text ?? savedText;
   const analysis = useAnswer<Analysis>("script.analyze", id, text, 400);
@@ -61,7 +60,7 @@ export function ScriptDocument({ id }: { id: string }) {
     const nodes = outline.data ?? [];
     let line = "";
     if (mark && want.keys) for (const n of nodes) if (n.at !== undefined && n.line <= mark[0]) line = n.at;
-    const cue = want.cue || mark?.[4] || "";
+    const cue = isAi(nodes) ? sectionAt(nodes, line) : want.cue || mark?.[4] || "";  // (AI scripts: by its place)
     setChosen({ cue, line });
     const at = mark && want.keys ? { line: mark[0], column: mark[1] } : { line: lineOfCue(text ?? "", cue), column: 1 };
     setPlace({ ...at, key: asked });
@@ -82,7 +81,7 @@ export function ScriptDocument({ id }: { id: string }) {
   const operate = (op: ScriptOp): Promise<string> => {
     const next = queue.current.then(async () => {
       if (!gameState().project && !(await askForMod())) throw new Error(t("Open a mod first: changes are saved into it."));
-      const r = await request<{ text: string; at: string; refused?: Problem }>("script.apply", { text: latest.current, op });
+      const r = await request<{ text: string; at: string; refused?: Problem }>("script.apply", { id, text: latest.current, op });
       if (r.refused) throw new Error(t("The game's rules for scripts do not allow this: %1", problemText(r.refused)));
       change(r.text, true);
       return r.at;
@@ -103,8 +102,9 @@ export function ScriptDocument({ id }: { id: string }) {
     discard(doc);
     setField(doc, kSource, { text: mine, was: script.version }, { text: script.text });
   };
-  const fresh = (analysis.data?.problems ?? []).filter((p) => !p.known);
-  const known = (analysis.data?.problems.length ?? 0) - fresh.length;
+  const problems = analysis.data?.problems ?? [];
+  const fresh = problems.filter((p) => !p.known && !p.warning), known = problems.filter((p) => p.known).length;
+  const saves = problems.filter((p) => p.warning);
   const go = (p: { line: number; column: number }) => {
     setView("source");
     setPlace({ line: p.line, column: p.column, key: Date.now() });
@@ -119,12 +119,12 @@ export function ScriptDocument({ id }: { id: string }) {
   };
   // (from the steps to the same step in the source)
   const turn = (next: string) => {
-    if (next === "source" && view === "steps" && chosen.cue) setPlace({ line: outline.data?.find((n) => n.at === chosen.line && n.at)?.line ?? lineOfCue(text, chosen.cue), column: 1, key: Date.now() });
+    const at = chosen.line || (ai ? chosen.cue : "");
+    if (next === "source" && view === "steps" && chosen.cue) setPlace({ line: outline.data?.find((n) => n.at === at && n.at)?.line ?? lineOfCue(text, chosen.cue), column: 1, key: Date.now() });
     setView(next);
   };
   return (
     <div className="entity-page script-page" onBlur={() => endStep(doc)}>
-      {!ai && (
       <Toolbar label={summary.name} className="entity-toolbar">
             <Button icon={Glyph.Save} variant={dirty ? "primary" : "default"} disabled={!dirty || saving || working || clash} title={shortcutText("Ctrl+S")} onClick={() => void saveDocument(doc)}>{t("Save")}</Button>
             <Button icon={Glyph.Discard} variant="quiet" disabled={!dirty || saving} onClick={() => discard(doc)}>{t("Discard")}</Button>
@@ -136,7 +136,6 @@ export function ScriptDocument({ id }: { id: string }) {
         <Button icon={summary.own ? Glyph.Delete : Glyph.Reset} variant="quiet" disabled={!project || dirty || working || !(summary.own || summary.modified)} onClick={() => void back()}>{summary.own ? t("Remove from mod") : t("Reset to game")}</Button>
         <IconButton icon={Glyph.Code} label={t("What gets written")} disabled={!dirty} onClick={() => setPatch(true)} />
       </Toolbar>
-      )}
       <header className="entity-head script-head">
         <span className="entity-icon entity-icon-large script-icon" aria-hidden="true"><span className="ui-glyph">{glyph(Glyph.Code)}</span></span>
         <div className="entity-title">
@@ -148,7 +147,6 @@ export function ScriptDocument({ id }: { id: string }) {
           </div>
         </div>
       </header>
-      {ai && <div className="script-note"><Banner severity="info">{t("AI scripts tell ships and people how to carry out an order. X4Kit shows them and links what they name; it does not change them.")}</Banner></div>}
       {clash && (
         <div className="script-note"><Banner severity="warning">
           {t("This script has changed since you began to edit it. Your text is based on the older one.")}{" "}
@@ -156,17 +154,22 @@ export function ScriptDocument({ id }: { id: string }) {
           <Button onClick={() => discard(doc)}>{t("Take the script as it is now")}</Button>
         </Banner></div>
       )}
-      <Tabs className="script-tabs" label={t("Views of the script")} active={view} onChange={turn} tabs={ai ? [{ id: "source", label: t("Source") }] : [{ id: "steps", label: t("Steps") }, { id: "source", label: t("Source") }]}
+      <Tabs className="script-tabs" label={t("Views of the script")} active={view} onChange={turn} tabs={[{ id: "steps", label: t("Steps") }, { id: "source", label: t("Source") }]}
         end={fresh.length ? <button type="button" className="script-problems script-problems-new" data-problems={fresh.length} onClick={() => go(fresh[0])}>{fresh.length === 1 ? t("1 problem") : t("%1 problems", fresh.length)}</button>
-          : analysis.data && !ai && <span className="script-problems" data-problems={0}>{known ? t("No new problems (%1 that were there before)", known) : t("No problems")}</span>} />
+          : analysis.data && <span className="script-problems" data-problems={0}>{known ? t("No new problems (%1 that were there before)", known) : t("No problems")}</span>} />
       {fresh.length > 0 && (
         <div className="script-problem-list" role="alert">
           {fresh.slice(0, 4).map((p, i) => <EntityLink key={i} onClick={() => go(p)}>{t("Line %1", p.line)}: {problemText(p)}</EntityLink>)}
         </div>
       )}
+      {saves.length > 0 && (
+        <div className="script-note" data-saves={saves.length}><Banner severity="warning">
+          {saves.slice(0, 3).map((p, i) => <div key={i}><EntityLink onClick={() => go(p)}>{t("Line %1", p.line)}</EntityLink>: {problemText(p)}</div>)}
+        </Banner></div>
+      )}
       <div className="script-body" inert={working}>
         {view === "source" ? (
-          <ScriptSource value={text} script={id} readonly={ai} analysis={analysis.data} current={analysis.of === text} place={place} onChange={(next) => change(next, false)} />
+          <ScriptSource value={text} script={id} readonly={false} analysis={analysis.data} current={analysis.of === text} place={place} onChange={(next) => change(next, false)} />
         ) : outline.error && outline.of === text ? (
           <ErrorState title={t("The steps cannot be shown while the source is broken")} error={fresh[0] ? `${t("Line %1", fresh[0].line)}: ${problemText(fresh[0])}` : outline.error} />
         ) : !outline.data ? <Skeleton /> : (

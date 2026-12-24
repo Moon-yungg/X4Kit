@@ -12,7 +12,7 @@ import { showNumber } from "../entities/fields";
 import { gameLanguage, useGame, useGeneration } from "../game";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
-import { closeProject, installProject, packProject, pickFolder, unpackProject } from "../project";
+import { closeProject, installProject, packProject, pickFolder, unpackProject, zipProject } from "../project";
 import { NotLoadedNote } from "./NotLoadedNote";
 import { Banner, Button, cx, EmptyState, EntityLink, IconButton, Skeleton, Spinner, toast } from "../ui";
 import { useViewState } from "../services/viewState";
@@ -249,6 +249,17 @@ export function ModNavigator() {
     const out = await pickFolder(t("Where should the finished mod go?"));
     if (out) toast(t("Built in %1", (await packProject(out)).folder), { severity: "success", duration: 0 });
   };
+  const [zipping, setZipping] = useState(false);
+  const zip = async () => {
+    const out = await pickFolder(t("Where should the ZIP file go?"));
+    if (!out) return;
+    setZipping(true);
+    try {
+      toast(t("Ready to hand on: %1", (await zipProject(out)).file), { severity: "success", duration: 0 });
+    } finally {
+      setZipping(false);
+    }
+  };
   const install = async () => {
     const to = await pickFolder(t("Choose X4's extensions folder"));
     if (to) toast(t("Installed. It is on the next time you start X4: %1", (await installProject(to)).folder), { severity: "success", duration: 0 });
@@ -267,6 +278,7 @@ export function ModNavigator() {
         <div className="mod-actions">
           <Button icon={Glyph.Install} onClick={() => void install().catch(fail)}>{t("Install")}</Button>
           <Button icon={Glyph.Archive} onClick={() => void pack().catch(fail)}>{t("Build")}</Button>
+          <Button icon={Glyph.Archive} disabled={zipping} title={t("One file for Nexus, a forum or friends: unpacked into X4's extensions folder, the mod is installed.")} onClick={() => void zip().catch(fail)}>{zipping ? <Spinner /> : null}{t("As ZIP")}</Button>
           <Button icon={Glyph.CheckMark} onClick={() => openDocument("check")}>{t("Check")}</Button>
           <IconButton icon={Glyph.Power} label={t("Close mod")} onClick={() => void guardDrafts().then((on) => on && closeProject()).catch(fail)} />
         </div>

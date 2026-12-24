@@ -1,18 +1,20 @@
 // The special editors of a section: prices, recipes, who sells it, how factions stand to each other. Each gets the
 // section's fields with their values and hands back whole new values; EntityDocument keeps drafts and undo.
-import { Fragment, useEffect, useRef, useState, type ComponentType } from "react";
+import { Fragment, useRef, useState, type ComponentType } from "react";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { openDocument } from "../shell/workbench";
-import { Button, cx, EntityLink, IconButton, NumberField, ValueButton } from "../ui";
+import { Button, cx, EntityLink, IconButton, NumberField, Picker, ValueButton } from "../ui";
 import { entityDoc } from "./drafts";
 import { EntityIcon } from "./EntityIcon";
 import { EntityPicker } from "./EntityPicker";
 import { FieldControl, FieldLabel, FieldRow, numberText, showNumber } from "./fields";
 import { shareText } from "../ui/numbers";
 import { fromPoints, toPoints } from "./loadout";
+import { ColourInput } from "./ColourInput";
 import { channels, freeColour, namedColour, ownColour } from "./colour";
 import { sameValue, textValue, twinsLeft, useSummary, type Entity, type Field, type Row, type Section, type Value } from "./model";
+import { PaintPattern } from "./paint";
 import { RangeWidget } from "./RangeWidget";
 import { ShotWidget } from "./ShotWidget";
 import { TaskSettings } from "./tasks";
@@ -27,6 +29,7 @@ export interface WidgetProps {
   saved?: (key: string) => Value;  // as the mod has it, without the unsaved edits
   labelOf?: (key: string) => string;  // of any field of the entity
   sameShot?: Entity["sameShot"];
+  group?: string;  // the entity's group: some choices are for one only
 }
 
 const num = (v: Value | undefined) => Number(v?.text) || 0;
@@ -112,19 +115,6 @@ function FactionLook(p: WidgetProps) {
     </>
   );
 }
-// the system's colour dialog reports every move of the mouse; what counts is the colour it is closed with
-function ColourInput({ value, label, onCommit }: { value: string; label: string; onCommit: (hex: string) => void }) {
-  const input = useRef<HTMLInputElement>(null), commit = useRef(onCommit);
-  commit.current = onCommit;
-  useEffect(() => {
-    const el = input.current!, done = () => commit.current(el.value);
-    el.addEventListener("change", done);
-    return () => el.removeEventListener("change", done);
-  }, []);
-  useEffect(() => void (input.current!.value = value), [value]);
-  return <input ref={input} type="color" className="ui-color" defaultValue={value} aria-label={label} title={label} />;
-}
-
 // a job's faction is usually also whose ships fly and who owns them: what still holds the old value may follow
 function Twins({ field, value, saved, dirty, labelOf, onChanges }: WidgetProps & { field: Field }) {
   const now = value(field.key), old = saved?.(field.key);
@@ -327,24 +317,26 @@ function RelationsWidget({ section, value, game, onChange, onChanges }: WidgetPr
 // repeated values without a special editor: a small grid. The first column says what a row is about: an entity is
 // added by picking it, a plain word by typing it. A first column that is a list itself (tags) is edited like the others;
 // adding such a row picks its first entity, and one whose lists are emptied is gone after saving (set_rows in entity.cpp).
-export function RowsWidget({ section, value, onChange }: WidgetProps) {
+export function RowsWidget({ section, value, onChange, group }: WidgetProps) {
   return (
     <>
       {section.fields.map((field) => (
         <Fragment key={field.key}>
           {field.help && <p className="form-note rows-note">{t(field.help)}</p>}
-          <RowsGrid field={field} rows={value(field.key).rows ?? []} onChange={(rows) => onChange(field.key, { text: "", rows })} />
+          <RowsGrid field={field} group={group} rows={value(field.key).rows ?? []} onChange={(rows) => onChange(field.key, { text: "", rows })} />
         </Fragment>
       ))}
     </>
   );
 }
 
-function RowsGrid({ field, rows, onChange }: { field: Field; rows: Row[]; onChange: (rows: Row[]) => void }) {
+function RowsGrid({ field, group, rows, onChange }: { field: Field; group?: string; rows: Row[]; onChange: (rows: Row[]) => void }) {
   const [picking, setPicking] = useState(false);
   const columns = field.columns ?? [];
   const first = columns[0];
   const lists = first?.type === "tags";
+  const taken = new Set(field.repeats ? [] : rows.map((r) => r[first?.key]?.text ?? ""));
+  const left = first?.type === "choice" ? (first.choices ?? []).filter((c) => (!c.group || c.group === group) && !taken.has(c.value)) : [];
   const weight = (r: Row, key: string) => Number(r[key]?.text || 1);  // (a row without one counts once)
   // (a key that may repeat gets its row filled in: rows of one ware differ in the rest)
   const usual = field.repeats ? Object.fromEntries(columns.filter((c) => c.fallback).map((c) => [c.key, textValue(c.fallback!)])) : {};
@@ -383,8 +375,19 @@ function RowsGrid({ field, rows, onChange }: { field: Field; rows: Row[]; onChan
       )}
       {(first?.type === "ref" || lists) && first.ref
         ? <Button variant="quiet" icon={Glyph.Add} onClick={() => setPicking(true)}>{lists ? t("Add row") : t("Add")}</Button>
+        : left.length ? <Button variant="quiet" icon={Glyph.Add} onClick={() => setPicking(true)}>{t("Add")}</Button>
+        : first?.type === "integer" ? <div className="rows-add"><AddWord label={t(first.label)} onAdd={(word) => add(textValue(word))}
+          fits={(word) => /^\d+$/.test(word) && Number(word) >= (first.min ?? 0) && Number(word) <= (first.max ?? Infinity) && !taken.has(String(Number(word)))} /></div>
         : first?.type === "text" ? <div className="rows-add"><AddWord label={t(first.label)} onAdd={(word) => add(textValue(word))} /></div>
         : !rows.length && <p className="form-note rows-note">{t("The game has nothing set here.")}</p>}
+      {picking && left.length > 0 && (
+        <Picker title={t("Choose: %1", t(first.label))} placeholder={t("Search by name")} entries={left.map((c) => ({ key: c.value, label: t(c.label), hint: c.value }))}
+          onCancel={() => setPicking(false)}
+          onPick={(id) => {
+            setPicking(false);
+            add(textValue(id));
+          }} />
+      )}
       {picking && first.ref && (
         <EntityPicker kind={first.ref} exclude={lists || field.repeats ? [] : rows.map((r) => r[first.key]?.text ?? "")} onCancel={() => setPicking(false)}
           onPick={(id, name) => {
@@ -396,18 +399,18 @@ function RowsGrid({ field, rows, onChange }: { field: Field; rows: Row[]; onChan
   );
 }
 
-function AddWord({ label, onAdd }: { label: string; onAdd: (word: string) => void }) {
+function AddWord({ label, onAdd, fits = Boolean }: { label: string; onAdd: (word: string) => void; fits?: (word: string) => boolean }) {
   const [text, setText] = useState("");
   const word = text.trim();
   const add = () => {
-    if (!word) return;
+    if (!fits(word)) return;
     onAdd(word);
     setText("");
   };
   return (
     <>
       <input className="chip-input" value={text} placeholder={label} aria-label={label} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && add()} />
-      <Button variant="quiet" icon={Glyph.Add} disabled={!word} onClick={add}>{t("Add")}</Button>
+      <Button variant="quiet" icon={Glyph.Add} disabled={!fits(word)} onClick={add}>{t("Add")}</Button>
     </>
   );
 }
@@ -465,4 +468,5 @@ export const widgets: Record<string, ComponentType<WidgetProps>> = {
   shot: ShotWidget,
   factionlook: FactionLook,
   colour: ColourFields,
+  paintpattern: PaintPattern,
 };

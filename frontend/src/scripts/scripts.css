@@ -67,6 +67,8 @@
 .script-choice-help { color: var(--text-dim); font-size: var(--font-11); }
 /* (scrolls in a low window; the buttons and what went wrong stay in sight) */
 .script-new-body { flex: 0 1 auto; min-height: 0; overflow: auto; }
+.script-add-body.script-add-fixed { grid-template-columns: minmax(0, 1fr); height: auto; }
+.script-page .script-purpose { padding: 0; margin: 0 var(--space-16) var(--space-8); }
 .script-new-body .script-add-body { height: var(--script-event-height); }
 .script-new-title { margin-top: var(--space-12); }
 .script-start { padding: var(--space-4) 0; }

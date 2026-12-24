@@ -56,6 +56,22 @@ std::string texture_file(const GameFs& fs, std::string_view texture) {
     return {};
 }
 
+std::vector<PatternFile> pattern_files(const GameFs& fs) {
+    std::vector<PatternFile> out;
+    std::vector<std::string> folders = {"assets/textures/pattern/"};
+    for (auto& e : fs.load_order()) folders.push_back("extensions/" + normalize_path(e.dir) + "/assets/textures/pattern/");
+    for (auto& folder : folders)
+        for (auto it = fs.files().lower_bound(folder); it != fs.files().end() && it->first.starts_with(folder); ++it) {
+            const auto dot = it->first.rfind('.');
+            if (dot == std::string::npos || (it->first.substr(dot) != ".gz" && it->first.substr(dot) != ".dds")) continue;
+            std::string value = it->first.substr(0, dot);
+            if (value.ends_with("-small")) continue;  // the same picture for low texture quality
+            std::ranges::replace(value, '/', '\\');
+            if (out.empty() || out.back().value != value) out.push_back({std::move(value), it->first});  // .dds beside .gz
+        }
+    return out;
+}
+
 MaterialLibrary MaterialLibrary::load(const GameFs& fs) {
     MaterialLibrary lib;
     const std::string prefix = "libraries/material_library";  // the game splits it: material_library.xml, ..._1.xml

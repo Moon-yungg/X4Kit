@@ -74,8 +74,8 @@
 
 A **non-XML** file in `ext_` at a base path does not replace the game's (**code**): it lies under `extensions/<folder>/<path>`, where
 nobody looks for it unless told to. Replacing is what `subst_` catalogs do, and a **new** file that the game asks for by a plain
-base path belongs there, too: the lip sync of a new spoken line is one (`37c760`; **code**). For the recordings (`.ogg`) the path was
-not traced; that the same holds is a **guess** (no DLC ships voice, all pages lie in the base game's `voice-lNNN`: data).
+base path belongs there, too: the lip sync of a new spoken line is one (`37c760`; **code**). The recordings (`.ogg`) are opened
+by the same function (`128c9c0`, `14ee710`, `14ce190`; **code**), so the same holds (no DLC ships voice: data).
 
 `<folder>` is the name of the extension's folder, **never its id** (**code**, `1246400`, `1247b90`, `14ce90`): catalogs are mounted and
 patches looked up under it. When a folder is renamed, the mod's own `extensions/<name>/...` paths lead nowhere. A Workshop item

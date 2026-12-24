@@ -43,8 +43,8 @@ Little-endian; nothing is aligned. All numbers below are offsets in bytes.
 | Offset | Type | Field | Seen |
 | --- | --- | --- | --- |
 | 0x00 | char[4] | magic `XUMF` | always |
-| 0x04 | u8 | version | 3 in every file; from 4 on the game reads bone names behind the materials (**code**) |
-| 0x05 | u8 | big-endian | 0 in every file (the reader refuses 1) |
+| 0x04 | u8 | version | 3 in every file; from 4 on the game reads bone names behind the materials, and in 0x36 counts and record sizes of bones and morph targets (**code**) |
+| 0x05 | u8 | big-endian | 0 in every file (the game takes 1, too: **code**; the reader here refuses it) |
 | 0x06 | u8 | descriptor offset (header size) | 0x40 |
 | 0x07 | u8 | reserved | 0 |
 | 0x08 | u8 | buffer count | 2 in every file |
@@ -143,7 +143,8 @@ the higher `priority` wins (`750090`). For each part (`fb3960`, `f8bb70`):
 r from `lodradius0` on is LOD 0, from `lodradius1` on LOD 1, and so on; below `lodradius3` the part is **not drawn**. It never gets
 coarser than the last LOD the part has, and fades in just above `lodradius3`. (The file's comment speaks of 1280 x 720; the
 number in the code is that of 1920 x 1080.) The object as a whole gets a LOD by the same sum, which decides whether small parts
-(`detail_*`) are looked at. What `range`, `sizecontrib` and `speed` do was not found.
+(`detail_*`) are looked at. `range` (3000 without),
+`sizecontrib` (kept as 1 - value / 100) and `speed` (2) are stored (`f8bec0`), but the choice of a LOD does not read them (**code**).
 
 | Tag (data) | lodradius0 to 3 |
 | --- | --- |

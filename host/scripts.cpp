@@ -24,7 +24,7 @@ json summary_json(const x4::ScriptSummary& s) {
 }
 
 json problem_json(const x4::ScriptProblem& p) {
-    return {{"line", p.at.line}, {"column", p.at.column}, {"length", p.length}, {"element", p.element}, {"message", p.message}, {"args", p.args}, {"known", p.known}};
+    return {{"line", p.at.line}, {"column", p.at.column}, {"length", p.length}, {"element", p.element}, {"message", p.message}, {"args", p.args}, {"known", p.known}, {"warning", p.warning}};
 }
 
 json use_json(const x4::ScriptUse& u) {
@@ -118,7 +118,7 @@ json handle_script(const x4::ScriptStore& store, const x4::MissionStore& mission
         return out;
     }
     if (method == "script.apply") {
-        auto r = store.apply(text, op_from(params.value("op", json::object())));
+        auto r = store.apply(text, op_from(params.value("op", json::object())), id);
         json j = {{"text", std::move(r.text)}, {"at", r.at}};
         if (r.refused) j["refused"] = problem_json(*r.refused);
         return j;
@@ -138,7 +138,7 @@ json handle_script(const x4::ScriptStore& store, const x4::MissionStore& mission
         for (auto& c : e->children) children.push_back({{"name", c.name}, {"help", c.help}, {"label", x4::script_element_label(c.name)}});
         return {{"name", e->name}, {"help", e->help}, {"attributes", std::move(attributes)}, {"children", std::move(children)}};
     }
-    if (method == "script.counts") return store.element_counts();
+    if (method == "script.counts") return store.element_counts(params.value("ai", false));
     if (method == "script.uses") {
         // the page asks again while another worker reads the scripts, so that not both of them wait for that
         const auto u = store.uses(params.value("kind", std::string()), id, lang, false);
@@ -163,10 +163,10 @@ json handle_script(const x4::ScriptStore& store, const x4::MissionStore& mission
         return out;
     }
     if (method == "script.create") {
-        x4::NewScript s{params.value("file", std::string()), params.value("start", std::string()), params.value("event", std::string()), {}};
+        x4::NewScript s{params.value("file", std::string()), params.value("start", std::string()), params.value("event", std::string()), {}, params.value("title", std::string())};
         for (auto& [k, v] : params.value("values", json::object()).items())
             if (v.is_string()) s.values[k] = v.get<std::string>();
-        const auto made = store.create(s);
+        const auto made = store.create(s, lang);
         write(made.files);
         return {{"id", made.id}};
     }

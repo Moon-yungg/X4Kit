@@ -71,16 +71,17 @@ virtual path, or a file name such as `gm_escort`.
 
 | Command | |
 | --- | --- |
-| `script [--find <text>] [--mine]` | every script, whatever it is about (SCRIPTS.md): path, name, group; AI scripts too (shown only) |
-| `script <script> [--source]` | its cues, triggers and actions, each with its place; `--source`: as XML |
+| `script [--find <text>] [--mine]` | every script, whatever it is about (SCRIPTS.md): path, name, group; AI scripts too |
+| `script <script> [--source]` | its cues (of an AI script: parameters, reactions, actions), each with its place; `--source`: as XML |
 | `script <script> --check [--from <file>]` | what the game's schema says and how many names it holds; `--from`: of a file with an edited text of it |
 | `script <script> --from <file> [--force]` | save an edited text: a patch of the one `--project`, or its own file; new problems refuse it unless `--force` |
 | `script <script> set <place> <attribute>=<value> ...` | change attributes; an empty value takes the attribute away |
 | `script <script> insert <place> [conditions/\|actions/\|cues/]<element> <attribute>=<value> ...` | put an element into the one at `<place>`; the part of a cue is made when it is not there |
 | `script <script> remove\|duplicate\|up\|down\|rename <place> [<name>]` | the same for what is there |
 | `script new <file> empty\|start\|repeat\|count\|event_... <name>=<value> ...` | a script of the project's own (`interval=`, `begin=`, `step=`; else the event's attributes) |
+| `script new <file> order\|aiscript [--title <text>]` | an AI script of the project's own: an order with a name in the ship's menu, or a plain one |
 | `script --references <kind>:<id>` | the scripts that name a ware, faction, ship, sector ..., with the cues and how often |
-| `script --describe mdscript/cues/cue/actions/set_value` | what the schema offers there |
+| `script --describe mdscript/cues/cue/actions/set_value` | what the schema offers there; for an AI script it begins with `aiscript` |
 | `script --texts`, `script text <words>` | the project's own texts for scripts; add one |
 | `script --check` | read-only sweep over every script (under a minute): read, checked, copied and renamed in memory |
 | `mission [--find <text>]` | every script that offers or starts a mission: path, name, group, the missions in it; `*` changed, `+` brought by the project |
@@ -249,6 +250,7 @@ belong in a scratch folder, never in the game folder or the repo.
 | `icon <name> [-o out.png] [--size N]` | an icon name as game data writes it (`ware_hullparts`, `ship_s_fighter_01`, `faction_argon`, `ship_<macro>`): its texture file and the icons.xml entry; `-o` writes a PNG, `--size` scales it down to at most N pixels a side. A name without a picture prints what the game's menus show instead; exit code 1 |
 | `icon --check` | every icon name (patterns as the files they cover): how many have a file and decode; lists the others. Exit code 1 when a file fails to decode |
 | `texture <path> [-o out.png] [--mip N] [--layer N]` | one texture: a file on disk, or a virtual path with any extension (`.tga` as materials write it finds the `.gz`): size, format, mip levels, cube/volume/array; `-o` writes one picture (`--layer`: cube face, array element or volume slice) |
+| `texture --patterns` | the pictures a paint can lay over a hull, as `paintmods.xml` names them |
 | `texture --check [text]` | every `.gz` and `.dds` whose path contains `text`: unpack it whole (checksum), decode the mip nearest 256 pixels and the last picture in the file; formats counted, failures listed |
 
 ## AI programs
@@ -274,7 +276,7 @@ your own mod out while authoring it).
 | `author <dir> <path> <edited.xml> [--short]` | write the project's patch for `<path>` against the game without the project |
 | `check <dir>` | apply the project on top of the game and the active extensions, report per file and every overlap with another extension |
 | `unpack <packed> <dir>` | the source form of a packed extension: every file of its `ext_` catalogs at its path, `subst_` files under `subst/`, loose files as they are; a later catalog wins as in the game. `pack` builds it again |
-| `pack <dir> <out>` | build `<out>/<id>/`: content.xml, ext_01 and subst_01 catalogs, loose UI files |
+| `pack <dir> <out> [--zip]` | build `<out>/<id>/`: content.xml, ext_01 and subst_01 catalogs, loose UI files; `--zip`: one ZIP file of it to hand on |
 | `install <built> --to <folder>` | copy a pack output into an extensions folder; replaces only a folder X4Kit installed |
 | `uninstall <id> --from <folder>` | remove an extension X4Kit installed there (pack's marker), nothing else |
 

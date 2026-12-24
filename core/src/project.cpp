@@ -1,7 +1,9 @@
 #include "x4/project.h"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
+#include <format>
 #include <fstream>
 #include <map>
 #include <set>
@@ -12,6 +14,7 @@
 #include "x4/files.h"
 #include "x4/message.h"
 #include "x4/xml.h"
+#include "x4/zip.h"
 
 namespace x4 {
 
@@ -305,11 +308,38 @@ PackResult pack_project(const std::filesystem::path& project, const std::filesys
         std::filesystem::create_directories(dest.parent_path());
         std::filesystem::copy_file(f.source, dest);
     }
-    write_file(made.at / kMarker, "built by x4kit-cli pack from " + generic_utf8(project) + "\n");
+    write_file(made.at / kMarker, "built by X4Kit\n");  // (not from where: the folder may be handed on)
     replace_folder(made.at, r.folder);
     r.ext = files.ext.size();
     r.subst = files.subst.size();
     r.loose = files.loose.size();
+    return r;
+}
+
+ZipResult zip_project(const std::filesystem::path& project, const std::filesystem::path& out) {
+    const auto ext = parse_extension(project);
+    if (is_inside(out, project)) throw MessageError({L("Choose a folder outside the mod: its next build would hold the ZIP file, too."), {}});
+    std::filesystem::create_directories(out);
+    const Building work(out / ".x4kit-zip");  // beside the result: the drive the user picked has the room
+    const auto built = pack_project(project, work.at).folder;
+    std::vector<ZipInput> files;
+    for (auto& f : files_below(built))
+        if (!f.filename().native().starts_with(std::filesystem::path::value_type('.')))
+            files.push_back({generic_utf8(f.lexically_relative(work.at)), f});
+    std::sort(files.begin(), files.end(), [](auto& a, auto& b) { return a.path < b.path; });  // (Linux lists a folder in any order)
+    std::string name = ext.dir;
+    // (100 is what the game shows as 1.00)
+    if (int v = 0; !ext.version.empty() && std::from_chars(ext.version.data(), ext.version.data() + ext.version.size(), v).ptr == ext.version.data() + ext.version.size() && v >= 0)
+        name += std::format("-{}.{:02}", v / 100, v % 100);
+    else if (is_folder_name(ext.version)) name += "-" + ext.version;
+    ZipResult r;
+    r.files = files.size();
+    r.file = out / utf8_path(name + ".zip");
+    for (int n = 2; std::filesystem::exists(r.file); ++n) r.file = out / utf8_path(name + " (" + std::to_string(n) + ").zip");
+    const auto fresh = work.at / "mod.zip";
+    write_zip(fresh, files);
+    r.bytes = std::filesystem::file_size(fresh);
+    std::filesystem::rename(fresh, r.file);
     return r;
 }
 

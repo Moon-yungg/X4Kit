@@ -10,6 +10,7 @@ Game 8.00 (version.dat 800), Windows, 2026-12-22. Tried in the running game: onl
 | Pictures and symbols | yes, by a patch and an own file | **offline**: the DLCs add theirs the same way |
 | Own menus (Lua) and what their buttons do (MD) | yes | loader **offline** (X4.exe); X4Kit's menus run against the game's `helper.lua` outside the game; **research** for how they look and feel in the game |
 | Own panels, free in place, size, turn | yes, by an addon | texts, areas, bars, hull, money, sector: **in game** (9.00, Protected UI Mode off) with a hand-made test mod. What X4Kit writes: **offline** (8.00 and 9.00, `run_panels.py`); pictures, speed, target, on foot and over menus: not tried in game. See "Free layout" |
+| Places and angles of the HUD's parts | yes, by a patch of `assets/ui/ui_screen_positions.xml` | **code**, not tried in game; X4Kit does not write it yet. See "What the program says" |
 | Place and size of the radar | yes, by replacing one script | **in game** (9.00, cockpit, Protected UI Mode off); see "Free layout". The other HUD monitors go through the same function: expected |
 | Layout, sizes, order of the game's own menus | not as data (it is Lua code) | **offline**; see "What does not work" |
 | HUD meshes, mouse cursors | no | **offline** |
@@ -150,9 +151,27 @@ Protected UI Mode off) the radar moved as computed; the panel stands where the d
   (`helper.lua`, `menu_*.lua`, `widget_fullscreen.lua`). There is no data for it. Replacing those files is possible for a
   mod, but copies the game's code, breaks with every update and with every other mod that does it, and triggers the
   warning above. The size of the whole interface is the player's option (`GetUIScale`).
-- **HUD shapes** (`.bgp`, `.bgf`, `.bsg`, `.amw`, an Anark presentation format): no writer, format unknown.
+- **HUD shapes** (an Anark presentation format): no writer. Known in outline: `.bsg` (reader `13a9a40`) is a header of 32 bytes, counts, nodes of
+  96 and assets of 5 bytes, which adds up in all 19 files; `.bgp` lists (kind, name, `.bgf` path) and then states; `.bgf` (`13a5070`) has a
+  stage of 1280 x 720, texts and animations, its body was not taken apart. The shapes themselves are ordinary `ak<N>-lod0.xmf` meshes
+  in the same folder, so another look for a part needs no writer, a new part does. `.amw` is not named in the program (**guess**: Egosoft's
+  source).
 - **Mouse cursors**: loose, signed `.cur` files in the game folder, outside the extensions.
-- **Fonts**: `libraries/fonts.xml` can be patched, but needs the game's own font texture format; not offered.
+- **Fonts**: not offered yet. `libraries/fonts.xml` can be patched, and the format is readable: an 8-bit alpha `.dds` and an `.abc` with
+  the line height, a table from character to glyph, and 24 bytes a glyph (all 16 files add up). The Lua files name "Zekton" directly, so
+  that entry has to point to the new files. Chinese, Japanese and Korean use fonts of their own.
+
+## What the program says about more
+
+Read in X4.exe 9.00 and the game's Lua files; run against stand-ins, **not tried in the game**:
+
+- **HUD**: place and angle of the cockpit's displays are data (`ui_screen_positions.xml`), for all cockpits together; a patch would replace the
+  copied `monitors` script, and with it the clash between two such mods and probably the notice of Protected UI Mode. Size only
+  by the distance there.
+- **Style of all menus** (fonts, sizes, row heights, spacing, borders): an addon that is loaded before the menus and depends on
+  `ego_detailmonitorhelper` can change the values of `Helper` they all read.
+- **Place, size, extra rows of one menu**: by wrapping `Helper.createFrameHandle` and the menu's own functions, menu by menu.
+- **A new structure of map, ship or station menu**: only by replacing files of 5,000 to 31,000 lines. Not practical.
 
 ## Open
 

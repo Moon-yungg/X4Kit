@@ -17,11 +17,11 @@ export function ElementChooser({ names, only, chosen, onChoose }: { names: strin
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let live = true;
-    void elementCounts().then((c) => live && setCounts(c));
+    void elementCounts(names).then((c) => live && setCounts(c));
     return () => {
       live = false;
     };
-  }, []);
+  }, [names[0]]);  // eslint-disable-line react-hooks/exhaustive-deps
   const rows = useMemo(() => {
     const words = folded(query).split(/\s+/).filter(Boolean);
     // (words of the name before words of the explanation, then what the game uses most)
@@ -65,14 +65,16 @@ export function ElementChooser({ names, only, chosen, onChoose }: { names: strin
   );
 }
 
-export function AddDialog({ title, names, script, onAdd, onClose }: {
+export function AddDialog({ title, names, script, only, fixed = "", onAdd, onClose }: {
   title: string;
   names: string[];  // the elements from the root to where it goes
+  only?: (name: string) => boolean;
+  fixed?: string;  // this element: nothing to choose
   script: string;
   onAdd: (name: string, values: Record<string, string>) => Promise<void>;
   onClose: () => void;
 }) {
-  const [chosen, setChosen] = useState("");
+  const [chosen, setChosen] = useState(fixed);
   const [values, setValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const help = useDescribed(chosen ? [...names, chosen] : null);
@@ -88,11 +90,11 @@ export function AddDialog({ title, names, script, onAdd, onClose }: {
   return (
     <Dialog title={title} size="wide" className="script-add" onClose={busy ? null : onClose} closeOnBackdrop={false}
       footer={<><Button disabled={busy} onClick={onClose}>{t("Cancel")}</Button><Button variant="primary" disabled={busy || !help} onClick={add}>{t("Add")}</Button></>}>
-      <div className="script-add-body">
-        <ElementChooser names={names} chosen={chosen} onChoose={(name) => {
+      <div className={cx("script-add-body", fixed && "script-add-fixed")}>
+        {!fixed && <ElementChooser names={names} only={only} chosen={chosen} onChoose={(name) => {
           if (name !== chosen) setValues({});
           setChosen(name);
-        }} />
+        }} />}
         <div className="script-add-form">
           {!chosen ? <p className="form-note">{t("Choose on the left what to add.")}</p> : !help ? <Skeleton /> : (
             <>

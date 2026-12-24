@@ -50,7 +50,10 @@ json field_json(const x4::Field& f, int game) {
     if (std::isfinite(f.max)) j["max"] = f.max;
     // where the value is, for the "game field" line of the tooltip
     j["path"] = f.path.substr(0, f.path.find('#'));
-    for (auto& c : f.choices) j["choices"].push_back({{"value", c.value}, {"label", c.label}});
+    for (auto& c : f.choices) {
+        j["choices"].push_back({{"value", c.value}, {"label", c.label}});
+        if (!c.group.empty()) j["choices"].back()["group"] = c.group;
+    }
     for (auto& c : f.columns) j["columns"].push_back(field_json(c, game));
     return j;
 }

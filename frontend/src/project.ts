@@ -42,6 +42,7 @@ export const closeProject = () => request<boolean>("project.close");
 export const checkProject = (lang: number) => request<CheckResult>("project.check", { lang });
 export const packProject = (out: string) =>
   request<{ folder: string; ext: number; subst: number; loose: number }>("project.pack", { out });
+export const zipProject = (out: string) => request<{ file: string; files: number; bytes: number }>("project.pack", { out, zip: true });
 export const installProject = (to: string) => request<{ folder: string; files: number }>("project.install", { to });
 export const authorPatch = (path: string, text: string, was: string) =>  // `was`: the merged text the edit came from
   request<{ ops: number; file: string; written: boolean; removed?: boolean; taken?: string[] }>("project.author", { path, text, was });

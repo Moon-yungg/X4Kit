@@ -10,6 +10,10 @@
 .nav-search > :first-child { flex: 1; min-width: 0; }
 .nav-mine { width: 28px; border: 0; border-radius: var(--radius-field); background: none; color: var(--text-dim); cursor: pointer; }
 .nav-mine:hover { background: var(--hover); }
+/* a mod that is not loaded and may hold what was looked for */
+.nav-away { display: flex; gap: var(--space-8); align-items: flex-start; width: 100%; padding: var(--space-4) var(--space-8); border: 0; border-radius: var(--radius-field); background: none; color: var(--text-dim); font: inherit; text-align: left; cursor: pointer; }
+.nav-away:hover { background: var(--hover); }
+.nav-away .ui-glyph { color: var(--warning); flex: none; }
 .nav-mine-on { background: var(--accent-soft); color: var(--text); }
 .nav-list { flex: 1; min-height: 0; overflow: auto; outline: none; }
 .nav-row, .nav-group { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: var(--space-8); padding: 0 var(--space-12) 0 var(--space-24); cursor: pointer; white-space: nowrap; }
@@ -199,6 +203,8 @@
 .music-spoken { height: auto; align-items: flex-start; }
 .music-spoken .music-title { white-space: normal; overflow: visible; }
 .entity-swatch { display: inline-block; flex: none; border-radius: 3px; }
+/* a paint's pattern is black and white: a line keeps it apart from the page */
+.paint-pattern { display: inline-flex; flex: none; border: 1px solid var(--border); border-radius: 3px; overflow: hidden; }
 .film-box { display: block; width: 100%; aspect-ratio: 16 / 9; background: var(--film-back); border-radius: var(--radius-field); }
 .film-dialog .film-box { max-height: 66vh; }
 .rows-share { flex: none; min-width: 48px; text-align: right; color: var(--text-dim); font-variant-numeric: tabular-nums; }

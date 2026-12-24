@@ -109,6 +109,9 @@ GltfFile export_character(const XacActor& actor, const std::map<std::string, Gam
     for (auto& s : actor.skins)
         for (auto& w : s.table)
             if (w.weight > 0) trees.insert(root[w.bone]);
+    // a part without weights that hangs on a bone (a Teladi's headgear) needs that bone, or it stays behind when the head moves
+    for (auto& m : actor.meshes)
+        if (!m.collision && actor.nodes[m.node].parent >= 0 && xac_rigid(actor, m)) trees.insert(root[m.node]);
     std::vector<int> joint(actor.nodes.size(), -1);
     GltfSkin skin;
     skin.name = "skeleton";

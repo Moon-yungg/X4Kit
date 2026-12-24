@@ -47,7 +47,7 @@ function registerSuggestions(monaco: MonacoApi) {
           })),
         };
       }
-      const [help, counts] = await Promise.all([describe(place.names).catch(() => null), elementCounts()]);
+      const [help, counts] = await Promise.all([describe(place.names).catch(() => null), elementCounts(place.names)]);
       // (the editor has closed a "<" by itself: that ">" goes with it)
       const closed = model.getLineContent(position.lineNumber)[word.endColumn - 1] === ">" ? 1 : 0;
       const whole = place.start ? range.setEndPosition(position.lineNumber, word.endColumn + closed) : range;

@@ -1,6 +1,6 @@
 // How a ship flies and its guns fire, worked out from the game's values (host model.play). The top speeds, turn rates and
 // the damage per second are the game's own sums (docs/formats/flight.md), and so is how gently a push sets in ("jerk");
-// the ramps of the travel drive and turning are simplified.
+// the start of the travel drive and turning are simplified.
 export type Numbers = Readonly<Record<string, number>>;
 export type Curve = readonly (readonly [number, number])[];
 
@@ -38,7 +38,7 @@ export interface Flight {
   speed: number; acceleration: number;
   reverse: number; braking: number;   // m/s, m/s²
   boost: number; boostAcceleration: number; boostTime: number; boostRecharge: number;  // 0 without
-  travel: number; travelCharge: number; travelAttack: number;
+  travel: number; travelCharge: number; travelAttack: number;  // attack: seconds from the usual top speed to the travel speed
   yaw: number; pitch: number; roll: number;                   // °/s
   yawAcc: number; pitchAcc: number; rollAcc: number;          // °/s²
   strafe: number;
@@ -57,13 +57,16 @@ export function flightOf(ship: Numbers, engines: readonly PlayItem[], thruster: 
   const forward = sum("thrust_forward"), back = sum("thrust_reverse");
   const e = engines[0].values, j = thruster?.values ?? {};
   const jerk = (value: string, ratio: string): Jerk | undefined => (ship[value] === undefined ? undefined : { value: ship[value], ratio: ship[ratio] ?? 1 });
+  const travelThrust = e.travel_thrust ?? 0;
   const speed = per(forward, ship.drag_forward), acceleration = per(forward, ship.mass) * (ship.acc_forward ?? 1);
   return {
     speed, acceleration,
     reverse: per(back, ship.drag_reverse), braking: per(back, ship.mass) * (ship.acc_reverse ?? 1),
     boost: speed * (e.boost_thrust ?? 0), boostAcceleration: acceleration * (e.boost_acceleration ?? e.boost_thrust ?? 0),
     boostTime: e.boost_duration ?? 0, boostRecharge: e.boost_recharge ?? 0,
-    travel: speed * (e.travel_thrust ?? 0), travelCharge: e.travel_charge ?? 0, travelAttack: e.travel_attack ?? 0,
+    travel: speed * travelThrust, travelCharge: e.travel_charge ?? 0,
+    // (the push is top speed * thrust / attack all the way: X4.exe 9.00 `6d9be0`)
+    travelAttack: travelThrust > 1 ? Math.max(1, e.travel_attack ?? 0) * (1 - 1 / travelThrust) : 0,
     yaw: per(j.thrust_yaw, ship.drag_yaw), pitch: per(j.thrust_pitch, ship.drag_pitch), roll: per(j.thrust_roll, ship.drag_roll),
     yawAcc: per(j.thrust_yaw, ship.inertia_yaw), pitchAcc: per(j.thrust_pitch, ship.inertia_pitch), rollAcc: per(j.thrust_roll, ship.inertia_roll),
     strafe: per(j.thrust_strafe, ship.drag_horizontal),
@@ -140,14 +143,14 @@ export function fly(f: Flight, m: Motion, s: Steer, dt: number): Motion {
   const charge = s.travel && f.travel > 0 && !boosting ? m.charge + dt : 0;
   const travelling = charge > 0;
   const goal = travelling ? f.travel : boosting ? f.boost : s.throttle >= 0 ? f.speed * s.throttle : f.reverse * s.throttle;
-  // The game charges first and then speeds up. Here it gains speed from the first moment and is there after the same time:
+  // The game flies at its usual top speed until the drive is charged and then speeds up evenly. Here it gains speed from the first moment and is there after the same time:
   // what is left of the charge once it has its usual top speed goes into the rise
   const rise = f.travelAttack + Math.max(0, f.travelCharge - runUp(f).time);
   const up = travelling && m.speed >= f.speed * 0.99 && rise ? (f.travel - f.speed) / rise : boosting ? f.boostAcceleration : f.acceleration;
   const down = (f.braking || f.acceleration) * onCurve(f.brakingCurve, band(f, m.speed));
   const agile = onCurve(f.steering, band(f, m.speed));
   const faster = goal > m.speed && m.speed >= 0;
-  // the travel drive's rise is a guess as it is, so its jerk is left out
+  // (while travelling its own jerk would only soften the first of many seconds: left out)
   const [speed, push] = gain(m.speed, m.push, goal, faster ? up : down, boosting && faster ? f.boost : f.speed,
     !faster ? f.jerk.decel : travelling && m.speed >= f.speed * 0.99 ? undefined : boosting ? f.jerk.boost : f.jerk.accel, dt);
   return {

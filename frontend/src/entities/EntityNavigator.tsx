@@ -5,6 +5,8 @@ import { useMemo, useRef, useState } from "react";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { useViewState } from "../services/viewState";
+import { notLoaded, showExtension, whyNotLoaded } from "../shell/notLoaded";
+import { useGame } from "../game";
 import { openDocument, pinDocument, useWorkbench } from "../shell/workbench";
 import { Button, cx, EmptyState, ErrorState, GameText, IconButton, SearchField, Skeleton, useRowHeight } from "../ui";
 import { groupHeading } from "../ui/groupHeading";
@@ -70,6 +72,9 @@ export function EntityNavigator({ area }: { area: string }) {
     }), ...last];
   }, [rows, removed, query, onlyMine, closed, kind]);
 
+  const { installed } = useGame();
+  const away = useMemo(() => (rows ? notLoaded(installed, query, !lines.length).slice(0, 3) : []), [installed, query, rows, lines]);
+
   const virtual = useVirtualizer({ count: lines.length, getScrollElement: () => box.current, estimateSize: () => height, overscan: 12 });
   const at = lines.findIndex((l) => "row" in l && kind && entityDoc(kind.id, l.row.id) === active);
   const show = (i: number, preview: boolean) => {
@@ -91,7 +96,8 @@ export function EntityNavigator({ area }: { area: string }) {
       {area === "ships" && (  // (own models as ships: ships/ShipImport.tsx)
         <div className="ship-new"><Button icon={Glyph.Import} variant="primary" onClick={() => openDocument("newship:new")}>{t("Import a ship")}</Button>
           <Button icon={Glyph.Import} onClick={() => openDocument("newweapon:new")}>{t("Import a weapon")}</Button>
-          <Button icon={Glyph.Import} onClick={() => openDocument("newcockpit:new")}>{t("Import a cockpit, bridge or room")}</Button></div>
+          <Button icon={Glyph.Import} onClick={() => openDocument("newcockpit:new")}>{t("Import a cockpit, bridge or room")}</Button>
+          <Button icon={Glyph.Eye} onClick={() => openDocument("interiors")}>{t("Look at cockpits and rooms")}</Button></div>
       )}
       {area === "stations" && (
         <div className="ship-new"><Button icon={Glyph.Import} variant="primary" onClick={() => openDocument("newmodule:new")}>{t("Import a station module")}</Button></div>
@@ -125,6 +131,12 @@ export function EntityNavigator({ area }: { area: string }) {
           </button>
         )}
       </div>
+      {away.map((e) => (
+        <button key={e.folder} type="button" className="nav-away" data-not-loaded={e.id} onClick={() => showExtension(e.id)}>
+          <span className="ui-glyph" aria-hidden="true">{glyph(Glyph.Warning)}</span>
+          <span>{t("%1 is not loaded: %2", e.name || e.id, whyNotLoaded(e))}</span>
+        </button>
+      ))}
       {error ? <ErrorState title={t("The list could not be read")} error={error} />
         : !rows ? <Skeleton />
         : lines.length === 0 ? <EmptyState title={onlyMine ? t("Your mod changes nothing here yet") : t("Nothing found")} />

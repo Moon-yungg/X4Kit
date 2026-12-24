@@ -45,10 +45,18 @@ const char* topic_of(std::string_view stem) {
 void collect(const pugi::xml_node& root, ScriptScan& out) {
     // iterative: the depth of a mod's file is its own affair
     std::vector<std::string> cues;
+    const bool ai = script::is_ai_root(root);
+    if (ai) {
+        const auto library = root.child("interrupts").child("library");
+        for (auto x : library.children("handler")) out.handlers.insert(x.attribute("name").value());
+        for (auto x : library.children("actions")) out.actions.insert(x.attribute("name").value());
+        for (auto x : library.children("conditions")) out.conditions.insert(x.attribute("name").value());
+        if (auto o = root.child("order")) out.orders.insert(o.attribute("id").value());
+    }
     auto enter = [&](const pugi::xml_node& n) {
         if (n.type() != pugi::node_element) return;
         const std::string_view tag = n.name();
-        if (is_cue(n)) cues.emplace_back(n.attribute("name").value());
+        if (!ai && is_cue(n)) cues.emplace_back(n.attribute("name").value());
         ++out.elements[std::string(tag)];
         for (auto a : n.attributes())
             for (auto& l : script::literals_of(tag, a.name(), a.value())) ++out.names[l.key][cues.empty() ? std::string() : cues.back()];
@@ -60,7 +68,7 @@ void collect(const pugi::xml_node& root, ScriptScan& out) {
             continue;
         }
         while (n) {
-            if (n.type() == pugi::node_element && is_cue(n) && !cues.empty()) cues.pop_back();
+            if (!ai && n.type() == pugi::node_element && is_cue(n) && !cues.empty()) cues.pop_back();
             if (n == root) return;
             if (auto next = n.next_sibling()) {
                 n = next;
@@ -76,7 +84,8 @@ void collect(const pugi::xml_node& root, ScriptScan& out) {
 struct ScriptStore::Index {
     std::map<std::string, std::shared_ptr<const ScriptScan>> scans;  // by path
     std::map<std::string, std::vector<const std::string*>> by_name;  // ScriptLiteral::key -> paths
-    std::map<std::string, std::uint32_t> elements;                   // of the MD scripts
+    std::map<std::string, std::uint32_t> elements[2];                // of the MD scripts, of the AI scripts
+    std::map<std::string, std::string> scripts, handlers, actions, conditions, orders;  // what AI scripts call by name -> the path
 };
 
 ScriptStore::ScriptStore(std::shared_ptr<const MissionStore> missions, std::shared_ptr<const GameFs> game, std::shared_ptr<const GameFs> base,
@@ -158,7 +167,7 @@ std::optional<ScriptSummary> ScriptStore::find(std::string_view id, int lang) co
 ScriptStore::Source ScriptStore::source(std::string_view id) const {
     const auto path = normalize_path(id);
     if (!is_script(path)) throw Error(std::string(id) + " is no script of the game or the mod");
-    // (AI scripts are read once and not kept: thirty megabytes of documents nobody edits)
+    // (AI scripts are read anew each time and not kept: thirty megabytes of documents, few of them ever edited)
     Source s;
     s.text = is_ai(path) ? to_string(*game_->merge_xml(path).doc) : to_string(*missions_->document(path));
     s.version = md5_hex(std::span(reinterpret_cast<const std::uint8_t*>(s.text.data()), s.text.size()));
@@ -204,6 +213,14 @@ std::optional<ScriptThing> ScriptStore::thing(const std::string& key, int lang) 
                     return ScriptThing{"script", path + (cue == std::string::npos ? "" : ":" + id.substr(cue + 1)),
                                        readable_name(script) + (cue == std::string::npos ? "" : " \xE2\x80\xBA " + readable_name(id.substr(cue + 1)))};
             return std::nullopt;
+        }
+        if (prefix.starts_with("ai")) {  // what AI scripts call by name: the script it stands in
+            const auto all = index(true);
+            const auto& names = prefix == "aiscript" ? all->scripts : prefix == "aiorder" ? all->orders : prefix == "aihandler" ? all->handlers
+                                : prefix == "aiactions" ? all->actions : all->conditions;
+            const auto it = names.find(id);
+            if (it == names.end()) return std::nullopt;
+            return ScriptThing{"script", it->second, id};
         }
         if (prefix == "ware" || prefix == "macro") {
             const auto wares = library("libraries/wares.xml"), places = library("libraries/mapdefaults.xml");
@@ -262,7 +279,16 @@ std::vector<std::string> ScriptStore::keys_of(std::string_view kind, std::string
     if (kind == "text") return {std::string(id)};
     if (kind == "character") return {"macro." + lower(id)};
     if (kind == "script") {
-        const auto name = missions_->script_name(normalize_path(id));
+        const auto path = normalize_path(id);
+        if (is_ai(path)) {
+            if (!is_script(path)) return keys;
+            const auto s = scan(path);
+            keys.push_back("aiscript." + s->name);
+            for (auto& [names, prefix] : {std::pair(&s->handlers, "aihandler."), {&s->actions, "aiactions."}, {&s->conditions, "aiconditions."}, {&s->orders, "aiorder."}})
+                for (auto& name : *names) keys.push_back(prefix + name);
+            return keys;
+        }
+        const auto name = missions_->script_name(path);
         return name.empty() ? keys : std::vector{"md." + name};
     }
     auto k = find_entity_kind(kind);
@@ -336,15 +362,20 @@ std::shared_ptr<const ScriptStore::Index> ScriptStore::index(bool wait, double* 
     for (std::size_t i = 0; i < paths.size(); ++i) {
         auto& kept = *out->scans.emplace(*paths[i], scans[i]).first;
         for (auto& [name, cues] : kept.second->names) out->by_name[name].push_back(&kept.first);
-        if (is_md(kept.first))
-            for (auto& [name, n] : kept.second->elements) out->elements[name] += n;
+        const bool ai = is_ai(kept.first);
+        for (auto& [name, n] : kept.second->elements) out->elements[ai][name] += n;
+        if (!ai) continue;
+        if (!kept.second->name.empty()) out->scripts.emplace(kept.second->name, kept.first);
+        for (auto& [from, to] : {std::pair(&kept.second->handlers, &out->handlers), {&kept.second->actions, &out->actions},
+                                 {&kept.second->conditions, &out->conditions}, {&kept.second->orders, &out->orders}})
+            for (auto& name : *from) to->emplace(name, kept.first);
     }
     if (seconds) *seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
     std::lock_guard lock(mutex_);
     return index_ = std::move(out);
 }
 
-std::map<std::string, std::uint32_t> ScriptStore::element_counts() const { return index(true)->elements; }
+std::map<std::string, std::uint32_t> ScriptStore::element_counts(bool ai) const { return index(true)->elements[ai]; }
 
 std::optional<ScriptUses> ScriptStore::uses(std::string_view kind, std::string_view id, int lang, bool wait) const {
     ScriptUses out;
@@ -405,7 +436,67 @@ std::shared_ptr<const Schema> ScriptStore::schema(bool ai) const {
     return schemas_[ai] = std::move(s);
 }
 
-std::optional<SchemaElement> ScriptStore::describe(const std::vector<std::string>& path, bool ai) const { return schema(ai)->describe(path); }
+std::optional<SchemaElement> ScriptStore::describe(const std::vector<std::string>& path, bool ai) const {
+    auto e = schema(ai)->describe(path);
+    if (!e) return e;
+    // names the schema cannot list: those the scripts of the game and the mods have
+    auto offer = [&](const char* attribute, std::map<std::string, std::string> Index::*names, bool quoted) {
+        for (auto& a : e->attributes) {
+            if (a.name != attribute || !a.choices.empty()) continue;
+            a.expression = true;
+            for (auto& [name, from] : (*index(true)).*names)
+                if (!name.empty()) a.choices.push_back({quoted ? "'" + name + "'" : name, {}});
+        }
+    };
+    if (e->name == "run_script" || e->name == "run_interrupt_script") offer("name", &Index::scripts, true);
+    else if (e->name == "create_order") offer("id", &Index::orders, true);
+    else if (ai && e->name == "handler") offer("ref", &Index::handlers, false);
+    else if (ai && e->name == "conditions") offer("ref", &Index::conditions, false);
+    else if (ai && (e->name == "actions" || e->name == "include_interrupt_actions")) offer("ref", &Index::actions, false);
+    return e;
+}
+
+// what the schema of the AI scripts cannot know: names of other scripts' parts, places to go on at
+std::vector<std::pair<SchemaProblem, std::string>> ScriptStore::ai_problems(const pugi::xml_document& d) const {
+    std::vector<std::pair<SchemaProblem, std::string>> out;
+    const auto all = index(true);
+    const auto root = d.document_element();
+    ScriptScan mine;  // (its own parts count as they stand in the text, not as saved)
+    collect(root, mine);
+    mine.name = root.attribute("name").value();
+    auto say = [&](const pugi::xml_node& n, const char* key, const std::string& what) {
+        out.emplace_back(SchemaProblem{{}, std::string(key) + " " + what, key, {what}, n.offset_debug()}, n.name());
+    };
+    auto quoted = [](std::string_view v) {  // 'x' alone; anything else is computed
+        v = trim(v);
+        const bool plain = v.size() > 2 && v.front() == '\'' && v.back() == '\'' && v.find('\'', 1) == v.size() - 1;
+        return plain ? std::string(v.substr(1, v.size() - 2)) : std::string();
+    };
+    if (auto reactions = root.child("interrupts").children("handler"); std::distance(reactions.begin(), reactions.end()) > 32)
+        say(root.child("interrupts"), L("a script has at most %1 reactions, the game leaves out the others"), "32");
+    std::set<std::string> labels, levels;
+    for (auto& x : d.select_nodes("//label")) labels.insert(x.node().attribute("name").value());
+    for (auto a : root.children("attention"))
+        if (const std::string min = a.attribute("min").value(); !levels.insert(min).second) say(a, L("two parts are for the same attention \"%1\""), min);
+    for (auto& x : root.select_nodes(".//*")) {
+        const auto n = x.node();
+        const std::string_view name = n.name();
+        const std::string ref = n.attribute("ref").value();
+        if (name == "handler" && ref.empty() && !n.child("conditions")) say(n, L("a reaction needs what sets it going (%1)"), "conditions");
+        if (name == "label" && std::string_view(n.parent().name()) != "actions") say(n, L("the place \"%1\" lies inside a block: the game does not find it there"), n.attribute("name").value());
+        if (name == "handler" && !ref.empty() && !all->handlers.contains(ref) && !mine.handlers.contains(ref)) say(n, L("no script has the reaction \"%1\""), ref);
+        if (name == "conditions" && !ref.empty() && !all->conditions.contains(ref) && !mine.conditions.contains(ref)) say(n, L("no script has the conditions \"%1\""), ref);
+        if ((name == "include_interrupt_actions" || name == "actions") && !ref.empty() && !all->actions.contains(ref) && !mine.actions.contains(ref))
+            say(n, L("no script has the actions \"%1\""), ref);
+        if (name == "run_script" || name == "run_interrupt_script")
+            if (auto s = quoted(n.attribute("name").value()); !s.empty() && s != mine.name && !all->scripts.contains(s)) say(n, L("there is no AI script \"%1\""), s);
+        if (name == "create_order")
+            if (auto s = quoted(n.attribute("id").value()); !s.empty() && !all->orders.contains(s) && !mine.orders.contains(s)) say(n, L("there is no order \"%1\""), s);
+        if (name == "resume")
+            if (const std::string l = n.attribute("label").value(); !l.empty() && !labels.contains(l)) say(n, L("the script has no place \"%1\" to go on at"), l);
+    }
+    return out;
+}
 
 std::vector<ScriptProblem> ScriptStore::problems(const pugi::xml_document* before, const pugi::xml_document& after, std::string_view text, bool known) const {
     // the schema, cues that nobody has, names two cues share: `message` counts them, so a problem that only moved is known
@@ -413,7 +504,12 @@ std::vector<ScriptProblem> ScriptStore::problems(const pugi::xml_document* befor
         std::vector<std::pair<SchemaProblem, std::string>> out;
         const auto root = d.document_element();
         if (!root) return out;
-        for (auto& p : schema(false)->validate(root)) out.emplace_back(std::move(p), std::string());
+        const bool ai = script::is_ai_root(root);
+        for (auto& p : schema(ai)->validate(root)) out.emplace_back(std::move(p), std::string());
+        if (ai) {
+            for (auto& p : ai_problems(d)) out.push_back(std::move(p));
+            return out;
+        }
         for (auto& [name, node] : missing_cues(d))
             out.emplace_back(SchemaProblem{{}, "missing cue " + name, L("names the step \"%1\", which is not in this script"), {name}, node.offset_debug()}, node.name());
         std::set<std::string> seen;
@@ -456,14 +552,14 @@ std::vector<ScriptProblem> ScriptStore::problems(const pugi::xml_document* befor
 EditedFiles ScriptStore::edit(std::string_view id, std::string_view text, std::string_view version, bool force) const {
     const auto path = normalize_path(id);
     if (project_.empty()) throw Error("no project is open");
-    if (is_ai(path)) throw Error("AI scripts are only shown");
     const auto now = source(path);
     if (now.version != version) throw MessageError({L("This script has changed since you opened it. Nothing was written."), {}});
     ScriptProblem broken;
     auto doc = script::parse(text, broken);
     if (!doc) throw Error("line " + std::to_string(broken.at.line) + ": " + broken.message);
     const auto root = doc->document_element();
-    if (std::string_view(root.name()) != "mdscript") throw Error("a script begins with <mdscript>");
+    const std::string wanted = is_ai(path) ? "aiscript" : "mdscript";
+    if (root.name() != wanted) throw Error("this script begins with <" + wanted + ">");
     const auto before = missions_->document(path);
     if (std::string_view(before->document_element().attribute("name").value()) != root.attribute("name").value() && !own(path))
         throw Error("the game's script keeps its name: others find it by that");

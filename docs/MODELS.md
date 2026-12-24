@@ -120,8 +120,13 @@ replaced: the own component is the template's, copied whole, with the skin's par
 - **No file holds a walking map.** X4.exe names the step: "Could not process collision mesh %s for navmesh generation",
   "CreateNavigationMesh for %s: Could not init Detour navmesh"; `libraries/parameters.xml` has its settings (`<navmesh
   cellwidth="0.13" cellheight="0.11" maxslope="60" maxclimb="0.41">`). So the game makes it from collision meshes while it
-  runs, steered by connection tags (`walk_exclude`, `walk_forbidden`, `walk_stairway`, `walk_dockingbay`,
-  `navmesh_blocking`). That is read from texts and settings, not seen in the running game.
+  runs (**code**, not seen in the running game): in memory, when the player comes near, from the `-collision.xmf` meshes of a dock
+  and all that stands on it, together. Areas join where the floor goes on (steps to 0.41 m, slopes to 60 degrees); it knows no
+  ladder, lift or door. Left out: `walk_exclude`, `nocollision`, `nocollision_jolt`, `triggerpart`, and components over a size of
+  500. `navmesh_blocking` makes it anew around a part that moves; `walk_stairway` is for the player's own walking.
+- People follow this map, the player collides with the `.jcs` shapes: a floor of one's own needs both files.
+- So an own walkable area (game bays, rooms and props placed anew, or an own floor) should work; **not tried in the game**, and
+  X4Kit has no page for it yet.
 - `collisiononly` on a connection (3294 uses, e.g. `bridge_tfm_l_01`) means solid but not drawn; `geometryinvisible` (107)
   not drawn.
 - `<part ref="component.part">` (7821 uses) takes a part from a component with `referenceable="1"` (131 of class
@@ -175,11 +180,60 @@ They are warnings, not refusals.
 - A bridge is a macro on the ship's `con_cockpit` (or `con_cockpit_01`); beside it stands the bridge's own connection, called
   either way. The game mixes them (Teladi L four times) and puts XL bridges on L ships (Split, Terran), so the field offers all
   17 and writes both values. Whether the window then lies free of the hull is not checked.
+- Rooms are no part of a ship or station: scripts put a corridor and a room behind one of its doors while the game runs
+  (`<create_dynamic_interior>`; doors are connections tagged `dynamicroom`), asking `libraries/rooms.xml` by tag and race; its group in
+  `libraries/roomgroups.xml` says what is drawn from. Both are forms in the area Stations. So a room is tied to a race and a use, not to one
+  ship; for one ship a script of its own names the room (Quasi Stellar's squad room on a carrier does so).
 - 85 room macros exist; the 48 no room group names are not offered: nothing found that would place a copy.
 - `--keep-cockpit` ("Keep the template's cockpit"): an own S/M ship keeps seat, controls, screens and canopy of the template;
   it was and is without them otherwise.
 - Removing a bridge gives the ships that chose it the game's again (a ship of the mod's own: the template's); removing a
   cockpit gives its ships back their component.
+
+### A look around inside
+
+"Look at cockpits and rooms" (area Ships) lists the 17 bridges, 37 rooms and the small ships with a seat, and shows each from inside;
+"From inside" does so in the 3D view of any ship. Where the eyes are (`x4::inside_view`, `model <macro>` prints it; **data**, not
+compared with the running game):
+
+- The connection tagged `cockpit`, where the game hangs the instruments: 1.7 m above the floor of a bridge, on a small ship 0.6 m
+  above the middle of the chair's back (124 of 141). `player` is not it: on bridges and in rooms it hangs under the ceiling.
+- Bridges that have it at their origin (Boron, Terran L 2, TFM, the expeditionary Paranid): 1.7 m above the place of the pilot.
+- Small ships that hang it metres above the hull (17, mostly Boron): from the chair in the middle of the ship.
+- Rooms: where the first person stands, with a look at the middle; corridors have nobody, there it is the middle, looking along.
+
+The pilot's chair faces whoever comes in and turns when they sit down; it is hidden in this view. Shells that only keep light out are
+never drawn, also under their misspelt name `part_shadwocaster` (19 rooms).
+
+"Walk around" goes on foot (`frontend/src/walk.ts`): the triangles within 60 m, seen parts without light, lie in a grid of 1 m; the highest
+one flatter than 60 degrees under the foot is the floor, everything between knee and head within 0.25 m pushes back. A foot gets up
+0.41 m and down 1.2 m; where no floor is, nobody goes. All 47 bridges and rooms can be walked (measured, 4 to 500 m²).
+
+The numbers are the game's, from `libraries/parameters.xml` `<playerfirstperson>` (**data**; X4.exe's reader was not found):
+
+| What | Value |
+| --- | --- |
+| speed | 4 m/s ahead, 2 back, 2 aside; running times 2, crouched times 0.5; reached with 50 m/s² |
+| body | 1.7 m tall, 0.9 crouched (within 0.2 s), `width` 0.25; eyes 1.6 m up |
+| jump | 0.5 m, gravity 9.81 |
+| steps | slope up to 60 degrees; 0.41 m is `maxclimb` of `<navmesh>` |
+| turning | 7 rad/s sideways, 5 up and down |
+
+Guesses: `width` is the radius, `eyeoffset` counts from the top of the head, and the turning values are upper limits (how far a mouse
+turns is a setting of the player's). Space jumps, C crouches. Walking is X4Kit's own on what is drawn, not the game's (which has collision
+meshes of its own): doors do not open.
+
+### How the game lights rooms
+
+Read from the data, the shaders and X4.exe 9.00 (**code**); not compared with a picture of the running game, and X4Kit's view does **not** do
+it yet: it has one neutral light, so rooms look flatter than in the game.
+
+- A room or bridge brings its own lamps (`<lights>` in the component: `omni`, `spot`, `arealight`, `box`): 16 to 61 on a bridge, up to 338 in
+  a room. Every lamp is added to the picture, none throws a shadow (the attribute `shadow` is read and not used); corners darken by SSAO.
+- What comes from around is a cubemap of the running scene per place in `libraries/envmapprobes.xml`; rooms of the DLCs have none.
+- Glowing textures light nothing. 9 to 29 lamps of a bridge are animated, for the red alert among others.
+- One tone curve (a kind of ACES) inside and outside, no eye that adapts. It lifts the dark: 0.18 becomes 0.32, X4Kit's makes 0.14 of it.
+- Unknown: the constant ambient light, how strong the sun is inside, when the animations play.
 
 ### The export as a start
 

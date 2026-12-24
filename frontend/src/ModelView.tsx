@@ -12,7 +12,7 @@ import { gameLanguage, t } from "./i18n";
 import { useLargeView } from "./LargeView";
 import { PlayPanel, type PlayValues } from "./PlayPanel";
 import { loadTextures, type Paint } from "./gameMaterials";
-import { boundsOf, hasLight, ModelScene, readParts, startsHidden, type LightSetting, type Mark, type MeshData, type ShownPart, type Stand, type Turns } from "./modelScene";
+import { boundsOf, hasLight, heldBy, ModelScene, readParts, startsHidden, type LightSetting, type Mark, type MeshData, type ShownPart, type Stand, type Turns } from "./modelScene";
 import { Glyph } from "./icons";
 import { IconButton, Spinner } from "./ui";
 import { VirtualList } from "./VirtualList";
@@ -26,6 +26,7 @@ interface Info {
   component: string;
   names: string[];
   range?: FiringRange | null;
+  inside?: [number, number, number];  // where the eyes are in a cockpit, on a bridge, in a room
   files: { role: "macro" | "component" | "geometry" | "mesh"; path: string; source: string }[];
 }
 
@@ -40,6 +41,7 @@ interface Shown {
   reduced: boolean;
   left: string;    // what was too large to attach: "", "nested", "all"
   limit: number;
+  drawnLimit: number;
   materials?: MeshData["materials"];
   maker: string;
   patternScale: number;
@@ -91,6 +93,7 @@ export interface ModelViewProps {
   path?: string;  // or a virtual path: .xmf, .xac, or an XML file defining macros or components
   plan?: string;  // or a whole station: a construction plan's id (libraries/constructionplans.xml), its modules put together
   generation?: number;  // a new value reads the model again (the game was reloaded)
+  inside?: boolean;  // begin inside: a cockpit, a bridge, a room
   panel?: boolean;  // the side panel with the facts and the part list; default true
   range?: FiringRange | null;  // a gun's own page: how far it turns, with the unsaved changes; `at` comes from the host
   mount?: Mount | null;  // the place of a ship to show: which way it faces, how far its gun turns
@@ -102,11 +105,12 @@ export interface ModelViewProps {
   marks?: readonly Mark[];  // places shown with a ring (memoized)
   onChoose?: (name: string, more: boolean) => void;  // one of them was clicked; more: with Ctrl
   play?: PlayValues | null;  // a ship's or gun's own page: its numbers with the unsaved changes, and those of the game (memoized)
+  wearing?: Paint;  // a paint's own page: the ship wears it instead of its owner's (memoized)
   equip?: Choices;  // the page around it decides what hangs in the slots (memoized); then nothing is chosen here
 }
 
 // Stands alone: it asks the host itself, and fills the box it is put in, which has to have a height
-export default function ModelView({ name, path, plan, generation = 0, panel = true, equip: given, range, mount, places, onPlace, onDragged, marks = kNoMarks, onChoose, play, onSpot = null, turns = kNoTurns }: ModelViewProps) {
+export default function ModelView({ name, path, plan, generation = 0, inside = false, panel = true, equip: given, wearing, range, mount, places, onPlace, onDragged, marks = kNoMarks, onChoose, play, onSpot = null, turns = kNoTurns }: ModelViewProps) {
   // an XML file may define several macros or components: the first unless another is picked
   const [picked, setPicked] = useState("");
   const [info, setInfo] = useState<Info | null>(null);
@@ -123,7 +127,9 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
   const [light, setLight] = useState<LightSetting>("neutral");
   const [owners, setOwners] = useState<Owner[]>([]);
   const [owner, setOwner] = useState({ id: "", paint: 0 });  // "": the maker; the paint: one of the owner's
-  const [large, sizeButton] = useLargeView();
+  const [walking, setWalking] = useState(false);
+  const [noRoom, setNoRoom] = useState(false);
+  const [large, sizeButton] = useLargeView(walking);
   const [playing, setPlaying] = useState(false);
   const panelRoot = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
@@ -211,7 +217,7 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
         const fresh = readParts(d);
         const parts = [...same.parts.filter((p) => !gone.has(slotOf(p))), ...fresh];
         // else the whole ship again, which picks a coarser detail
-        if (!d.left && !d.reduced && Math.max(sum(parts, "vertices"), sum(parts, "triangles")) <= same.limit) {
+        if (!d.left && !d.reduced && heldBy(parts) <= same.limit && sum(parts, "triangles") <= same.drawnLimit) {
           setHidden((h) => new Set([...h, ...fresh.filter(unticked.current).map((p) => p.id)]));
           setModel({ ...same, equip, parts, materials: { ...same.materials, ...d.materials }, paintable: same.paintable || paintable(d) });
           return;
@@ -221,7 +227,7 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
       if (!live) return;
       const parts = readParts(d);
       setHidden(new Set(parts.filter(unticked.current).map((p) => p.id)));
-      setModel({ view, key, equip, parts, unit: d.unit, lod: d.lod, reduced: d.reduced, left: d.left ?? "", limit: d.limit ?? Infinity, materials: d.materials, maker: d.maker ?? "", patternScale: d.patternScale ?? 1, paintable: paintable(d), front: d.front ?? -1 });
+      setModel({ view, key, equip, parts, unit: d.unit, lod: d.lod, reduced: d.reduced, left: d.left ?? "", limit: d.limit ?? Infinity, drawnLimit: d.drawnLimit ?? Infinity, materials: d.materials, maker: d.maker ?? "", patternScale: d.patternScale ?? 1, paintable: paintable(d), front: d.front ?? -1 });
     };
     read().catch((e: Error) => live && setError(e.message));
     return () => {
@@ -277,9 +283,9 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
 
   const patternScale = data?.patternScale ?? 1;
   const paint = useMemo(() => {
-    const p = worn?.paints[owner.paint] ?? worn?.paints[0];
+    const p = wearing ?? worn?.paints[owner.paint] ?? worn?.paints[0];
     return p ? { ...p, scale: (p.scale ?? 1) * patternScale } : null;
-  }, [worn, owner.paint, patternScale]);
+  }, [wearing, worn, owner.paint, patternScale]);
 
   // the firing range: of the gun this page is about, or of the one at the chosen place
   const [ranged, setRanged] = useState(true);
@@ -374,14 +380,16 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
   // "Try out": a ship flies and fires, a gun fires. Places the game leaves empty are filled for it, or nothing would move
   const isGun = !!info && /^(weapon|turret|missilelauncher|missileturret|bomblauncher)$/.test(info.class);
   const playable = !!data && info?.kind === "macro" && (isGun || (info.class.startsWith("ship") && !!equipment?.slots.some((s) => s.kind === "engine")));
+  const roomy = !!info?.inside || info?.class === "room";  // eyes have a place in it
   const startPlaying = () => {
+    scene.current?.stopWalking();
     if (!playing && equipment && !given && !equipment.slots.some((s) => s.kind === "engine" && chosen(s, equip))) {
       setChoices({ target, equip: fillEmpty(groupSlots(equipment), equipment.macro, equip) });
       setConnected(true);
     }
     setPlaying(!playing);
   };
-  useEffect(() => setPlaying(false), [view]);
+  useEffect(() => (setPlaying(false), setNoRoom(false), scene.current?.stopWalking()), [view]);
 
   const toggle = (i: number) => {
     const next = new Set(hidden);
@@ -415,6 +423,37 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
       return next;
     });
   }, [info, data]);
+  const chair = useRef<number[]>([]);  // hidden while somebody sits in it
+  const enter = () => {
+    const own = (scene.current?.enter(info?.inside ?? null, info?.class !== "room", /^ship_(xs|s|m)$/.test(info?.class ?? "")) ?? []).filter((id) => !hidden.has(id));
+    chair.current = [...chair.current, ...own];
+    if (own.length) setHidden((h) => new Set([...h, ...own]));
+  };
+  // on foot: beside the pilot's chair, which is there again
+  const walk = () => {
+    if (walking) return scene.current?.stopWalking();
+    const chairs = new Set([...chair.current, ...(scene.current?.enter(info?.inside ?? null, info?.class !== "room", /^ship_(xs|s|m)$/.test(info?.class ?? "")) ?? [])]);
+    setHidden((h) => new Set([...h].filter((id) => !chairs.has(id))));
+    chair.current = [];
+    const goes = !!scene.current?.walk([...chairs], !!info?.inside, () => setWalking(false));
+    setWalking(goes);
+    setNoRoom(!goes);
+    if (!goes) enter();
+  };
+  const leave = () => {
+    scene.current?.stopWalking();
+    setNoRoom(false);
+    if (chair.current.length) setHidden((h) => new Set([...h].filter((id) => !chair.current.includes(id))));
+    chair.current = [];
+    scene.current?.fit(true);
+  };
+  // (once per model, when it is there and where the eyes are; a view that comes back stands where it stood)
+  const entered = useRef("");
+  useEffect(() => {
+    if (!inside || !info || !data || !scene.current || entered.current === data.view) return;
+    entered.current = data.view;
+    enter();
+  }, [inside, info, data, triangles]);
   const size = useMemo(() => {
     const b = boundsOf(data?.parts ?? []);
     return b && [b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z].map((v) => number(v, 2));
@@ -424,8 +463,10 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
     <section ref={root} className={large ? "model-view view-large" : nothing && !panel ? "model-view model-view-empty" : "model-view"}>
       <div className="model-main">
         <div className="model-tools">
-          <button className="action" disabled={!triangles} onClick={() => scene.current?.fit(true)}>{t("model.fit")}</button>
-          <button className="action" disabled={!triangles} onClick={() => scene.current?.fit()} title={t("model.fitVisibleHint")}>{t("model.fitVisible")}</button>
+          <button className="action" disabled={!triangles} onClick={leave}>{t("model.fit")}</button>
+          <button className="action" disabled={!triangles} onClick={() => (scene.current?.stopWalking(), scene.current?.fit())} title={t("model.fitVisibleHint")}>{t("model.fitVisible")}</button>
+          {(info?.inside || info?.class === "room") && <button className="action" data-inside disabled={!triangles || playing || walking} onClick={enter}>{t("From inside")}</button>}
+          {roomy && <button className="action" data-walk aria-pressed={walking} disabled={!triangles || playing} onClick={walk}>{walking ? t("Stop walking") : t("Walk around")}</button>}
           <label className="model-check">
             <input type="checkbox" checked={wireframe} onChange={(e) => setWireframe(e.target.checked)} />
             {t("model.wireframe")}
@@ -469,13 +510,13 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
               <option value="space">{t("Light as in space")}</option>
             </select>
           )}
-          {textured && wears && owners.length > 0 && (
+          {textured && wears && !wearing && owners.length > 0 && (
             <select className="model-select" value={owner.id} onChange={(e) => setOwner({ id: e.target.value, paint: 0 })} aria-label={t("Owner")} title={t("Whose paint and logo the ship wears here. Your mod does not change.")}>
               <option value="">{maker ? t("Owner: %1 (maker)", maker.name) : t("Owner: none")}</option>
               {owners.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
             </select>
           )}
-          {textured && worn && worn.paints.length > 1 && (
+          {textured && worn && !wearing && worn.paints.length > 1 && (
             <select className="model-select" value={owner.paint} onChange={(e) => setOwner({ ...owner, paint: Number(e.target.value) })} aria-label={t("Paint")} title={t("The game picks one of these at random for each ship.")}>
               {worn.paints.map((p, i) => <option key={p.id ?? i} value={i}>{i ? t("Paint %1", i + 1) : t("Usual paint")}</option>)}
             </select>
@@ -488,6 +529,7 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
         </div>
         {error && <p className="error">{error}</p>}
         {nothing && <p className="note">{t("model.empty")}</p>}
+        {noRoom && <p className="note" data-no-room>{t("There is no room to stand in here.")}</p>}
         {data?.reduced && <p className="note">{t("model.reduced", { lod: data.lod ?? 0 })}</p>}
         {data?.left === "all" && <p className="note">{t("Too large with everything attached: showing the hull alone.")}</p>}
         {data?.left === "nested" && <p className="note">{t("Too large with everything attached: the docking bays are left out.")}</p>}
@@ -499,6 +541,11 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
           {playable && (
             <span className="view-play">
               <IconButton icon={playing ? Glyph.Stop : Glyph.Play} label={playing ? t("Stop trying out") : isGun ? t("Try out how it fires") : t("Try out how it flies and fires")} aria-pressed={playing} onClick={startPlaying} />
+            </span>
+          )}
+          {roomy && !playable && (
+            <span className="view-play">
+              <IconButton icon={walking ? Glyph.Stop : Glyph.Play} label={walking ? t("Stop walking") : t("Walk around")} aria-pressed={walking} disabled={!triangles} onClick={walk} />
             </span>
           )}
           <div ref={panelRoot} />
@@ -514,7 +561,7 @@ export default function ModelView({ name, path, plan, generation = 0, panel = tr
         )}
       </div>
       {/* the equipment column, always beside a model that has slots, unless the page around it chooses */}
-      {equipment && !given && (
+      {equipment && !given && !inside && (
         <EquipmentPanel
           data={equipment}
           choices={equip}

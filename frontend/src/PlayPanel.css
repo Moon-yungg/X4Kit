@@ -1,6 +1,6 @@
 /* "Try out" in the 3D view: the button beside the large view's, what runs over the picture, the numbers below it */
 :root { --play-bar: 120px; --view-button: 32px; --play-numbers-height: 320px; }
-.view-play { position: absolute; top: var(--space-8); right: calc(var(--space-8) * 2 + var(--view-button)); z-index: 1; border-radius: var(--radius-field); background: var(--card); }
+.view-play { position: absolute; top: var(--space-8); right: calc(var(--space-8) * 2 + 2 * var(--view-button)); z-index: 1; border-radius: var(--radius-field); background: var(--card); }
 .play-over { position: absolute; z-index: 1; left: var(--space-8); top: var(--space-8); padding: var(--space-8) var(--space-12); border-radius: var(--radius-field); background: color-mix(in srgb, var(--model-background) 80%, transparent); color: var(--model-text-dim); font-size: var(--font-11); pointer-events: none; }
 .play-speed { color: var(--model-text); font-size: var(--font-20); font-variant-numeric: tabular-nums; }
 .play-line { font-variant-numeric: tabular-nums; }

@@ -3,9 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Box3, Color, DirectionalLight, GridHelper, Group, HemisphereLight, Mesh, MeshStandardMaterial, NeutralToneMapping, PerspectiveCamera, PMREMGenerator,
-  Scene, SkeletonHelper, Texture, Vector3, WebGLRenderer, type Object3D,
+  Scene, SkeletonHelper, Sphere, Texture, Vector3, WebGLRenderer, type Object3D,
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { FreeFlight } from "../freeFlight";
 import { wheelZoomsAlways } from "../orbitWheel";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -34,6 +35,8 @@ export class View {
   protected scene = new Scene();
   protected camera = new PerspectiveCamera(35, 1, 0.05, 100);
   protected controls: OrbitControls;
+  private flight: FreeFlight;
+  private bounds = new Sphere(new Vector3(), 1);
   private resize: ResizeObserver;
   private environment;
   protected model: Object3D | null = null;
@@ -59,6 +62,7 @@ export class View {
     host.appendChild(this.renderer.domElement);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     wheelZoomsAlways(this.controls);
+    this.flight = new FreeFlight(this.controls, { radius: () => this.bounds.radius, center: () => this.bounds.center });
     this.controls.addEventListener("change", this.draw);
     this.resize = new ResizeObserver(this.layout);
     this.resize.observe(host);
@@ -84,6 +88,7 @@ export class View {
     model.updateMatrixWorld(true);
     model.traverse((o) => (o.frustumCulled = false));  // (a skinned mesh is judged by its bind box)
     const box = new Box3().setFromObject(model), size = box.getSize(new Vector3()), mid = box.getCenter(new Vector3());
+    box.getBoundingSphere(this.bounds);
     this.floor = new GridHelper(4, 16, token("--model-grid-axis"), token("--model-grid"));
     this.floor.position.y = box.min.y;
     this.scene.add(this.floor);
@@ -144,6 +149,7 @@ export class View {
     this.clear();
     cancelAnimationFrame(this.frame);
     this.resize.disconnect();
+    this.flight.dispose();
     this.controls.dispose();
     this.environment.dispose();
     this.renderer.dispose();

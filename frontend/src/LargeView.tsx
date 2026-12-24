@@ -1,15 +1,53 @@
 // A 3D view over the whole window and back: one button in its top right corner, Escape closes it (ModelView, the
-// character preview, the animation player, the import's stage)
-import { useEffect, useState, type ReactNode } from "react";
+// character preview, the animation player, the import's stage), and beside it which keys move through the view
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { hasFlown, onFlown } from "./freeFlight";
 import { t } from "./i18n";
 import { Glyph } from "./icons";
 import { IconButton } from "./ui";
 import { kBackdrops } from "./useEscape";
 import "./LargeView.css";
 
+const L = (text: string) => text;  // marks a text for the catalogs (i18n.test.ts)
+const controls: { keys: string[]; what: string }[] = [
+  { keys: [L("Left mouse button")], what: L("Turn the model") },
+  { keys: [L("Middle mouse button")], what: L("Shift the view") },
+  { keys: [L("Mouse wheel")], what: L("Closer and further") },
+  { keys: [L("Hold the right mouse button")], what: L("Look around") },
+  { keys: ["W", "A", "S", "D"], what: L("with it: fly") },
+  { keys: ["Q", "E"], what: L("with it: down and up") },
+  { keys: [L("Shift")], what: L("with it: four times as fast") },
+  { keys: [L("Mouse wheel")], what: L("with it: set the speed") },
+];
+const walks: typeof controls = [
+  { keys: [L("Mouse")], what: L("Look around") },
+  { keys: ["W", "A", "S", "D"], what: L("Walk") },
+  { keys: [L("Shift")], what: L("Run") },
+  { keys: [L("Space bar")], what: L("Jump") },
+  { keys: ["C"], what: L("Crouch") },
+  { keys: [L("Esc")], what: L("Stop walking") },
+];
+function ViewKeys({ open, walking, onClose }: { open: boolean; walking: boolean; onClose: () => void }) {
+  const flown = useSyncExternalStore(onFlown, hasFlown);
+  if (open)
+    return (
+      <div className="view-keys" role="note" data-view-keys onClick={onClose}>
+        {(walking ? walks : controls).map((c) => (
+          <div key={c.what} className="view-key-row">
+            <span>{c.keys.map((k) => <kbd key={k}>{k.length > 1 ? t(k) : k}</kbd>)}</span>
+            <span>{t(c.what)}</span>
+          </div>
+        ))}
+      </div>
+    );
+  if (walking) return <div className="view-hint" data-view-hint>{t("Walk with W A S D, run with Shift, Esc ends it")}</div>;
+  return flown ? null : <div className="view-hint" data-view-hint>{t("Hold the right mouse button and fly with W A S D")}</div>;
+}
+
 // [large, the button for the canvas' box]; the view's own element takes the class "view-large" while large
-export function useLargeView(): [boolean, ReactNode] {
+export function useLargeView(walking = false): [boolean, ReactNode] {
   const [large, setLarge] = useState(false);
+  const [keys, setKeys] = useState(false);
   useEffect(() => {
     if (!large) return;
     const key = (e: KeyboardEvent) => {
@@ -21,8 +59,12 @@ export function useLargeView(): [boolean, ReactNode] {
     return () => window.removeEventListener("keydown", key);
   }, [large]);
   return [large, (
+    <>
     <span className="view-size">
+      <IconButton icon={Glyph.Help} label={t("Mouse and keys in this view")} aria-pressed={keys} data-keys-help onClick={() => setKeys(!keys)} />
       <IconButton icon={large ? Glyph.FullScreenEnd : Glyph.FullScreen} label={large ? t("Normal size") : t("Large view")} aria-pressed={large} onClick={() => setLarge(!large)} />
     </span>
+    <ViewKeys open={keys} walking={walking} onClose={() => setKeys(false)} />
+    </>
   )];
 }

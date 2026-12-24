@@ -43,6 +43,14 @@ describe("a typed number", () => {
       expect(input.value).toBe("5");
       expect(why()).toBe("");
     });
+  it("is taken away by emptying the field, where it may be missing", () => {
+    const onClear = vi.fn();
+    const { onCommit, input, why } = type(" ", { onClear });
+    expect(onClear).toHaveBeenCalledOnce();
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+    expect(why()).toBe("");
+  });
   it("may be missing where there was none", () => {
     const { onCommit, why } = type("", { value: null });
     expect(onCommit).not.toHaveBeenCalled();

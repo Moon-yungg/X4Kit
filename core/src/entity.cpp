@@ -49,7 +49,7 @@ static constexpr const char* kBackwards = L("The range is the wrong way round: i
 DiffOptions project_diff_options(std::string_view path) {
     DiffOptions o;
     // scripts are long lists of elements without a key: a changed value must not replace the block around it
-    o.pair_in_place = path.starts_with("md/") || path.find("/md/") != std::string_view::npos;
+    o.pair_in_place = path.starts_with("md/") || path.find("/md/") != std::string_view::npos || path.starts_with("aiscripts/") || path.find("/aiscripts/") != std::string_view::npos;
     // an NPC with another look: whole, so that it also fits after another mod that exchanged its parts
     if (path == "libraries/character_macros.xml") o.replace_over = {{"/macros/macro/properties/models", 2}};
     return o;
@@ -1018,6 +1018,7 @@ std::optional<EntityData> EntityStore::read(const EntityKind& kind, std::string_
     d.summary.id = std::string(id);
     d.summary.name = name_of(kind, row, lang);
     if (!kind.group.empty()) d.summary.group = get_path(row, kind.group).value_or("");
+    else if (kind.group_of) d.summary.group = d.summary.group_name = kind.group_of(row);  // (some choices are for one group)
     d.summary.added = !base_row;
     d.macro_path = macro_path(kind, row, &d.macro);
     if (!kind.description.empty())

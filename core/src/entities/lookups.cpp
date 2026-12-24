@@ -106,6 +106,13 @@ void add_lookup_kinds(std::vector<EntityKind>& kinds) {
     };
     bridge.name_macro = [](const pugi::xml_node& e, const auto&) { return std::string(e.attribute("name").value()); };
     kinds.push_back(bridge);
+
+    auto room = lookup("roommodel", L("Room"), L("Rooms"), "Building", "index/macros.xml", "/index/entry");
+    room.id_attribute = "name";
+    room.name = "";
+    room.accept = [](const pugi::xml_node& e) { return std::string_view(e.attribute("name").value()).starts_with("room_"); };
+    room.name_macro = bridge.name_macro;
+    kinds.push_back(room);
 }
 
 }  // namespace x4

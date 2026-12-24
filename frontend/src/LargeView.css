@@ -2,3 +2,9 @@
 :root { --large-view-layer: 400; }
 .view-large.view-large.view-large { position: fixed; inset: 0; z-index: var(--large-view-layer); width: auto; height: auto; margin: 0; border-radius: 0; background: var(--pane); }
 .view-size { position: absolute; top: var(--space-8); right: var(--space-8); z-index: 1; border-radius: var(--radius-field); background: var(--card); }
+/* what mouse and keys do there (freeFlight.ts); neither is in the way of the mouse unless it was asked for */
+.view-hint { position: absolute; bottom: var(--space-8); left: 50%; transform: translateX(-50%); z-index: 1; max-width: calc(100% - 2 * var(--space-16)); padding: var(--space-4) var(--space-12); border-radius: var(--radius-field); background: var(--card); color: var(--text-dim); font-size: var(--font-11); text-align: center; pointer-events: none; opacity: 0.85; }
+.view-keys { position: absolute; top: calc(var(--space-8) + 40px); right: var(--space-8); z-index: 2; padding: var(--space-8) var(--space-12); border-radius: var(--radius-field); background: var(--card); font-size: var(--font-12); }
+.view-key-row { display: grid; grid-template-columns: auto 1fr; gap: var(--space-12); align-items: center; padding: 2px 0; }
+.view-key-row > :last-child { color: var(--text-dim); }
+.view-key-row kbd { display: inline-block; margin-right: 3px; padding: 1px var(--space-8); border-radius: var(--radius-field); background: var(--raised); font: inherit; }

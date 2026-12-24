@@ -125,6 +125,16 @@ std::vector<ScriptLiteral> literals_of(std::string_view element, std::string_vie
             if (i == std::string_view::npos) break;
         }
     };
+    // what AI scripts call by name: a whole value only, 'move.generic' or, for parts of reactions, without quotes
+    const char* called = nullptr;
+    std::size_t from = 0, length = value.size();
+    if (attribute == "ref") {
+        called = element == "handler" ? "aihandler." : element == "include_interrupt_actions" || element == "actions" ? "aiactions." : element == "conditions" ? "aiconditions." : nullptr;
+    } else if ((attribute == "name" && (element == "run_script" || element == "run_interrupt_script")) || (attribute == "id" && element == "create_order")) {
+        if (length > 2 && value.front() == '\'' && value.back() == '\'') called = attribute == "id" ? "aiorder." : "aiscript.", from = 1, length -= 2;
+    }
+    if (called && std::all_of(value.begin() + static_cast<std::ptrdiff_t>(from), value.begin() + static_cast<std::ptrdiff_t>(from + length), [](char c) { return is_word(c) || c == '.'; }))
+        return {{from, length, called + std::string(value.substr(from, length)), {}}};
     if (attribute == "job") quoted("job", 0);
     else if (attribute == "constructionplan") quoted("stationplan", 0);
     else if (attribute == "godstationentry") quoted("startstation", 0);
@@ -233,10 +243,11 @@ ScriptAnalysis ScriptStore::analyze(std::string_view id, std::string_view text, 
     const script::Lines lines(text);
     const auto path = normalize_path(id);
 
+    const bool ai = path.starts_with("aiscripts/") || has(path, "/aiscripts/");  // (its <library> is no step)
     // the cues first: a name before a dot or in cue="" may be one of them
     std::set<std::string, std::less<>> cues;
     scan_tags(text, [&](const ScriptTag& t) {
-        if (t.closing || (t.name != "cue" && t.name != "library")) return;
+        if (ai || t.closing || (t.name != "cue" && t.name != "library")) return;
         for (auto& x : t.attributes)
             if (x.name == "name") cues.emplace(x.value);
     });
@@ -245,7 +256,7 @@ ScriptAnalysis ScriptStore::analyze(std::string_view id, std::string_view text, 
         a.marks.push_back({lines.at(offset), lines.units(offset, offset + length), std::move(key), open.empty() ? std::string() : open.back()});
     };
     scan_tags(text, [&](const ScriptTag& t) {
-        const bool cue = t.name == "cue" || t.name == "library";
+        const bool cue = !ai && (t.name == "cue" || t.name == "library");
         if (t.closing) {
             if (cue && !open.empty()) open.pop_back();
             return;
@@ -287,10 +298,11 @@ ScriptAnalysis ScriptStore::analyze(std::string_view id, std::string_view text, 
         return a;
     }
     a.readable = true;
-    if (path.starts_with("aiscripts/") || has(path, "/aiscripts/")) return a;
     std::shared_ptr<const pugi::xml_document> before;
-    if (is_script(path)) before = missions_->document(path);
+    if (is_script(path)) before = missions_->document(path);  // (an AI script looked at stays in memory from here on: only those opened)
     a.problems = problems(before.get(), *doc, text, true);
+    if (ai && before)
+        for (auto& w : script::save_warnings(*before, *doc, text)) a.problems.push_back(std::move(w));
     return a;
 }
 
@@ -325,6 +337,18 @@ constexpr Named kElements[] = {
     {"set_owner", L("Change the owner")}, {"set_object_name", L("Name an object")}, {"set_object_hull", L("Set the hull")}, {"set_object_shield", L("Set the shield")},
     {"create_mission", L("Start a mission")}, {"update_mission", L("Change a mission")}, {"remove_mission", L("End a mission")}, {"create_offer", L("Offer a mission")}, {"remove_offer", L("Withdraw an offer")},
     {"set_objective", L("Objective")}, {"create_cue_actor", L("Create a person")}, {"signal_objects", L("Signal objects")}, {"unlock_achievement", L("Unlock an achievement")},
+    // AI scripts (docs/SCRIPTS.md, "AI scripts")
+    {"order", L("Order")}, {"interrupts", L("Reactions")}, {"handler", L("Reaction")}, {"init", L("At the start")}, {"attention", L("While it runs")},
+    {"on_abort", L("When it is broken off")}, {"requires", L("Who can do it")}, {"input_param", L("Setting of the parameter")}, {"icon", L("Icon")}, {"location", L("Place on the map")},
+    {"patch", L("For saved games")}, {"skill", L("Skill it needs")},
+    {"run_script", L("Run another script")}, {"run_interrupt_script", L("Interrupt with another script")}, {"run_order_script", L("Run the script of an order")},
+    {"include_interrupt_actions", L("Do the actions of a shared reaction")}, {"abort_called_scripts", L("Break off what it called")}, {"abort_script", L("Break off the script")},
+    {"wait", L("Wait")}, {"resume", L("Go on at")}, {"label", L("Place in the script")}, {"set_command", L("Show as the ship's task")}, {"set_command_action", L("Show what it is doing")},
+    {"move_to", L("Fly to")}, {"move_strafe", L("Fly sideways")}, {"move_waypoints", L("Fly along points")}, {"move_gate", L("Fly through a gate")}, {"move_docking", L("Dock")},
+    {"move_undocking", L("Undock")}, {"move_target_points", L("Fly around a target")}, {"move_attention", L("Fly by attention")}, {"move_collect_ship_drops", L("Collect what lies around")},
+    {"stop_moving", L("Stop")}, {"stop_boost", L("End the boost")}, {"shoot_at", L("Shoot at")}, {"attack_object", L("Attack an object")}, {"start_boost", L("Boost")},
+    {"request_docking", L("Ask to dock")}, {"interrupt_after_time", L("At the latest after")}, {"set_order_syncpoint_reached", L("The point to wait at is reached")},
+    {"edit_order_param", L("Change a parameter of an order")}, {"set_order_state", L("Set the state of an order")}, {"execute_trade", L("Carry out a trade")},
     {"event_object_destroyed", L("An object is destroyed")}, {"event_object_signalled", L("An object is signalled")}, {"event_object_changed_sector", L("An object changes the sector")},
     {"event_object_changed_zone", L("An object changes the zone")}, {"event_object_changed_owner", L("An object changes its owner")}, {"event_object_docked", L("A ship has docked")},
     {"event_object_undocked", L("A ship has undocked")}, {"event_object_attacked", L("An object is attacked")}, {"event_player_changed_sector", L("The player changes the sector")},

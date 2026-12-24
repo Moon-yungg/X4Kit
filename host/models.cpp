@@ -39,6 +39,8 @@ namespace {
 // 2.6 M vertices, 1.5 M triangles) fit. Above it a coarser LOD is sent, else refused.
 constexpr std::size_t kMaxVertices = 3'000'000;
 constexpr std::size_t kMaxTriangles = 3'000'000;
+// the same part again (a docking bay, a turret, a station's module) only gives a place, which costs no memory, but is drawn
+constexpr std::size_t kMaxDrawn = 8'000'000;  // triangles
 constexpr int kMaxLod = 3;               // the coarsest LOD the game's components list
 constexpr std::size_t kMaxNames = 1000;  // macros of one file, search hits
 
@@ -144,9 +146,15 @@ constexpr float kNoUv = -30000;  // in `uvs2`: this vertex has no second coordin
 class SceneWriter {
 public:
     // describes the part it adds in `part`: its index range, material groups, counts and bounds
+    // `file`: whose mesh this is, unchanged. A second one of it draws the first one's range: `place` (rigid, game space) says
+    // how that one is moved to become this one, `like` which of the answer's parts it is, `index` which this one is
     // `effects`: x4::effect_materials; "solid" are the bounds without the groups that wear them, null when none is left
-    void add(const x4::Mesh& m, const x4::Transform& t, bool left_handed, const std::set<std::string>& effects, json& part) {
+    void add(const x4::Mesh& m, const x4::Transform& t, bool left_handed, const std::set<std::string>& effects, json& part,
+             const std::string& file = {}, std::size_t index = 0) {
         const std::size_t n = m.vertex_count();
+        const bool rigid = std::abs(t.rot[0] * t.rot[0] + t.rot[1] * t.rot[1] + t.rot[2] * t.rot[2] + t.rot[3] * t.rot[3] - 1) < 1e-4f;
+        if (rigid && !file.empty())
+            if (auto it = first_of_.find(file); it != first_of_.end()) return again(it->second, t, left_handed, part);
         if (positions_.size() / 3 + n > kMaxVertices || (indices_.size() + m.indices.size()) / 3 > kMaxTriangles)
             throw TooBig("too large to show");
         const float zs = left_handed ? -1.0f : 1.0f;
@@ -219,6 +227,7 @@ public:
         }
         // material ranges may overlap in a broken file: the check above only covers what the file's index buffer holds
         if (indices_.size() / 3 > kMaxTriangles) throw TooBig("too large to show");
+        count_drawn(indices_.size() - first);
         no_normals_ |= !has_n && n > 0;
         if (!b.empty) {
             bounds_.add(b.min.data());
@@ -231,6 +240,7 @@ public:
         part["groups"] = std::move(out_groups);
         part["bounds"] = bounds_json(b);
         part["solid"] = bounds_json(solid);
+        if (rigid && !file.empty()) first_of_[file] = {part, t, base, n, index};
     }
 
     json result(const ModelContext& ctx, json parts) const {
@@ -254,6 +264,41 @@ public:
     const std::set<std::string>& laid() const { return laid_; }  // those on a mesh with a third set of coordinates
 
 private:
+    struct First {
+        json part;
+        x4::Transform at;
+        std::size_t base, vertices, index;
+    };
+    void again(const First& f, const x4::Transform& t, bool left_handed, json& part) {
+        count_drawn(f.part["count"].get<std::size_t>());
+        const auto to = t * f.at.inverse();
+        const float zs = left_handed ? -1.0f : 1.0f;
+        std::vector<float> moved;
+        moved.reserve(f.vertices * 3);
+        x4::Bounds b, solid;
+        for (std::size_t v = f.base; v < f.base + f.vertices; ++v) {
+            auto p = to.apply({positions_[v * 3], positions_[v * 3 + 1], positions_[v * 3 + 2] * zs});
+            p[2] *= zs;
+            b.add(p.data());
+            moved.insert(moved.end(), p.begin(), p.end());
+        }
+        for (auto& g : f.part["groups"])
+            if (!g["effect"].get<bool>())
+                for (std::size_t i = g["first"], end = i + g["count"].get<std::size_t>(); i < end; ++i) solid.add(&moved[(indices_[i] - f.base) * 3]);
+        if (!b.empty) {
+            bounds_.add(b.min.data());
+            bounds_.add(b.max.data());
+        }
+        for (auto key : {"first", "count", "vertices", "triangles", "groups"}) part[key] = f.part[key];
+        part["bounds"] = bounds_json(b);
+        part["solid"] = bounds_json(solid);
+        part["like"] = f.index;
+        part["place"] = {{"at", to.pos}, {"turn", to.rot}};
+    }
+    void count_drawn(std::size_t indices) {
+        if ((drawn_ += indices / 3) > kMaxDrawn) throw TooBig("too large to show");
+    }
+
     // four bytes a vertex; a buffer starts with the first mesh that has any, filled up for those before it
     static void attach(std::vector<std::uint8_t>& out, const std::vector<std::uint8_t>& in, std::size_t n, std::size_t before,
                        std::uint8_t fill) {
@@ -272,6 +317,8 @@ private:
     std::vector<std::uint32_t> indices_;
     x4::Bounds bounds_;
     bool no_normals_ = false;
+    std::map<std::string, First> first_of_;  // by file
+    std::size_t drawn_ = 0;                  // triangles
 };
 
 json empty_part(const std::string& name) {
@@ -611,7 +658,7 @@ json plan_mesh(const ModelContext& ctx, const std::string& id, int wanted) {
                     part["light"] = x4::is_effect(m.meshes[i], effects);
                     part["hidden"] = p.invisible;
                     if (!p.uv_animations.empty()) part["moves"] = uv_animations_json(p.uv_animations);
-                    if (m.meshes[i].vertex_count()) w.add(m.meshes[i], at * p.world, true, effects, part);
+                    if (m.meshes[i].vertex_count()) w.add(m.meshes[i], at * p.world, true, effects, part, p.file, parts.size());
                     m.meshes[i] = {};
                     parts.push_back(std::move(part));
                 }
@@ -625,7 +672,7 @@ json plan_mesh(const ModelContext& ctx, const std::string& id, int wanted) {
             r["lod"] = lod;
             r["reduced"] = lod != wanted;
             r["left"] = "";
-            r["limit"] = std::min(kMaxVertices, kMaxTriangles);
+            r["limit"] = std::min(kMaxVertices, kMaxTriangles), r["drawnLimit"] = kMaxDrawn;
             return r;
         } catch (const TooBig&) {
         }
@@ -691,7 +738,7 @@ json mesh_request(const ModelContext& ctx, const json& params) {
                     part["light"] = x4::is_effect(m.meshes[i], effects);
                     part["hidden"] = p.invisible;
                     if (!p.uv_animations.empty()) part["moves"] = uv_animations_json(p.uv_animations);
-                    if (m.meshes[i].vertex_count()) w.add(m.meshes[i], p.world, true, effects, part);
+                    if (m.meshes[i].vertex_count()) w.add(m.meshes[i], p.world, true, effects, part, p.file, parts.size());
                     m.meshes[i] = {};  // copied: do not hold a big model twice
                     parts.push_back(std::move(part));
                 }
@@ -704,7 +751,7 @@ json mesh_request(const ModelContext& ctx, const json& params) {
                 r["lod"] = lod;
                 r["reduced"] = lod != wanted;
                 r["left"] = !connected || take == Take::All ? "" : take == Take::Direct ? "nested" : "all";
-                r["limit"] = std::min(kMaxVertices, kMaxTriangles);
+                r["limit"] = std::min(kMaxVertices, kMaxTriangles), r["drawnLimit"] = kMaxDrawn;
                 return r;
             } catch (const TooBig&) {
             }
@@ -941,6 +988,7 @@ json info_request(const ModelContext& ctx, const json& params) {
         auto doc = x4::read_index_file(*ctx.game, m->path, &origin);
         add_file("component", m->path, origin);
         if (auto node = x4::find_component(*doc, component)) {
+            if (auto v = x4::inside_view(*ctx.game, node)) r["inside"] = *v;
             r["range"] = range_json(x4::turning_range(node, x4::ready_places(*ctx.game, node)));
             if (r["kind"] == "component") r["class"] = node.attribute("class").as_string();
             auto geometry = x4::normalize_path(node.child("source").attribute("geometry").as_string());
@@ -981,6 +1029,11 @@ json handle_model(const ModelContext& ctx, const std::string& method, const json
     if (method == "model.mesh") return mesh_request(ctx, params);
     if (method == "model.info") return info_request(ctx, params);
     if (method == "model.owners") return owners_request(ctx);
+    if (method == "model.patterns") {
+        json out = json::array();
+        for (auto& p : x4::pattern_files(*ctx.game)) out.push_back({{"value", p.value}, {"file", p.file}});
+        return {{"patterns", out}};
+    }
     if (method == "model.textures") return textures_request(ctx, params);
     if (method == "model.slots") return slots_request(ctx, params);
     if (method == "model.equipment") return equipment_request(ctx);

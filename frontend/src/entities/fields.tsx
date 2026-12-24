@@ -32,9 +32,10 @@ export const showValue = (v: Value | undefined): string => {
 export function NumberInput({ field, value, onChange, label }: { field: Field; value: Value; onChange: (v: Value) => void; label?: string }) {
   const n = number(value);
   const name = label ?? t(field.label);
+  const clear = () => onChange(textValue(""));  // back to "not set"
   // the file's relation runs over orders of magnitude (0.01 is 10 points, 0.1 is 20): nobody reads it as it stands
   if (field.standing)
-    return <NumberField value={n === null ? null : toPoints(n)} placeholder={t("not set")} min={field.min === 0 ? 0 : -30} max={30} digits={0} step={1} ariaLabel={name} onCommit={(next) => onChange(textValue(fromPoints(next)))} />;
+    return <NumberField value={n === null ? null : toPoints(n)} placeholder={t("not set")} min={field.min === 0 ? 0 : -30} max={30} digits={0} step={1} ariaLabel={name} onClear={clear} onCommit={(next) => onChange(textValue(fromPoints(next)))} />;
   const step = field.type === "integer" ? Math.max(1, Math.round(Math.abs(n ?? 0) / 100)) : Math.abs(n ?? 0) >= 10 ? 1 : 0.1;
   return (
     <NumberField
@@ -47,6 +48,7 @@ export function NumberInput({ field, value, onChange, label }: { field: Field; v
       ariaLabel={name}
       disabled={field.readonly}
       ungrouped={field.ungrouped}
+      onClear={clear}
       onCommit={(next) => onChange(textValue(numberText(next)))}
     />
   );

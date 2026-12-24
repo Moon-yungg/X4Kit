@@ -47,6 +47,7 @@ enum class FieldType {
 
 struct FieldChoice {
     std::string value, label;  // label: a catalog key
+    std::string group = {};    // offered only for entities of this group (EntityKind::group_of); empty: for all
 };
 
 struct Field {

@@ -167,6 +167,20 @@ TEST(animation_of_another_rig) {
     const float x = arm->rotations[last * 4], y = arm->rotations[last * 4 + 1], z = arm->rotations[last * 4 + 2], w = arm->rotations[last * 4 + 3];
     const float dx = 1 - 2 * (y * y + z * z), dy = 2 * (x * y + z * w);
     CHECK(std::abs(dx) < 0.02f && dy < -0.99f);
+
+    // Split and Teladi: the flesh of the arm hangs on a helper beside the bone, which has to come along
+    auto split = a;
+    auto helper = *std::find_if(split.nodes.begin(), split.nodes.end(), [](auto& n) { return n.name == "Bip01 L UpperArm"; });
+    helper.name = "Bip01 LUpArmTwist";
+    split.nodes.push_back(helper);
+    const auto with = x4::import_clip(x4::read_gltf(x4::write_glb(g), true), split, {});
+    const x4::MotionClip::Bone* twist = nullptr;
+    for (auto& b : with.clip.bones)
+        if (b.bone == helper.name) twist = &b;
+    CHECK(twist && twist->rotations.size() == arm->rotations.size());
+    double off = 0;
+    for (std::size_t i = 0; twist && i < twist->rotations.size(); ++i) off = std::max(off, std::abs(double(arm->rotations[i]) - twist->rotations[i]));
+    CHECK(off < 1e-3);  // a swing without a turn about the arm: the same for both
 }
 
 TEST(clip_trim_loop_and_reduce) {

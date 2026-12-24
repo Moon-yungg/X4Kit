@@ -30,7 +30,7 @@ export interface Field {
   bracketed?: boolean;  // tags written "[a, b]"
   min?: number;
   max?: number;
-  choices?: { value: string; label: string }[];
+  choices?: { value: string; label: string; group?: string }[];  // group: only for entities of this group
   columns?: Field[];
 }
 export interface Section {

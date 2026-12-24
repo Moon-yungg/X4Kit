@@ -134,17 +134,18 @@ missions (Mission Director scripts md/*.xml as a course of steps, docs/MISSIONS.
   mission --check                    read-only sweep over every script: saving each value as it is changes nothing,
                                      changing them all changes those attributes only, one alone is a one-op patch
 
-scripts (all Mission Director scripts, whatever they are about, docs/SCRIPTS.md; --lang N as for entities)
-  script [--find <text>] [--mine]    every script: path, name, group; AI scripts too (shown only)
+scripts (all Mission Director and AI scripts, whatever they are about, docs/SCRIPTS.md; --lang N as for entities)
+  script [--find <text>] [--mine]    every script: path, name, group
   script <script> [--source]         its cues, triggers and actions with their places; --source: as XML
   script <script> --check [--from <file>]  what the game's schema says; of a file with an edited text of it
   script <script> --from <file> [--force]  save an edited text: a patch of the one --project, or its own file
-  script <script> set <place> <attribute>=<value> ...  |  insert <place> [conditions/|actions/|cues/]<element> <attribute>=<value> ...
+  script <script> set <place> <attribute>=<value> ...  |  insert <place> [conditions/|actions/|cues/|interrupts/]<element> <attribute>=<value> ...
                   remove|duplicate|up|down <place>  |  rename <place> <name>  |  delete  |  --revert
   script new <file> empty|start|repeat|count|event_... <name>=<value> ...
                                      a script of the project's own; repeat, count: interval=, begin=, step=
+  script new <file> order [--title <name>] | aiscript   an AI script: a new order for ships, or one others run
   script --references <kind>:<id>    the scripts that name a ware, faction, ship, sector ... and where
-  script --describe mdscript/cues/cue/actions/set_value   what the schema offers there
+  script --describe mdscript/cues/cue/actions/set_value   what the schema offers there (aiscript/... for AI scripts)
   script --texts | script text <words>   the project's own texts for scripts; add one
   script --check                     read-only sweep over every script
 
@@ -245,6 +246,7 @@ pictures (textures are DDS, mostly inside .gz; docs/formats/texture.md)
   icon --check                       how many icon names resolve and decode; lists the ones that do not
   texture <path> [-o out.png] [--mip N] [--layer N]
                                      a texture (virtual path with any extension, or a file on disk): its format
+  texture --patterns                 the pictures a paint can lay over a hull
   texture --check [text]             unpack every texture (path containing text) and decode one mip level
 
 game log
@@ -268,7 +270,8 @@ projects (an extension in source form: content.xml + files at their game paths, 
                                      where it and other extensions change the same nodes
   unpack <packed> <dir>              the source form of a packed extension (ext_/subst_ catalogs) as a project:
                                      every file at its path, subst files under subst/, the mod's patches as written
-  pack <dir> <out>                   build <out>/<id>/ (content.xml, ext_01.cat/.dat, subst_01, loose ui/)
+  pack <dir> <out> [--zip]           build <out>/<id>/ (content.xml, ext_01.cat/.dat, subst_01, loose ui/);
+                                     --zip: as one ZIP file to hand on
   install <built> --to <folder>      copy a pack output into an extensions folder (replaces only its own)
   uninstall <id> --from <folder>     remove an extension install put there
 
@@ -758,7 +761,12 @@ int cmd_unpack(const Args& a) {
 }
 
 int cmd_pack(const Args& a) {
-    if (a.pos.size() < 3) throw x4::Error("usage: pack <project dir> <out dir>");
+    if (a.pos.size() < 3) throw x4::Error("usage: pack <project dir> <out dir> [--zip]");
+    if (a.has("zip")) {
+        auto z = x4::zip_project(x4::utf8_path(a.pos[1]), x4::utf8_path(a.pos[2]));
+        std::cout << "wrote " << z.file.string() << ": " << z.files << " files, " << z.bytes << " bytes\n";
+        return 0;
+    }
     auto r = x4::pack_project(x4::utf8_path(a.pos[1]), x4::utf8_path(a.pos[2]));
     std::cout << "built " << r.folder.string() << ": " << r.ext << " files in ext_01.cat, " << r.subst
               << " in subst_01.cat, " << r.loose << " loose\n";
@@ -1550,6 +1558,9 @@ int cmd_model(const Args& a) {
     std::cout << "geometry   " << m.geometry << "\n";
     if (!m.macro.empty() && opt.connected)
         std::cout << "loadout    " << (m.loadout.empty() ? "none (equipment slots stay empty)" : m.loadout) << "\n";
+    if (auto where = ix.components.resolve(m.component); where && where->exists)
+        if (auto doc = x4::read_index_file(fs, where->path); auto v = x4::inside_view(fs, x4::find_component(*doc, m.component)))
+            std::cout << std::format("inside     the eyes at ({:.2f}, {:.2f}, {:.2f})\n", (*v)[0], (*v)[1], (*v)[2]);
     std::size_t loaded = 0, own = 0, own_loaded = 0, effects = 0, mixed = 0;
     const auto light = x4::effect_materials(fs);
     for (auto& p : m.parts) {
@@ -2197,6 +2208,10 @@ int cmd_report(const Args& a) {
 }
 
 int cmd_texture(const Args& a) {
+    if (a.has("patterns")) {
+        for (auto& p : x4::pattern_files(game())) std::cout << p.value << "\t" << p.file << "\n";
+        return 0;
+    }
     if (a.has("check")) return texture_check(a.pos.size() > 1 ? x4::normalize_path(a.pos[1]) : "");
     if (a.pos.size() < 2) throw x4::Error("usage: texture <path> [-o out.png] [--mip N] [--layer N] | texture --check [text]");
     std::vector<std::uint8_t> bytes;

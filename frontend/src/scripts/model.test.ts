@@ -1,6 +1,6 @@
 import { describe as group, expect, it, vi } from "vitest";
 vi.mock("../shell/workbench", () => ({ openDocument: () => {} }));
-import { cuesOf, lacking, linesOf, literalOf, namesTo, placeAt, schemaPath, type ScriptNode } from "./model";
+import { cuesOf, isAi, lacking, linesOf, literalOf, namesTo, placeAt, schemaPath, sectionAt, type ScriptNode } from "./model";
 
 const node = (depth: number, name: string, at: string, attributes: Record<string, string> = {}): ScriptNode => ({
   depth, name, at, line: 1, attributes: Object.entries(attributes).map(([k, value]) => ({ name: k, value })),
@@ -20,6 +20,38 @@ const nodes: ScriptNode[] = [
   node(5, "actions", "0/0/2/0/0"),
   node(2, "library", "0/1", { name: "Lib" }),
 ];
+
+const ai: ScriptNode[] = [
+  node(0, "aiscript", ""),
+  node(1, "documentation", "0"),
+  node(1, "order", "1"),
+  node(2, "params", "1/0"),
+  node(1, "interrupts", "2"),
+  node(2, "library", "2/0"),
+  node(3, "handler", "2/0/0"),
+  node(2, "handler", "2/1"),
+  node(3, "actions", "2/1/0"),
+  node(1, "attention", "3"),
+  node(2, "actions", "3/0"),
+  node(3, "move_to", "3/0/0"),
+];
+group("an AI script", () => {
+  it("has a section for each part and each reaction", () => {
+    expect(isAi(ai)).toBe(true);
+    expect(isAi(nodes)).toBe(false);
+    expect(cuesOf(ai).map((c) => [c.node.at, c.level, c.parent])).toEqual([["", 0, ""], ["1", 0, ""], ["2", 0, ""], ["2/0/0", 1, "2"], ["2/1", 1, "2"], ["3", 0, ""]]);
+  });
+  it("knows the section of a place, and shows no part twice", () => {
+    expect(sectionAt(ai, "3/0/0")).toBe("3");
+    expect(sectionAt(ai, "2/1/0")).toBe("2/1");
+    expect(sectionAt(ai, "0")).toBe("");
+    const [head, , reactions, , handler, block] = cuesOf(ai);
+    expect(linesOf(ai, head)).toEqual([]);
+    expect(linesOf(ai, reactions)).toEqual([]);
+    expect(linesOf(ai, handler).map((n) => n.at)).toEqual(["2/1/0"]);
+    expect(linesOf(ai, block).map((n) => n.name)).toEqual(["actions", "move_to"]);
+  });
+});
 
 group("a script's steps", () => {
   it("stand in each other as in the script", () => {

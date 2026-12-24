@@ -55,7 +55,8 @@ A mesh's vertices are the submeshes' vertices back to back; triangles are the su
 - **Level masks** of a node: bit n says that the bone takes part at level n (`15a9470`; **code**). 90333 nodes have all bits set in
   both words, 4176 have not: (1, 1), (1, all), (7, 7), (1, 7), (3, 7), (3, 3); bit 0 is always set (data). The second is tested
   against the motion level of the character, which is 0 and was never seen written, so only bit 0 matters (`15b9040`, `1593ab0`;
-  **code**). The first is probably the level of the skeleton (EMotionFX's naming, **guess**).
+  **code**). Bit 0 of the first says whether the bone is switched on at all
+  when a character is made (`1593ab0`; **code**): the level of the skeleton (EMotionFX's name for it: **guess**).
 - **Importance** of a node reduces nothing: the threshold it is held against starts at -1 (**code**).
 - **Original vertex**: a vertex split at a UV seam or hard edge is one to the skin and to morph targets. The ids are the
   distinct positions of the mesh; the skin's range table has one entry for each.

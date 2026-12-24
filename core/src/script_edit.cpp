@@ -54,6 +54,28 @@ pugi::xml_node cue_part(pugi::xml_node cue, const std::string& name) {
     return cue.append_child(name.c_str());
 }
 
+// the parts of an AI script, of its reactions and orders, in the order the schema has them
+constexpr std::string_view kAiParts[] = {"documentation", "order", "params", "interrupts", "init", "patch", "patches", "actions", "attention", "on_abort", "signature"};
+constexpr std::string_view kOrderParts[] = {"params", "skill", "requires", "location", "icon"};
+template <std::size_t N>
+pugi::xml_node insert_in_order(pugi::xml_node parent, const std::string& name, const std::string_view (&parts)[N]) {
+    const auto rank = [&](std::string_view s) { return std::find(std::begin(parts), std::end(parts), s) - std::begin(parts); };
+    for (auto c : parent.children())
+        if (c.type() == pugi::node_element && rank(c.name()) > rank(name)) return parent.insert_child_before(name.c_str(), c);
+    return parent.append_child(name.c_str());
+}
+// the part of an AI script something goes into, made when it is missing
+pugi::xml_node ai_part(pugi::xml_node n, const std::string& into) {
+    if (auto there = n.child(into.c_str())) return there;
+    if (called(n, {"aiscript"}) && into == "interrupts") return insert_in_order(n, into, kAiParts);
+    if (called(n, {"aiscript"}) && into == "params" && !n.child("order")) return insert_in_order(n, into, kAiParts);
+    if (called(n, {"order"}) && into == "params") return insert_in_order(n, into, kOrderParts);
+    if (called(n, {"interrupts"}) && into == "library") return n.prepend_child("library");
+    if (called(n, {"handler"}) && into == "conditions") return n.prepend_child("conditions");
+    if (called(n, {"handler", "attention"}) && into == "actions") return n.append_child("actions");
+    throw Error("<" + std::string(n.name()) + "> has no " + into);
+}
+
 std::string place_of_element(pugi::xml_node n) {
     std::string at;
     for (; n.parent() && n.parent().type() == pugi::node_element; n = n.parent()) {
@@ -145,7 +167,7 @@ void join_neighbours(pugi::xml_node cue) {
 
 }  // namespace
 
-ScriptStore::Applied ScriptStore::apply(std::string_view text, const ScriptOp& op) const {
+ScriptStore::Applied ScriptStore::apply(std::string_view text, const ScriptOp& op, std::string_view id) const {
     ScriptProblem broken;
     const auto before = script::parse(text, broken);
     if (!before) throw Error("this is no XML that can be read: " + broken.message);
@@ -154,8 +176,12 @@ ScriptStore::Applied ScriptStore::apply(std::string_view text, const ScriptOp& o
     auto n = script::element_at(*doc, op.at);
     if (!n) throw Error("this place is not in the script any more");
     const bool root = n == doc->document_element();
+    const bool ai = script::is_ai_root(doc->document_element());
+    auto is_cue = [&](const pugi::xml_node& x) { return !ai && md::is_cue(x); };  // (an AI script's <library> is none)
     if (root && op.kind != "insert" && op.kind != "set") throw Error("the script itself stays");
     auto selected = n;
+    const auto path = normalize_path(id);
+    const auto saved = ai && !id.empty() && is_script(path) ? missions_->document(path) : nullptr;
 
     if (op.kind == "set") {
         if (is_cue(n) && op.values.contains("name")) throw Error("a step is renamed, not set: what names it goes along");
@@ -163,13 +189,25 @@ ScriptStore::Applied ScriptStore::apply(std::string_view text, const ScriptOp& o
     } else if (op.kind == "insert") {
         const bool valid = !op.name.empty() && !is_digit(op.name[0]) && std::all_of(op.name.begin(), op.name.end(), is_word);
         if (!valid) throw Error("\"" + op.name + "\" is no name of an element");
+        // a reaction, by the event it is about. It passes the event on: by itself it would keep it from the scripts that
+        // called this one, among them the game's own answer to an attack
+        const bool reaction = ai && op.into == "interrupts" && op.name.starts_with("event_");
         if (!op.into.empty()) {
-            if (op.into == "cues" && root) n = n.child("cues") ? n.child("cues") : n.append_child("cues");
+            if (ai) n = ai_part(n, op.into);
+            else if (op.into == "cues" && root) n = n.child("cues") ? n.child("cues") : n.append_child("cues");
             else if (!is_cue(n) || (op.into != "conditions" && op.into != "actions" && op.into != "cues")) throw Error("only a step has " + op.into);
             else n = cue_part(n, op.into);
         }
         const auto place = op.index < 0 ? pugi::xml_node() : nth_element(n, op.index);
-        selected = place ? n.insert_child_before(op.name.c_str(), place) : n.append_child(op.name.c_str());
+        if (reaction) {
+            selected = n.append_child("handler");
+            selected.append_attribute("consume").set_value("false");
+            set_values(selected.append_child("conditions").append_child(op.name.c_str()), op.values);
+        } else if (!place && ai && n == doc->document_element()) {
+            selected = insert_in_order(n, op.name, kAiParts);
+            if (op.name == "attention") selected.append_child("actions");
+        } else if (!place && ai && called(n, {"order"})) selected = insert_in_order(n, op.name, kOrderParts);
+        else selected = place ? n.insert_child_before(op.name.c_str(), place) : n.append_child(op.name.c_str());
         auto values = op.values;
         if (is_cue(selected)) {
             // (its name first, as the game writes it)
@@ -179,7 +217,8 @@ ScriptStore::Applied ScriptStore::apply(std::string_view text, const ScriptOp& o
             selected.append_attribute("name").set_value(name.c_str());
             values.erase("name");
         }
-        set_values(selected, values);
+        if (!reaction) set_values(selected, values);
+        if (saved && !op.values.contains("sinceversion")) script::keep_saves(selected, *saved);
     } else if (op.kind == "remove") {
         auto parent = n.parent();
         selected = parent;
@@ -191,7 +230,8 @@ ScriptStore::Applied ScriptStore::apply(std::string_view text, const ScriptOp& o
             n = next;
         }
         // a part of a step with nothing in it goes too: an empty one is no valid script
-        while (called(parent, {"conditions", "actions", "cues", "check_any", "check_all"}) && !parent.first_child() && parent.parent() != doc->document_element()) {
+        while (called(parent, {"conditions", "actions", "cues", "check_any", "check_all"}) && !parent.first_child() && parent.parent() != doc->document_element()
+               && !(ai && called(parent.parent(), {"attention", "library"}))) {
             const auto empty = parent;
             parent = parent.parent();
             parent.remove_child(empty);
@@ -213,12 +253,14 @@ ScriptStore::Applied ScriptStore::apply(std::string_view text, const ScriptOp& o
         for (auto& copy : copies)
             for (auto& x : copy.select_nodes("descendant-or-self::cue | descendant-or-self::library")) {
                 const std::string old = x.node().attribute("name").value();
-                if (old.empty()) continue;
+                if (old.empty() || ai) continue;
                 const auto fresh = free_name(taken, old);
                 taken.insert(fresh);
                 x.node().attribute("name").set_value(fresh.c_str());
                 rename_cue(copy, old, fresh, script);
             }
+        if (saved)
+            for (auto& copy : copies) script::keep_saves(copy, *saved);
         if (std::string_view(n.name()) == "actions" && is_cue(n.parent())) selected = n, join_neighbours(n.parent());
     } else if (op.kind == "move") {
         const bool up = op.by < 0, branch = called(n, {"do_elseif", "do_else"});
@@ -286,10 +328,69 @@ ScriptStore::Applied ScriptStore::apply(std::string_view text, const ScriptOp& o
     return out;
 }
 
-ScriptStore::Created ScriptStore::create(const NewScript& s) const {
+// A new AI script. Its file has the name the game calls it by (run_script name="'...'"), which all mods share: it carries
+// the project's. An order flies somewhere and waits there, with the game's own answers to an attack and a missile.
+ScriptStore::Created ScriptStore::create_ai(const NewScript& s, const std::string& dir, int lang) const {
+    auto words = [](std::string v) {
+        for (auto& c : v) c = is_word(c) ? c : '_';
+        return v;
+    };
+    const bool order = s.start == "order";
+    const auto name = std::string(order ? "order." : "x4k.") + lower(words(project_)) + "." + lower(s.file);
+    const auto path = dir + "/aiscripts/" + name + ".xml";
+    if (game_->find(path) || game_->find("aiscripts/" + name + ".xml")) throw Error("there is a script " + name + ".xml already");
+    Created out{path, {}};
+    std::string text = "<aiscript name=\"" + name + "\" version=\"1\">";
+    if (order) {
+        const auto title = trim(s.title).empty() ? s.file : std::string(trim(s.title));
+        auto [key, files] = add_text(title, lang);
+        out.files = std::move(files);
+        text += "<order id=\"X4K_" + words(project_) + "_" + s.file + "\" name=\"{" + std::to_string(key.page) + "," + std::to_string(key.id) + "}\" category=\"navigation\">"
+            R"~(<params>
+<param name="destination" type="position" required="true" default="null" text="{1041,10027}" comment="Where to: [sector, position in it]"><input_param name="class" value="class.sector"/></param>
+<param name="timeout" type="time" default="1min" text="{1041,10034}" comment="How long to wait there"><input_param name="min" value="0s"/><input_param name="max" value="1h"/><input_param name="step" value="30s"/></param>
+<param name="debugchance" type="internal" default="0" comment="100: the script writes what it does into the debug log"/>
+</params>
+<requires><match shiptype="shiptype.lasertower" negate="true"/><match class="class.spacesuit" negate="true"/></requires></order>
+<interrupts><handler ref="AttackHandler"/><handler ref="MissileLockHandler"/></interrupts>
+<init><set_command command="command.position"/></init>
+<attention min="unknown"><actions>
+<do_if value="$destination and @$destination.{1}.exists">
+<run_script name="'move.generic'"><param name="destination" value="$destination.{1}"/><param name="position" value="$destination.{2}"/><param name="debugchance" value="$debugchance"/></run_script>
+<do_if value="$timeout"><set_command_action commandaction="commandaction.standingby"/><wait exact="$timeout"/></do_if>
+</do_if>
+</actions></attention>
+<on_abort><stop_moving object="this.assignedcontrolled"/></on_abort>)~";
+    } else {
+        text += R"~(<params><param name="debugchance" default="0" comment="100: the script writes what it does into the debug log"/></params>
+<attention min="unknown"><actions><debug_text text="'the script runs'" chance="$debugchance"/><wait exact="1s"/></actions></attention>)~";
+    }
+    text += "</aiscript>";
+    auto doc = std::make_unique<pugi::xml_document>();
+    if (!doc->load_string(text.c_str())) throw Error("the new script is broken");
+    refuse_problems(*doc);
+    out.files[path] = std::move(doc);
+    return out;
+}
+
+void ScriptStore::refuse_problems(const pugi::xml_document& doc) const {
+    const auto text = to_string(doc);
+    ScriptProblem broken;
+    const auto after = script::parse(text, broken);
+    if (!after) throw Error(broken.message);
+    if (auto list = problems(nullptr, *after, text, false); !list.empty()) {
+        std::string message = list[0].message;
+        for (std::size_t i = 0; i < list[0].args.size(); ++i)
+            if (auto at = message.find("%" + std::to_string(i + 1)); at != std::string::npos) message.replace(at, 2, list[0].args[i]);
+        throw Error("the game's schema does not allow this: " + list[0].element + " " + message);
+    }
+}
+
+ScriptStore::Created ScriptStore::create(const NewScript& s, int lang) const {
     if (project_.empty()) throw Error("no project is open");
     if (s.file.empty() || s.file.size() > 60 || !std::all_of(s.file.begin(), s.file.end(), is_word)) throw Error("a file name holds letters, digits and _ only");
     const auto dir = "extensions/" + normalize_path(missions_->project_dir());
+    if (s.start == "order" || s.start == "aiscript") return create_ai(s, dir, lang);
     const auto path = dir + "/md/" + lower(s.file) + ".xml";
     if (game_->find(path) || game_->find("md/" + lower(s.file) + ".xml")) throw Error("there is a script " + lower(s.file) + ".xml already");
 
@@ -350,16 +451,7 @@ ScriptStore::Created ScriptStore::create(const NewScript& s) const {
     } else if (s.start != "empty") {
         throw Error("unknown beginning: " + s.start);
     }
-    const auto text = to_string(*doc);
-    ScriptProblem broken;
-    const auto after = script::parse(text, broken);
-    if (!after) throw Error(broken.message);
-    if (auto list = problems(nullptr, *after, text, false); !list.empty()) {
-        std::string message = list[0].message;
-        for (std::size_t i = 0; i < list[0].args.size(); ++i)
-            if (auto at = message.find("%" + std::to_string(i + 1)); at != std::string::npos) message.replace(at, 2, list[0].args[i]);
-        throw Error("the game's schema does not allow this: " + list[0].element + " " + message);
-    }
+    refuse_problems(*doc);
     Created out{path, {}};
     out.files[path] = std::move(doc);
     return out;

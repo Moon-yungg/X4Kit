@@ -13,6 +13,8 @@ import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js"
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Grips } from "./grips";
+import { FreeFlight } from "./freeFlight";
+import { Solid, Walker, type Piece } from "./walk";
 import { wheelZoomsAlways } from "./orbitWheel";
 import { inverse, rotate, times, type Quat } from "./angles";
 import { cellsOf, RangeView, type Aim, type Sight } from "./firingRange";
@@ -44,6 +46,10 @@ export interface Part {
   at?: [number, number, number];  // and where that place was
   light?: boolean;   // every group is an effect
   hidden?: boolean;  // never drawn (collision, triggers)
+  // the same mesh as an earlier part of the answer, whose range it draws: which one, and how that one is moved to become
+  // this one; game space
+  like?: number;
+  place?: { at: [number, number, number]; turn: Quat };
 }
 
 type Packed = string | ArrayBuffer;  // base64, or as fetched (buffers.ts)
@@ -69,6 +75,7 @@ export interface MeshData {
   reduced: boolean;
   left?: "" | "nested" | "all";  // too large with everything: what is attached to attached parts, or to the model
   limit?: number;   // vertices or triangles one answer may hold
+  drawnLimit?: number;  // triangles to draw, repeated parts each time
 }
 
 // the buffers one answer brought; its parts draw ranges of them
@@ -81,6 +88,7 @@ class Buffers {
 export interface ShownPart extends Part {
   id: number;  // unique in the page
   buffers: Buffers;
+  shape: Bounds | null;  // of its range as it lies in the buffers; `bounds` is where the part is
 }
 
 // what UI automation reads (scripts/ui/drive.mjs: ["eval", "window.__x4kitModel.stats()"])
@@ -95,6 +103,9 @@ declare global {
       sun(x: number, y: number, z: number): void;  // where it stands, for "space"
       // moves what moves to where it is after so many seconds, and keeps it there
       at(seconds: number | null): void;
+      foot(): number[] | null;  // where somebody walks
+      eyes(): number[] | null;  // and their eyes, with a jump, a crouch and the bobbing
+      room(): number;  // how many square metres of it can be walked to
       grip(): string | null;  // the grip of a place the mouse is over
       stats(): {
         meshes: number; visible: number; total: number; triangles: number; drawn: number; vertices: number;
@@ -128,8 +139,15 @@ export function readParts(data: MeshData): ShownPart[] {
   attributes.mask = new BufferAttribute(data.masks ? new Uint8Array(bytes(data.masks)) : new Uint8Array(position.count * 4), 4, true);
   if (data.uvs2) attributes.uv2nd = new Float16BufferAttribute(new Uint16Array(bytes(data.uvs2)), 2);
   const buffers = new Buffers(attributes, index);
-  return data.parts.map((p) => ({ ...p, id: nextPart++, buffers }));
+  return data.parts.map((p) => ({ ...p, id: nextPart++, buffers, shape: p.like === undefined ? p.bounds : data.parts[p.like].bounds }));
 }
+
+// vertices or triangles, whichever are more, that the buffers of these parts hold: a repeated part adds none
+export const heldBy = (parts: ShownPart[]) => {
+  let vertices = 0, indices = 0;
+  for (const b of new Set(parts.map((p) => p.buffers))) vertices += b.attributes.position.count, indices += b.index.count;
+  return Math.max(vertices, indices / 3);
+};
 
 // effect groups beside hull in one part: the "Light effects" switch shows them. A part of nothing but light follows its
 // tick instead, so that it can be looked at alone.
@@ -154,6 +172,7 @@ export function boundsOf(parts: Part[]): Box3 | null {
 export const startsHidden = (p: Part) => !!p.light || !!p.hidden || /lookat_target/i.test(p.name);
 
 const cssColor = (name: string) => new Color(getComputedStyle(document.documentElement).getPropertyValue(name).trim());
+const kFov = 45;
 const box = (b: Bounds) => new Box3(new Vector3(...b.min), new Vector3(...b.max));
 
 // 1, 2 or 5 times a power of ten: a grid cell the eye can count
@@ -209,7 +228,7 @@ function ringOf(colour: Color): SpriteMaterial {
 export interface Handle { name: string; at: [number, number, number]; turn: Quat }
 export interface Mark { name: string; at: [number, number, number]; on?: boolean }  // on: chosen along with the one in hand
 
-export interface Stand { position: Vector3; target: Vector3; radius: number; spread: number }
+export interface Stand { position: Vector3; target: Vector3; middle: Vector3; fov: number; radius: number; spread: number }
 
 // The scene of one mesh answer. Draws only when something changed; no animation loop.
 export class ModelScene {
@@ -217,6 +236,9 @@ export class ModelScene {
   private scene = new Scene();
   private camera = new PerspectiveCamera(45, 1, 0.1, 1000);
   private controls: OrbitControls;
+  private flight: FreeFlight;
+  private walker: Walker | null = null;
+  private middle = new Vector3();  // of the model
   private material: MeshStandardMaterial;
   private waiting: MeshStandardMaterial;  // a part whose pictures are on their way
   private light: MeshStandardMaterial;  // the effect groups of mixed parts: invisible until switched on
@@ -283,6 +305,9 @@ export class ModelScene {
       this.draw();
     },
     grip: () => this.grips?.over ?? null,
+    foot: () => this.walker?.at.toArray() ?? null,
+    eyes: () => (this.walker ? this.camera.position.toArray() : null),
+    room: () => this.walker?.room() ?? 0,
     at: (seconds: number | null) => {
       this.held = seconds;
       if (seconds !== null) this.game?.advance((this.seconds = seconds));
@@ -315,6 +340,7 @@ export class ModelScene {
     for (const e of ["pointerdown", "pointerup"] as const) this.renderer.domElement.addEventListener(e, this.spot);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     wheelZoomsAlways(this.controls);
+    this.flight = new FreeFlight(this.controls, { radius: () => this.radius, center: () => this.middle, allowed: () => !this.playing });
     this.controls.addEventListener("change", this.draw);
     this.controls.addEventListener("start", () => cancelAnimationFrame(this.turning));
     this.resize = new ResizeObserver(() => this.layout());
@@ -339,7 +365,7 @@ export class ModelScene {
       const g = new BufferGeometry().setIndex(index);
       for (const [name, a] of Object.entries(attributes)) g.setAttribute(name, a);
       g.setDrawRange(p.first, p.count);
-      g.boundingBox = box(p.bounds);
+      g.boundingBox = box(p.shape!);
       g.boundingSphere = g.boundingBox.getBoundingSphere(new Sphere());  // else three measures the whole buffer
       const mesh = new Mesh<BufferGeometry, Material | Material[]>(g, this.material);
       mesh.name = p.name;
@@ -481,6 +507,11 @@ export class ModelScene {
       mesh.quaternion.copy(new Quaternion());
       mesh.position.set(0, 0, 0);
     }
+    if (p.place) {
+      const { at: [x, y, z], turn: [i, j, k, w] } = p.place;
+      mesh.position.add(new Vector3(x, y, -z).applyQuaternion(mesh.quaternion));
+      mesh.quaternion.multiply(new Quaternion(-i, -j, k, w).normalize());
+    }
     mesh.updateMatrixWorld();
   }
 
@@ -522,7 +553,7 @@ export class ModelScene {
     for (const { part, mesh } of this.meshes.values()) {
       if (startsHidden(part) || !mesh.visible || !part.bounds) continue;
       if (!slot || (part.slot ?? "").split("/")[0].toLowerCase() === key) {
-        b.union(box(part.bounds).applyMatrix4(mesh.matrixWorld));
+        b.union(box(part.shape!).applyMatrix4(mesh.matrixWorld));
         turn ??= this.turns.get(key)?.turn ?? part.turn;
       } else others.push(mesh);
     }
@@ -738,13 +769,72 @@ export class ModelScene {
     this.stale = true;
     // the game's forward (+z) is -z here (docs/formats/xmf.md, "To OBJ")
     const dir = reset ? new Vector3(0.75, 0.5, front) : this.camera.position.clone().sub(this.controls.target);
+    this.camera.fov = kFov;
+    this.camera.updateProjectionMatrix();
     const tight = this.tight();
+    this.middle.copy(s.center);
     this.controls.target.copy(s.center);
     this.camera.position.copy(s.center).addScaledVector(dir.normalize(), (this.radius / Math.sin(tight)) * 0.9);
     this.controls.minDistance = this.radius / 500;
     this.controls.maxDistance = this.radius * 20;
     this.controls.update();
     this.draw();
+  }
+
+  // into the model, with the eyes at a place of the game (z ahead) and a wider look; without one in its middle, as tall
+  // as a person. `ahead`: as the pilot looks, else at the middle of the room, or down the corridor. Returns what is in the way:
+  // the pilot's own chair, which faces whoever comes in until they sit down
+  enter(at: readonly number[] | null, ahead: boolean, seated: boolean): number[] {
+    this.fit(true);
+    const b = new Box3();
+    for (const { part, mesh } of this.meshes.values()) if (mesh.visible) b.union(extent(part, false));
+    const eyes = at ? new Vector3(at[0], at[1], -at[2]) : new Vector3(this.middle.x, b.min.y + 1.7, this.middle.z);
+    const chairs = seated ? [...this.meshes].filter(([, { part }]) => /^part_(chair|trackball)/i.test(part.name)).map(([id, { part }]) => ({ id, back: /^part_chair_06/i.test(part.name), at: extent(part, false).getCenter(new Vector3()) })) : [];
+    // the eyes are 0.6 m above the middle of the chair's back and 0.8 m behind it (101 of 141 ships). 17 ships, most of them
+    // Boron, hang the cockpit metres above the hull: there the chair in the middle of the ship says where the pilot is
+    const backs = chairs.filter((c) => c.back);
+    let chair = backs.sort((a, b) => a.at.distanceTo(eyes) - b.at.distanceTo(eyes))[0];
+    if (chair && eyes.y - chair.at.y > 1) {
+      chair = backs.sort((a, b) => Math.abs(a.at.x) - Math.abs(b.at.x))[0];
+      eyes.set(chair.at.x, chair.at.y + 0.6, chair.at.z + 0.8);
+    }
+    const way = this.middle.clone().sub(eyes).setY(0);
+    const size = b.getSize(new Vector3());
+    if (ahead) way.set(0, 0, -1);
+    else if (way.lengthSq() < 0.25) way.set(size.x > size.z ? 1 : 0, 0, size.x > size.z ? 0 : -1);
+    this.camera.fov = 70;
+    this.camera.updateProjectionMatrix();
+    this.camera.position.copy(eyes);
+    this.controls.target.copy(eyes).addScaledVector(way.normalize(), Math.max(1, this.controls.minDistance * 1.5));
+    this.flight.pace = 3;
+    this.controls.update();
+    this.draw();
+    return chair ? chairs.filter((c) => c.at.distanceTo(chair.at) < 1.2).map((c) => c.id) : [];
+  }
+
+  // on foot from where the camera stands (enter); `there`: parts about to be shown. False where nobody can stand
+  walk(there: readonly number[], sure: boolean, ended: () => void): boolean {
+    this.walker?.dispose();
+    cancelAnimationFrame(this.turning);
+    const eyes = this.camera.position.clone(), pieces: Piece[] = [];
+    for (const [id, { part, mesh }] of this.meshes) {
+      const { index, attributes: { position } } = mesh.geometry;
+      if (!index || !position || (!mesh.visible && !there.includes(id)) || startsHidden(part) || part.light) continue;
+      mesh.updateMatrixWorld();
+      const ranges = part.groups.filter((g) => g.count && !g.effect);  // (light is no wall)
+      pieces.push({ position, index: index.array, ranges, matrix: mesh.matrixWorld });
+    }
+    const solid = new Solid(pieces, eyes), foot = solid.stand(eyes, sure);
+    if (!foot) return false;
+    const way = this.controls.target.clone().sub(eyes).setY(0).normalize();
+    this.walker = new Walker(solid, foot, way, this.controls, this.draw, () => {
+      this.walker = null;
+      ended();
+    });
+    return true;
+  }
+  stopWalking() {
+    this.walker?.dispose();
   }
 
   show(hidden: ReadonlySet<number>, effects: boolean, wireframe: boolean, grid: boolean, textured: boolean) {
@@ -851,15 +941,18 @@ export class ModelScene {
 
   // where the camera stands, for a scene that takes this one's place
   stand(): Stand {
-    return { position: this.camera.position.clone(), target: this.controls.target.clone(), radius: this.radius, spread: this.spread };
+    return { position: this.camera.position.clone(), target: this.controls.target.clone(), middle: this.middle.clone(), radius: this.radius, spread: this.spread, fov: this.camera.fov };
   }
   standAt(s: Stand) {
     cancelAnimationFrame(this.turning);
     this.radius = s.radius;
     this.controls.minDistance = s.radius / 500;
     this.controls.maxDistance = s.radius * 20;
+    this.middle.copy(s.middle);
     this.controls.target.copy(s.target);
     this.camera.position.copy(s.position);
+    this.camera.fov = s.fov;
+    this.camera.updateProjectionMatrix();
     this.spread = s.spread;
     this.stale = true;
     this.controls.update();
@@ -873,6 +966,7 @@ export class ModelScene {
 
   dispose() {
     this.gone = true;
+    this.walker?.dispose();
     this.playing?.dispose();
     cancelAnimationFrame(this.frame);
     cancelAnimationFrame(this.turning);
@@ -880,6 +974,7 @@ export class ModelScene {
     this.watch.disconnect();
     document.removeEventListener("visibilitychange", this.move);
     this.resize.disconnect();
+    this.flight.dispose();
     this.controls.dispose();
     this.grips?.dispose();
     for (const m of this.ring ? [this.ring.off, this.ring.on] : []) m.map?.dispose(), m.dispose();
@@ -920,6 +1015,7 @@ export class ModelScene {
       this.controls.update();
     }
     this.spread = tight;
+    this.walker?.place();
     this.draw();
   }
 
@@ -936,8 +1032,11 @@ export class ModelScene {
     this.frame = 0;
     // near and far follow the zoom: a cockpit and a kilometre-long station in the same 24-bit depth buffer
     const d = this.camera.position.distanceTo(this.controls.target);
-    this.camera.near = Math.max(d / 500, this.radius / 5000);
-    this.camera.far = Math.max(d + this.radius * 6, this.playing ? d + this.playing.reach : 0);
+    // (and, flown away from what it turns about, the model itself)
+    const away = this.camera.position.distanceTo(this.middle);
+    this.camera.near = Math.max(Math.min(d, away) / 500, this.radius / 5000);
+    if (this.walker) this.camera.near = 0.05;  // (nearer than a wall ever is)
+    this.camera.far = Math.max(Math.max(d, away) + this.radius * 6, this.playing ? d + this.playing.reach : 0);
     this.camera.updateProjectionMatrix();
     ++this.frames;
     if (this.stale) this.drawRange();

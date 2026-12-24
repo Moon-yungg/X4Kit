@@ -3,9 +3,10 @@
 // mirrored (host ship.preview / ship.template), so points arrive and leave in game space and are mirrored here.
 import {
   Box3, BoxGeometry, Color, ConeGeometry, DirectionalLight, EdgesGeometry, GridHelper, Group, HemisphereLight, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, MeshStandardMaterial, NeutralToneMapping, PerspectiveCamera,
-  PMREMGenerator, Quaternion, Scene, SphereGeometry, Texture, Vector3, WebGLRenderer, type Object3D,
+  PMREMGenerator, Quaternion, Scene, SphereGeometry, Sphere, Texture, Vector3, WebGLRenderer, type Object3D,
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { FreeFlight } from "../freeFlight";
 import { wheelZoomsAlways } from "../orbitWheel";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
@@ -57,6 +58,8 @@ export class ShipStage {
   private scene = new Scene();
   private camera = new PerspectiveCamera(35, 1, 0.1, 20000);
   private orbit: OrbitControls;
+  private flight: FreeFlight;
+  private bounds = new Sphere(new Vector3(), 1);
   private gizmo: TransformControls;
   private environment;
   private resize: ResizeObserver;
@@ -95,6 +98,7 @@ export class ShipStage {
     host.appendChild(this.renderer.domElement);
     this.orbit = new OrbitControls(this.camera, this.renderer.domElement);
     wheelZoomsAlways(this.orbit);
+    this.flight = new FreeFlight(this.orbit, { radius: () => this.bounds.radius, center: () => this.bounds.center });
     this.orbit.addEventListener("change", this.draw);
     this.gizmo = new TransformControls(this.camera, this.renderer.domElement);
     this.gizmo.addEventListener("change", this.draw);
@@ -174,6 +178,7 @@ export class ShipStage {
       const all = new Box3().setFromObject(this.model);
       if (this.template) all.union(new Box3().setFromObject(this.template));
       const s = all.getSize(new Vector3()), c = all.getCenter(new Vector3());
+      all.getBoundingSphere(this.bounds);
       const away = Math.max(s.x, s.y, s.z) * 1.4;
       this.orbit.target.copy(c);
       this.camera.position.set(c.x - away * 0.6, c.y + away * 0.45, c.z + away * 0.75);
@@ -384,6 +389,7 @@ export class ShipStage {
     if (this.template) free(this.template);
     cancelAnimationFrame(this.frame);
     this.resize.disconnect();
+    this.flight.dispose();
     this.orbit.dispose();
     this.environment.dispose();
     this.renderer.dispose();

@@ -991,6 +991,10 @@ json Backend::handle(const std::string& method, const json& params) {
     }
     if (method == "project.pack") {
         if (!project) throw x4::Error("no project is open");
+        if (params.value("zip", false)) {
+            auto z = x4::zip_project(project->folder, x4::utf8_path(params.value("out", "")));
+            return {{"file", utf8(z.file)}, {"files", z.files}, {"bytes", z.bytes}};
+        }
         auto r = x4::pack_project(project->folder, x4::utf8_path(params.value("out", "")));
         return {{"folder", utf8(r.folder)}, {"ext", r.ext}, {"subst", r.subst}, {"loose", r.loose}};
     }

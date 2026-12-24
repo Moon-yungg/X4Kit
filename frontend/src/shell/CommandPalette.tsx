@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { characterDoc, entityDoc, missionDoc, myCharacterDoc, scriptDoc } from "../entities/drafts";
 import { EntityIcon } from "../entities/EntityIcon";
 import { listEntities, useKinds, type Summary } from "../entities/model";
-import { useGeneration } from "../game";
+import { useGame, useGeneration, type Installed } from "../game";
 import { characterHint, characterName, listCharacters } from "../characters/model";
 import { listMissions } from "../missions/model";
 import { listScripts } from "../scripts/model";
@@ -12,13 +12,14 @@ import { Glyph, glyph } from "../icons";
 import { cx } from "../ui";
 import { useEscape } from "../useEscape";
 import { allCommands, shortcutText, type Command } from "./commands";
+import { notLoaded, showExtension, whyNotLoaded } from "./notLoaded";
 import { openDocument } from "./workbench";
 import { folded } from "../folded";
 
 let show: ((text: string | null) => void) | null = null;
 export const openPalette = (text = "") => show?.(text);
 
-type Hit = { key: string; score: number } & ({ command: Command } | { kind: string; label: string; row: Summary });
+type Hit = { key: string; score: number } & ({ command: Command } | { mod: Installed } | { kind: string; label: string; row: Summary });
 
 export function CommandPalette() {
   const [text, setText] = useState<string | null>(null);
@@ -27,6 +28,7 @@ export function CommandPalette() {
   const every = useKinds();
   const kinds = useMemo(() => every.filter((k) => k.area), [every]);  // (without an area: edited elsewhere, e.g. in the map)
   const generation = useGeneration();
+  const { installed } = useGame();
   const box = useRef<HTMLDivElement>(null);
   show = (next) => {
     setText(next);
@@ -73,12 +75,13 @@ export function CommandPalette() {
         .filter((h) => h.score)
         .sort((a, b) => b.score - a.score);
     if (!words.length) return [];
-    return all
+    const found = all
       .flatMap((k) => k.rows.map((row): Hit => ({ key: `${k.kind}:${row.id}:${row.name}`, kind: k.kind, label: k.label, row, score: score(row.name, folded(`${row.id} ${t(k.label)}`)) })))
       .filter((h) => h.score)
       .sort((a, b) => b.score - a.score || ("row" in a && "row" in b ? a.row.name.length - b.row.name.length : 0))
       .slice(0, 60);
-  }, [text, all]);
+    return [...found, ...notLoaded(installed, text, !found.length).slice(0, 8).map((mod): Hit => ({ key: `mod:${mod.folder}`, score: 0, mod }))];
+  }, [text, all, installed]);
 
   // "Energy trader" stands there a dozen times: what tells them apart comes along, as in the side bar
   const twice = useMemo(() => {
@@ -92,6 +95,7 @@ export function CommandPalette() {
     if (!h) return;
     setText(null);
     if ("command" in h) h.command.run();
+    else if ("mod" in h) showExtension(h.mod.id);
     else openDocument((h.kind === "mission" ? missionDoc : h.kind === "script" ? scriptDoc : h.kind === "character" ? characterDoc : h.kind === "mycharacter" ? myCharacterDoc : (id: string) => entityDoc(h.kind, id))(h.row.id));
   };
   return (
@@ -125,6 +129,12 @@ export function CommandPalette() {
                   <span className="ui-glyph">{h.command.glyph ? glyph(h.command.glyph) : ""}</span>
                   <span>{t(h.command.label)}</span>
                   <span className="palette-hint">{h.command.shortcut && shortcutText(h.command.shortcut)}</span>
+                </>
+              ) : "mod" in h ? (
+                <>
+                  <span className="ui-glyph">{glyph(Glyph.Warning)}</span>
+                  <span className="palette-name">{t("%1 is not loaded: %2", h.mod.name || h.mod.id, whyNotLoaded(h.mod))}</span>
+                  <span className="palette-hint">{t("Extensions")}</span>
                 </>
               ) : (
                 <>

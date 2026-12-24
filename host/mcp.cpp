@@ -65,7 +65,7 @@ const std::vector<Tool>& tools() {
         {"mod_close", "Close the mod", "Closes the open mod; nothing is lost, every change is already in its folder", {}, {}, Does::Write},
         {"mod_changes", "What the mod changes", "Everything the open mod changes, in plain words", {{"lang", lang}, {"find", find}, {"from", from}, {"limit", limit}}, {}},
         {"mod_check", "Check the mod", "Applies the mod's patches to the game: errors, problems, overlaps with other mods", {}, {}},
-        {"mod_pack", "Build the mod", "Builds the mod as the game loads it (catalogs) into a folder; not into the game", {{"out", text("the folder the build goes into")}}, {"out"}, Does::Write},
+        {"mod_pack", "Build the mod", "Builds the mod as the game loads it (catalogs) into a folder; not into the game", {{"out", text("the folder the build goes into")}, {"zip", flag("as one ZIP file to hand on or upload, instead of a folder")}}, {"out"}, Does::Write},
 
         {"find", "Find anything", "Entities of every kind and missions whose name or id holds the text", {{"text", text("e.g. \"Hull Parts\" or hullparts")}, {"lang", lang}}, {"text"}},
         {"entity_kinds", "Kinds of entities", "Without `kind`: every kind there is. With it: that kind's fields, their types, units and choices", {{"kind", kind}}, {}},
@@ -84,10 +84,10 @@ const std::vector<Tool>& tools() {
         {"mission_create", "New mission", "Builds a mission from building blocks into the open mod", {{"file", text("the script's name, a-z 0-9 _")}, {"values", object("the mission's own fields (mission_blocks, `mission`): {field: value}")}, {"steps", list("{block, values: {field: value}} in order; blocks with where = step", {{"type", "object"}})}, {"lang", lang}}, {"file", "values", "steps"}, Does::Write},
         {"mission_save", "Change a mission", "Changes values of a mission by their `key` from mission_get", {{"id", text("from mission_list")}, {"changes", object("{key: value}")}, {"preview", flag("show, do not write")}, {"lang", lang}}, {"id", "changes"}, Does::Write},
 
-        {"script_list", "List scripts", "The scripts of the game and the mod (Mission Director, and AI scripts, which can only be read)", {{"find", find}, {"mine", flag("only the mod's own and changed ones")}, {"from", from}, {"limit", limit}, {"lang", lang}}, {}},
+        {"script_list", "List scripts", "The scripts of the game and the mod (Mission Director, and AI scripts: how ships and people carry out orders)", {{"find", find}, {"mine", flag("only the mod's own and changed ones")}, {"from", from}, {"limit", limit}, {"lang", lang}}, {}},
         {"script_read", "Read a script", "A script as the game sees it, with line numbers", {{"id", text("from script_list")}, {"find", text("only lines around this text")}, {"line", number("first line, counted from 1")}, {"lines", number("how many (default 400)")}}, {"id"}},
         {"script_elements", "What a script can hold", "The events, conditions and actions the game's schema allows inside an element, with their help; or the attributes of one", {{"path", list("the elements from the outside in, e.g. [\"mdscript\",\"cues\",\"cue\",\"actions\"]", {{"type", "string"}})}, {"find", text("only children holding this text")}, {"ai", flag("AI scripts instead of the Mission Director")}}, {"path"}},
-        {"script_create", "New script", "A new Mission Director script in the mod", {{"file", text("its name, a-z 0-9 _")}, {"start", {{"type", "string"}, {"enum", {"empty", "start", "event", "repeat", "count"}}, {"description", "empty, when the game starts, on an event, again and again, or a value that changes regularly"}}}, {"event", text("with start = event: the event's element, e.g. event_player_research_unlocked")}}, {"file", "start"}, Does::Write},
+        {"script_create", "New script", "A new script in the mod: of the Mission Director, or an AI script (an order for ships, or a part others call)", {{"file", text("its name, a-z 0-9 _")}, {"start", {{"type", "string"}, {"enum", {"empty", "start", "event", "repeat", "count", "order", "aiscript"}}, {"description", "empty, when the game starts, on an event, again and again, or a value that changes regularly; order: a new order for ships, aiscript: an AI script for run_script"}}}, {"event", text("with start = event: the event's element, e.g. event_player_research_unlocked")}, {"title", text("with start = order: its name for the player")}}, {"file", "start"}, Does::Write},
         {"script_write", "Change a script", "Replaces a passage of a script, or the whole text. Checked against the game's schema first: with new problems nothing is written and they are named", {{"id", text("from script_list")}, {"old", text("the passage, exactly as in the script; must occur once")}, {"new", text("what takes its place")}, {"text", text("the whole script instead of old and new")}, {"force", flag("write in spite of problems; broken XML is never written")}, {"preview", flag("show the patch and the problems, do not write")}}, {"id"}, Does::Write},
         {"used_in_scripts", "Used in scripts", "Which scripts name an entity (a ware, ship, faction, sector ...)", {{"kind", kind}, {"id", id}, {"lang", lang}}, {"kind", "id"}},
 
@@ -368,7 +368,7 @@ json McpServer::call_tool(const std::string& name, const json& args) {
     }
     if (name == "mod_changes") return rows(ask("project.changes"));
     if (name == "mod_check") return say(ask("project.check"));
-    if (name == "mod_pack") return say(ask("project.pack", {{"out", str("out")}}));
+    if (name == "mod_pack") return say(ask("project.pack", {{"out", str("out")}, {"zip", args.value("zip", false)}}));
 
     if (name == "find") {
         const auto wanted = x4::folded(str("text"));
@@ -519,15 +519,15 @@ json McpServer::call_tool(const std::string& name, const json& args) {
         const auto& now = s.at("text").get_ref<const std::string&>();
         if (name == "script_read") return numbered_lines(now, args);
         const auto whole = edited_text(args, [&] { return now; });
-        json problems = json::array();
+        json problems = json::array(), warnings = json::array();  // (warnings: what upsets saved games)
         for (auto& p : ask("script.analyze", {{"id", str("id")}, {"text", whole}}).at("problems"))
             if (!p.value("known", false)) {
-                problems.push_back({{"line", p.at("line")}, {"problem", filled(p.value("message", std::string()), p.value("args", json::array()))}});
+                (p.value("warning", false) ? warnings : problems).push_back({{"line", p.at("line")}, {"problem", filled(p.value("message", std::string()), p.value("args", json::array()))}});
             }
         const json draft = {{"id", str("id")}, {"changes", {{"source", {{"text", whole}, {"was", s.at("version")}}}}}, {"force", args.value("force", false)}};
-        if (args.value("preview", false)) return say({{"problems", problems}, {"patch", ask("script.preview", draft)}});
+        if (args.value("preview", false)) return say({{"problems", problems}, {"saved_games", warnings}, {"patch", ask("script.preview", draft)}});
         if (!problems.empty() && !args.value("force", false)) throw x4::Error("Not written. New problems: " + dump(problems));
-        return say({{"written", ask("script.save", draft)}, {"problems", problems}});
+        return say({{"written", ask("script.save", draft)}, {"problems", problems}, {"saved_games", warnings}});
     }
     if (name == "script_elements") {
         auto e = ask("script.describe", {{"path", args.at("path")}, {"ai", args.value("ai", false)}});
@@ -538,7 +538,7 @@ json McpServer::call_tool(const std::string& name, const json& args) {
             if (wanted.empty() || x4::folded(dump(c)).find(wanted) != std::string::npos) out["children"].push_back({{"name", c.at("name")}, {"help", c.at("help")}});
         return say(out);
     }
-    if (name == "script_create") return say(ask("script.create", {{"file", str("file")}, {"start", str("start")}, {"event", str("event")}}));
+    if (name == "script_create") return say(ask("script.create", {{"file", str("file")}, {"start", str("start")}, {"event", str("event")}, {"title", str("title")}}));
     if (name == "used_in_scripts") {
         json u;
         do {

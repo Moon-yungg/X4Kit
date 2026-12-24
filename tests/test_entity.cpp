@@ -1,4 +1,5 @@
 // entities as forms: values from the merged game, edits back into documents, the patch they make
+#include <set>
 #include <algorithm>
 #include <fstream>
 #include <functional>
@@ -1297,6 +1298,13 @@ TEST(report_what_a_mod_leaves_open) {
 TEST(entity_effects_of_a_modification) {
     World w;
     auto rows = w.store().read(kind("equipmentmod"), "seta", 49)->values.at("bonus");
+    // the page offers the effects of the piece's group only: every one belongs to a group the kind has
+    const std::set<std::string> groups{"Weapons", "Engines", "Shields", "Ships"};
+    CHECK(groups.contains(w.store().read(kind("equipmentmod"), "seta", 49)->summary.group));
+    for (auto& s : kind("equipmentmod").sections)
+        for (auto& f : s.fields)
+            for (auto& c : f.columns)
+                for (auto& choice : c.choices) CHECK(groups.contains(choice.group));
     CHECK_EQ(rows.rows.size(), std::size_t(2));
     CHECK_EQ(rows.rows[1]["effect"].text + rows.rows[1]["weight"].text, std::string("reload3"));
     rows.rows[0]["max"] = val("0.85");

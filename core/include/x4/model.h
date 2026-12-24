@@ -144,6 +144,10 @@ TurningRange turning_range(const pugi::xml_node& component, const std::map<std::
 // .ani beside its geometry. Empty for everything else
 std::map<std::string, Transform> ready_places(const GameFs& fs, const pugi::xml_node& component);
 
+// Where a person's eyes are inside a component, for a look around: on the pilot's seat of a small ship, before the console
+// of a bridge (of a big ship: of the bridge it carries), in a room where somebody stands; the first two look ahead (+z)
+std::optional<std::array<float, 3>> inside_view(const GameFs& fs, const pugi::xml_node& component);
+
 // what the <offset> of a connection, a part or a pivot says; the identity without one
 Transform read_offset(const pugi::xml_node& holder);
 

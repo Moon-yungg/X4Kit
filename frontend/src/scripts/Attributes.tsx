@@ -164,7 +164,7 @@ export function AttributeForm({ help, values, pieces = {}, script, readonly, hid
 }) {
   const [added, setAdded] = useState<string[]>([]);
   const known = help.attributes.filter((a) => !hide.includes(a.name));
-  const strange = Object.keys(values).filter((n) => !hide.includes(n) && !known.some((a) => a.name === n)).map((name): Attribute => ({ name, type: "", expression: true }));
+  const strange = Object.keys(values).filter((n) => !hide.includes(n) && !/^(xmlns|xsi)(:|$)/.test(n) && !known.some((a) => a.name === n)).map((name): Attribute => ({ name, type: "", expression: true }));
   const shown = [...known.filter((a) => a.required || a.name in values || (neededUnless(a.help) && !(neededUnless(a.help) in values)) || added.includes(a.name)), ...strange];
   const rest = known.filter((a) => !shown.includes(a));
   return (

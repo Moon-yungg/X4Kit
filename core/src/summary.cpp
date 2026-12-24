@@ -53,7 +53,7 @@ std::vector<ProjectChange> with_mission_changes(const MissionStore& store, std::
     }
     // the other scripts: one line each, their own page shows the rest
     for (auto& c : changes) {
-        const bool script = c.kind.empty() && c.path.ends_with(".xml") && (c.path.starts_with("md/") || c.path.find("/md/") != std::string::npos);
+        const bool script = c.kind.empty() && c.path.ends_with(".xml") && (c.path.starts_with("md/") || c.path.find("/md/") != std::string::npos || c.path.starts_with("aiscripts/") || c.path.find("/aiscripts/") != std::string::npos);
         if (!script) continue;
         const bool own = store.own(c.path);
         const auto file = c.path.substr(c.path.rfind('/') + 1), name = own ? std::string() : store.script_name(c.path);

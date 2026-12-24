@@ -79,8 +79,8 @@ assets/characters/**.gz         the textures (formats/texture.md)
   macros of its component, so no single head has them all; female Split heads have none of theirs. Names a head lacks do no
   harm: 410 of 455 macros with `<facemods>` name some of them, 18 only such. A shape that `<facemods>` sets stays as it is:
   emotions and speech skip it from then on (`12a4960`, `15cc190`; **code**).
-- `<bonemods>` scale bones ("Bip01 Head" by 0.9), evenly, in the rest pose of that one character (`12a4790`; **code**). Another
-  function multiplies a bone's rest position for each axis (`12a4870`; **code**); that `<eyepositions>` uses it is a **guess**.
+- `<bonemods>` scale bones ("Bip01 Head" by 0.9), evenly, in the rest pose of that one character (`12a4790`; **code**). Both
+  eyes get their rest position times (1 + x, 1 + y, 1 + z) (`37aac0`, `12a4870`; **code**); that these are the x, y, z of `<eyepositions>` is a **guess**.
 
 ## The way
 
@@ -223,4 +223,5 @@ To be seen only there, in this order:
   author's folder and works.
 - A savegame without the mod (`save="0"`, as X4Kit writes it) loads. An NPC with a macro of the mod who stands somewhere is gone,
   and replaced characters of the game show the game's models again (`9ee8c0`, `8e2fe0`; **code**). Crew are kept as
-  `<person macro=...>` (data): what becomes of one whose macro is gone was not found.
+  `<person macro=...>` (data): one whose macro is gone is left out without a word, and the next save forgets it for good; the others stay
+  (`448be0`, `7b7dc0`, `6c9230`; **code**). What becomes of a station or ship that names such a person as its manager or pilot was not followed.
