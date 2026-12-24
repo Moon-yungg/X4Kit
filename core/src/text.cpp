@@ -141,14 +141,17 @@ struct Resolver {
                     out += '\n';
                     i += 2;
                 } else if (e == '-') {
-                    append_utf8(out, 0xAD);  // soft hyphen: a break point in long compounds (German), research
+                    append_utf8(out, 0xAD);  // soft hyphen: a break point in long compounds (German)
                     i += 2;
-                } else if (i + 3 < s.size() && e >= '0' && e <= '7' && s[i + 2] >= '0' && s[i + 2] <= '7' &&
-                           s[i + 3] >= '0' && s[i + 3] <= '7') {
-                    // \NNN octal: \033 (ESC, the markup lead for icons/colours), \053 '+', \061 '1'
-                    std::uint32_t v = static_cast<std::uint32_t>((e - '0') * 64 + (s[i + 2] - '0') * 8 + (s[i + 3] - '0'));
+                } else if (e == 't' || e == 'r' || e == 'b') {
+                    out += e == 't' ? '\t' : e == 'r' ? '\r' : '\b';
+                    i += 2;
+                } else if (e >= '0' && e <= '7') {
+                    // octal: \033 (ESC, the markup lead for icons/colours), \053 '+', \061 '1'; the game takes every
+                    // octal digit that follows, not three, and keeps the low byte
+                    std::uint32_t v = 0;
+                    for (++i; i < s.size() && s[i] >= '0' && s[i] <= '7'; ++i) v = (v * 8 + static_cast<std::uint32_t>(s[i] - '0')) & 0xFF;
                     if (v) append_utf8(out, v);
-                    i += 4;
                 } else {
                     // \( \) \' \" and any other: the character itself
                     auto n = utf8_len(s, i + 1);
@@ -169,11 +172,17 @@ struct Resolver {
                     if (s[j] == '(') ++level;
                     else if (s[j] == ')' && --level == 0) break;
                 }
-                if (j < s.size()) {
-                    i = j + 1;
-                    continue;
-                }
-                // unmatched (e.g. closed by a full-width '）'): kept as text; what the game does is open
+                i = j < s.size() ? j + 1 : s.size();  // without its end the comment takes the rest, as in the game
+                continue;
+            }
+            if (c == ')' && opt.strip_comments) {  // the game drops one that closes nothing
+                ++i;
+                continue;
+            }
+            if (c == '\n' && opt.decode_escapes) {  // a line break of the file is a space; one to see is written \n
+                out += ' ';
+                ++i;
+                continue;
             }
             if (c == '{') {
                 if (auto r = ref_at(s, i); r && !(r->same_page && page == 0)) {

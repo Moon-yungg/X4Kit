@@ -2,23 +2,23 @@
 
 One line per topic: where the details are, how sure, what is open. Levels: **game** (seen working in the game, dated),
 **offline** (checked by x4kit-cli against the installed game's data, game version 800, not tried in game),
-**research** (hypothesis from data).
+**code** (read in X4.exe, not watched running; `scripts/re/exe/`), **research** (hypothesis from data).
 
 | Topic | Doc | Level | Open |
 | --- | --- | --- | --- |
-| Catalogs (.cat/.dat) | [formats/catalog.md](formats/catalog.md) | offline: all 30 catalogs parse; md5 = MD5 of the body; writer reads back | md5 not checked on read; `_sig` files not read |
-| 0-byte entries delete earlier files | [formats/catalog.md](formats/catalog.md) | research: 5443 in 07.cat, the moved files reappear in DLCs | game behaviour unconfirmed |
-| Extensions, content.xml, load order | [formats/extensions.md](formats/extensions.md) | offline: DLC order matches dependencies. **game** (2026-12-21): Workshop items land in the game's `extensions\<author folder>` with id `ws_<item>`, downloaded by X4 itself when `sync="true"`; X4Kit loads and applies them | tie-break rule; Workshop dependencies, same-folder clashes, `lastupdate` |
-| Virtual paths, ext_/subst_/loose | [formats/extensions.md](formats/extensions.md) | research | non-XML overrides in ext_; precedence of loose vs catalog |
-| Non-diff XML at base paths | [formats/extensions.md](formats/extensions.md) | research, strong: appending turns a 2667-op mod from 1585 errors to 0 and 4 silent DLC misses into hits | exact merge rule per file type |
-| XML diff patches (apply) | [formats/xml_diff.md](formats/xml_diff.md) | offline: all DLC ops apply, 0 errors; SW mod 5105 ops | `add type=@x` on an existing attribute; multi-match behaviour |
+| Catalogs (.cat/.dat) | [formats/catalog.md](formats/catalog.md) | offline: all 30 catalogs parse; md5 = MD5 of the body; writer reads back. **code**: which are read, versioned ones (`ext_v900`), before loose files | md5 not checked on read; `_sig` files not read |
+| 0-byte entries delete earlier files | [formats/catalog.md](formats/catalog.md) | **code**; 5443 in 07.cat, the moved files reappear in DLCs | |
+| Extensions, content.xml, load order | [formats/extensions.md](formats/extensions.md) | **code** (X4.exe 9.00) and a player's log: phases, upper-case folder names, rings stay out. **game** (2026-12-21): Workshop items land in the game's `extensions\<author folder>` with id `ws_<item>`, downloaded by X4 itself when `sync="true"`; X4Kit loads and applies them | `maxversion` and game version not checked; Workshop dependencies, same-folder clashes, `lastupdate` |
+| Virtual paths, ext_/subst_/loose | [formats/extensions.md](formats/extensions.md) | **code**: catalogs before loose files; `ext_` never replaces a non-XML base file, `subst_` does | not watched in the running game |
+| Non-diff XML at base paths | [formats/extensions.md](formats/extensions.md) | research, strong: appending turns a 2667-op mod from 1585 errors to 0 and 4 silent DLC misses into hits; **code**: root attributes and children appended, nothing deeper | |
+| XML diff patches (apply) | [formats/xml_diff.md](formats/xml_diff.md) | offline: all DLC ops apply, 0 errors; SW mod 5105 ops; odd forms by the game's **code** | |
 | XML diff generation | [formats/xml_diff.md](formats/xml_diff.md) | offline: roundtrip of all 576 merged files (DLCs + SW mod); positional steps 434 -> 1 (DLCs), 705 -> 5 (with SW mod) | `--append-new` order-free lists not confirmed in game |
 | Projects and packing | [PROJECTS.md](PROJECTS.md) | offline: packed extension reads back and applies | not loaded by the game yet; loose `ui/` rule is research |
 | Overlaps between extensions | [formats/xml_diff.md](formats/xml_diff.md) | offline: DLC and SW mod overlaps listed | the few positional paths left make it approximate |
 | Game log, user folder, player's enable state | [formats/gamelog.md](formats/gamelog.md) | offline: one real log parsed; user content.xml applied. **game** (9.00): what patch, script and model errors look like | a run started by X4Kit |
-| How ships fly and guns fire | [formats/flight.md](formats/flight.md) | research: damage per second meets the published figures of 12 guns; speeds by Egosoft's formulas | not measured in the game; jerk left out |
-| Language texts, {page,id} references | [formats/text.md](formats/text.md) | offline: 16 languages, 71 096 ids each; ware names resolve in en/de/ru; 30 dangling refs in Egosoft data | comment/escape rules and the =ReadText= marker are research; fallback language unconfirmed in game; mod text diffs untested on real mods |
-| Macro/component index (index/*.xml) | [formats/index.md](formats/index.md) | offline: 4376 macro / 3444 component entries; DLC ships resolve to extensions/ paths with en/de names | research: case-insensitive names, most specific wildcard wins, first duplicate wins, macros found by file |
+| How ships fly and guns fire | [formats/flight.md](formats/flight.md) | **code**: speeds, damage per second, heat; the figures meet the published ones of 12 guns | not measured in the game; jerk left out |
+| Language texts, {page,id} references | [formats/text.md](formats/text.md) | offline: 16 languages, 71 096 ids each; ware names resolve in en/de/ru; 30 dangling refs in Egosoft data | **code**: comments, escapes, the =ReadText= marker, no fallback language; mod text diffs untested on real mods |
+| Macro/component index (index/*.xml) | [formats/index.md](formats/index.md) | offline: 4376 macro / 3444 component entries; DLC ships resolve to extensions/ paths with en/de names | **code**: case-insensitive names, longest beginning wins, last duplicate wins |
 | Meshes (.xmf) | [formats/xmf.md](formats/xmf.md) | offline: all 63 146 files parse (v3, zlib, 130 vertex layouts); ships export to OBJ with all parts | some header fields; not checked against the game's own rendering |
 | Character actors (.xac) | [formats/xac.md](formats/xac.md) | offline, proven: all 602 files and their 317 LOD actors written byte for byte; left-handed; at most 4 weights a vertex, 50 bones a submesh | an actor written from changed data not loaded by the game yet; motions: see below |
 | Own NPCs (glTF in and out), exchanged parts | [CHARACTERS.md](CHARACTERS.md) | offline: 598 of 602 actors go to glTF and back unchanged (the other 4 explained), also through Blender 5.3, with all 5802 face shapes; ARKit / VRM shape names are mapped, levels of detail made; a T-posed model with Mixamo names is moved into the game's pose; the editor's NPCs area works | everything the running game does with it: loading, animation, LOD, alpha materials |

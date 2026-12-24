@@ -1,6 +1,7 @@
 #include "x4/gamefs.h"
 
 #include <algorithm>
+#include <charconv>
 
 #include <cstdlib>
 #include <fstream>
@@ -275,12 +276,20 @@ VirtualFile& FileTable::edit(const std::string& path) {
     return it->second;
 }
 
-GameFs::Layer GameFs::read_layer(const Extension& e, bool project) {
+// "900" of version.dat; 0 when it is no number
+static int version_number(const std::string& text) {
+    int n = 0;
+    auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), n);
+    return ec == std::errc() && end == text.data() + text.size() ? n : 0;
+}
+
+GameFs::Layer GameFs::read_layer(const Extension& e, bool project, int version) {
     Layer l;
+    l.project = project;
     l.owner = e.id;
     l.dir = e.dir;
-    for (auto& cat : list_catalogs(e.folder, "ext_")) l.ext.push_back(std::make_shared<Catalog>(Catalog::open(cat)));
-    for (auto& cat : list_catalogs(e.folder, "subst_")) l.subst.push_back(std::make_shared<Catalog>(Catalog::open(cat)));
+    for (auto& cat : list_catalogs(e.folder, "ext_", version)) l.ext.push_back(std::make_shared<Catalog>(Catalog::open(cat)));
+    for (auto& cat : list_catalogs(e.folder, "subst_", version)) l.subst.push_back(std::make_shared<Catalog>(Catalog::open(cat)));
     std::error_code ec;
     for (auto it = std::filesystem::recursive_directory_iterator(e.folder, ec);
          it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
@@ -334,6 +343,11 @@ std::unique_ptr<GameFs> GameFs::open(const GameFsOptions& options, const GameFs*
     std::set<std::string> seen;
     for (auto& e : fs->all_) {
         auto key = normalize_path(e.id);
+        // before the ids are compared: it must not take the place of the real one. (An open project may lie anywhere.)
+        if (!fs->projects_.contains(key) && !id_fits_folder(e)) {
+            fs->warnings_.push_back(e.id + " in " + e.folder.string() + ": names beginning with ego_ are Egosoft's; the game does not load it");
+            continue;
+        }
         if (!seen.insert(key).second) {
             fs->warnings_.push_back("duplicate extension id " + e.id + " in " + e.folder.string() + "; the first one is used");
             continue;
@@ -351,21 +365,23 @@ std::unique_ptr<GameFs> GameFs::open(const GameFsOptions& options, const GameFs*
                   (options.select == ExtensionSelect::List && wanted.contains(key));
         if (on) active.push_back(e);
     }
-    fs->active_ = x4::load_order(std::move(active), fs->warnings_);
+    fs->active_ = x4::load_order(std::move(active), fs->warnings_, &fs->left_out_);
 
     if (without && fs->lay_over(*without)) return fs;
 
     for (auto& cat : list_catalogs(fs->game_, "")) fs->base_.push_back(std::make_shared<Catalog>(Catalog::open(cat)));
     std::vector<Extension> readable;
+    const int version = version_number(fs->game_version());
     for (auto& e : fs->active_) {
         const bool project = fs->projects_.contains(normalize_path(e.id));
         try {
-            fs->layers_.push_back(read_layer(e, project));
+            fs->layers_.push_back(read_layer(e, project, version));
             readable.push_back(e);
         } catch (const std::exception& error) {
             // somebody else's broken mod must not keep the game from opening; the open project says what is wrong with it
             if (project) throw;
             fs->warnings_.push_back(e.id + " is left out: " + error.what());
+            fs->left_out_[e.id] = {LeftOut::Unreadable, error.what()};
         }
     }
     fs->active_ = std::move(readable);
@@ -388,12 +404,17 @@ GameViews open_views(const GameFsOptions& options) {
     return v;
 }
 
-// one view of the extension's own files: later catalogs win, loose files win over catalogs
+// one view of the extension's own files: later catalogs win and a 0-byte entry takes the file away; the game reads a
+// loose file only where no catalog has the path (docs/formats/catalog.md), but the open project's loose files are the work
 std::map<std::string, FileRef> GameFs::own_files(const Layer& l) {
     std::map<std::string, FileRef> own;
     for (auto& cat : l.ext)
-        for (auto& e : cat->entries()) own[e.key] = {e.key, l.owner, Source::ExtCatalog, cat.get(), &e, {}, e.size};
+        for (auto& e : cat->entries()) {
+            if (e.size == 0) own.erase(e.key);
+            else own[e.key] = {e.key, l.owner, Source::ExtCatalog, cat.get(), &e, {}, e.size};
+        }
     for (auto& [key, p] : l.loose) {
+        if (!l.project && own.contains(key)) continue;
         std::error_code ec;
         own[key] = {key, l.owner, Source::Loose, nullptr, nullptr, p, std::filesystem::file_size(p, ec)};
     }
@@ -417,7 +438,7 @@ bool GameFs::lay_over(const GameFs& without) {
         if (project) after.insert(e.id);
     }
     if (!project || at != without.active_.size()) return false;
-    Layer l = read_layer(*project, true);
+    Layer l = read_layer(*project, true, version_number(game_version()));
     // a substitute can bring a path into the base game, which changes what other extensions' files there are
     if (!l.subst.empty() || !l.subst_loose.empty()) return false;
 
@@ -478,7 +499,10 @@ void GameFs::build_index() {
     // substitutions replace base files whatever the extension order of the patches (later ones win among themselves)
     for (auto& l : layers_)
         for (auto& cat : l.subst)
-            for (auto& e : cat->entries()) add_base({e.key, l.owner, Source::SubstCatalog, cat.get(), &e, {}, e.size});
+            for (auto& e : cat->entries()) {
+                if (e.size == 0) tombstones_ += files.erase(e.key);
+                else add_base({e.key, l.owner, Source::SubstCatalog, cat.get(), &e, {}, e.size});
+            }
     for (auto& l : layers_)
         for (auto& [key, p] : l.subst_loose) {
             std::error_code ec;
@@ -611,12 +635,7 @@ MergeResult GameFs::merge_xml(std::string_view path, NonDiffMode mode, bool over
             if (overlaps)
                 for (auto& r : s.report.ops)
                     if (r.touch != Touch::None) tracker.add(p.owner, r, res.overlaps);
-        } else if (mode == NonDiffMode::Append &&
-                   std::string_view(doc->document_element().name()) == res.doc->document_element().name()) {
-            // research: the DLCs ship whole files at base paths (camerasettings, character_macros, index, t ...)
-            // whose content the game must see; appending the root's children is the working hypothesis
-            auto root = res.doc->document_element();
-            for (auto c : doc->document_element().children()) root.append_copy(c);
+        } else if (mode == NonDiffMode::Append && append_whole(*res.doc, *doc)) {
             s.appended = true;
         } else {
             s.ignored = true;

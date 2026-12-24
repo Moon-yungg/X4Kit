@@ -55,7 +55,8 @@ struct CatalogInput {
 void write_catalog(const std::filesystem::path& cat, const std::vector<CatalogInput>& files);
 
 // the data catalogs of a folder with the given prefix ("" for 01.cat.., "ext_", "subst_"), in load order; *_sig.cat
-// (signatures) are not data catalogs and are skipped
-std::vector<std::filesystem::path> list_catalogs(const std::filesystem::path& folder, std::string_view prefix);
+// (signatures) are not data catalogs and are skipped. With `version` (900) also an extension's catalogs for that game:
+// ext_NN_diff_vXXX.cat (XXX up to it) after their ext_NN.cat, ext_v900.cat last (docs/formats/catalog.md)
+std::vector<std::filesystem::path> list_catalogs(const std::filesystem::path& folder, std::string_view prefix, int version = 0);
 
 }  // namespace x4

@@ -178,8 +178,11 @@ button.status-item:hover { background: var(--hover); color: var(--text); }
 .mod-opening-text { color: var(--text-dim); margin-top: var(--space-4); }
 
 /* the extensions X4Kit reads, each with its switch */
-.settings-extension { display: flex; align-items: center; justify-content: space-between; gap: var(--space-16); padding: var(--space-4) 0; }
-.settings-extension-facts { color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.settings-extension { display: flex; align-items: center; gap: var(--space-8); padding: var(--space-4) 0; }
+.settings-extension-place { flex: 0 0 3ch; text-align: right; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.settings-extension-group { margin: var(--space-16) 0 0; }
+.settings-extension-left { color: var(--warning); }
+.settings-extension-facts { flex: 1; min-width: 0; text-align: right; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .start-update { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-8); margin: 0 0 var(--space-24); padding: var(--space-12) var(--space-16); border: var(--hairline) solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--radius-field); background: var(--raised); }
 .start-update .settings-hint { margin: 0; }

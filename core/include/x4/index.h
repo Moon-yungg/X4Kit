@@ -59,14 +59,14 @@ public:
     void add(const pugi::xml_node& index_root, std::string_view owner);
     void add(std::string_view name, std::string_view value, std::string_view owner);  // one entry (skips empties)
 
-    // research (docs/formats/index.md): names compare case-insensitively; an exact name wins over every pattern;
-    // of exact duplicates the first one wins; of patterns the one with the most literal characters wins, then the
-    // earlier one. nullopt when nothing matches.
+    // as X4.exe does it (docs/formats/index.md): names compare case-insensitively; an exact name wins over every
+    // pattern; a pattern is a beginning and a '*' at the end, the longest one wins; of entries with the same name the
+    // last one wins. nullopt when nothing matches.
     std::optional<IndexMatch> resolve(std::string_view name) const;
 
     const std::vector<IndexEntry>& entries() const { return entries_; }
     std::size_t skipped() const { return skipped_; }
-    // names (exact entries only) containing `text`, case-insensitive, in index order; the first of duplicates
+    // names (exact entries only) containing `text`, case-insensitive, in index order; the last of duplicates
     std::vector<const IndexEntry*> find(std::string_view text) const;
     IndexReport report() const;
 

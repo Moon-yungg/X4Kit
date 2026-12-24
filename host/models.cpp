@@ -313,11 +313,11 @@ Target read_target(const ModelContext& ctx, const json& params) {
     return t;
 }
 
-// the last extension's whole file at the path, else the base, as load_model and x4kit-cli mesh read them
+// the file the game takes at the path, as load_model and x4kit-cli mesh read them
 const x4::FileRef& model_file(const x4::GameFs& fs, const std::string& path) {
     auto* vf = fs.find(path);
     if (!vf || (vf->patches.empty() && !vf->base)) throw x4::Error("not in the game files: " + path);
-    return vf->patches.empty() ? *vf->base : vf->patches.back();
+    return vf->base ? *vf->base : vf->patches.back();
 }
 
 std::string stem(const std::string& path) {
@@ -817,7 +817,7 @@ json projectile_json(const ModelContext& ctx, const std::string& name) {
     take_number(r, "time", p.child("reload").attribute("time"));
     take_number(r, "heat", p.child("heat").attribute("value"));
     take_number(r, "heat_initial", p.child("heat").attribute("initial"));
-    for (auto k : {"value", "shield", "hull"}) {
+    for (auto k : {"value", "shield", "hull", "noshield"}) {
         double sum = 0;
         for (auto from : {"damage", "areadamage", "explosiondamage"}) sum += p.child(from).attribute(k).as_double();
         if (std::isfinite(sum)) r[std::string("damage_") + k] = sum;

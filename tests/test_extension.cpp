@@ -31,9 +31,29 @@ TEST(load_order_drops_missing_required_and_keeps_missing_optional) {
     CHECK_EQ(w.size(), std::size_t(2));
 }
 
-TEST(load_order_survives_cycles) {
+// X4.exe: a ring never becomes free, and neither does what waits for it; both stay out
+TEST(load_order_leaves_out_rings) {
     std::vector<std::string> w;
-    auto order = x4::load_order({ext("a", {{"b", false}}), ext("b", {{"a", false}})}, w);
-    CHECK_EQ(order.size(), std::size_t(2));
-    CHECK(!w.empty());
+    auto order = x4::load_order({ext("a", {{"b", false}}), ext("b", {{"a", false}}), ext("c", {{"a", true}}), ext("d", {{"d", false}})}, w);
+    CHECK_EQ(ids(order), std::string("d "));
+    CHECK_EQ(w.size(), std::size_t(3));
+    x4::LeftOutMap left;
+    x4::load_order({ext("a", {{"b", false}}), ext("b", {{"a", false}}), ext("c", {{"gone", false}})}, w, &left);
+    CHECK(left.size() == 3 && left.at("a").why == x4::LeftOut::Ring && left.at("c").why == x4::LeftOut::Missing && left.at("c").detail == "gone");
+}
+
+TEST(load_order_compares_folders_in_upper_case) {
+    std::vector<std::string> w;
+    // as Windows lists them: digits, letters, '_'; Egosoft's first, the ventures before them
+    auto order = x4::load_order({ext("a_x"), ext("ab"), ext("Aa"), ext("a1"), ext("ego_dlc_boron"), ext("ego_dlc_ventures", {{"ego_dlc_boron", false}})}, w);
+    CHECK_EQ(ids(order), std::string("ego_dlc_ventures ego_dlc_boron a1 Aa ab a_x "));
+    CHECK(w.empty());
+}
+
+TEST(load_order_names_a_dependency_that_is_too_old) {
+    std::vector<std::string> w;
+    auto lib = ext("lib"), mod = ext("mod", {{"lib", false}});
+    lib.version = "100", mod.dependencies[0].version = "200";
+    CHECK_EQ(ids(x4::load_order({lib, mod}, w)), std::string("lib mod "));
+    CHECK(w.size() == 1 && w[0].find("200") != std::string::npos);
 }

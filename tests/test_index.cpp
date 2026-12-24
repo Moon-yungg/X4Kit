@@ -90,9 +90,9 @@ TEST(index_matching_case_duplicates_patterns) {
     // names compare case-insensitively
     auto m = t.resolve("ship_bor_m_corvette_01_a_macro");
     CHECK(m && m->path == "extensions/ego_dlc_boron/assets/units/size_m/macros/ship_bor_m_corvette_01_a_macro.xml");
-    // the first duplicate wins (a DLC entry after it does not replace it)
+    // the last duplicate wins: a later extension's entry overwrites
     m = t.resolve("cluster_sm3_background_macro");
-    CHECK(m && m->entry->value.starts_with("assets\\environments"));
+    CHECK(m && m->entry->value.starts_with("extensions\\"));
     // an exact name wins over a pattern that also matches it (cluster_*)
     CHECK(m && !m->entry->wildcard);
     // the most specific pattern wins, even when a general one comes first
@@ -103,6 +103,11 @@ TEST(index_matching_case_duplicates_patterns) {
     m = t.resolve("basegame_map_tutorial_two_clusters_galaxy_macro");
     CHECK(m && m->path == "maps/basegame_map_tutorial_two_galaxy_macro.xml");
     // a '*' in the value takes what the name's '*' matched
+    // a pattern is a beginning with a '*' behind; elsewhere the star is no pattern
+    x4::IndexTable mid;
+    mid.add("a*z", "x", ""), mid.add("ab*", "one", ""), mid.add("ab*", "two", "");
+    CHECK(!mid.resolve("a1z") && !mid.resolve("ab"));
+    CHECK_EQ(mid.resolve("ABC")->path, std::string("two.xml"));
     m = t.resolve("basegame_map_tutorial_mining_galaxy_macro");
     CHECK(m && m->path == "maps/basegame_map_tutorial_mining_galaxy_macro.xml" && m->exists);
 

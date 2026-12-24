@@ -160,6 +160,17 @@ public:
             return replace_whole(w, b);
         }
 
+        // what the game would not do: set an attribute to nothing, or change a text beside elements (it clears them all)
+        const bool emptied = std::any_of(b.attributes_begin(), b.attributes_end(), [&](const pugi::xml_attribute& a) {
+            return !*a.value() && !is_namespace_decl(a) && (!w.attribute(a.name()) || *w.attribute(a.name()).value());
+        });
+        if (emptied || (tw != tb && wt > 0 && has_element_child(w))) {
+            if (is_root)
+                throw Error(emptied ? "an attribute of the root element becomes empty: the game ignores such a patch (remove it instead)"
+                                    : "the root element's text changes beside its elements: cannot be patched");
+            return replace_whole(w, b);
+        }
+
         diff_attributes(w, b);
 
         if (tw != tb) {

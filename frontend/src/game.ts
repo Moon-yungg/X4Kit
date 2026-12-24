@@ -5,14 +5,20 @@ import { on, request } from "./bridge";
 import { gameLanguage, onLanguage } from "./i18n";
 import type { ProjectInfo } from "./project";
 
+export interface Installed {
+  id: string; name: string; description: string; folder: string; dir: string;
+  game: boolean; on: boolean; egosoft: boolean; project: boolean; workshop: string;
+  left?: { why: "missing" | "off" | "ring" | "unreadable" | "double" | "reserved"; detail?: string } | null;
+}
+
 export interface GameState {
   state: "loading" | "ready" | "error";
   folder?: string;
   version?: string;
   extensions?: { id: string; name: string; version: string }[];
   // every extension found: `game` whether the game loads it (your choice in its menu, else its content.xml), `on` whether
-  // X4Kit does (its own switch in the settings goes first)
-  installed?: { id: string; name: string; description: string; folder: string; game: boolean; on: boolean; egosoft: boolean; project: boolean; workshop: string }[];
+  // X4Kit does (its own switch in the settings goes first), `left` why not although it is switched on; `dir` its folder's name
+  installed?: Installed[];
   project?: ProjectInfo | null;
   error?: string;
   generation?: number;  // the host's number of this load (shell/reload.ts), not the page's own below

@@ -45,7 +45,7 @@ int check(x4::GameFs& fs, const std::string& filter) {
     std::string max_path;
     for (auto& [path, vf] : fs.files()) {
         if (!path.ends_with(".xac") || path.find(filter) == path.npos) continue;
-        const auto& f = vf.patches.empty() ? *vf.base : vf.patches.back();
+        const auto& f = vf.base ? *vf.base : vf.patches.back();
         if (f.size == 0) continue;  // deleted
         auto b = fs.read(f);
         bytes += b.size();
@@ -359,7 +359,7 @@ int roundtrip(x4::GameFs& fs, const std::string& filter) {
     Comparison worst;
     for (auto& [path, vf] : fs.files()) {
         if (!path.ends_with(".xac") || path.find(filter) == path.npos) continue;
-        const auto& f = vf.patches.empty() ? *vf.base : vf.patches.back();
+        const auto& f = vf.base ? *vf.base : vf.patches.back();
         if (f.size == 0) continue;
         ++files;
         try {

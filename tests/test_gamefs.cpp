@@ -328,7 +328,7 @@ TEST(gamefs_a_broken_extension_is_left_out) {
     CHECK(threw);
 }
 
-TEST(extensions_load_in_rounds_by_folder_name) {
+TEST(extensions_load_in_passes_by_folder_name) {
     auto ext = [](std::string id, std::string dir, std::vector<std::string> needs = {}) {
         x4::Extension e;
         e.id = std::move(id), e.dir = std::move(dir);
@@ -336,7 +336,8 @@ TEST(extensions_load_in_rounds_by_folder_name) {
         return e;
     };
     std::vector<std::string> warnings;
-    // a dependency that comes later in the alphabet: its mod waits for the next round, after everyone free in this one
+    // a dependency that comes later in the alphabet: its mod waits for the next pass; `aa` waits for `alpha`, which is
+    // before it in no pass, so it needs a third
     const auto order = x4::load_order({ext("9999999", "gurenn_brynhildr"), ext("ws_1", "Zeta"), ext("ws_9", "alpha", {"ws_1"}), ext("ice", "ice_archangel"), ext("aaa", "foundation_shippack"),
                                        ext("ego_dlc_terran", "ego_dlc_terran", {"ego_dlc_split"}), ext("ego_dlc_split", "ego_dlc_split"), ext("last", "aa", {"ws_9"})}, warnings);
     std::string dirs;
@@ -345,9 +346,72 @@ TEST(extensions_load_in_rounds_by_folder_name) {
     CHECK(warnings.empty());
 
     const auto ring = x4::load_order({ext("a", "2", {"b"}), ext("b", "1", {"a"}), ext("c", "0", {"a"})}, warnings);
-    CHECK_EQ(ring.size(), std::size_t(3));
-    CHECK_EQ(ring[0].id + ring[1].id, std::string("cb"));  // a ring: broken by folder name
-    CHECK_EQ(warnings.size(), std::size_t(2));
+    CHECK(ring.empty());
+    CHECK_EQ(warnings.size(), std::size_t(3));
+
+    // one loaded earlier in the same pass is there already
+    warnings.clear();
+    const auto same = x4::load_order({ext("a", "a"), ext("b", "b", {"a"}), ext("c", "c")}, warnings);
+    CHECK_EQ(same[0].id + same[1].id + same[2].id, std::string("abc"));
+}
+
+// ext_NN_diff_vXXX.cat and ext_vXXX.cat: files for one game version (docs/formats/catalog.md)
+TEST(catalogs_of_a_game_version_and_loose_files_beside_them) {
+    FakeGame g;
+    const auto dir = g.root / "x";
+    for (auto name : {"ext_01.cat", "ext_01_diff_v900.cat", "ext_01_diff_v800.cat", "ext_01_diff_v1000.cat", "ext_02.cat", "ext_04.cat", "ext_v900.cat", "ext_v800.cat", "ext_01_sig.cat"})
+        FakeGame::put(dir / name, "");
+    auto names = [&](int version) {
+        std::string s;
+        for (auto& p : x4::list_catalogs(dir, "ext_", version)) s += p.filename().string() + " ";
+        return s;
+    };
+    CHECK_EQ(names(0), std::string("ext_01.cat ext_02.cat "));  // 04: the count stops at the gap
+    CHECK_EQ(names(900), std::string("ext_01.cat ext_01_diff_v800.cat ext_01_diff_v900.cat ext_02.cat ext_v900.cat "));
+
+    g.base("01.cat", {{"libraries/wares.xml", kWares}, {"a.txt", "game"}});
+    g.ext("mod", "", {{"own.txt", "loose"}, {"other.txt", "loose"}});
+    const auto packed = g.root / "in";
+    FakeGame::put(packed / "own.txt", "packed");
+    FakeGame::put(packed / "gone.txt", "x");
+    FakeGame::put(packed / "none.txt", "");
+    x4::write_catalog(g.root / "extensions" / "mod" / "ext_01.cat", {{"own.txt", packed / "own.txt"}, {"gone.txt", packed / "gone.txt"}});
+    x4::write_catalog(g.root / "extensions" / "mod" / "ext_02.cat", {{"gone.txt", packed / "none.txt"}});
+    x4::write_catalog(g.root / "extensions" / "mod" / "subst_01.cat", {{"a.txt", packed / "none.txt"}});
+    x4::GameFsOptions o;
+    o.game = g.root;
+    auto text = [](const x4::GameFs& fs, const char* path) {
+        auto vf = fs.find(path);
+        if (!vf || !vf->base) return std::string("-");
+        auto b = fs.read(*vf->base);
+        return std::string(b.begin(), b.end());
+    };
+    auto fs = x4::GameFs::open(o);
+    CHECK_EQ(text(*fs, "extensions/mod/own.txt"), std::string("packed"));  // the game asks the catalogs first
+    CHECK_EQ(text(*fs, "extensions/mod/other.txt"), std::string("loose"));
+    CHECK_EQ(text(*fs, "extensions/mod/gone.txt"), std::string("-"));  // 0 bytes take a file away
+    CHECK_EQ(text(*fs, "a.txt"), std::string("-"));
+    o.extension_folders = {g.root / "extensions" / "mod"};
+    CHECK_EQ(text(*x4::GameFs::open(o), "extensions/mod/own.txt"), std::string("loose"));  // the open project: its work
+}
+
+// an id of Egosoft's from another folder is not loaded, and does not keep the real one out
+TEST(names_with_ego_belong_to_egosoft) {
+    x4::Extension e;
+    auto fits = [&](std::string id, std::string dir) { return e.id = std::move(id), e.dir = std::move(dir), x4::id_fits_folder(e); };
+    CHECK(fits("ego_dlc_split", "Ego_DLC_Split") && fits("ws_1", "any") && fits("ego_dlc_split", ""));
+    CHECK(!fits("ego_dlc_split", "a_copy") && !fits("mine", "ego_mine"));
+
+    FakeGame g;
+    g.base("01.cat", {{"libraries/wares.xml", kWares}});
+    g.ext("ego_dlc_mini_01", "", {{"assets/real.xmf", "real"}});
+    FakeGame::put(g.root / "extensions" / "a_copy" / "content.xml", "<content id=\"ego_dlc_mini_01\"/>");
+    x4::GameFsOptions o;
+    o.game = g.root;
+    const auto fs = x4::GameFs::open(o);
+    CHECK_EQ(fs->load_order().size(), std::size_t(1));
+    CHECK_EQ(fs->load_order().at(0).dir, std::string("ego_dlc_mini_01"));
+    CHECK_EQ(fs->warnings().size(), std::size_t(1));
 }
 
 // XUP's way: a mod's new models lie below a DLC's path inside the mod, and its index names that whole path

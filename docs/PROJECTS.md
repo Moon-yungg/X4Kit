@@ -26,7 +26,8 @@ my_mod/
 
 Packing (`x4kit-cli pack my_mod out`) writes `out/my_mod/`: `content.xml`, `ext_01.cat/.dat` (everything else),
 `subst_01.cat/.dat` (from `subst/`, without that prefix), the loose UI files, and a `.x4kit-build` marker. A later pack
-replaces only a folder with that marker. Every XML file must parse, or nothing is built.
+replaces only a folder with that marker. When the project has texts and no `t/0001.xml`, the build gets one with the English
+texts: the game reads it for every language the mod has no file for, and knows no other fallback ([text.md](formats/text.md)). Every XML file must parse, or nothing is built.
 
 `x4kit-cli new` makes the project depend on the installed game version and on every installed DLC as optional, so it
 loads after them (their content is what most patches change).

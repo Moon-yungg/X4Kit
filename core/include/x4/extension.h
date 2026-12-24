@@ -2,6 +2,7 @@
 // Extensions (DLCs and mods): content.xml manifests and the load order the game derives from their dependencies.
 // docs/formats/extensions.md
 #include <filesystem>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -30,11 +31,19 @@ struct Extension {
 Extension parse_extension(const std::filesystem::path& folder);  // throws Error on a missing or malformed content.xml
 
 // every folder with a content.xml directly under `dir`; folders that fail to parse are reported in `warnings`
+// Names beginning with ego_ are Egosoft's: the game loads such an id only from a folder of the same name, and nothing else from
+// such a folder.
+bool id_fits_folder(const Extension& extension);
 std::vector<Extension> scan_extensions(const std::filesystem::path& dir, std::vector<std::string>& warnings);
 
-// Orders `active` as the game does: Egosoft's DLCs first, then round by round the mods whose dependencies are loaded, each
-// round by folder name (case-insensitive). An extension whose required dependency is not active is dropped with a warning;
-// a cycle is reported and broken by folder name.
-std::vector<Extension> load_order(std::vector<Extension> active, std::vector<std::string>& warnings);
+// Orders `active` as the game does: Egosoft's DLCs first, then the mods in passes over their folder names (compared in
+// upper case), each as soon as its dependencies are loaded. An extension whose required dependency is not active, or that
+// is part of a ring of dependencies or waits for one, is dropped with a warning; `left_out` says so by id.
+struct LeftOut {
+    enum Why { Missing, Ring, Unreadable } why;
+    std::string detail;  // Missing: the id it needs; Unreadable: the error
+};
+using LeftOutMap = std::map<std::string, LeftOut>;  // by Extension::id
+std::vector<Extension> load_order(std::vector<Extension> active, std::vector<std::string>& warnings, LeftOutMap* left_out = nullptr);
 
 }  // namespace x4

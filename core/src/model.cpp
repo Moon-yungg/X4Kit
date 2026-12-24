@@ -107,12 +107,11 @@ ComponentDoc open_component(const GameFs& fs, const AssetIndex& ix, std::string_
     return c;
 }
 
-// the file a binary path loads: the last extension's whole file at that path, else the base (research: non-XML files
-// are replaced, not patched; docs/formats/extensions.md)
+// the file a binary path loads. An extension's file at the same path does not replace it: the game keeps that under
+// extensions/<folder>/ and only merges XML; replacing is what subst_ catalogs do (docs/formats/extensions.md)
 std::vector<std::uint8_t> read_vfs(const GameFs& fs, const std::string& path) {
     auto* vf = fs.find(path);
     if (!vf) throw Error("not in the game files: " + path);
-    if (!vf->patches.empty()) return fs.read(vf->patches.back());
     if (!vf->base) throw Error("no base file: " + path);
     return fs.read(*vf->base);
 }

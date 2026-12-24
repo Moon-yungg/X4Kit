@@ -168,6 +168,7 @@ public:
     std::string game_version() const;  // version.dat, e.g. "800"
     const std::vector<Extension>& extensions() const { return all_; }     // every one found
     const std::vector<Extension>& load_order() const { return active_; }  // the active ones, in load order
+    const LeftOutMap& left_out() const { return left_out_; }  // switched on, and yet not in load_order()
     const std::vector<std::string>& warnings() const { return warnings_; }
     std::size_t catalog_count() const;
     std::size_t tombstones() const { return tombstones_; }  // base files deleted by a later 0-byte entry
@@ -188,8 +189,9 @@ private:
         std::string dir;  // Extension::dir: its own files are extensions/<dir>/...
         std::vector<std::shared_ptr<const Catalog>> ext, subst;
         std::map<std::string, std::filesystem::path> loose, subst_loose;  // (only until the index is built)
+        bool project = false;  // open in the editor: its loose files are the work and win over catalogs beside them
     };
-    static Layer read_layer(const Extension& e, bool project);
+    static Layer read_layer(const Extension& e, bool project, int version);
     static std::map<std::string, FileRef> own_files(const Layer& l);
     void build_index();
     bool lay_over(const GameFs& without);  // false: the two differ in more than the project
@@ -199,6 +201,7 @@ private:
     std::vector<Extension> all_, active_;
     std::vector<Layer> layers_;  // parallel to active_
     std::vector<std::string> warnings_;
+    LeftOutMap left_out_;
     FileTable files_;
     // extensions/<dir>/<path> -> that extension's own file at <path>, where <path> is the base's or below another
     // extension (XUP: extensions/xup_dlc_mini_01/extensions/ego_dlc_mini_01/assets/...). Models, textures and other

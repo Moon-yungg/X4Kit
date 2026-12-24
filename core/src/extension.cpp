@@ -3,6 +3,7 @@
 #include <fstream>
 
 #include <algorithm>
+#include <charconv>
 #include <map>
 #include <set>
 
@@ -14,6 +15,11 @@
 namespace x4 {
 
 namespace {
+// a whole number and nothing else
+bool parse_int(std::string_view s, int& out) {
+    auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), out);
+    return ec == std::errc() && end == s.data() + s.size() && !s.empty();
+}
 bool attr_true(const pugi::xml_node& n, const char* name, bool def) {
     auto a = n.attribute(name);
     if (!a) return def;
@@ -83,7 +89,12 @@ std::vector<Extension> scan_extensions(const std::filesystem::path& dir, std::ve
     return out;
 }
 
-std::vector<Extension> load_order(std::vector<Extension> active, std::vector<std::string>& warnings) {
+bool id_fits_folder(const Extension& e) {
+    const auto id = normalize_path(e.id), dir = normalize_path(e.dir);
+    return dir.empty() || id == dir || (!id.starts_with("ego_") && !dir.starts_with("ego_"));
+}
+
+std::vector<Extension> load_order(std::vector<Extension> active, std::vector<std::string>& warnings, LeftOutMap* left_out) {
     // drop extensions missing a required dependency until nothing changes (a drop can orphan another)
     for (bool changed = true; changed;) {
         changed = false;
@@ -93,6 +104,7 @@ std::vector<Extension> load_order(std::vector<Extension> active, std::vector<std
             for (auto& d : it->dependencies) {
                 if (d.id.empty() || d.optional || ids.contains(normalize_path(d.id))) continue;
                 warnings.push_back(it->id + ": required dependency " + d.id + " is not active; not loaded");
+                if (left_out) (*left_out)[it->id] = {LeftOut::Missing, d.id};
                 active.erase(it);
                 changed = true;
                 break;
@@ -100,40 +112,64 @@ std::vector<Extension> load_order(std::vector<Extension> active, std::vector<std
             if (changed) break;
         }
     }
-    // The game's order, from a player's debug log with 89 mods (docs/formats/extensions.md): Egosoft's DLCs, then round by
-    // round every mod whose dependencies are loaded, each round by the folder's name, not by the id
-    auto dlc = [](const Extension& e) { return normalize_path(e.id).starts_with("ego_dlc_"); };
-    std::set<std::string> there;
-    for (auto& e : active) there.insert(normalize_path(e.id));
+    // The game's order, read in X4.exe 9.00 (docs/formats/extensions.md): the folders as Windows lists them, that is by
+    // their upper-case names ('_' after the letters, digits before them); the venture DLC, then Egosoft's, then the rest;
+    // in passes over that list, each extension as soon as what it depends on is loaded, in the same pass or before
+    auto folder = [](const Extension& e) {
+        std::string up = e.dir.empty() ? e.id : e.dir;
+        for (auto& c : up)
+            if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+        return up;
+    };
+    auto phase = [&](const Extension& e) {
+        const auto name = folder(e);
+        return name == "EGO_DLC_VENTURES" ? 0 : name.starts_with("EGO_") ? 1 : 2;
+    };
+    std::map<std::string, const Extension*> there;
+    for (auto& e : active) there.emplace(normalize_path(e.id), &e);
     std::vector<const Extension*> left;
     for (auto& e : active) left.push_back(&e);
     std::stable_sort(left.begin(), left.end(), [&](auto* a, auto* b) {
-        const auto x = normalize_path(a->dir.empty() ? a->id : a->dir), y = normalize_path(b->dir.empty() ? b->id : b->dir);
+        const auto x = folder(*a), y = folder(*b);
         return x != y ? x < y : normalize_path(a->id) < normalize_path(b->id);
     });
     std::vector<Extension> out;
     std::set<std::string> done;
-    for (const bool dlcs : {true, false}) {
+    for (const int now : {0, 1, 2}) {
         auto open = left;
-        std::erase_if(open, [&](auto* e) { return dlc(*e) != dlcs; });
-        while (!open.empty()) {
-            std::vector<const Extension*> round, later;
+        std::erase_if(open, [&](auto* e) { return phase(*e) != now; });
+        for (bool loaded = true; loaded && !open.empty();) {
+            loaded = false;
+            std::vector<const Extension*> later;
             for (auto* e : open) {
-                const bool waits = std::any_of(e->dependencies.begin(), e->dependencies.end(), [&](const Dependency& d) {
+                // (the ventures come first whatever they depend on)
+                const bool waits = now > 0 && std::any_of(e->dependencies.begin(), e->dependencies.end(), [&](const Dependency& d) {
                     const auto id = normalize_path(d.id);
                     return !d.id.empty() && id != normalize_path(e->id) && there.contains(id) && !done.contains(id);
                 });
-                (waits ? later : round).push_back(e);
+                if (waits) {
+                    later.push_back(e);
+                    continue;
+                }
+                done.insert(normalize_path(e->id));
+                out.push_back(*e);
+                loaded = true;
             }
-            if (round.empty()) {
-                warnings.push_back("dependency cycle involving " + open.front()->id + "; loading by folder name");
-                round = {open.front()};
-                later.assign(open.begin() + 1, open.end());
-            }
-            for (auto* e : round) done.insert(normalize_path(e->id)), out.push_back(*e);
             open = std::move(later);
         }
+        for (auto* e : open) {
+            if (left_out) (*left_out)[e->id] = {LeftOut::Ring, ""};
+            warnings.push_back(e->id + ": its dependencies go round in a circle or wait for one that does; not loaded");
+        }
     }
+    // a number the game compares; it leaves such an extension out, X4Kit keeps it open and says so
+    for (auto& e : out)
+        for (auto& d : e.dependencies) {
+            int needs = 0, has = 0;
+            auto it = there.find(normalize_path(d.id));
+            if (d.id.empty() || it == there.end() || !parse_int(d.version, needs) || !parse_int(it->second->version, has) || has >= needs) continue;
+            warnings.push_back(e.id + ": needs " + d.id + " " + d.version + ", " + it->second->version + " is there; the game does not load it");
+        }
     return out;
 }
 

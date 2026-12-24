@@ -180,6 +180,19 @@ TEST(diff_text_changes) {
                                  "add /l/t[@id='3']\n"));
 }
 
+// the game ignores a patch that sets an attribute to nothing, and clears an element's children with its text
+TEST(diff_never_writes_what_the_game_ignores) {
+    auto r = diff("<a><b id='1' n='x'/><b id='2'/></a>", "<a><b id='1' n=''/><b id='2' m=''/></a>");
+    CHECK_EQ(ops(r), std::string("replace /a/b[@id='1']\nreplace /a/b[@id='2']\n"));
+    bool threw = false;
+    try {
+        diff("<a n='x'><b/></a>", "<a n=''><b/></a>");
+    } catch (const x4::Error&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
 TEST(diff_key_change_is_a_new_entity) {
     // in a list a changed key is another entity
     auto r = diff("<f><faction id='argon'/><faction id='xenon'/></f>", "<f><faction id='antigone'/><faction id='xenon'/></f>");

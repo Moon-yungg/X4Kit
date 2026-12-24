@@ -11,8 +11,7 @@
   the 106 files of the active DLC set 434 -> 1 (+4), against 9 in the DLCs' own hand-written 1680 ops
   (`scripts/re/diff/`).
 - Overlaps between extensions: **offline** (below); positional paths make them approximate.
-- Open: what the game does for `add type="@x"` when `x` exists (X4Kit: error, as RFC 5261), and when `sel` matches
-  several nodes (X4Kit: error "ambiguous"; no DLC relies on it). Neither seen in the game log yet.
+- What the game does with odd forms: **code** (X4.exe 9.00), "Read in the game's code" below.
 
 ## The format
 
@@ -25,11 +24,11 @@ selectors, plus X4's own extensions:
 | --- | --- | --- |
 | `<add sel="E">payload</add>` | element | payload nodes appended to E |
 | `<add sel="E" pos="prepend\|before\|after">` | element (`before`/`after`: also a comment) | inserted as first children / siblings |
-| `<add sel="E" type="@name">value</add>` | element | attribute added |
+| `<add sel="E" type="@name">value</add>` | element | attribute set, also when it is there |
 | `<replace sel="E">nodes</replace>` | element or comment | E replaced by the payload nodes (**one or more**) |
 | `<replace sel=".../@a">value</replace>` | attribute | value replaced |
-| `<replace sel=".../text()">value</replace>` | text | text replaced |
-| `<remove sel="X"/>` | element, attribute, text, comment | X removed |
+| `<replace sel=".../text()">value</replace>` | text | the element's whole content becomes the text |
+| `<remove sel="X"/>` | element, attribute, text | X removed; text: the element's whole content |
 
 Attributes on every op:
 
@@ -37,7 +36,7 @@ Attributes on every op:
 - `if="xpath"` - X4: the op runs only when the expression is true on the current document. The DLCs guard against each
   other with it: `<add sel="/factions/faction[@id='alliance']/relations" if="not(//faction[@id='terran'])">`
   (timelines: 19 ops skipped by it with all DLCs on).
-- `silent="true"` - X4: no log error when `sel` finds nothing (`silent="1"` read the same way here).
+- `silent="true"` - X4: no log error when `sel` finds nothing (also `1` / `yes`).
 - `ws` (RFC whitespace handling on remove) is accepted and has no effect: whitespace-only text is not data.
 
 ## Where X4 differs from RFC 5261 (evidence)
@@ -54,6 +53,20 @@ Attributes on every op:
 - **Text beside elements is not data.** A DLC `character_macros.xml` carries a broken comment that leaves ` -->` as
   text in a container; comparison and patch generation ignore text in elements that also have child elements.
 - **Namespace declarations** (`xmlns:xsi`) are not attributes to XPath; they are neither compared nor patched.
+
+## Read in the game's code
+
+X4.exe 9.00, the function with the messages "Invalid pos attribute", "Multiple matching nodes". The engine does the same; where the
+game does nothing the op is reported as invalid, so that its author hears of it.
+
+- Names of ops and attributes, `pos` and the booleans ignore case. `silent`: `1` / `true` / `yes`; it only mutes the message.
+- `sel` with several matches: skipped. `if` that cannot be evaluated: "Assuming condition true".
+- `pos="append"` is refused, though it reads naturally: the end is where an `add` without `pos` goes.
+- `add type="@x"` overwrites an `x` that is there. An empty text there, or in the replace of an attribute, does **nothing**: a patch
+  cannot set an attribute to `""`. `make_diff` replaces the whole element then, and refuses it on the root.
+- `text()` stands for the element's whole content: replacing or removing it clears the children, too.
+- Comments and CDATA in an op are not inserted. A comment can be replaced and anchor an `add`, but `remove` leaves it.
+- The Star Wars mod relies on the overwriting: 4 of its ops that X4Kit called errors apply.
 
 ## Generating patches
 

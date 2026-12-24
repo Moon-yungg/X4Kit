@@ -4,6 +4,7 @@
 #include <chrono>
 #include <fstream>
 #include <map>
+#include <set>
 
 #include "x4/entity.h"
 #include "x4/error.h"
@@ -147,6 +148,10 @@ UnpackResult unpack_extension(const std::filesystem::path& packed, const std::fi
     }
     for (auto& f : loose) {
         auto dest = out / f.lexically_relative(packed);
+        if (std::filesystem::exists(dest, ec)) {  // the game reads the catalog's
+            r.notes.push_back(generic_utf8(f.lexically_relative(packed)) + ": also in a catalog, which the game reads; the loose file is left out");
+            continue;
+        }
         std::filesystem::create_directories(dest.parent_path());
         std::filesystem::copy_file(f, dest);
         done += std::filesystem::file_size(f);
@@ -197,6 +202,77 @@ bool load_after(const std::filesystem::path& project, const std::string& id) {
     throw MessageError({L("%1 is the mod itself, or holds it: choose another folder to put it in."), {generic_utf8(folder)}});
 }
 
+// The game falls back to no other language: a text that the player's lacks reads =ReadText900001-1= (docs/formats/text.md).
+// So the build gets what the project leaves out: the texts of its own pages, in English, as t/0001.xml, which the game reads
+// for every language without a file of its own, and in each language file the ones it lacks. Only pages the project adds
+// itself: a text of the game changed in one language stays as it is in the others. Puts the files into `folder`.
+static void fill_languages(std::vector<CatalogInput>& files, const std::filesystem::path& folder) {
+    const std::string stem = "t/0001-l";
+    std::vector<CatalogInput*> languages;
+    CatalogInput* english = nullptr;
+    for (auto& f : files) {
+        const auto key = normalize_path(f.path);
+        if (key == "t/0001.xml") return;  // the author sees to it
+        if (!key.starts_with(stem) || !key.ends_with(".xml")) continue;
+        languages.push_back(&f);
+        if (key == stem + "044.xml") english = &f;
+    }
+    if (languages.empty()) return;
+    if (!english) english = languages.front();  // better in another language than not at all
+    auto own_pages = [](const pugi::xml_document& doc) {
+        std::vector<pugi::xml_node> pages;
+        if (std::string_view(doc.document_element().name()) == "diff")
+            for (auto add : doc.document_element().children("add"))
+                if (std::string_view(add.attribute("sel").value()) == "/language")
+                    for (auto page : add.children("page")) pages.push_back(page);
+        return pages;
+    };
+    const auto source = load_xml_file(english->source);
+    const auto pages = own_pages(*source);
+    if (pages.empty()) return;
+    std::filesystem::create_directories(folder);
+    auto save = [&](const pugi::xml_document& doc, const std::string& name, const std::filesystem::path& like) {
+        const auto path = folder / name;
+        save_xml(doc, path);
+        std::filesystem::last_write_time(path, std::filesystem::last_write_time(like));  // the same build has the same catalog
+        return path;
+    };
+    for (auto* f : languages) {
+        if (f == english) continue;
+        auto doc = load_xml_file(f->source);
+        std::map<std::string, pugi::xml_node> has;
+        std::set<std::pair<std::string, std::string>> ids;
+        for (auto page : own_pages(*doc)) {
+            const std::string id = page.attribute("id").value();
+            has.emplace(id, page);
+            for (auto t : page.children("t")) ids.emplace(id, t.attribute("id").value());
+        }
+        if (has.empty()) continue;  // written another way than X4Kit does
+        auto place = has.begin()->second.parent();
+        bool changed = false;
+        for (auto page : pages) {
+            const std::string id = page.attribute("id").value();
+            for (auto t : page.children("t")) {
+                if (ids.contains({id, t.attribute("id").value()})) continue;
+                auto& to = has[id];
+                if (!to) {
+                    to = place.append_child("page");
+                    for (auto a : page.attributes()) to.append_copy(a);
+                }
+                to.append_copy(t);
+                changed = true;
+            }
+        }
+        if (changed) f->source = save(*doc, "l" + std::to_string(f - files.data()) + ".xml", f->source);
+    }
+    pugi::xml_document all;
+    auto add = all.append_child("diff").append_child("add");
+    add.append_attribute("sel").set_value("/language");
+    for (auto page : pages) add.append_copy(page);
+    files.push_back({"t/0001.xml", save(all, "all.xml", english->source)});
+    std::sort(files.begin(), files.end(), [](auto& a, auto& b) { return a.path < b.path; });
+}
+
 PackResult pack_project(const std::filesystem::path& project, const std::filesystem::path& out) {
     auto ext = parse_extension(project);
     auto files = scan_project(project);
@@ -214,7 +290,10 @@ PackResult pack_project(const std::filesystem::path& project, const std::filesys
     std::filesystem::copy_file(project / "content.xml", made.at / "content.xml");
     // the name it is published under goes with it: an install of a renamed build still lands there
     write_file(made.at / ".x4kit-folder", ext.dir + "\n");
+    const auto texts = made.at / ".x4kit-texts";
+    fill_languages(files.ext, texts);
     if (!files.ext.empty()) write_catalog(made.at / "ext_01.cat", files.ext);
+    std::filesystem::remove_all(texts);
     if (!files.subst.empty()) write_catalog(made.at / "subst_01.cat", files.subst);
     for (auto& f : files.loose) {
         auto dest = made.at / utf8_path(f.path);

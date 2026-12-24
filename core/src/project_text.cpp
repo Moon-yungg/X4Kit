@@ -35,7 +35,11 @@ std::string escape_text(std::string_view text) {
         const auto u = static_cast<unsigned char>(c);
         if (c == '\r') continue;
         if (c == '\n') out += "\\n";
-        else if (u < 32) out += {'\\', char('0' + u / 64), char('0' + u / 8 % 8), char('0' + u % 8)};  // octal
+        else if (u < 32) {
+            out += {'\\', char('0' + u / 64), char('0' + u / 8 % 8), char('0' + u % 8)};  // octal
+            // the game reads every octal digit that follows: an empty note, which it drops, ends the number
+            if (i + 1 < text.size() && text[i + 1] >= '0' && text[i + 1] <= '7') out += "()";
+        }
         else if (text.substr(i, 2) == "\xc2\xad") out += "\\-", ++i;  // a soft hyphen: where a long word may break
         else if (c == '\\' && digit(i + 1) && digit(i + 2) && digit(i + 3)) out += c;  // a control code written out
         else if (c == '(' || c == ')' || c == '\\') (out += '\\') += c;

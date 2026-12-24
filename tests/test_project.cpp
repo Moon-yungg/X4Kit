@@ -6,6 +6,7 @@
 #include "x4/extension.h"
 #include "x4/md5.h"
 #include "x4/project.h"
+#include "x4/xml.h"
 
 namespace {
 
@@ -110,6 +111,42 @@ TEST(project_new_scan_and_pack) {
 
     put(proj / "libraries" / "broken.xml", "<diff><add>");
     CHECK_THROWS(x4::pack_project(proj, out));  // broken XML is refused
+}
+
+// the game has no fallback language: the build brings the mod's texts for all of them
+TEST(pack_brings_the_texts_in_every_language) {
+    TempDir t;
+    const auto proj = t.path / "proj";
+    put(proj / "content.xml", "<content id=\"m\"/>");
+    put(proj / "t" / "0001-l044.xml", "<diff><replace sel=\"/language/page[@id='20201']/t[@id='701']/text()\">Cells</replace><add sel=\"/language\">"
+                                      "<page id=\"900001\"><t id=\"1\">One</t><t id=\"2\">Two</t></page><page id=\"900002\"><t id=\"1\">Other</t></page></add></diff>");
+    const std::string german = "<diff><add sel=\"/language\"><page id=\"900001\"><t id=\"1\">Eins</t></page></add></diff>";
+    put(proj / "t" / "0001-l049.xml", german);
+    auto packed = [&] {
+        const auto r = x4::pack_project(proj, t.path / "out");
+        CHECK(!std::filesystem::exists(r.folder / ".x4kit-texts"));
+        x4::unpack_extension(r.folder, t.path / "back");
+        auto read = [&](const char* name) {
+            const auto doc = x4::load_xml_file(t.path / "back" / "t" / name);
+            std::string s;
+            for (auto op : doc->document_element().children())
+                for (auto page : op.children("page"))
+                    for (auto text : page.children("t")) s += std::string(page.attribute("id").value()) + "," + text.attribute("id").value() + "=" + text.text().get() + " ";
+            return s;
+        };
+        auto out = std::pair{read("0001.xml"), read("0001-l049.xml")};
+        CHECK(!x4::load_xml_file(t.path / "back" / "t" / "0001.xml")->document_element().child("replace"));
+        std::filesystem::remove_all(t.path / "back");
+        return out;
+    };
+    auto [all, de] = packed();
+    CHECK_EQ(all, std::string("900001,1=One 900001,2=Two 900002,1=Other "));
+    CHECK_EQ(de, std::string("900001,1=Eins 900001,2=Two 900002,1=Other "));
+    std::ifstream in(proj / "t" / "0001-l049.xml", std::ios::binary);
+    CHECK_EQ(std::string(std::istreambuf_iterator<char>(in), {}), german);  // the project stays as it is
+    CHECK(!std::filesystem::exists(proj / "t" / "0001.xml"));
+    put(proj / "t" / "0001.xml", "<diff><add sel=\"/language\"><page id=\"900001\"><t id=\"1\">Mine</t></page></add></diff>");
+    CHECK_EQ(packed().first, std::string("900001,1=Mine "));  // the author's own wins
 }
 
 TEST(install_and_uninstall_touch_only_their_own) {

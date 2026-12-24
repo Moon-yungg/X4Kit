@@ -63,8 +63,8 @@ TEST(text_resolve_references_comments_escapes) {
     CHECK_EQ(x4::text(db, {1001, 4501}), std::string("Your Ship\n(%d of %d)"));
     CHECK_EQ(x4::text(db, {1001, 97}), std::string("Improve to: $RELATION$"));  // nested comment parens
     CHECK_EQ(x4::text(db, {1001, 11705}), std::string("Ejection 'si possible)"));
-    // an unmatched '(' (closed by a full-width paren in the Chinese file) stays text
-    CHECK_EQ(x4::text(db, {1001, 40000}), std::string("(open comment）text"));
+    // an unmatched '(' (closed by a full-width paren in the Chinese file) takes the rest of the text with it, as in the game
+    CHECK_EQ(x4::text(db, {1001, 40000}), std::string());
     // {,id} takes the page of the text it is in, also inside a referenced text
     CHECK_EQ(x4::text(db, {20201, 1502}), std::string("Hull Parts and Elite Vanguard"));
     // {1} {8}: placeholders, not references
@@ -125,8 +125,12 @@ TEST(text_hostile_input) {
     CHECK_EQ(x4::resolve_text(db, "x\\"), std::string("x\\"));
     CHECK_EQ(x4::resolve_text(db, "{"), std::string("{"));
     CHECK_EQ(x4::resolve_text(db, "{1,"), std::string("{1,"));
-    CHECK_EQ(x4::resolve_text(db, "a)b("), std::string("a)b("));
+    CHECK_EQ(x4::resolve_text(db, "a)b("), std::string("ab"));
+    CHECK_EQ(x4::resolve_text(db, "a(b\\)c"), std::string("a"));
     CHECK_EQ(x4::resolve_text(db, "\\000z"), std::string("z"));
+    // octal takes every octal digit and keeps the low byte; a line break of the file is a space
+    CHECK_EQ(x4::resolve_text(db, "\\53\\0061\\1101"), std::string("+1A"));
+    CHECK_EQ(x4::resolve_text(db, "a\nb\\nc\\td"), std::string("a b\nc\td"));
     // bad ids are skipped, not trusted; a wrong root is an error
     x4::TextDb bad;
     bad.add(*x4::parse_xml(std::string_view(

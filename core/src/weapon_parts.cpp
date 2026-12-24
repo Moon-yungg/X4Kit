@@ -57,7 +57,7 @@ std::vector<AniTrack> weapon_animations(const GameFs& fs, const Model& model) {
     const auto* vf = fs.find(model.geometry + ".ani");
     if (!vf) return {};
     try {
-        return read_ani(fs.read(vf->patches.empty() ? *vf->base : vf->patches.back()));
+        return read_ani(fs.read(vf->base ? *vf->base : vf->patches.back()));
     } catch (const Error&) {  // (a mod's broken file: the weapon then stands as its component says)
         return {};
     }

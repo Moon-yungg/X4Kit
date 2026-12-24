@@ -55,10 +55,6 @@ bool glob_plain(std::string_view p, std::string_view n) {
     return pi == p.size();
 }
 
-std::size_t literal_chars(std::string_view p) {
-    return static_cast<std::size_t>(std::count_if(p.begin(), p.end(), [](char c) { return c != '*'; }));
-}
-
 std::string entry_path(std::string_view value) {
     std::string p = normalize_path(value);
     if (!p.ends_with(".xml")) p += ".xml";
@@ -131,20 +127,16 @@ std::optional<IndexMatch> IndexTable::resolve(std::string_view name) const {
     if (name.empty() || name.size() > kMaxName) return std::nullopt;
     const IndexEntry* hit = nullptr;
     std::string star;
-    if (auto it = by_key_.find(lower(name)); it != by_key_.end() && !entries_[it->second.front()].wildcard)
-        hit = &entries_[it->second.front()];
-    if (!hit) {
-        std::size_t best = 0;
-        for (auto i : patterns_) {
-            const auto& e = entries_[i];
-            std::string s;
-            if (!index_glob(e.name, name, &s)) continue;
-            auto lit = literal_chars(e.name);
-            if (!hit || lit > best) {  // more literal characters win; on a tie the earlier entry
-                hit = &e;
-                best = lit;
-                star = std::move(s);
-            }
+    // as the game: the name itself, then ever shorter beginnings of it with a '*' behind; a later entry of the same name
+    // has overwritten the earlier ones
+    std::string key = lower(name);
+    if (auto it = by_key_.find(key); it != by_key_.end()) hit = &entries_[it->second.back()];
+    for (std::size_t n = key.size(); !hit && !patterns_.empty() && n-- > 0;) {
+        key.resize(n);
+        key += '*';
+        if (auto it = by_key_.find(key); it != by_key_.end()) {
+            hit = &entries_[it->second.back()];
+            star = name.substr(n);
         }
     }
     if (!hit) return std::nullopt;
@@ -161,7 +153,7 @@ std::vector<const IndexEntry*> IndexTable::find(std::string_view text) const {
     std::string needle = lower(text);
     std::vector<const IndexEntry*> out;
     for (auto& [key, idx] : by_key_) {
-        const auto& e = entries_[idx.front()];
+        const auto& e = entries_[idx.back()];
         if (!e.wildcard && key.find(needle) != std::string::npos) out.push_back(&e);
     }
     std::sort(out.begin(), out.end(), [](auto* a, auto* b) { return a->order < b->order; });
@@ -266,12 +258,9 @@ AssetIndex AssetIndex::load(const GameFs& fs) {
         stamp(vf->base->owner);
         for (auto& p : vf->patches) {
             auto pd = parse_xml(fs.read(p), p.origin() + ":" + path);
-            auto root = doc->document_element();
             if (is_diff_document(*pd)) {
                 ix.merge_errors += apply_diff(*doc, pd->document_element()).errors();
-            } else if (std::string_view(pd->document_element().name()) == root.name()) {
-                for (auto c : pd->document_element().children()) root.append_copy(c);
-            } else {
+            } else if (!append_whole(*doc, *pd)) {
                 continue;
             }
             stamp(p.owner);
@@ -336,12 +325,12 @@ std::optional<ResolvedMacro> find_macro(const GameFs& fs, const AssetIndex& inde
         auto doc = read_index_file(fs, m->path, &r.origin);
         auto info = read_macro(*doc, name);
         if (!info) {
-            // research: live map macros (Boron cluster 606 highways ...) that no entry routes to their file are found
-            // by the game anyway, so a loaded file seems to make all its macros known. Search the files the
-            // patterns name (library and map files holding many macros), in index order.
+            // The game keeps every macro of a file it loads, so one that no entry routes to its file (Boron cluster 606
+            // highways ...) is there once the file is. Search the files the overwritten entries of the name and the
+            // patterns give (library and map files holding many macros), in index order.
             std::vector<std::string> tried{m->path};
             for (auto& e : index.macros.entries()) {
-                if (!e.wildcard || !e.exists || e.path.find('*') != std::string::npos) continue;
+                if ((!e.wildcard && !iequals(e.name, name)) || !e.exists || e.path.find('*') != std::string::npos) continue;
                 if (std::find(tried.begin(), tried.end(), e.path) != tried.end()) continue;
                 tried.push_back(e.path);
                 std::string origin;

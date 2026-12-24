@@ -7,17 +7,17 @@
 - Reference syntax `{page,id}` / `{,id}`: **offline**. Resolving all 71 096 English texts leaves 30 references that
   point nowhere (Egosoft's own, e.g. `{20118,61}`), none unresolved by depth, and real ware names
   (`libraries/wares.xml` `name="{20201,701}"`) read "Energy Cells" / "Energiezellen" / "Энергоэлементы".
-- Comment stripping `(...)` and the escapes `\( \) \n \NNN \' \"`: **research, strong** (patterns below hold across
-  all files; the result reads like the game's UI text). `\-` as a soft hyphen: **research** (German only, 3 098 times,
-  always inside compounds). Unmatched `(`: **open** (4 texts in Chinese, closed by a full-width `）`; X4Kit keeps them).
-- Missing text shown as `=ReadText<page>-<id>=`: **research** (format string in X4.exe next to
-  `Referenced TextDB entry %d-%d does not exist!`; not seen on screen).
+- Comments `(...)`, escapes, unmatched brackets: **code** (`XLib::TextDB::ConvertTextDBString` in X4.exe 9.00,
+  `scripts/re/exe/`), and the patterns below hold across all files. Not watched in the running game.
+- Missing text shown as `=ReadText<page>-<id>=`: **code**; not seen on screen.
 - How DLC and mod texts combine: **offline** for what the installed DLCs do (see below); later-page-wins per `{page,id}`
   when pages repeat is **research** (no repeated page in the data).
-- Fallback language: **research**. No id is missing in any language, so the game's own fallback never shows. But
-  where Egosoft has no translation it writes the English text into the file: Bulgarian (359) differs from English in
+- Fallback language: the game has **none** (**code**): it reads the file of the language set, for each extension
+  `t/0001-lNNN.xml`, else `t/0001.xml`. A mod with only `t/0001-l044.xml` shows `=ReadText...=` to everybody who does not play in
+  English; its texts belong in a `t/0001.xml` beside it. `pack` makes that file from the pages the mod adds, and
+  puts what another language file of the mod lacks into it in English (`fill_languages`, core/src/project.cpp). Egosoft's files miss no id in any language, but where Egosoft has no translation it writes the English text into the file: Bulgarian (359) differs from English in
   only 1 366 of 71 096 texts, Ukrainian (380) in 8 200 (`text 20201 701 --lang 359` reads "Energy Cells"). X4Kit
-  therefore falls back to English (44) for ids a language lacks (a mod that ships only English texts).
+  still shows English (44) for ids a language lacks: better to read than the marker, but not what the player sees.
 
 ## Files
 
@@ -71,8 +71,12 @@ What `x4::resolve_text` does, in one left-to-right pass over the raw text:
 | `(...)` unescaped | dropped: a note for translators; runs to the matching `)`, nested pairs allowed | 32 345 texts; 58 nested, e.g. `{1004,97}` |
 | `\(` `\)` | `(` `)` literally | `{1001,509}` `$KEY$ \(Left\)(for left Shift or Ctrl key)` -> `$KEY$ (Left)` |
 | `\n` | line break | 2 655 |
-| `\NNN` (3 octal digits) | that character: `\033` ESC (markup lead: `\033[icon]`, `\033#colour#`, `\033X`), `\053` `+`, `\061` `1` | 78 `\033`; `\053` stands where a leading `+` would otherwise be read as a sign |
+| `\NNN` (octal, every octal digit that follows, the low byte counts) | that character: `\033` ESC (markup lead: `\033[icon]`, `\033#colour#`, `\033X`), `\053` `+`, `\061` `1` | 78 `\033`; `\053` stands where a leading `+` would otherwise be read as a sign |
 | `\-` | U+00AD soft hyphen | German only, 3 098 (`Kamera\-ansicht`) |
+| `\t` `\r` `\b` | tab, carriage return, backspace | code |
+| a line break in the file | a space (and a warning in the log) | code |
+| `(` without its `)` | takes the rest of the text with it (4 Chinese texts, closed by a full-width `）`) | code |
+| `)` without its `(` | dropped | code |
 | `\'` `\"` `\x` | the character itself | 2 019 `\'`, 414 `\"`, a few stray ones in translations |
 
 | `[mp:he\|fp:she]` | one of the forms, by gender: `m` or `f` of the player (`p`), speaker (`s`), recipient (`r`) or somebody spoken of (`t`) | see below |
@@ -94,7 +98,6 @@ the chosen language.
 
 ## Open
 
-- Unmatched `(`; what the game shows for a reference loop; whether the fallback really is English (a mod text only in
-  English shown with German selected would settle it).
+- What the game shows for a reference loop. `{,id}` in a shown text: a log message says it is "only supported for voice".
 - `{,id}` resolution inside a referenced text uses the referenced text's page; consistent with the data, not observed.
 - The 30 dangling references, e.g. `{1026,3906}` -> `{1002,21008}`: whether the game shows them as `=ReadText...=`.

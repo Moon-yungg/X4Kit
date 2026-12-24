@@ -3657,5 +3657,14 @@
   "Players cannot get a blueprint of it.": "Les joueurs ne peuvent pas en obtenir le plan.",
   "It has no price.": "Il n’a pas de prix.",
   "It has no picture: the game shows a placeholder.": "Il n’a pas d’image : le jeu affiche une image de remplacement.",
-  "Where your mod brings most of a class, its own count for the median, too.": "Là où votre mod fournit la plus grande partie d’une classe, il compte aussi dans la médiane."
+  "Where your mod brings most of a class, its own count for the median, too.": "Là où votre mod fournit la plus grande partie d’une classe, il compte aussi dans la médiane.",
+  "needs %1, which is not installed": "nécessite %1, qui n’est pas installé",
+  "needs %1, which is not loaded either": "nécessite %1, qui n’est pas chargé non plus",
+  "its dependencies go round in a circle": "ses dépendances tournent en rond",
+  "the same extension is there twice": "la même extension est présente deux fois",
+  "its files cannot be read": "ses fichiers sont illisibles",
+  "In the order they load": "Dans l’ordre de chargement",
+  "The game goes by the names of the folders, and by what an extension needs. Where two change the same, the one further down wins.": "Le jeu suit les noms des dossiers et ce dont une extension a besoin. Quand deux extensions modifient la même chose, celle du bas l’emporte.",
+  "Not loaded": "Non chargées",
+  "names beginning with ego_ belong to Egosoft's own extensions": "les noms commençant par ego_ sont réservés aux extensions d’Egosoft"
 }

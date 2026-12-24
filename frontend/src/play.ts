@@ -13,6 +13,7 @@ export interface Shot {
   rate?: number; time?: number;
   heat?: number; heat_initial?: number;
   damage_value?: number; damage_shield?: number; damage_hull?: number;
+  damage_noshield?: number;  // instead of damage_hull when it is the larger one
 }
 export interface PlayItem {
   macro: string;
@@ -174,19 +175,23 @@ export function withShot(item: PlayItem, values: Numbers): PlayItem {
       speed: v("shot_speed"), lifetime: v(`${kind}_lifetime`), range: v(`${kind}_range`), amount: v(`${kind}_amount`), barrelamount: v(`${kind}_barrels`),
       chargetime: v("shot_charge"), angle: v("shot_angle"), clip: v("shot_clip"), clip_reload: v("shot_clip_reload"), rate: v("shot_rate"), time: v("shot_time"),
       heat: v("shot_heat"), heat_initial: v("shot_heat_initial"),
-      damage_value: damage("damage"), damage_shield: damage("shield"), damage_hull: damage("hull"),
+      damage_value: damage("damage"), damage_shield: damage("shield"), damage_hull: damage("hull"), damage_noshield: noShieldOf(kind, v),
     },
   };
 }
 
+// (only a projectile's own damage has it in the form)
+const noShieldOf = (kind: string, v: (key: string) => number | undefined) => (kind === "shot" ? v("shot_noshield") : undefined);
+
 export interface Fire {
-  damage: number;      // of one shot, all its pellets, hull and shield damage together; a beam's in a second
+  damage: number;      // of one shot, all its pellets, hull and shield damage together; a beam's while it burns once
   burst: number;       // damage a second until it is hot
   sustained: number;   // over whole rounds of heating up and cooling down
   shield: number;      // of `burst`, what shields and hull take
   hull: number;
   perSecond: number;   // shots
   interval: number;    // between two of one clip
+  heat: number;        // that one shot adds
   clip: number;        // 0: no pause for reloading
   clipReload: number;
   range: number; speed: number; flight: number;  // m, m/s, seconds to its range
@@ -200,40 +205,48 @@ export function fireOf(gun: PlayItem): Fire | null {
   if (!b) return null;
   const pellets = Math.max(1, b.amount ?? 1) * Math.max(1, b.barrelamount ?? 1);
   // (a bullet's own `value` hurts both; `shield` and `hull` come on top)
-  const value = b.damage_value ?? 0, damage = (value + (b.damage_shield ?? 0) + (b.damage_hull ?? 0)) * pellets;
-  const interval = (b.time || per(1, b.rate) || gun.values.reload_time || per(1, gun.values.reload_rate) || 0) + (b.chargetime ?? 0);
-  const beam = b.attached;
+  const beam = b.attached, life = b.lifetime ?? 1;
+  // a beam's damage and heat are for a second, and it burns for its lifetime (the game's own sum, docs/formats/flight.md)
+  const times = pellets * (beam ? life : 1), onHull = Math.max(b.damage_hull ?? 0, b.damage_noshield ?? 0);
+  const value = b.damage_value ?? 0, damage = (value + (b.damage_shield ?? 0) + onHull) * times;
+  const reload = b.time || per(1, b.rate) || gun.values.reload_time || per(1, gun.values.reload_rate) || 0;
+  const pause = beam && reload > 0 ? Math.max(reload, life) : reload, charge = Math.max(0, b.chargetime ?? 0);
+  const interval = pause + charge;
   const shots = interval > 0 ? 1 / interval : 0;
   const clip = b.clip && b.clip > 0 && b.clip_reload ? b.clip : 0;
-  const perSecond = clip ? clip / ((clip - 1) * interval + b.clip_reload!) : shots;
+  const clipReload = clip ? Math.max(pause, b.clip_reload!) + charge : 0;  // (never shorter than between two shots)
+  const perSecond = clip ? clip / ((clip - 1) * interval + clipReload) : shots;
   const speed = b.speed ?? 0, range = b.range || speed * (b.lifetime ?? 0);
   const burst = damage * perSecond;
-  const { hot, cool, fired } = heatRound(gun.values, b, interval, clip);
+  // the heat of the first shot comes again with each that is loaded up, and with each burst of a beam that goes out between
+  const again = charge > 0 || (beam && life < interval), first = b.heat_initial ?? 0;
+  const heat = (b.heat ?? 0) * times + (again ? first : 0);
+  const { hot, cool, fired } = heatRound(gun.values, beam, heat, again ? 0 : first, interval, clip, clipReload);
   return {
-    damage, burst, perSecond, interval, clip, clipReload: clip ? b.clip_reload! : 0, range, beam, missile: b.missile,
+    damage, burst, perSecond, interval, heat, clip, clipReload, range, beam, missile: b.missile,
     speed: beam ? 0 : speed || (b.lifetime ? range / b.lifetime : 0), flight: beam ? 0 : speed ? range / speed : (b.lifetime ?? 0),
     hot, cool, sustained: hot ? (fired * damage) / (hot + cool) : burst,
-    shield: ((value + (b.damage_shield ?? 0)) * pellets) * perSecond, hull: ((value + (b.damage_hull ?? 0)) * pellets) * perSecond,
+    shield: (value + (b.damage_shield ?? 0)) * times * perSecond, hull: (value + onHull) * times * perSecond,
   };
 }
 
 // one round: from cold until it overheats, then silent until it is cold again. The pause is both delays and the whole
 // heat; so the sums of the published tables come out to the last digit (play.test.ts). In a fight it fires again from
 // "ready again at" on, hotter.
-function heatRound(g: Numbers, b: Shot, interval: number, clip: number): { hot: number; cool: number; fired: number } {
+function heatRound(g: Numbers, beam: boolean, heat: number, first: number, interval: number, clip: number, clipReload: number): { hot: number; cool: number; fired: number } {
   const none = { hot: 0, cool: 0, fired: 0 };
-  const limit = g.overheat ?? 0, rate = g.coolrate ?? 0, heat = b.heat ?? 0, delay = g.cooldelay ?? 0;
-  if (!limit || !rate || (!heat && !b.heat_initial) || !interval) return none;
+  const limit = g.overheat ?? 0, rate = g.coolrate ?? 0, delay = g.cooldelay ?? 0;
+  if (!limit || !rate || (!heat && !first) || !interval) return none;
   const cool = delay + (g.overheat_cooldelay ?? 0) + limit / rate;
-  if (b.attached) {
-    const hot = heat > 0 ? Math.max(0, limit - (b.heat_initial ?? 0)) / heat * interval : 0;
+  if (beam) {
+    const hot = heat > 0 ? Math.max(0, limit - first) / heat * interval : 0;
     return hot ? { hot, cool, fired: hot / interval } : none;
   }
   let have = 0, time = 0;
   for (let n = 1; n <= 20000; ++n) {
-    have += heat + (n === 1 ? (b.heat_initial ?? 0) : 0);
+    have += heat + (n === 1 ? first : 0);
     if (have >= limit) return { hot: Math.max(time, interval / 1000), cool, fired: n };
-    const gap = clip && n % clip === 0 ? b.clip_reload! : interval;
+    const gap = clip && n % clip === 0 ? clipReload : interval;
     have = Math.max(0, have - Math.max(0, gap - delay) * rate);
     time += gap;
   }
@@ -268,8 +281,8 @@ export class Firing {
     };
     if (this.fire.beam) {
       if (!trigger || this.overheated) return out;
-      if (this.quiet > dt * 1.5) warm(b.heat_initial ?? 0);
-      warm((b.heat ?? 0) * (dt / this.fire.interval || 0));
+      if (this.quiet > dt * 1.5 && (b.lifetime ?? 1) >= this.fire.interval) warm(b.heat_initial ?? 0);
+      warm(this.fire.heat * (dt / this.fire.interval || 0));
       this.quiet = 0;
       this.shots += dt / this.fire.interval || 0;
       return [0];
@@ -280,7 +293,7 @@ export class Firing {
       out.push(late);
       ++this.shots;
       this.quiet = late;
-      warm(b.heat ?? 0);
+      warm(this.fire.heat);
       const reload = this.fire.clip && ++this.inClip >= this.fire.clip;
       if (reload) this.inClip = 0;
       this.wait = -late + (reload ? this.fire.clipReload : this.fire.interval);

@@ -3657,5 +3657,14 @@
   "Players cannot get a blueprint of it.": "プレイヤーは設計図を入手できません。",
   "It has no price.": "価格がありません。",
   "It has no picture: the game shows a placeholder.": "画像がありません。ゲームでは代わりの画像が表示されます。",
-  "Where your mod brings most of a class, its own count for the median, too.": "クラスの大半があなたのMODによるものなら、それも中央値に含めます。"
+  "Where your mod brings most of a class, its own count for the median, too.": "クラスの大半があなたのMODによるものなら、それも中央値に含めます。",
+  "needs %1, which is not installed": "%1 が必要ですが、インストールされていません",
+  "needs %1, which is not loaded either": "%1 が必要ですが、それも読み込まれていません",
+  "its dependencies go round in a circle": "依存関係が循環しています",
+  "the same extension is there twice": "同じ拡張が二つあります",
+  "its files cannot be read": "ファイルを読み取れません",
+  "In the order they load": "読み込まれる順",
+  "The game goes by the names of the folders, and by what an extension needs. Where two change the same, the one further down wins.": "ゲームはフォルダー名と、拡張が必要とするものに従います。二つが同じものを変更する場合は、下にあるほうが優先されます。",
+  "Not loaded": "読み込まれていないもの",
+  "names beginning with ego_ belong to Egosoft's own extensions": "ego_ で始まる名前は Egosoft 自身の拡張専用です"
 }

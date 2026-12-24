@@ -1085,7 +1085,7 @@ std::vector<std::uint8_t> read_model_file(const std::string& spec, std::string* 
     auto* vf = fs.find(spec);
     if (!vf) throw x4::Error("no such file on disk or in the game: " + spec);
     if (vf->patches.empty() && !vf->base) throw x4::Error("no file at " + spec);
-    const x4::FileRef& f = vf->patches.empty() ? *vf->base : vf->patches.back();
+    const x4::FileRef& f = vf->base ? *vf->base : vf->patches.back();
     if (where) *where = f.origin();
     return fs.read(f);
 }
@@ -1346,7 +1346,7 @@ int mesh_check(const std::string& filter) {
         if (!xmf && !xac) continue;
         if (!filter.empty() && path.find(filter) == std::string::npos) continue;
         if (vf.patches.empty() && !vf.base) continue;
-        const x4::FileRef& ref = vf.patches.empty() ? *vf.base : vf.patches.back();
+        const x4::FileRef& ref = vf.base ? *vf.base : vf.patches.back();
         if (ref.size == 0) {  // a 0-byte entry deletes an earlier file (docs/formats/catalog.md): nothing to read
             ++deleted;
             continue;
@@ -1747,7 +1747,7 @@ int texture_check(const std::string& filter) {
     std::vector<const x4::VirtualFile*> files;
     for (auto& [path, vf] : fs.files())
         if ((path.ends_with(".gz") || path.ends_with(".dds")) && path.find(filter) != path.npos &&
-            (vf.patches.empty() ? vf.base && vf.base->size : vf.patches.back().size > 0))  // 0 bytes: deleted
+            (vf.base ? vf.base->size > 0 : !vf.patches.empty() && vf.patches.back().size > 0))  // 0 bytes: deleted
             files.push_back(&vf);
     std::vector<std::string> formats(files.size()), errors(files.size());
     std::atomic<std::uint64_t> packed = 0, plain = 0;

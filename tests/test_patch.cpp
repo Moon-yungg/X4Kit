@@ -51,14 +51,50 @@ TEST(patch_add_append_prepend_before_after) {
     CHECK_EQ(order, std::string("first,,energycells,b1,b2,water,a1,last,"));  // production has no id
 }
 
-TEST(patch_add_attribute_and_refuse_existing) {
+TEST(patch_add_attribute_and_overwrite) {
     auto r = patch(R"~(<diff>
       <add sel="//ware[@id='water']" type="@tags">liquid</add>
       <add sel="//ware[@id='water']" type="@volume">7</add>
     </diff>)~");
     CHECK_EQ(attr(r, "//ware[@id='water']/@tags"), std::string("liquid"));
-    CHECK(r.rep.ops[1].status == x4::OpStatus::Invalid);
-    CHECK_EQ(attr(r, "//ware[@id='water']/@volume"), std::string("6"));
+    CHECK(r.rep.ops[1].status == x4::OpStatus::Applied);  // the game overwrites one that is there
+    CHECK_EQ(attr(r, "//ware[@id='water']/@volume"), std::string("7"));
+}
+
+// what X4.exe does with the odd forms (docs/formats/xml_diff.md, "Read in the game's code")
+TEST(patch_follows_the_game_where_it_is_odd) {
+    auto r = patch(R"~(<Diff>
+      <ADD Sel="/wares" Pos="Prepend"><ware id="one"/><!--c--></ADD>
+      <add sel="/wares" pos="append"><ware id="two"/></add>
+      <replace sel="//ware[@id='water']/@name"></replace>
+      <add sel="//ware[@id='water']" type="@tags"/>
+      <add sel="//ware[@id='water']" type="@tags"><b/></add>
+      <add sel="/wares" if="]["><ware id="three"/></add>
+      <remove sel="//gone" silent="YES"/>
+      <remove sel="/wares/comment()"/>
+    </Diff>)~", "<wares><!--mark--><ware id='water' name='Water'/></wares>");
+    const x4::OpStatus want[] = {x4::OpStatus::Applied, x4::OpStatus::Invalid, x4::OpStatus::Invalid, x4::OpStatus::Invalid,
+                                 x4::OpStatus::Invalid, x4::OpStatus::Applied, x4::OpStatus::NotFound, x4::OpStatus::Invalid};
+    CHECK_EQ(r.rep.ops.size(), std::size(want));
+    for (std::size_t i = 0; i < std::size(want); ++i) CHECK(r.rep.ops[i].status == want[i]);
+    CHECK_EQ(r.rep.errors(), std::size_t(5));
+    CHECK_EQ(attr(r, "/wares/*[1]/@id") + attr(r, "/wares/*[3]/@id"), std::string("onethree"));
+    CHECK_EQ(attr(r, "//ware[@id='water']/@name"), std::string("Water"));
+
+    // a text stands for the whole content of its element
+    auto t = patch("<diff><replace sel='/a/b/text()'>new</replace><remove sel='/a/c/text()'/></diff>", "<a><b>old<x/></b><c>old<x/></c></a>");
+    CHECK_EQ(attr(t, "/a/b"), std::string("new"));
+    CHECK(!t.doc->select_node("//x"));
+}
+
+TEST(whole_files_are_appended_with_their_root_attributes) {
+    auto base = x4::parse_xml(std::string_view("<list a='1'><x/></list>"), "base");
+    auto more = x4::parse_xml(std::string_view("<List a='2' b='3'><!--c--><x/><y/></List>"), "more");
+    auto other = x4::parse_xml(std::string_view("<other><z/></other>"), "other");
+    CHECK(x4::append_whole(*base, *more) && !x4::append_whole(*base, *other));
+    auto root = base->document_element();
+    CHECK_EQ(std::string(root.attribute("a").value()) + root.attribute("b").value(), std::string("13"));
+    CHECK_EQ(std::distance(root.begin(), root.end()), std::ptrdiff_t(3));
 }
 
 TEST(patch_replace_attribute_element_and_text) {

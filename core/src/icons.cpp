@@ -116,7 +116,7 @@ std::string icon_fallback(std::string_view name) {
 std::vector<std::uint8_t> read_whole(const GameFs& fs, std::string_view path) {
     auto* vf = fs.find(path);
     if (!vf || (!vf->base && vf->patches.empty())) throw Error("no such file: " + std::string(path));
-    return fs.read(vf->patches.empty() ? *vf->base : vf->patches.back());
+    return fs.read(vf->base ? *vf->base : vf->patches.back());
 }
 
 Image load_icon(const GameFs& fs, const IconMatch& icon, std::uint32_t max_side) {

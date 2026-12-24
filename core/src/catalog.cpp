@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <fstream>
 #include <regex>
+#include <tuple>
 
 #include "x4/error.h"
 #include "x4/md5.h"
@@ -139,21 +140,43 @@ void write_catalog(const std::filesystem::path& cat, const std::vector<CatalogIn
     std::filesystem::rename(cat_tmp, cat);
 }
 
-std::vector<std::filesystem::path> list_catalogs(const std::filesystem::path& folder, std::string_view prefix) {
+std::vector<std::filesystem::path> list_catalogs(const std::filesystem::path& folder, std::string_view prefix, int version) {
     // NN.cat / ext_NN.cat / subst_NN.cat; the number decides the order (01 before 02 ... before 10)
-    std::regex re(std::string(prefix) + R"((\d+)\.cat)", std::regex::icase);
-    std::vector<std::pair<int, std::filesystem::path>> found;
+    const std::regex re(std::string(prefix) + R"((?:(\d{2,})(?:_diff_v(\d{3,}))?|v(\d{3,}))\.cat)", std::regex::icase);
+    struct Found {
+        int number, diff;  // diff 0: the catalog itself
+        std::filesystem::path path;
+    };
+    std::vector<Found> found;
+    std::vector<std::filesystem::path> whole;  // ext_v900.cat
     std::error_code ec;
     for (auto& de : std::filesystem::directory_iterator(folder, ec)) {
         if (!de.is_regular_file()) continue;
         std::smatch m;
         std::string name = de.path().filename().string();
-        int number = 0;  // (one past an int is no catalog of the game)
-        if (std::regex_match(name, m, re) && parse_int(m[1].str(), number)) found.emplace_back(number, de.path());
+        int number = 0, diff = 0;  // (one past an int is no catalog of the game)
+        if (!std::regex_match(name, m, re)) continue;
+        if (m[3].matched) {
+            if (version && !prefix.empty() && parse_int(m[3].str(), diff) && diff == version) whole.push_back(de.path());
+            continue;
+        }
+        if (!parse_int(m[1].str(), number)) continue;
+        if (m[2].matched && (prefix.empty() || !parse_int(m[2].str(), diff) || diff < 100 || diff > version)) continue;
+        found.push_back({number, diff, de.path()});
     }
-    std::sort(found.begin(), found.end());
+    std::sort(found.begin(), found.end(), [](auto& a, auto& b) { return std::tie(a.number, a.diff, a.path) < std::tie(b.number, b.diff, b.path); });
     std::vector<std::filesystem::path> out;
-    for (auto& [n, p] : found) out.push_back(p);
+    int next = 1;
+    for (auto& f : found) {
+        // the game counts an extension's catalogs up from 01 and stops at the first that is missing
+        if (!prefix.empty() && f.number != (f.diff ? next - 1 : next)) {
+            if (f.diff) continue;
+            break;
+        }
+        if (!f.diff) next = f.number + 1;
+        out.push_back(f.path);
+    }
+    out.insert(out.end(), whole.begin(), whole.end());
     return out;
 }
 

@@ -8,7 +8,21 @@ the release notes, and X4Kit shows it next to the update.
 - Fixed: ships and other models of some mods (XUP, for example) were drawn without their hull: parts a mod keeps below a DLC's path
   were not found. The same goes for their textures and collision.
 - Fixed: mods load in the game's order now: after the DLCs, by folder name instead of by id. Where two mods change the same
-  value, X4Kit shows the one that wins in the game.
+  value, X4Kit shows the one that wins in the game. Mods whose dependencies go round in a circle are left out, as the game does.
+- The settings list your extensions in the order they load, numbered, with their folders. Below them stands what is not loaded,
+  and why. With many of them there is a search.
+- X4Kit reads patches and catalogs more like the game itself, after a look into X4.exe 9.00: adding an attribute that is there
+  overwrites it, a catalog wins over a loose file beside it, and of two index entries with one name the last one counts.
+- The mod check names patches the game ignores: `pos="append"`, setting an attribute to nothing, removing a comment. X4Kit
+  no longer writes such patches itself.
+- A picture, model or sound at the path of one of the game's own does not replace it in the game, so X4Kit does not show it so any
+  more either. Files under `subst/` in your project do replace.
+- Fixed: "Try out" showed far too little damage for many beams (turrets, large ships): a beam's damage counts for every second it
+  burns. Damage that only counts without shields (Boron guns), charging, and the heat of guns with several barrels are in the figures, too.
+- Fixed: names and texts of your mod showed as `=ReadText...=` to people who play in a language you did not write. The game does not
+  fall back to English, so a built mod now brings its English texts for all other languages. Build and publish your mod again.
+- Texts read like in the game in odd cases, too: a bracket that is never closed takes the rest of the text with it.
+- Extensions whose id or folder begins with `ego_` without being one of Egosoft's are left out, as in the game.
 - Thanks to the player who tested X4Kit with 232 extensions and found both.
 
 ## [0.9.8]

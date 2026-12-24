@@ -3,11 +3,9 @@
 ## Status
 
 - content.xml parsing: **offline** (7 DLCs, the Star Wars mod, a local mod).
-- Load order from dependencies: **offline** (the DLCs come out as split, terran, pirate, boron, timelines, mini_01,
-  ventures, which is what their optional dependencies demand). Order of mods among each other: **game**, by a player's log
-  (below).
-- Virtual paths and layering: **research**.
-- Non-diff XML at base paths: **research**, strong evidence for "append" (below).
+- **code** below: read in X4.exe 9.00 (`scripts/re/exe/`), not watched in the running game.
+- Load order: **code**, and it agrees with a player's log of 89 mods.
+- Virtual paths, layering, whole XML files at base paths: **code**.
 - The player's enabled/disabled choice (`Documents\Egosoft\X4\<id>\content.xml`) and the user extensions folder are
   read: [gamelog.md](gamelog.md).
 - Steam Workshop items: **game** (2026-12-21, two real items). The game syncs them into `<game>\extensions\<author's
@@ -28,11 +26,21 @@
   the Star Wars mod ships `enabled="0"`), `save` (savegames need it).
 - `dependency` with `id`: loaded before this one. `optional="true"`: no error when missing, "only used to define the
   loading order" (comment in Egosoft's own content.xml). A missing required dependency disables the extension.
-- **Load order**: Egosoft's DLCs, then round by round the mods whose dependencies are loaded, each round sorted by *folder
-  name*; the id plays no part. Source: a player with 232 extensions (Dec 2026, game 9.00) took the order in which the debug
-  log ("Failed to verify the file signature") shows 89 mods' `libraries/wares.xml` being read: of the 3916 pairs none was the
-  wrong way round, by id 1159 were. Not checked here with a log of our own. Open: whether `_` sorts before letters (X4Kit:
-  names in lower case, so it does) or after them, and what the game does with a ring of dependencies.
+- **Load order** (**code**):
+  - The game takes the folders of `<game>\extensions\` in the order Windows gives them, then those of the user's extensions
+    folder. It does not sort. On NTFS that is by upper-case name: digits, letters, `_` last (`A1 ab a_x`; measured). Folders
+    without a content.xml or starting with `.` are left out. (X4Kit sorts all of them in one list.)
+  - Three phases: `ego_dlc_ventures`; the other `ego_` folders; everything else. An `ego_` folder must be named like its id, and
+    another folder's id must not start with `ego_`, else it is not loaded (X4Kit does the same, except for the open project).
+  - Within a phase the game goes over the list again and again and loads each extension whose dependencies, the optional ones that
+    are there included, are loaded, also when that happened earlier in the same pass. What is left when a pass loads nothing (a
+    ring, or waiting for one) is **not loaded**.
+  - The id plays no part. A player with 232 extensions (Dec 2026, 9.00) compared the order in which the debug log shows 89 mods'
+    `libraries/wares.xml` being read: of 3916 pairs none was the wrong way round, by id 1159 were.
+- **Reasons not to load** (**code**; the numbers are the game's): 1 dependency missing, 2 disabled, 3 faulty or a ring, 4 dependency
+  too old, 5 game too old (`<dependency version>` without id), 8 / 9 dependency / game newer than `maxversion`, 7 Workshop error. An
+  optional dependency may be missing, off or faulty, but a wrong version of it still counts. X4Kit leaves out 1-3 and
+  only warns of a dependency that is too old; it does not look at `maxversion` or the game's version.
 - Language ids are telephone country codes (44 English, 49 German, 7 Russian, 33 French, 34 Spanish, 39 Italian, 42
   Czech, 48 Polish, 55 Portuguese, 81 Japanese, 82 Korean, 86 / 88 Chinese simplified / traditional).
 
@@ -48,7 +56,8 @@
 
 1. Base: `01.cat` ... `09.cat`, later wins, 0-byte entries delete ([catalog.md](catalog.md)).
 2. Every active extension's `subst_` files replace the base file at that path.
-3. Every active extension in load order, its own view (later `ext_` catalog wins, loose files win over catalogs):
+3. Every active extension in load order, its own view (later `ext_` catalog wins, a 0-byte entry takes a file away; a loose file
+   counts only where no catalog has the path, except in the open project, whose loose files are the work):
    - a path the base has (e.g. `libraries/wares.xml`) is a **patch** of that file;
    - a path starting with `extensions/<other>/` patches another extension's own file (the Star Wars mod patches
      `extensions/ego_dlc_terran/md/*.xml`);
@@ -58,8 +67,8 @@
    XUP's new models are `extensions/xup_dlc_mini_01/extensions/ego_dlc_mini_01/assets/...`. `GameFs::find` finds models,
    textures and other binary files that way (`second_`), `read_index_file` whole XML files.
 
-Open: whether a non-XML file in `ext_` at a base path replaces the base file (X4Kit: it is listed as a patch and has no
-effect on non-XML reads), and loose-vs-catalog precedence inside one extension.
+A **non-XML** file in `ext_` at a base path does not replace the game's (**code**): it lies under `extensions/<folder>/<path>`, where
+nobody looks for it unless told to. Replacing is what `subst_` catalogs do.
 
 ## Non-diff XML at base paths
 
@@ -69,17 +78,16 @@ Every DLC ships whole XML files (root not `<diff>`) at paths the base game has: 
 `ego_dlc_split`'s file at the same path has `<camerasettings><follow><templates>` for its ships. Ignoring such files
 would lose DLC content, so the game must merge them.
 
-Hypothesis (X4Kit default, `--nondiff append`): the file's root children are appended to the merged document's root
-when the root names match. Evidence:
+The game (**code**; X4Kit's default, `--nondiff append`): when both roots have the same name (case ignored), the file's root
+attributes and root children, without comments, are appended to the merged document's root. An attribute that is there keeps its
+value. Nothing below the root is merged, so camerasettings then has two `<follow>`. With another root name the file is skipped
+("Root node name ..."). This fits what was seen before:
 
 - DLCs: with "ignore", 4 of their `silent="true"` ops find nothing (1 in boron, 3 in terran); with "append" they apply.
-  No DLC op errs either way.
 - The local `stormtrooper_npcs` mod: 1585 of 2667 ops failed with "ignore" (its selectors name character macros that
   only the DLCs' whole `character_macros.xml` files define), 0 failed with "append".
 
-Open: whether the game merges deeper than the root (two `<follow>` elements after appending camerasettings), and
-whether some files (t/, index/) are loaded as separate files rather than merged. `--nondiff ignore` shows the other
-reading.
+`--nondiff ignore` leaves such files out.
 
 ## Steam Workshop
 

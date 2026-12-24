@@ -55,4 +55,8 @@ bool is_diff_document(const pugi::xml_document& doc);
 // report says what happened to each. `trace` fills each applied op's touch/target/ancestors (costs a path per op).
 PatchReport apply_diff(pugi::xml_document& target, const pugi::xml_node& diff_root, bool trace = false);
 
+// A whole file at a path that has one already: the game appends its root's attributes (those the root has keep their value)
+// and elements when both roots have the same name, and skips the file (false) when not
+bool append_whole(pugi::xml_document& target, const pugi::xml_document& whole);
+
 }  // namespace x4

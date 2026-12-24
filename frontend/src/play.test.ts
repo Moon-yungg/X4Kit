@@ -34,6 +34,22 @@ describe("damage a second", () => {
     expect(fireOf(withShot(g, { ...form, shot_damage: 36, area_damage: 36 }))!.burst).toBeCloseTo(now.burst);
     expect(withShot(g, g.values)).toBe(g);  // a form without them: as the file has it
   });
+  it("reckons as the game does where guns differ", () => {
+    const of = (values: Numbers, shot: Partial<Shot>) => fireOf(gun(values, shot))!;
+    // a turret's beam burns 4 of its 11 seconds, and its damage is for each of them
+    expect(of({}, { attached: true, range: 8600, lifetime: 4, time: 11, damage_value: 375, damage_shield: 125 }).burst).toBeCloseTo(500 * 4 / 11);
+    expect(of({}, { attached: true, range: 1000, lifetime: 3, time: 2, damage_value: 100 }).burst).toBeCloseTo(100);
+    // a clip never reloads faster than the gun shoots
+    expect(of({}, { clip: 3, clip_reload: 0.5, time: 2.4, barrelamount: 2, damage_value: 367 }).burst).toBeCloseTo(734 / 2.4);
+    // loading up counts for each shot, and so does the heat of the first
+    const rail = of(heat(1000), { chargetime: 0.5, time: 3.8, heat_initial: 8000, damage_value: 820 });
+    expect(rail.burst).toBeCloseTo(820 / 4.3);
+    expect([rail.heat, rail.hot]).toEqual([8000, 4.3]);
+    // each projectile heats the gun
+    expect(of(heat(2000), { amount: 4, rate: 2.5, heat: 124, damage_value: 56 }).heat).toBe(496);
+    // of the two that only hurt the hull the larger counts
+    expect(of({}, { time: 1, damage_value: 10, damage_hull: 5, damage_noshield: 20 })).toMatchObject({ burst: 30, hull: 30, shield: 10 });
+  });
   it("fires as it is reckoned", () => {
     for (const [name, g] of guns) {
       const f = fireOf(g)!, run = new Firing(g, f);

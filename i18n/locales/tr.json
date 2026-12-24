@@ -3657,5 +3657,14 @@
   "Players cannot get a blueprint of it.": "Oyuncular şemasını edinemez.",
   "It has no price.": "Fiyatı yok.",
   "It has no picture: the game shows a placeholder.": "Resmi yok: oyun bir yer tutucu gösterir.",
-  "Where your mod brings most of a class, its own count for the median, too.": "Bir sınıfın çoğunu modunuz getiriyorsa ortancaya o da katılır."
+  "Where your mod brings most of a class, its own count for the median, too.": "Bir sınıfın çoğunu modunuz getiriyorsa ortancaya o da katılır.",
+  "needs %1, which is not installed": "%1 gerekiyor ama kurulu değil",
+  "needs %1, which is not loaded either": "%1 gerekiyor ama o da yüklenmedi",
+  "its dependencies go round in a circle": "bağımlılıkları bir döngü oluşturuyor",
+  "the same extension is there twice": "aynı uzantı iki kez var",
+  "its files cannot be read": "dosyaları okunamıyor",
+  "In the order they load": "Yüklenme sırasıyla",
+  "The game goes by the names of the folders, and by what an extension needs. Where two change the same, the one further down wins.": "Oyun klasör adlarına ve bir uzantının neye ihtiyaç duyduğuna bakar. İkisi aynı şeyi değiştirirse daha aşağıdaki geçerli olur.",
+  "Not loaded": "Yüklenmeyenler",
+  "names beginning with ego_ belong to Egosoft's own extensions": "ego_ ile başlayan adlar Egosoft'un kendi uzantılarına ayrılmıştır"
 }

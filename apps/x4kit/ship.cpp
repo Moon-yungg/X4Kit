@@ -31,7 +31,7 @@ int xmf_rewrite(const x4::GameFs& fs, const std::string& filter) {
     std::vector<const x4::FileRef*> files;
     for (auto& [path, vf] : fs.files()) {
         if (!path.ends_with(".xmf") || path.find(filter) == path.npos) continue;
-        const auto& f = vf.patches.empty() ? *vf.base : vf.patches.back();
+        const auto& f = vf.base ? *vf.base : vf.patches.back();
         if (f.size) files.push_back(&f);
     }
     const auto t0 = std::chrono::steady_clock::now();
@@ -80,7 +80,7 @@ int ani_rewrite(const x4::GameFs& fs, const std::string& filter) {
     std::size_t files = 0, same = 0, tracks = 0, keys = 0;
     for (auto& [path, vf] : fs.files()) {
         if (!path.ends_with(".ani") || path.find(filter) == path.npos) continue;
-        const auto& f = vf.patches.empty() ? *vf.base : vf.patches.back();
+        const auto& f = vf.base ? *vf.base : vf.patches.back();
         if (!f.size) continue;
         ++files;
         try {
@@ -115,7 +115,7 @@ int jcs_check(const x4::GameFs& fs, const std::string& filter) {
     auto read = [&](const std::string& path) -> std::vector<std::uint8_t> {
         const auto* vf = fs.find(path);
         if (!vf) return {};
-        const auto& f = vf->patches.empty() ? *vf->base : vf->patches.back();
+        const auto& f = vf->base ? *vf->base : vf->patches.back();
         return f.size ? fs.read(f) : std::vector<std::uint8_t>{};
     };
     auto work = [&] {
@@ -449,7 +449,7 @@ int xmf_frames(const x4::GameFs& fs, const std::string& filter) {
     for (auto& [path, vf] : fs.files()) {
         if (!path.ends_with("-lod0.xmf") || path.find(filter) == path.npos || !vf.base) continue;
         try {
-            const auto f = x4::read_xmf(fs.read(vf.patches.empty() ? *vf.base : vf.patches.back()));
+            const auto f = x4::read_xmf(fs.read(vf.base ? *vf.base : vf.patches.back()));
             const x4::XmfBuffer* vb = nullptr;
             std::uint32_t on = 0, ot = 0, ou = 0;
             bool n = false, t = false, u = false;

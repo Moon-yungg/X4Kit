@@ -21,7 +21,7 @@ Reader: `core/src/texture.cpp`, `core/src/icons.cpp`; tests `tests/test_texture.
   for 18 loading screens (not read by X4Kit).
 - `<name>-small.gz` beside `<name>.gz` is a lower resolution twin (4577 of them), presumably for the low texture quality
   setting. X4Kit always takes the full one.
-- An extension's file at a base path replaces the texture; the last one in load order wins (**research**, as for meshes).
+- An extension's file at a base path does not replace the texture (**code**, [extensions.md](extensions.md)); a `subst_` catalog does.
 
 ## DDS as the game uses it
 

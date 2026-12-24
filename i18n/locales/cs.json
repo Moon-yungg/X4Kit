@@ -3657,5 +3657,14 @@
   "Players cannot get a blueprint of it.": "Hráči k tomu nemohou získat plánek.",
   "It has no price.": "Nemá cenu.",
   "It has no picture: the game shows a placeholder.": "Nemá obrázek: hra ukáže zástupný.",
-  "Where your mod brings most of a class, its own count for the median, too.": "Kde váš mod tvoří většinu třídy, započítává se do mediánu také."
+  "Where your mod brings most of a class, its own count for the median, too.": "Kde váš mod tvoří většinu třídy, započítává se do mediánu také.",
+  "needs %1, which is not installed": "potřebuje %1, které není nainstalováno",
+  "needs %1, which is not loaded either": "potřebuje %1, které také není načteno",
+  "its dependencies go round in a circle": "jeho závislosti tvoří kruh",
+  "the same extension is there twice": "stejné rozšíření je tu dvakrát",
+  "its files cannot be read": "jeho soubory nelze přečíst",
+  "In the order they load": "V pořadí, v jakém se načítají",
+  "The game goes by the names of the folders, and by what an extension needs. Where two change the same, the one further down wins.": "Hra se řídí názvy složek a tím, co rozšíření potřebuje. Když dvě mění totéž, vyhrává to níže.",
+  "Not loaded": "Nenačtená",
+  "names beginning with ego_ belong to Egosoft's own extensions": "názvy začínající na ego_ jsou vyhrazeny rozšířením od Egosoftu"
 }

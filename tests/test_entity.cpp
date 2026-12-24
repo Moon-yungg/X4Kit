@@ -82,7 +82,7 @@ struct World {
         add("pics/ship_a_macro.gz", "x");
         add("libraries/races.xml", "<races/>");
         add("index/macros.xml", "<index><entry name='ship_a_macro' value='assets\\ship_a_macro'/><entry name='xu_ep2_universe_macro' value='maps\\xu_ep2_universe\\galaxy'/>"
-            "<entry name='cluster_*_sector*' value='maps\\xu_ep2_universe\\sectors'/><entry name='cluster_*' value='maps\\xu_ep2_universe\\clusters'/></index>");
+            "<entry name='cluster_01_sector*' value='maps\\xu_ep2_universe\\sectors'/><entry name='cluster_02_sector*' value='maps\\xu_ep2_universe\\sectors'/><entry name='cluster_*' value='maps\\xu_ep2_universe\\clusters'/></index>");
         add("index/components.xml", "<index/>");
         add("assets/ship_a_macro.xml",
             "<macros><macro name='ship_a_macro' class='ship_s'><properties><identification name='{20101,1}'/><hull max='3100'/></properties></macro></macros>");
@@ -535,14 +535,14 @@ TEST(entity_edits_of_several_make_one_patch_per_file) {
 
 TEST(entity_texts_keep_lines_and_codes) {
     World w;
-    const std::string text = "Zeile eins (alt)\nZeile zwei \x1b#red#rot";
+    const std::string text = "Zeile eins (alt)\nZeile zwei \x1b#red#rot\x1b" "1";
     w.save(w.store().edit(kind("ware"), "cells", {{"name", val(text)}}, 49));
     auto s = w.store();
     CHECK_EQ(s.read(kind("ware"), "cells", 49)->values.at("name").display, text);
     std::string raw;
     for (auto p : s.document("t/0001-l049.xml")->document_element().children("page"))
         if (p.attribute("id").as_uint() >= 900000) raw = p.child("t").text().get();
-    CHECK_EQ(raw, std::string(R"(Zeile eins \(alt\)\nZeile zwei \033#red#rot)"));  // ESC in octal, as in the game's files
+    CHECK_EQ(raw, std::string(R"(Zeile eins \(alt\)\nZeile zwei \033#red#rot\033()1)"));  // ESC in octal, as in the game's files
 }
 
 TEST(map_new_cluster_with_gate_and_back) {

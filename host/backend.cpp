@@ -308,13 +308,30 @@ json Backend::game_state() {
     // every extension found, for the switches in the settings: whether the game loads it (the player's choice, else its
     // content.xml) and whether X4Kit does
     const auto player = x4::read_user_extension_state(options_.user_folder);
-    std::set<std::string> loaded;
-    for (auto& e : fs.load_order()) loaded.insert(e.id);
+    std::set<std::filesystem::path> loaded;
+    for (auto& e : fs.load_order()) loaded.insert(e.folder);
+    std::set<std::string> ids;
+    // switched on and yet not loaded: why, with the name of what it needs
+    auto left = [&](const x4::Extension& e) -> json {
+        if (!x4::id_fits_folder(e) && !loaded.contains(e.folder)) return {{"why", "reserved"}};
+        if (!ids.insert(x4::normalize_path(e.id)).second) return {{"why", "double"}};
+        auto it = fs.left_out().find(e.id);
+        if (it == fs.left_out().end()) return nullptr;
+        auto& [why, detail] = it->second;
+        if (why == x4::LeftOut::Ring) return {{"why", "ring"}};
+        if (why == x4::LeftOut::Unreadable) return {{"why", "unreadable"}, {"detail", detail}};
+        const auto same = [&](const std::string& id) { return x4::normalize_path(id) == x4::normalize_path(detail); };
+        for (auto& other : fs.extensions())
+            if (same(other.id)) return {{"why", "off"}, {"detail", other.name.empty() ? other.id : other.name}};
+        for (auto& d : e.dependencies)
+            if (same(d.id) && !d.name.empty()) return {{"why", "missing"}, {"detail", d.name}};
+        return {{"why", "missing"}, {"detail", detail}};
+    };
     json installed = json::array();
     for (auto& e : fs.extensions())
         installed.push_back({{"id", e.id}, {"name", e.name}, {"description", e.description}, {"folder", utf8(e.folder)},
-                             {"game", player.contains(e.id) ? player.at(e.id) : e.enabled}, {"on", loaded.contains(e.id)},
-                             {"egosoft", e.id.starts_with("ego_dlc_")}, {"project", project_ && project_->id == e.id},
+                             {"game", player.contains(e.id) ? player.at(e.id) : e.enabled}, {"on", loaded.contains(e.folder)}, {"dir", e.dir}, {"left", left(e)},
+                             {"egosoft", e.id.starts_with("ego_dlc_") && x4::id_fits_folder(e)}, {"project", project_ && project_->id == e.id},
                              {"workshop", e.workshop}});
     return {{"state", "ready"},
             {"generation", generation_},

@@ -2,13 +2,13 @@
 // is kept. The look is the page's own (view state), folders and defaults are the host's (settings.ts).
 import { useState, type ReactNode } from "react";
 import { useDensity, type Density } from "../density";
-import { useGame } from "../game";
+import { useGame, type Installed } from "../game";
 import { gameLanguageSetting, languageList, languageSetting, setGameLanguage, setLanguage, t, useLanguage, type LanguageSetting } from "../i18n";
 import { Glyph } from "../icons";
 import { pickFolder } from "../project";
 import { changeSettings, useSettings, type Place, type Refused, type SettingValues } from "../settings";
 import { setAccentColor, setThemeMode, useTheme, type ThemeMode } from "../theme";
-import { AccentColorField, Banner, Button, EntityLink, Field, IconButton, Section, SelectField, Skeleton, Spinner, Switch, TextField, toast } from "../ui";
+import { AccentColorField, Banner, Button, EntityLink, Field, IconButton, SearchField, Section, SelectField, Skeleton, Spinner, Switch, TextField, toast } from "../ui";
 import { allCommands, shortcutText } from "./commands";
 import { fail } from "./documents";
 import { openMod } from "./ModDialogs";
@@ -62,31 +62,63 @@ function Folder({ label, hint, place, option, setting, title, busy, onSet }: {
   );
 }
 
-// the extensions X4Kit reads: on or off for X4Kit alone; the game keeps the choice in its own menu
+const byName = (a: Installed, b: Installed) => (a.name || a.id).localeCompare(b.name || b.id);
+
+function leftWhy({ why, detail = "" }: NonNullable<Installed["left"]>): string {
+  if (why === "missing") return t("needs %1, which is not installed", detail);
+  if (why === "off") return t("needs %1, which is not loaded either", detail);
+  if (why === "ring") return t("its dependencies go round in a circle");
+  if (why === "double") return t("the same extension is there twice");
+  if (why === "reserved") return t("names beginning with ego_ belong to Egosoft's own extensions");
+  return t("its files cannot be read");
+}
+
+// the extensions X4Kit reads, in the order the game loads them: on or off for X4Kit alone; the game keeps the choice in its
+// own menu. What is not loaded has no place in that order and stands below by name, with the reason when it is switched on
 function Extensions({ own, busy, onSet }: { own: Record<string, boolean>; busy: boolean; onSet: (values: SettingValues) => Promise<Refused | null> }) {
   const game = useGame();
-  const list = [...(game.installed ?? [])].sort((a, b) => Number(b.egosoft) - Number(a.egosoft) || (a.name || a.id).localeCompare(b.name || b.id));
-  if (!list.length) return null;
+  const [query, setQuery] = useState("");
+  const all = game.installed ?? [];
+  if (!all.length) return null;
+  const order = new Map((game.extensions ?? []).map((e, i) => [e.id, i + 1]));
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const found = all.filter((e) => words.every((w) => `${e.name} ${e.id} ${e.dir}`.toLowerCase().includes(w)));
+  const loaded = found.filter((e) => e.on).sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+  const rest = found.filter((e) => !e.on).sort((a, b) => Number(!!b.left) - Number(!!a.left) || byName(a, b));
   const set = (id: string, on: boolean, inGame: boolean) => {
     const next = { ...own };
     if (on === inGame) delete next[id];  // as the game again: nothing of X4Kit's own to keep
     else next[id] = on;
     void onSet({ extensions: Object.keys(next).length ? next : null }).catch(fail);
   };
+  const row = (e: Installed) => {
+    const stuck = e.left?.why === "double" || e.left?.why === "reserved";  // no switch helps
+    const where = e.project ? t("Your open mod") : e.workshop ? t("Steam Workshop") : e.egosoft ? t("DLC") : t("Extensions folder");
+    const wanted = e.project || e.on || (!!e.left && !stuck);
+    return (
+      <div key={e.folder} className="settings-extension" data-extension={e.id}>
+        <span className="settings-extension-place">{e.on && order.get(e.id)}</span>
+        <Switch label={e.name || e.id} checked={wanted} disabled={busy || e.project || stuck} onChange={(on) => set(e.id, on, e.game)} />
+        <span className="settings-extension-facts" title={[e.left?.why === "unreadable" && e.left.detail, e.description, e.folder].filter(Boolean).join("\n")}>
+          {e.left && <><span className="settings-extension-left">{leftWhy(e.left)}</span> · </>}
+          {where} · {e.dir} · {e.game ? t("on in the game") : t("off in the game")}{e.id in own && ` · ${t("switched here")}`}
+        </span>
+      </div>
+    );
+  };
   return (
     <Section title={t("Extensions")} hint={t("Only for X4Kit: what you switch here changes nothing in the game. An extension you leave as it is follows your choice in the game.")}>
-      {list.map((e) => {
-        const mine = e.id in own;
-        const where = e.project ? t("Your open mod") : e.workshop ? t("Steam Workshop") : e.egosoft ? t("DLC") : t("Extensions folder");
-        return (
-          <div key={e.id} className="settings-extension" data-extension={e.id}>
-            <Switch label={e.name || e.id} checked={e.project || e.on} disabled={busy || e.project} onChange={(on) => set(e.id, on, e.game)} />
-            <span className="settings-extension-facts" title={e.description || e.folder}>
-              {where} · {e.game ? t("on in the game") : t("off in the game")}{mine && ` · ${t("switched here")}`}
-            </span>
-          </div>
-        );
-      })}
+      {all.length > 10 && <SearchField value={query} onChange={setQuery} placeholder={t("Search %1", t("Extensions"))} />}
+      {!found.length && <p className="settings-hint">{t("Nothing found")}</p>}
+      {loaded.length > 0 && (
+        <>
+          <p className="settings-extension-group">{t("In the order they load")}</p>
+          <p className="settings-hint">{t("The game goes by the names of the folders, and by what an extension needs. Where two change the same, the one further down wins.")}</p>
+          {loaded.map(row)}
+        </>
+      )}
+      {rest.length > 0 && <p className="settings-extension-group">{t("Not loaded")}</p>}
+      {rest.map(row)}
     </Section>
   );
 }

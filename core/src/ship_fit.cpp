@@ -309,7 +309,7 @@ GltfFile export_ship(const GameFs& fs, const AssetIndex& index, std::string_view
                     img.name = file.substr(file.rfind('/') + 1);
                     try {
                         const auto* vf = fs.find(file);
-                        img.bytes = write_png(shrink(read_texture(fs.read(vf->patches.empty() ? *vf->base : vf->patches.back())), 1024));
+                        img.bytes = write_png(shrink(read_texture(fs.read(vf->base ? *vf->base : vf->patches.back())), 1024));
                     } catch (const Error&) {  // (a picture the reader does not take: the material keeps its colour)
                     }
                     g.images.push_back(std::move(img));
