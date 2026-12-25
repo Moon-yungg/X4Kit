@@ -11,6 +11,7 @@ import { gameLanguage, t } from "../i18n";
 import { Glyph } from "../icons";
 import { Button, Checkbox, cx, formatDecimal, IconButton, NumberField, Select, Skeleton } from "../ui";
 import { alignedWith, groupsFor, isOwnPlace, kOwnPlace, grouped, likePlaces, membersOf, mountKind, mountSize, needsGroup, offersFor, partnerOf, placedTogether, placesAt, sizesFor, takes, taking, type Gear, type MountKind, type Offer, type Point } from "./mountRows";
+import { FoldHead, useFold } from "./Fold";
 import { Motions, useMotions } from "./Motions";
 import { sameValue, textValue, type Row, type Value } from "./model";
 import "../ships/ships.css";
@@ -139,6 +140,8 @@ export function ShipView({ id, macro, value, game, onChange, play, motions }: {
   // the view shows them as they are here, saved or not
   const places = useMemo(() => rows.filter(isOwnPlace).map((r) => ({ name: nameOf(r), tags: r.tags?.text ?? "", group: r.group?.text ?? "", at: placeOf(r), turn: rotationOf(readAngles(r.turn?.text)) })), [rows]);
   // "Add a place": the next click on the hull puts it there
+  const [unfolded, setUnfolded] = useFold("mounts");
+  const shownPlaces = unfolded || !!selected;  // one chosen in the 3D view shows its fields
   const [adding, setAdding] = useState<{ kind: MountKind; size: string } | null>(null);
   const latest = useRef({ rows, value, both, gear, onChange });
   latest.current = { rows, value, both, gear, onChange };
@@ -196,11 +199,14 @@ export function ShipView({ id, macro, value, game, onChange, play, motions }: {
       {motions && <Motions {...motions} scene={moving.scene} error={moving.error} />}
       {groups.length > 0 && (
         <div className="mounts">
-          <div className="mounts-head">
-            <span>{t("Places for equipment")}</span>
+          <FoldHead id="mounts" title={t("Places for equipment")} count={groups.reduce((n, [, l]) => n + l.length, 0)} changed={rows.some(changed)} open={shownPlaces} onOpen={(to) => {
+            if (!to) select(""), setAdding(null);  // (the gizmo of a place nobody sees would stay)
+            setUnfolded(to);
+          }}>
             <Checkbox checked={both} onChange={setBoth} label={t("Mirror")} title={t("What you move or turn here happens on the other side of the ship too, mirrored.")} />
             {!adding && <Button icon={Glyph.Add} data-add-place onClick={() => add("turret")}>{t("Add a place")}</Button>}
-          </div>
+          </FoldHead>
+          {shownPlaces && <>
           {adding && (
             <div className="mounts-add" role="group" aria-label={t("Add a place")}>
               <Select className="model-select" value={adding.kind} aria-label={t("Kind")} onChange={(e) => add(e.target.value as MountKind)}>
@@ -262,6 +268,7 @@ export function ShipView({ id, macro, value, game, onChange, play, motions }: {
               </div>
             ))}
           </div>
+          </>}
         </div>
       )}
     </>

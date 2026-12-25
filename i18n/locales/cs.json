@@ -4680,5 +4680,6 @@
   "How long the movement takes until the part is where it is held.": "Jak dlouho pohyb trvá, než je díl v koncové poloze.",
   "How long the way back takes.": "Jak dlouho trvá cesta zpět.",
   "How far the part goes along this axis of its own.": "Jak daleko se díl posune podél této své osy.",
-  "How far the part turns about its own three axes: side, upright, lengthwise.": "O kolik se díl otočí kolem svých tří os: příčné, svislé, podélné."
+  "How far the part turns about its own three axes: side, upright, lengthwise.": "O kolik se díl otočí kolem svých tří os: příčné, svislé, podélné.",
+  "%1 would no longer move at all. Leave it a little of its way: your mod's own file is the only place that knows it.": "%1 by se už vůbec nehýbalo. Nechte mu kousek dráhy: zná ho jen vlastní soubor vašeho modu."
 }

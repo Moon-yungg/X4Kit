@@ -4680,5 +4680,6 @@
   "How long the movement takes until the part is where it is held.": "부품이 최종 위치에 도달할 때까지 걸리는 시간입니다.",
   "How long the way back takes.": "되돌아오는 데 걸리는 시간입니다.",
   "How far the part goes along this axis of its own.": "부품이 자신의 이 축을 따라 움직이는 거리입니다.",
-  "How far the part turns about its own three axes: side, upright, lengthwise.": "부품이 자신의 세 축(좌우, 상하, 앞뒤)을 중심으로 회전하는 정도입니다."
+  "How far the part turns about its own three axes: side, upright, lengthwise.": "부품이 자신의 세 축(좌우, 상하, 앞뒤)을 중심으로 회전하는 정도입니다.",
+  "%1 would no longer move at all. Leave it a little of its way: your mod's own file is the only place that knows it.": "%1이(가) 더 이상 전혀 움직이지 않게 됩니다. 조금이라도 움직임을 남겨 두세요. 이 움직임은 모드 자체 파일에만 있습니다."
 }

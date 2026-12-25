@@ -4680,5 +4680,6 @@
   "How long the movement takes until the part is where it is held.": "部品が最終位置に着くまでの動きの長さ。",
   "How long the way back takes.": "戻るのにかかる時間。",
   "How far the part goes along this axis of its own.": "部品自身のこの軸に沿って動く距離。",
-  "How far the part turns about its own three axes: side, upright, lengthwise.": "部品自身の3つの軸（左右、上下、前後）まわりの回転量。"
+  "How far the part turns about its own three axes: side, upright, lengthwise.": "部品自身の3つの軸（左右、上下、前後）まわりの回転量。",
+  "%1 would no longer move at all. Leave it a little of its way: your mod's own file is the only place that knows it.": "%1 はまったく動かなくなります。少しだけ動きを残してください。この動きはMod自身のファイルにしかありません。"
 }

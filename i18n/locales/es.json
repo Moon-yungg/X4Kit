@@ -4680,5 +4680,6 @@
   "How long the movement takes until the part is where it is held.": "Cuánto tarda el movimiento hasta que la pieza llega a su posición final.",
   "How long the way back takes.": "Cuánto tarda el regreso.",
   "How far the part goes along this axis of its own.": "Cuánto se desplaza la pieza a lo largo de este eje propio.",
-  "How far the part turns about its own three axes: side, upright, lengthwise.": "Cuánto gira la pieza sobre sus tres ejes: transversal, vertical y longitudinal."
+  "How far the part turns about its own three axes: side, upright, lengthwise.": "Cuánto gira la pieza sobre sus tres ejes: transversal, vertical y longitudinal.",
+  "%1 would no longer move at all. Leave it a little of its way: your mod's own file is the only place that knows it.": "%1 dejaría de moverse por completo. Déjale un poco de recorrido: solo el archivo de tu mod lo conoce."
 }

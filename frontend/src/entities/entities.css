@@ -218,6 +218,8 @@
 :root { --mounts-height: 320px; --angle-field: 84px; }
 .mounts { padding-top: var(--space-12); }
 .mounts-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-8); }
+.fold-title { display: flex; align-items: center; gap: var(--space-8); min-height: var(--height-field); cursor: pointer; }
+.fold-title > .form-note { margin: 0; }
 .mounts-lists { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--space-8) var(--space-16); align-items: start; max-height: var(--mounts-height); overflow: auto; }
 /* asked for a spot: what to put there */
 .mounts-add { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); padding: var(--space-8); margin-top: var(--space-8); border-radius: var(--radius-card); background: var(--raised); }

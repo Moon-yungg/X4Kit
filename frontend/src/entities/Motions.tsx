@@ -6,6 +6,7 @@ import { t } from "../i18n";
 import { Glyph } from "../icons";
 import { Fields } from "../ships/OwnMoves";
 import { motionLabel, motionWhen } from "../ships/motions";
+import { FoldHead, useFold } from "./Fold";
 import { IconButton, NumberField } from "../ui";
 import { asGame, differs, gameRow, movements, shiftOf, three, withSeconds, withShift, withTurn } from "./motionRows";
 import type { Value } from "./model";
@@ -37,6 +38,7 @@ export function useMotions(id: string, value: Value | undefined) {
 
 export function Motions({ scene, error, value, game, onChange }: { scene: ModelScene | null; error: string; value: Value; game?: Value; onChange: (v: Value) => void }) {
   const all = useMemo(() => movements(value), [value]);
+  const [unfolded, setUnfolded] = useFold("motions");
   const [open, setOpen] = useState("");
   const [, redraw] = useState(0);
   const last = useRef("");
@@ -66,10 +68,10 @@ export function Motions({ scene, error, value, game, onChange }: { scene: ModelS
   if (!all.length) return null;
   return (
     <div className="motions">
-      <div className="mounts-head"><span>{t("Movements")}</span></div>
-      <p className="form-note">{t("Play what the ship moves in the game, at the same speed, and change it. All ships with this model share its movements.")}</p>
+      <FoldHead id="motions" title={t("Movements")} count={all.length} changed={all.some((m) => m.parts.some((p) => differs(p.row, gameRow(game, p.row))))} open={unfolded} onOpen={setUnfolded} />
+      {unfolded && <p className="form-note">{t("Play what the ship moves in the game, at the same speed, and change it. All ships with this model share its movements.")}</p>}
       {error && <p className="form-warning" role="alert">{error}</p>}
-      {all.map((m) => {
+      {unfolded && all.map((m) => {
         const state = states.get(m.id), label = motionLabel(m.id) ?? m.id, shown = open === m.id;
         const runs = !!state?.runs, back = !m.loop && (state?.at ?? 0) > 0.5;
         const changed = m.parts.some((p) => differs(p.row, gameRow(game, p.row)));

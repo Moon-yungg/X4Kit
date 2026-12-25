@@ -4680,5 +4680,6 @@
   "How long the movement takes until the part is where it is held.": "Колко трае движението, докато частта стигне крайното си положение.",
   "How long the way back takes.": "Колко трае обратният път.",
   "How far the part goes along this axis of its own.": "Колко далеч се движи частта по тази своя ос.",
-  "How far the part turns about its own three axes: side, upright, lengthwise.": "На колко градуса се завърта частта около трите си оси: напречна, вертикална, надлъжна."
+  "How far the part turns about its own three axes: side, upright, lengthwise.": "На колко градуса се завърта частта около трите си оси: напречна, вертикална, надлъжна.",
+  "%1 would no longer move at all. Leave it a little of its way: your mod's own file is the only place that knows it.": "%1 изобщо няма да се движи повече. Оставете му малко път: само собственият файл на мода ви го познава."
 }

@@ -4680,5 +4680,6 @@
   "How long the movement takes until the part is where it is held.": "Parça son konumuna gelene kadar hareketin ne kadar sürdüğü.",
   "How long the way back takes.": "Dönüşün ne kadar sürdüğü.",
   "How far the part goes along this axis of its own.": "Parçanın kendi bu ekseni boyunca ne kadar gittiği.",
-  "How far the part turns about its own three axes: side, upright, lengthwise.": "Parçanın kendi üç ekseni etrafında ne kadar döndüğü: enine, dikey, boyuna."
+  "How far the part turns about its own three axes: side, upright, lengthwise.": "Parçanın kendi üç ekseni etrafında ne kadar döndüğü: enine, dikey, boyuna.",
+  "%1 would no longer move at all. Leave it a little of its way: your mod's own file is the only place that knows it.": "%1 artık hiç hareket etmez. Biraz yol bırak: bu hareketi yalnızca modunun kendi dosyası biliyor."
 }

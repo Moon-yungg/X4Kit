@@ -373,6 +373,7 @@ private:
     std::shared_ptr<const FileUses> read_uses(const std::string& path) const;
     std::shared_ptr<const UsesIndex> uses_index() const;
     std::shared_ptr<const pugi::xml_document> motions(const pugi::xml_node& component, bool with_project, std::string* path = nullptr) const;
+    const GameFs* motion_files(const std::string& path) const;  // whose .ani counts as the original; null: nobody has one
     void edit_motions(EditedFiles& files, const Field& f, const EntityValue& value, const std::string& macro_file, const std::string& macro_name, const EntityKind& kind) const;
     void edit_into(EditedFiles& files, const EntityKind& kind, std::string_view id, const std::vector<EntityChange>& changes, int lang) const;
     bool same_without_project(const std::string& path) const;

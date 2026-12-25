@@ -4680,5 +4680,6 @@
   "How long the movement takes until the part is where it is held.": "部件到達最終位置所需的時間。",
   "How long the way back takes.": "返回所需的時間。",
   "How far the part goes along this axis of its own.": "部件沿自身此軸移動的距離。",
-  "How far the part turns about its own three axes: side, upright, lengthwise.": "部件繞自身三軸（橫軸、豎軸、縱軸）旋轉的角度。"
+  "How far the part turns about its own three axes: side, upright, lengthwise.": "部件繞自身三軸（橫軸、豎軸、縱軸）旋轉的角度。",
+  "%1 would no longer move at all. Leave it a little of its way: your mod's own file is the only place that knows it.": "%1 將完全不再移動。請保留少許移動幅度：只有你的模組自身的檔案記錄了該動作。"
 }

@@ -318,8 +318,9 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
             json f = {{"path", path}, {"mine", store.patch_lines(kind, id, path)}, {"added", ""}, {"taken", json::array()}};
             if (!doc) f["added"] = "";
             else if (path.ends_with(".ani")) {  // no text: its rows that are not the game's say what changes
-                f["path"] = "subst/" + path;
-                const auto game = store.document(path, false);
+                const bool own = store.own_file(path);  // (a model of the mod's own changes in its place)
+                if (!own) f["path"] = "subst/" + path;
+                const auto game = store.document(path, own);
                 for (auto m : doc->document_element().children()) {
                     const auto was = game->document_element().find_child_by_attribute("motion", "name", m.attribute("name").value());
                     if (was && x4::xml_equal(m, was)) continue;

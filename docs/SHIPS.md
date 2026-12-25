@@ -155,6 +155,9 @@ cockpit 340, docking hatch 253, turret hatch 107, always moving 38, scrap hatch 
 - A change is written twice, so that both agree: the keys to `subst/<geometry>.ani` of the mod (only a substitute takes the place of a file of
   the game, formats/extensions.md; for a DLC's ship the mod depends on the DLC to load after it) and the frames to `<animations>` of the component,
   as a patch. Each key keeps its share of the way and of the time. Which of the two lengths the game goes by when they differ is not settled.
+- A ship your open mod brings itself has only the mod's own `.ani`: it is changed in its place, without a way back to an original, so a part
+  has to keep some of its way. Checked with the Star Wars mod (152 models, 659 parts, X-wing wings among them); some of its frames and
+  `.ani` lengths differ by a factor from the start and keep it.
 - All ships with the model share it. Values set back to the game's take both files away again.
 - Checked: `motion --check` (unchanged rows leave all 193 files byte for byte; changed ones come back as typed), `ship_motions` in
   `tests/test_mesh.cpp`; in the page the time a movement takes and where its parts end. **Not tried in the game.**

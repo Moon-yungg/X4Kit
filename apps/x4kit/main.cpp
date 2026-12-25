@@ -1962,7 +1962,7 @@ int motion_check(const x4::EntityStore& store) {
         if (!d || d->motion_path.empty() || !done.insert(d->motion_path).second || !d->values.contains("motions")) continue;
         auto bad = [&](const std::string& what) { ++wrong, std::cout << s.id << "\t" << what << "\n"; };
         const std::string geometry = d->motion_path.substr(0, d->motion_path.size() - 4);
-        const auto now = x4::component_tracks(store.game(), geometry), game = x4::component_tracks(store.base(), geometry);
+        const auto now = x4::component_tracks(store.game(), geometry), game = x4::component_tracks(store.own_file(d->motion_path) ? store.game() : store.base(), geometry);
         const auto same = store.motion_tracks(kind, s.id, d->values.at("motions"), x4::kEnglish);
         if (!same || x4::write_ani(same->second) != x4::write_ani(now)) bad("not the same without a change");
         auto edited = d->values.at("motions");
@@ -2005,6 +2005,10 @@ int motion_check(const x4::EntityStore& store) {
                     if (t.animation == x.node().attribute("name").value() && con.child("parts").find_child_by_attribute("part", "name", t.part.c_str())) {
                         const auto s2 = x4::motion_state(t.animation);
                         const float frames = x.node().attribute("end").as_float() - x.node().attribute("start").as_float();
+                        // (a mod's own file may disagree with its component from the start: both keep their share)
+                        const auto was = con.child("animations") ? x4::find_component(*doc, doc->document_element().child("component").attribute("name").value()).child("connections").find_child_by_attribute("connection", "name", con.attribute("name").value()).child("animations").find_child_by_attribute("animation", "name", t.animation.c_str()) : pugi::xml_node();
+                        const float was_frames = was.attribute("end").as_float() - was.attribute("start").as_float();
+                        if (std::ranges::any_of(game, [&](auto& g) { return g.part == t.part && g.animation == t.animation && std::abs(was_frames / 30 - g.duration) > 0.1f; })) continue;
                         if (s2 && s2->piece != x4::MotionState::Held && std::abs(frames / 30 - t.duration) > 0.1f && (t.keys[0].size() > 1 || t.keys[1].size() > 1))
                             bad(std::format("{} {}: {} frames for {} s", t.part, t.animation, frames, t.duration));
                     }
