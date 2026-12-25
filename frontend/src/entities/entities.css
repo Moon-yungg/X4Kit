@@ -227,5 +227,19 @@
 .mount-angles label { display: grid; grid-template-columns: var(--angle-field) auto; align-items: center; gap: 0 var(--space-4); }
 .mount-angles label > .form-note { grid-column: 1 / -1; margin: 0; }
 .mount-angles .ui-input { width: 100%; min-width: 0; }
+/* a ship's movements: a line each, its parts below */
+:root { --motion-name: 170px; }
+.motions { padding-top: var(--space-12); }
+.motion { padding: var(--space-4) var(--space-8); border-radius: var(--radius-card); background: var(--raised); margin-top: var(--space-8); }
+.motion-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); }
+.motion-row > .ui-range { flex: 1 1 var(--motion-name); min-width: 0; }
+.motion-row > label { display: flex; align-items: center; gap: var(--space-4); }
+.motion-row > label > .form-note { margin: 0; }
+.motion-row .ui-input { width: var(--angle-field); }
+.motion-name { flex: 0 0 var(--motion-name); }
+.motion-changed { color: var(--accent); }
+.motion-when { margin: 0; }
+.motion-part { padding: var(--space-8) 0; border-top: 1px solid var(--border); }
+.motion-part-head { display: flex; align-items: center; gap: var(--space-8); min-height: var(--height-field); overflow-wrap: anywhere; }
 .range-box { flex-wrap: wrap; }
 .range-box > .ui-input { flex: 0 1 var(--angle-field); width: var(--angle-field); }

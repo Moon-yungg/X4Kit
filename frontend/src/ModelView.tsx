@@ -106,11 +106,12 @@ export interface ModelViewProps {
   onChoose?: (name: string, more: boolean) => void;  // one of them was clicked; more: with Ctrl
   play?: PlayValues | null;  // a ship's or gun's own page: its numbers with the unsaved changes, and those of the game (memoized)
   wearing?: Paint;  // a paint's own page: the ship wears it instead of its owner's (memoized)
+  onScene?: (scene: ModelScene | null) => void;  // the scene whenever its model is another, for controls beside the view (memoized)
   equip?: Choices;  // the page around it decides what hangs in the slots (memoized); then nothing is chosen here
 }
 
 // Stands alone: it asks the host itself, and fills the box it is put in, which has to have a height
-export default function ModelView({ name, path, plan, generation = 0, inside = false, panel = true, equip: given, wearing, range, mount, places, onPlace, onDragged, marks = kNoMarks, onChoose, play, onSpot = null, turns = kNoTurns }: ModelViewProps) {
+export default function ModelView({ name, path, plan, generation = 0, inside = false, panel = true, equip: given, wearing, range, mount, places, onPlace, onDragged, marks = kNoMarks, onChoose, play, onScene, onSpot = null, turns = kNoTurns }: ModelViewProps) {
   // an XML file may define several macros or components: the first unless another is picked
   const [picked, setPicked] = useState("");
   const [info, setInfo] = useState<Info | null>(null);
@@ -301,11 +302,14 @@ export default function ModelView({ name, path, plan, generation = 0, inside = f
   const triangles = useMemo(() => sum(data?.parts ?? [], "triangles"), [data]);
   const materials = useRef<MeshData["materials"]>(undefined);  // those the scene has
   const laid = useRef({ view: "", key: "" });  // what the camera and the floor were set for
+  const told = useRef(onScene);
+  told.current = onScene;
   const drop = useRef(() => {
     scene.current?.stopWalking();  // (what is kept is the view from before)
     if (scene.current && laid.current.view) stood.current = { view: laid.current.view, stand: scene.current.stand() };
     scene.current?.dispose();
     scene.current = null;
+    told.current?.(null);
     setPlaying(false);
     laid.current = { view: "", key: "" };
     materials.current = undefined;
@@ -353,6 +357,7 @@ export default function ModelView({ name, path, plan, generation = 0, inside = f
     s.setMarks(data && !playing ? marks : kNoMarks);
     s.setHandle(data && !playing && !onSpot && onPlace && mount ? mount : null);
   }, [awake, data, triangles, hidden, effects, wireframe, grid, textured, light, worn, paint, turns, aim, playing, onSpot, marks, mount, !onPlace]);
+  useEffect(() => told.current?.(data ? scene.current : null), [awake, data, triangles]);
   const [painted, setPainted] = useState(1);  // how much of the model has its pictures
   // the shapes are there; their pictures follow, and finer ones when the view is large
   useEffect(() => {

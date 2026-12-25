@@ -47,6 +47,7 @@ const std::vector<McpMethod>& mcp_methods() {
         {"entity.save", "{kind, id, changes: {field: {text} | {rows: [{column: {text}}]}}, lang}", "changes values", true},
         {"entity.saveMany", "{items: [{kind, id, changes}], lang}", "changes several entities at once, all or none", true},
         {"entity.duplicate", "{kind, id, newId, name, without?, lang}", "a new entity made from one there is", true},
+        {"entity.motions", "{kind: ship, id, motions}", "how a ship's parts would go with these rows of its field motions, for a 3D view"},
         {"entity.remove", "{kind, id}", "takes an entity out of the game or the mod", true},
         {"entity.revert", "{kind, id, field?}", "back to the game's own values", true},
 

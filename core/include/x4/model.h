@@ -12,6 +12,7 @@
 
 #include <pugixml.hpp>
 
+#include "x4/ani.h"
 #include "x4/mesh.h"
 
 namespace x4 {
@@ -40,6 +41,14 @@ struct ModelDoor {
     std::vector<Transform> way;  // empty for a handle that stays where it is; at even steps from shut to open: what the mesh as it lies in the model is moved by
 };
 
+// a movement of the ship that takes the part along (ModelOptions::moves, ship_motion.h)
+struct ModelMove {
+    std::string id;     // "landinggears"; "loop": runs all the time
+    float seconds = 0;  // there, or once round
+    float back = 0;     // and back
+    std::vector<Transform> way;  // as ModelDoor::way, from how it is in flight
+};
+
 struct ModelPart {
     std::string name;        // the part's name in this component
     std::string connection;  // the <connection name> holding it
@@ -56,6 +65,7 @@ struct ModelPart {
     std::vector<UvAnimation> uv_animations;  // of its loop; other animations (doors, weapons) stand still
     std::size_t vertices = 0, triangles = 0;
     std::optional<ModelDoor> door;
+    std::vector<ModelMove> moves;
     std::string error;       // why it is not in the export (missing file, parse error, unresolved parent)
     std::string slot;        // where its component is attached: "con_engine_01", nested "con_a/con_b"; empty for the
                              // model's own parts (ModelOptions::connected adds the others, after them)
@@ -88,6 +98,10 @@ struct ModelOptions {
     // slot of a big ship)
     std::set<std::string> only;
     bool doors = false;  // also what opens, and how (ModelPart::door)
+    bool moves = false;  // also the movements of the hull: landing gear, hatches (ModelPart::moves)
+    // tracks in place of those in the game's files, by <source geometry>: a movement that is not saved yet
+    std::map<std::string, std::vector<AniTrack>> tracks;
+    bool meshes = true;  // false: the parts without their meshes
     // when set: X4Kit's own places are these, whatever the game's files say (a name without kOwnPlace throws Error)
     std::optional<std::vector<ModelPlace>> places;
 };
@@ -110,6 +124,7 @@ struct Model {
     std::string geometry;        // <source geometry>, normalized
     std::vector<ModelPart> parts;
     std::vector<Mesh> meshes;    // parallel to parts; empty Mesh for a part with an error
+    std::map<std::string, std::vector<ModelMove>> slot_moves;  // what hangs at these connections goes with a moving part (ModelOptions::moves)
     std::vector<ModelAttachment> attachments;  // in the order their parts were added
     std::string loadout;         // the loadout used, e.g. "default (macro)"; empty when none
 };

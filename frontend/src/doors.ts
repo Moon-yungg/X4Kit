@@ -11,6 +11,16 @@ export interface PartDoor {
   way: { at: [number, number, number]; turn: [number, number, number, number] }[];  // from shut to open; game space
 }
 
+// a movement of the ship that takes the part along (core: ModelMove)
+export interface PartMotion {
+  id: string;
+  seconds: number;
+  back: number;
+  way: PartDoor["way"];
+}
+// where a movement is and what goes on: "loop" begins anew at its end
+export interface MotionState { id: string; seconds: number; back: number; at: number; runs: boolean }
+
 const kHigh = 0.25;      // <triggerranges default_y>
 const kArm = 2.5;        // how far away something can be opened by hand
 const kAside = Math.cos((50 * Math.PI) / 180);

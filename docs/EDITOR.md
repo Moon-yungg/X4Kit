@@ -156,6 +156,7 @@ geometry is 106 MB; as text in a message it took about 1.3 s longer to show (23 
 | `entity.saveMany` | `{items:[{kind, id, changes}], lang}` | as `entity.save`, each file once; an error names the entity and nothing is written |
 | `entity.table` | `{kind, fields[], lang}` | `{fields, rows:[{summary, values[], game?}]}`: a cell is null, the text, or `{text, display}`; `game` holds what differs, by column number |
 | `entity.research` | `{lang}` | `[{summary, time, place, mission, hidden, needs, cost:[{id, name, amount}], unlocks:[{kind, id, name}]}]`: the research tree |
+| `entity.motions` | `{kind: "ship", id, motions}` | `{parts:{name: motions}, slots:{connection: motions}}`: how the parts go with rows that are not saved yet |
 | `entity.duplicate`, `entity.remove`, `entity.revert` | `{kind, id, newId?, name?, without?, field?, lang}` | written patches |
 | `entity.orders` | `{lang}` | the tasks ships can have, by id: `{name, settings:[{name, type, text, comment, fallback, min, max}]}` |
 | `project.changes` | `{lang}` | every change of the project in entity terms; a mission's as kind `mission` with `where` (the step) |

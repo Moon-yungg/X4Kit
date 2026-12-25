@@ -690,6 +690,20 @@ std::optional<std::vector<x4::ModelPlace>> places_of(const json& params) {
     return out;
 }
 
+}  // namespace
+
+json moves_json(const std::vector<x4::ModelMove>& moves) {
+    json out = json::array();
+    for (auto& m : moves) {
+        json way = json::array();
+        for (auto& to : m.way) way.push_back({{"at", to.pos}, {"turn", to.rot}});
+        out.push_back({{"id", m.id}, {"seconds", m.seconds}, {"back", m.back}, {"way", std::move(way)}});
+    }
+    return out;
+}
+
+namespace {
+
 json mesh_request(const ModelContext& ctx, const json& params) {
     if (auto plan = params.value("plan", std::string()); !plan.empty()) return plan_mesh(ctx, plan, params.value("lod", 0));
     auto t = read_target(ctx, params);
@@ -704,7 +718,7 @@ json mesh_request(const ModelContext& ctx, const json& params) {
     const int wanted = std::clamp(params.value("lod", 0), 0, kMaxLod);
     const bool connected = params.value("connected", false);
     x4::ModelOptions opt;
-    opt.doors = true;
+    opt.doors = opt.moves = true;
     opt.places = places_of(params);
     if (connected) {
         for (auto& [slot, macro] : params.value("equip", std::map<std::string, std::string>())) opt.equip[slot] = macro;
@@ -744,6 +758,7 @@ json mesh_request(const ModelContext& ctx, const json& params) {
                         for (auto& to : p.door->way) way.push_back({{"at", to.pos}, {"turn", to.rot}});
                         part["door"] = {{"id", p.slot + "|" + p.door->id}, {"nearby", p.door->nearby}, {"range", p.door->range}, {"seconds", p.door->seconds}, {"handle", p.door->handle}, {"way", way}};
                     }
+                    if (!p.moves.empty() && !p.invisible) part["motions"] = moves_json(p.moves);
                     if (m.meshes[i].vertex_count()) w.add(m.meshes[i], p.world, true, effects, part, p.file, parts.size());
                     m.meshes[i] = {};  // copied: do not hold a big model twice
                     parts.push_back(std::move(part));

@@ -12,4 +12,5 @@ test("a search names the mods that are not loaded and may hold what is looked fo
   expect(names("nomad raider", true)).toEqual(["Enhanced Nomad"]);
   expect(names("of a", true)).toEqual([]);
   expect(names("", true)).toEqual([]);
+  expect(notLoaded([mod("Enhanced Nomad", { game: false, dir: "Nomad Full 1.2", left: { why: "nested", detail: "enhanced_nomad" } })], "nomad raider", true)).toHaveLength(1);
 });

@@ -10,6 +10,8 @@ export function leftWhy({ why, detail = "" }: NonNullable<Installed["left"]>): s
   if (why === "ring") return t("its dependencies go round in a circle");
   if (why === "double") return t("the same extension is there twice");
   if (why === "reserved") return t("names beginning with ego_ belong to Egosoft's own extensions");
+  if (why === "nested") return t("its folder lies one level too deep: move the folder %1 directly into the extensions folder", detail);
+  if (why === "broken") return t("its content.xml cannot be read");
   return t("its files cannot be read");
 }
 

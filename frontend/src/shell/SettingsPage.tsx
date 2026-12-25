@@ -85,16 +85,16 @@ function Extensions({ own, busy, onSet }: { own: Record<string, boolean>; busy: 
     void onSet({ extensions: Object.keys(next).length ? next : null }).catch(fail);
   };
   const row = (e: Installed) => {
-    const stuck = e.left?.why === "double" || e.left?.why === "reserved";  // no switch helps
+    const lost = e.left?.why === "broken" || e.left?.why === "nested", stuck = lost || e.left?.why === "double" || e.left?.why === "reserved";  // no switch helps
     const where = e.project ? t("Your open mod") : e.workshop ? t("Steam Workshop") : e.egosoft ? t("DLC") : t("Extensions folder");
     const wanted = e.project || e.on || (!!e.left && !stuck);
     return (
       <div key={e.folder} className="settings-extension" data-extension={e.id}>
         <span className="settings-extension-place">{e.on && order.get(e.id)}</span>
         <Switch label={e.name || e.id} checked={wanted} disabled={busy || e.project || stuck} onChange={(on) => set(e.id, on, e.game)} />
-        <span className="settings-extension-facts" title={[e.left?.why === "unreadable" && e.left.detail, e.description, e.folder].filter(Boolean).join("\n")}>
+        <span className="settings-extension-facts" title={[(e.left?.why === "unreadable" || e.left?.why === "broken") && e.left.detail, e.description, e.folder].filter(Boolean).join("\n")}>
           {e.left && <><span className="settings-extension-left">{leftWhy(e.left)}</span> · </>}
-          {where} · {e.dir} · {e.game ? t("on in the game") : t("off in the game")}{e.id in own && ` · ${t("switched here")}`}
+          {where} · {e.dir}{!lost && ` · ${e.game ? t("on in the game") : t("off in the game")}`}{e.id in own && ` · ${t("switched here")}`}
         </span>
       </div>
     );

@@ -14,7 +14,7 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Grips } from "./grips";
 import { FreeFlight } from "./freeFlight";
-import { Doors, doorMatrix, type PartDoor } from "./doors";
+import { Doors, doorMatrix, type MotionState, type PartDoor, type PartMotion } from "./doors";
 import { Solid, Walker, type Piece } from "./walk";
 import { wheelZoomsAlways } from "./orbitWheel";
 import { inverse, rotate, times, type Quat } from "./angles";
@@ -51,6 +51,7 @@ export interface Part {
   // this one; game space
   like?: number;
   door?: PartDoor;
+  motions?: PartMotion[];
   place?: { at: [number, number, number]; turn: Quat };
 }
 
@@ -93,6 +94,9 @@ export interface ShownPart extends Part {
   shape: Bounds | null;  // of its range as it lies in the buffers; `bounds` is where the part is
 }
 
+// how a ship's movements take its parts along, by part, and what hangs at a place, by connection (host "entity.motions")
+export interface MotionWays { parts: Record<string, PartMotion[]>; slots: Record<string, PartMotion[]> }
+
 // what UI automation reads (scripts/ui/drive.mjs: ["eval", "window.__x4kitModel.stats()"])
 declare global {
   interface Window {
@@ -109,6 +113,8 @@ declare global {
       eyes(): number[] | null;  // and their eyes, with a jump, a crouch and the bobbing
       way(): number[];  // and the way they look
       doors(): { id: string; nearby: boolean; open: number; at: number[] }[];
+      motions(): MotionState[];
+      where(part: string): number[] | null;  // the middle of a part of the model as it stands now
       room(): number;  // how many square metres of it can be walked to
       grip(): string | null;  // the grip of a place the mouse is over
       stats(): {
@@ -243,6 +249,11 @@ export class ModelScene {
   private flight: FreeFlight;
   private walker: Walker | null = null;
   private doors = new Map<string, number>();  // how far open; one that is not here is as its model has it
+  private motionAt = new Map<string, number>();  // how far each movement is; one that is not here never ran
+  private running = new Map<string, number>();   // and where it goes: 0 or 1
+  private others: MotionWays | null = null;
+  private motionFrame = 0;
+  onMotion: (() => void) | null = null;
   onHand: ((reaches: boolean) => void) | null = null;  // on foot: something can be opened by hand
   private middle = new Vector3();  // of the model
   private material: MeshStandardMaterial;
@@ -316,6 +327,11 @@ export class ModelScene {
     room: () => this.walker?.room() ?? 0,
     way: () => this.camera.getWorldDirection(new Vector3()).toArray(),
     doors: () => this.walker?.opened ?? [],
+    motions: () => this.motions,
+    where: (name: string) => {
+      const m = [...this.meshes.values()].find(({ part }) => !part.slot && part.name === name);
+      return m ? box(m.part.shape!).applyMatrix4(m.mesh.matrixWorld).getCenter(new Vector3()).toArray() : null;
+    },
     at: (seconds: number | null) => {
       this.held = seconds;
       if (seconds !== null) this.game?.advance((this.seconds = seconds));
@@ -526,7 +542,73 @@ export class ModelScene {
       mesh.position.setFromMatrixPosition(at);
       mesh.quaternion.setFromRotationMatrix(at);
     }
+    for (const m of this.motionsOf(p)) {
+      const far = this.motionAt.get(m.id);
+      if (far === undefined) continue;
+      const at = doorMatrix(m.way, far).multiply(new Matrix4().compose(mesh.position, mesh.quaternion, mesh.scale));
+      mesh.position.setFromMatrixPosition(at);
+      mesh.quaternion.setFromRotationMatrix(at);
+    }
     mesh.updateMatrixWorld();
+  }
+
+  // The movements of the hull (landing gear, canopy, hatches), at the speed they have in the game
+  private motionsOf(p: ShownPart): readonly PartMotion[] {
+    if (!this.others) return p.motions ?? [];
+    return (p.slot ? this.others.slots[p.slot.split("/")[0]] : this.others.parts[p.name]) ?? [];
+  }
+  // ways that are not saved yet, in place of those the parts came with
+  setMotions(ways: MotionWays | null) {
+    if (ways === this.others) return;
+    this.others = ways;
+    this.showMotions();
+  }
+  get motions(): MotionState[] {
+    const out = new Map<string, MotionState>();
+    for (const { part } of this.meshes.values())
+      for (const m of this.motionsOf(part))
+        if (!out.has(m.id)) out.set(m.id, { id: m.id, seconds: m.seconds, back: m.back, at: this.motionAt.get(m.id) ?? 0, runs: this.running.has(m.id) });
+    return [...out.values()];
+  }
+  setMotion(id: string, at: number) {
+    this.running.delete(id);
+    this.motionAt.set(id, at);
+    this.showMotions(id);
+    this.onMotion?.();
+  }
+  // on its way there (1) or back (0); null: stops where it is
+  runMotion(id: string, to: number | null) {
+    if (to === null) this.running.delete(id);
+    else this.running.set(id, to);
+    this.onMotion?.();
+    if (this.motionFrame || !this.running.size) return;
+    let last = performance.now();
+    const step = (now: number) => {
+      this.motionFrame = 0;
+      const seconds = Math.min(0.1, Math.max(0, now - last) / 1000), known = new Map(this.motions.map((m) => [m.id, m]));
+      last = now;
+      for (const [id, to] of [...this.running]) {
+        const m = known.get(id);
+        if (!m) {
+          this.running.delete(id);
+          continue;
+        }
+        let at = m.at + (to ? seconds / Math.max(0.05, m.seconds) : -seconds / Math.max(0.05, m.back));
+        if (id === "loop") at %= 1;
+        else if (to ? at >= 1 : at <= 0) at = to, this.running.delete(id);
+        this.motionAt.set(id, at);
+        this.showMotions(id);
+      }
+      this.onMotion?.();
+      if (this.running.size) this.motionFrame = requestAnimationFrame(step);
+      else this.stale = true, this.draw();
+    };
+    this.motionFrame = requestAnimationFrame(step);
+  }
+  private showMotions(id?: string) {
+    for (const { part, mesh } of this.meshes.values())
+      if (id === undefined ? part.motions?.length || part.slot || this.others : this.motionsOf(part).some((m) => m.id === id)) this.turnPart(part, mesh);
+    this.draw();
   }
 
   // the place whose way and firing range are drawn; null: none
@@ -1013,6 +1095,7 @@ export class ModelScene {
     cancelAnimationFrame(this.frame);
     cancelAnimationFrame(this.turning);
     cancelAnimationFrame(this.ticking);
+    cancelAnimationFrame(this.motionFrame);
     this.watch.disconnect();
     document.removeEventListener("visibilitychange", this.move);
     this.resize.disconnect();

@@ -167,6 +167,7 @@ public:
     const std::vector<Extension>& extensions() const { return all_; }     // every one found
     const std::vector<Extension>& load_order() const { return active_; }  // the active ones, in load order
     const LeftOutMap& left_out() const { return left_out_; }  // switched on, and yet not loaded by the game: not in load_order(), but for the open project
+    const std::vector<BadFolder>& bad_folders() const { return bad_; }  // in the extensions folders, and yet no extension to the game
     const std::vector<std::string>& warnings() const { return warnings_; }
     std::size_t catalog_count() const;
     std::size_t tombstones() const { return tombstones_; }  // base files deleted by a later 0-byte entry
@@ -204,6 +205,7 @@ private:
     std::vector<Layer> layers_;  // parallel to active_
     std::vector<std::string> warnings_;
     LeftOutMap left_out_;
+    std::vector<BadFolder> bad_;
     FileTable files_;
     // extensions/<dir>/<path> -> that extension's own file at <path>, where <path> is the base's or below another
     // extension (XUP: extensions/xup_dlc_mini_01/extensions/ego_dlc_mini_01/assets/...). Models, textures and other

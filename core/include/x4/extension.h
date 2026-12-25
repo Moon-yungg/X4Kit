@@ -36,7 +36,14 @@ Extension parse_extension(const std::filesystem::path& folder);  // throws Error
 // Names beginning with ego_ are Egosoft's: the game loads such an id only from a folder of the same name, and nothing else from
 // such a folder.
 bool id_fits_folder(const Extension& extension);
-std::vector<Extension> scan_extensions(const std::filesystem::path& dir, std::vector<std::string>& warnings);
+// A folder that somebody took for an extension and that is none to the game: content.xml cannot be read, or lies one folder deeper
+// (an archive unpacked into a folder of its own). `inner`: that deeper folder's name, empty for one that cannot be read
+struct BadFolder {
+    std::filesystem::path folder;
+    std::string id, name;  // as content.xml says, where it can be read; else the folder's name
+    std::string inner, error;
+};
+std::vector<Extension> scan_extensions(const std::filesystem::path& dir, std::vector<std::string>& warnings, std::vector<BadFolder>* bad = nullptr);
 
 // Orders `active` as the game does: Egosoft's DLCs first, then the mods in passes over their folder names (compared in
 // upper case), each as soon as its dependencies are loaded. An extension whose required dependency is not active, or that

@@ -145,6 +145,32 @@ what moves them ("moves with landinggears"). A piece of the model takes one over
   of its own, in one piece: nothing of it moves then; the kept parts of the template do.
 - **Not tried in the game.**
 
+## Movements of the game's ships
+
+Every ship page plays and changes what its model moves (section "Movements" below the 3D view). Core: `core/src/ship_motion.cpp`; CLI `motion
+<ship>`, `model <ship> --moves`; page `frontend/src/entities/Motions.tsx`. 193 models, 1552 rows (9.00 with DLCs): landing gear 812, way into the
+cockpit 340, docking hatch 253, turret hatch 107, always moving 38, scrap hatch 2. Way there and back match in 1957 of 2025.
+
+- A row is a movement and a part: seconds there and back, the way in metres and the turn in degrees between rest and end, on the part's axes.
+- A change is written twice, so that both agree: the keys to `subst/<geometry>.ani` of the mod (only a substitute takes the place of a file of
+  the game, formats/extensions.md; for a DLC's ship the mod depends on the DLC to load after it) and the frames to `<animations>` of the component,
+  as a patch. Each key keeps its share of the way and of the time. Which of the two lengths the game goes by when they differ is not settled.
+- All ships with the model share it. Values set back to the game's take both files away again.
+- Checked: `motion --check` (unchanged rows leave all 193 files byte for byte; changed ones come back as typed), `ship_motions` in
+  `tests/test_mesh.cpp`; in the page the time a movement takes and where its parts end. **Not tried in the game.**
+- New movements for parts that stand still in the game: not offered; import the ship with an animation of its own instead.
+
+What sets a movement off (**code**, X4.exe 9.00; the game posts an event to the ship's parts, which run the animation of that name):
+
+| Movement | When |
+| --- | --- |
+| landinggears | out on docking, in on undocking; a script action |
+| cockpit | open once attached to a dock whose macro allows it, closed on other docks and on undocking; a script action |
+| dockingbay (hatch of a hangar) | bay assigned, docking, undocking, launching |
+| turrethatch | two virtual functions of the turret; who calls them was not found |
+| scraphatch | event 67; not looked up further |
+| loop, active | runs by itself |
+
 ## Moving parts of your own
 
 Objects of the model that the template does not know can move, too: folding wings, a ramp, a dish. Core: `core/src/own_motion.cpp`;

@@ -290,6 +290,18 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
                          {.key = "turn", .label = L("Turn, pitch, roll"), .path = "offset/angles()", .unit = L("°"),
                           .help = L("Three numbers in degrees: sideways, up, about its own axis.")}}},
         }},
+        {"motions", L("Movements"), "motions", {
+            {.key = "motions", .label = L("Movements"), .type = FieldType::Rows, .path = "motion", .part = 4,
+             .fixed_rows = [](const pugi::xml_node& m) { return static_cast<bool>(m.attribute("name")); },
+             .columns = {{.key = "name", .label = L("Part"), .path = "@name", .readonly = true},
+                         {.key = "loop", .label = L("Always moving"), .type = FieldType::Bool, .path = "@loop", .readonly = true},
+                         {.key = "there", .label = L("Seconds there"), .type = FieldType::Number, .path = "@there", .unit = L("s"), .min = 0.1, .max = 60},
+                         {.key = "back", .label = L("Seconds back"), .type = FieldType::Number, .path = "@back", .unit = L("s"), .min = 0.1, .max = 60},
+                         {.key = "x", .label = L("To the right"), .type = FieldType::Number, .path = "@x", .unit = L("m"), .min = -10000, .max = 10000},
+                         {.key = "y", .label = L("Height"), .type = FieldType::Number, .path = "@y", .unit = L("m"), .min = -10000, .max = 10000},
+                         {.key = "z", .label = L("To the front"), .type = FieldType::Number, .path = "@z", .unit = L("m"), .min = -10000, .max = 10000},
+                         {.key = "turn", .label = L("Turned by"), .path = "@turn", .unit = L("°")}}},
+        }},
     };
     ship.compare = {"maker", "purpose", "hull", "mass", "people", "price_average"};
     kinds.push_back(ship);

@@ -3,7 +3,9 @@
 #include <cmath>
 #include <set>
 
+#include "models.h"
 #include "x4/error.h"
+#include "x4/model.h"
 #include "x4/xml.h"
 #include "x4/xml_diff.h"
 
@@ -289,6 +291,20 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
         return {{"sameShot", same}, {"summary", summary_json(d->summary)}, {"description", d->description}, {"macro", d->macro},
                 {"macroPath", d->macro_path}, {"path", kind.file}, {"values", values}, {"game", game}};
     }
+    if (method == "entity.motions") {
+        // how the ship's parts would go with these rows, before anything is saved
+        const auto d = store.read(kind, id, lang);
+        if (!d) throw x4::Error("no " + kind.id + " " + id);
+        x4::ModelOptions opt;
+        opt.moves = true, opt.meshes = false;
+        if (auto tracks = store.motion_tracks(kind, id, value_from(params.at("motions")), lang)) opt.tracks.insert(std::move(*tracks));
+        const auto m = x4::load_model(store.game(), store.index(), d->macro, opt);
+        json parts = json::object(), slots = json::object();
+        for (auto& p : m.parts)
+            if (!p.moves.empty()) parts[p.name] = moves_json(p.moves);
+        for (auto& [slot, moves] : m.slot_moves) slots[slot] = moves_json(moves);
+        return {{"parts", std::move(parts)}, {"slots", std::move(slots)}};
+    }
     if (method == "entity.save" || method == "entity.preview") {
         std::vector<x4::EntityChange> changes;
         for (auto& [key, v] : params.value("changes", json::object()).items()) changes.push_back({key, value_from(v)});
@@ -301,6 +317,17 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
             seen.insert(path);
             json f = {{"path", path}, {"mine", store.patch_lines(kind, id, path)}, {"added", ""}, {"taken", json::array()}};
             if (!doc) f["added"] = "";
+            else if (path.ends_with(".ani")) {  // no text: its rows that are not the game's say what changes
+                f["path"] = "subst/" + path;
+                const auto game = store.document(path, false);
+                for (auto m : doc->document_element().children()) {
+                    const auto was = game->document_element().find_child_by_attribute("motion", "name", m.attribute("name").value());
+                    if (was && x4::xml_equal(m, was)) continue;
+                    pugi::xml_document one;
+                    one.append_copy(m).remove_attribute("rest");
+                    f["added"] = f["added"].get<std::string>() + x4::to_string(one);
+                }
+            }
             else if (store.own_file(path) || store.project_folder().empty()) f["added"] = x4::to_string(*doc);
             else {
                 auto p = x4::project_patch(store.base(), store.project_folder(), path, *doc);

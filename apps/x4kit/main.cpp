@@ -38,6 +38,7 @@
 #include "x4/project.h"
 #include "x4/report.h"
 #include "x4/script.h"
+#include "x4/ship_motion.h"
 #include "x4/text.h"
 #include "x4/texture.h"
 #include "x4/xml_diff.h"
@@ -105,6 +106,11 @@ entities (wares, ships, factions ... as forms, docs/ENTITIES.md; --lang N names 
   entity <kind> <id> --uses          what names it, scripts included; breaks: loses something when it is removed
                                      a copy of its own (ships and modules with their own macro), or take it out
   entity --changes                   what the one --project changes, in plain words
+  motion <ship>                      its movements (landing gear, canopy, hatches): seconds there and back, how far each part
+                                     goes (m) and turns (degrees)
+  motion <ship> <movement>[/<part>] there=<s> back=<s> [x=<m> y= z= turn="<x> <y> <z>"]
+                                     change them, in the one --project; x to turn for one part
+  motion --check                     every ship's: unchanged stays the game's file, a change comes back as typed
 
 interface (colours, pictures, own menus and panels, the HUD; docs/formats/ui.md; the palette and its places: entity colour, uiplace)
   ui colour <place> #rrggbb[aa] [--glow G]
@@ -210,6 +216,7 @@ models (*.xmf geometry, *.xac characters; OBJ is right-handed, y up; docs/format
                                      (default: the macro's own, else its first in libraries/loadouts.xml)
         [--equip <slot>=<macro>] ... repeatable: this equipment in that slot instead (<slot>= leaves it empty)
         [--doors]                    what opens: doors, hatches, lockers; by itself or by hand
+        [--moves]                    what the hull moves: landing gear, canopy, ramps, hatches
   model <ship> --slots [--lang N]    the ship's equipment slots, what the game puts there, and every engine, weapon,
                                      turret and shield that fits (* no ware sells it)
 
@@ -1551,7 +1558,7 @@ int model_slots(const std::string& name, const std::string& loadout, int lang) {
 }
 
 int cmd_model(const Args& a) {
-    if (a.pos.size() < 2) throw x4::Error("usage: model <macro or component> [-o out.obj] [--lod N] [--collision] [--no-connected] [--loadout id|none] [--equip slot=macro] [--doors] | --slots");
+    if (a.pos.size() < 2) throw x4::Error("usage: model <macro or component> [-o out.obj] [--lod N] [--collision] [--no-connected] [--loadout id|none] [--equip slot=macro] [--doors] [--moves] | --slots");
     if (a.has("slots")) return model_slots(a.pos[1], a.get("loadout"), number_opt(a, "lang", x4::kEnglish));
     auto& fs = game();
     auto ix = x4::AssetIndex::load(fs);
@@ -1564,6 +1571,7 @@ int cmd_model(const Args& a) {
     opt.collision = a.has("collision");
     opt.connected = !a.has("no-connected");
     opt.doors = a.has("doors");
+    opt.moves = a.has("moves");
     opt.loadout = a.get("loadout");
     std::istringstream choices(a.get("equip"));
     for (std::string line; std::getline(choices, line);) {
@@ -1641,6 +1649,21 @@ int cmd_model(const Args& a) {
                                      d.nearby ? std::format("opens within {:.0f} m", d.range) : "when used", d.seconds);
             for (auto p : parts) std::cout << " " << p->name;
             std::cout << "\n";
+        }
+    }
+    if (opt.moves) {
+        std::map<std::pair<std::string, std::string>, std::vector<std::pair<const x4::ModelPart*, const x4::ModelMove*>>> moves;
+        for (auto& p : m.parts)
+            for (auto& v : p.moves) moves[{p.slot, v.id}].emplace_back(&p, &v);
+        std::cout << moves.size() << " movements\n";
+        for (auto& [id, parts] : moves) {
+            std::cout << std::format("  {:<28} {:<16} {:.2f} s there, {:.2f} s back\n", id.first.empty() ? "-" : id.first, id.second, parts[0].second->seconds, parts[0].second->back);
+            for (auto& [p, v] : parts) {  // where the part's own middle goes: that is what one sees
+                const auto to = v->way.back() * p->world;
+                const float w = std::min(1.0f, std::abs(v->way.back().rot[3]));
+                std::cout << std::format("      {:<36} ({:.2f}, {:.2f}, {:.2f}) to ({:.2f}, {:.2f}, {:.2f}), turned {:.1f} degrees\n", p->name, p->world.pos[0], p->world.pos[1], p->world.pos[2], to.pos[0], to.pos[1], to.pos[2],
+                                         2 * std::acos(w) * 57.29578f);
+            }
         }
     }
     if (mixed) std::cout << mixed << " parts hold effect groups beside solid ones\n";
@@ -1927,6 +1950,108 @@ int entity_table(const x4::EntityStore& store, const x4::EntityKind& kind, const
 
 std::vector<x4::EntityStore::Contradiction> project_contradictions() { return ProjectStore().store->contradictions(x4::kEnglish); }
 
+// Every movement of every ship: that rows as the game has them leave its file as it is, and that others come back as they
+// were typed, in the tracks and in the component's frames
+int motion_check(const x4::EntityStore& store) {
+    const auto& kind = *x4::find_entity_kind("ship");
+    std::set<std::string> done;
+    std::size_t rows = 0, wrong = 0;
+    std::map<std::string, std::size_t> ids;
+    for (auto& s : store.list(kind, x4::kEnglish)) {
+        const auto d = store.read(kind, s.id, x4::kEnglish);
+        if (!d || d->motion_path.empty() || !done.insert(d->motion_path).second || !d->values.contains("motions")) continue;
+        auto bad = [&](const std::string& what) { ++wrong, std::cout << s.id << "\t" << what << "\n"; };
+        const std::string geometry = d->motion_path.substr(0, d->motion_path.size() - 4);
+        const auto now = x4::component_tracks(store.game(), geometry), game = x4::component_tracks(store.base(), geometry);
+        const auto same = store.motion_tracks(kind, s.id, d->values.at("motions"), x4::kEnglish);
+        if (!same || x4::write_ani(same->second) != x4::write_ani(now)) bad("not the same without a change");
+        auto edited = d->values.at("motions");
+        for (auto& r : edited.rows) {
+            ++rows;
+            const std::string name = r.at("name").text;
+            ++ids[name.substr(0, name.find('/'))];
+            r["there"].text = "3.7";
+            if (!r["back"].text.empty()) r["back"].text = "2.4";
+            if (r["loop"].text == "1") continue;
+            r["x"].text = "0.35", r["y"].text = "-1.2", r["turn"].text = "12.5 -40 77.25";
+        }
+        const auto files = store.edit(kind, s.id, {{"motions", edited}}, x4::kEnglish);
+        const auto tracks = x4::moved_tracks(game, *files.at(d->motion_path));
+        const auto doc = store.document(d->component_path);
+        const auto component = x4::find_component(*doc, doc->document_element().child("component").attribute("name").value());
+        const auto again = x4::motion_document(component, x4::read_ani(x4::write_ani(tracks)), game);
+        std::size_t i = 0;
+        for (auto m : again->document_element().children()) {
+            if (i >= edited.rows.size()) break;
+            for (auto& [key, cell] : edited.rows[i])
+                if (std::string(m.attribute(key.c_str()).value()) != cell.text) bad(edited.rows[i].at("name").text + " " + key + ": " + cell.text + " came back as " + m.attribute(key.c_str()).value());
+            ++i;
+        }
+        if (i != edited.rows.size()) bad("other rows came back");
+        for (auto& t : tracks)
+            for (auto& keys : t.keys)
+                for (std::size_t k = 0; k < keys.size(); ++k)
+                    if (!std::isfinite(keys[k].time) || (k && keys[k].time < keys[k - 1].time) || keys[k].time > t.duration + 0.07f) {
+                        if (!std::ranges::any_of(game, [&](auto& g) { return g.part == t.part && g.animation == t.animation && std::ranges::any_of(g.keys, [&](auto& c) { return !std::ranges::is_sorted(c, {}, &x4::AniKey::time) || (!c.empty() && c.back().time > g.duration * 1.001f); }); }))
+                            bad(t.part + " " + t.animation + ": keys out of order");
+                        break;
+                    }
+        // each piece as long in the component as in the tracks, but for the frame the game's own files are off by
+        for (auto& [path, file] : files) {
+            if (!file || !path.ends_with(".xml")) continue;
+            for (auto x : file->select_nodes("//connection[parts/part][not(.//uv_animations)]/animations/animation")) {
+                const auto con = x.node().parent().parent();
+                for (auto& t : tracks)
+                    if (t.animation == x.node().attribute("name").value() && con.child("parts").find_child_by_attribute("part", "name", t.part.c_str())) {
+                        const auto s2 = x4::motion_state(t.animation);
+                        const float frames = x.node().attribute("end").as_float() - x.node().attribute("start").as_float();
+                        if (s2 && s2->piece != x4::MotionState::Held && std::abs(frames / 30 - t.duration) > 0.1f && (t.keys[0].size() > 1 || t.keys[1].size() > 1))
+                            bad(std::format("{} {}: {} frames for {} s", t.part, t.animation, frames, t.duration));
+                    }
+            }
+        }
+    }
+    for (auto& [id, n] : ids) std::cout << id << "\t" << n << "\n";
+    std::cout << done.size() << " models, " << rows << " moving parts, " << wrong << " problems\n";
+    return wrong ? 1 : 0;
+}
+
+int cmd_motion(const Args& a) {
+    const ProjectStore opened;
+    const auto& store = *opened.store;
+    if (a.has("check")) return motion_check(store);
+    if (a.pos.size() < 2) throw x4::Error("usage: motion <ship> [<movement>[/<part>] <column>=<value> ...] | --check");
+    const auto& kind = *x4::find_entity_kind("ship");
+    const auto d = store.read(kind, a.pos[1], x4::kEnglish);
+    if (!d) throw x4::Error("no ship " + a.pos[1]);
+    if (!d->values.contains("motions") || d->values.at("motions").rows.empty()) throw x4::Error(a.pos[1] + " has no movements");
+    auto value = d->values.at("motions");
+    if (a.pos.size() == 2) {
+        std::cout << d->motion_path << "\nmovement/part\tthere\tback\tx\ty\tz\tturn\n";
+        for (auto& r : value.rows) {
+            std::cout << r.at("name").text;
+            for (auto key : {"there", "back", "x", "y", "z", "turn"}) std::cout << "\t" << r.at(key).text;
+            std::cout << "\n";
+        }
+        return 0;
+    }
+    bool any = false;
+    for (auto& r : value.rows) {
+        const std::string& name = r.at("name").text;
+        const bool whole = a.pos[2] == name.substr(0, name.find('/'));
+        if (!whole && a.pos[2] != name) continue;
+        any = true;
+        for (std::size_t i = 3; i < a.pos.size(); ++i) {
+            const auto eq = a.pos[i].find('=');
+            const std::string key = a.pos[i].substr(0, eq);
+            if (eq == std::string::npos || (key != "there" && key != "back" && (whole || !r.contains(key) || key == "name" || key == "loop"))) throw x4::Error("expected there=, back= or, for one part, x= y= z= turn=, got " + a.pos[i]);
+            r[key].text = a.pos[i].substr(eq + 1);
+        }
+    }
+    if (!any) throw x4::Error("no movement " + a.pos[2]);
+    return opened.write(store.edit(kind, a.pos[1], {{"motions", value}}, x4::kEnglish));
+}
+
 int cmd_entity(const Args& a) {
     if (a.has("kinds")) {
         const std::function<void(const std::vector<x4::Field>&, std::string)> print = [&](const std::vector<x4::Field>& fields, const std::string& before) {
@@ -1965,8 +2090,8 @@ int cmd_entity(const Args& a) {
         const std::string only = a.pos.size() > 1 ? a.pos[1] : "";
         for (auto& k : x4::entity_kinds()) {
             if (!only.empty() && k.id != only) continue;
-            std::set<std::string> covered[4];
-            std::vector<std::string> repeated[4];  // Rows fields: everything below them counts as reached
+            std::set<std::string> covered[5];
+            std::vector<std::string> repeated[5];  // Rows fields: everything below them counts as reached
             auto mark = [&](int part, const std::string& path) { if (!path.empty()) covered[part].insert(plain(path)); };
             mark(0, "@" + k.id_attribute);
             if (k.name.starts_with("@")) mark(0, k.name);
@@ -2418,6 +2543,7 @@ int main(int argc, char** argv) {
         if (c == "uninstall") return cmd_uninstall(a);
         if (c == "text") return cmd_text(a);
         if (c == "entity") return cmd_entity(a);
+        if (c == "motion") return cmd_motion(a);
         if (c == "mission") return cmd_mission({a.pos, a.opt, {}, {}}, g_fs_options);
         if (c == "script") return cmd_script({a.pos, a.opt, {}, {}}, g_fs_options);
         if (c == "map") return cmd_map(a);

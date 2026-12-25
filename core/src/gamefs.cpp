@@ -325,10 +325,10 @@ std::unique_ptr<GameFs> GameFs::open(const GameFsOptions& options, const GameFs*
         forced.insert(normalize_path(fs->all_.back().id));
         fs->projects_.insert(normalize_path(fs->all_.back().id));
     }
-    auto installed = scan_extensions(fs->game_ / "extensions", fs->warnings_);
+    auto installed = scan_extensions(fs->game_ / "extensions", fs->warnings_, &fs->bad_);
     fs->all_.insert(fs->all_.end(), installed.begin(), installed.end());
     for (auto& dir : options.extension_dirs) {
-        auto more = scan_extensions(dir, fs->warnings_);
+        auto more = scan_extensions(dir, fs->warnings_, &fs->bad_);
         fs->all_.insert(fs->all_.end(), more.begin(), more.end());
     }
     // last: a copy of the same id in extensions\ (the game's WorkshopSync, a local build) is found first and wins

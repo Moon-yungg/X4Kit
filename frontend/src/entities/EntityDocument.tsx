@@ -265,8 +265,9 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
           )}
           {entity.macro && entity.macroPath && (
             <Section title={t("3D model")} className="entity-section entity-section-wide">
-              {entity.values.mounts?.rows?.length
-                ? <ShipView macro={entity.macro} value={value("mounts")} game={game("mounts")} onChange={(v) => change("mounts", v)} play={play} />
+              {entity.values.mounts?.rows?.length || entity.values.motions?.rows?.length
+                ? <ShipView id={id} macro={entity.macro} value={value("mounts")} game={game("mounts")} onChange={(v) => change("mounts", v)} play={play}
+                    motions={entity.values.motions?.rows?.length ? { value: value("motions"), game: game("motions"), onChange: (v) => change("motions", v) } : undefined} />
                 : <div className="entity-model"><Suspense fallback={<Skeleton />}><ModelView name={entity.macro} panel={false} range={range} play={play} /></Suspense></div>}
             </Section>
           )}
@@ -277,7 +278,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
             // a macro value the entity does not have at all stays out of the way
             const own = startWidgets[s.widget];
             if (own?.hidden?.(value, game)) return null;
-            if (s.widget === "mounts") return null;  // below the 3D model
+            if (s.widget === "mounts" || s.widget === "motions") return null;  // below the 3D model
             const fields = s.fields.filter((f) => s.widget === "shot" ? shotFieldShown(f.key, value, (k) => entity.game[k]) || f.key in draft.changes : (!f.ifThere || value(f.key).text !== "") && (own || f.type === "rows" || !s.widget || ["price", "place", "colour", "factionlook", "paintpattern"].includes(s.widget) || value(f.key).text !== "" || (entity.game[f.key]?.text ?? "") !== ""));
             if (!fields.length) return null;
             const Widget = own?.widget ?? (s.widget ? (widgets[s.widget] ?? RowsWidget) : PlainFields);

@@ -15,6 +15,7 @@
 #include <string_view>
 #include <vector>
 
+#include "x4/ani.h"
 #include "x4/files.h"
 #include "x4/gamefs.h"
 #include "x4/index.h"
@@ -57,7 +58,8 @@ struct Field {
     // from the row element: "price/@min", "@group"; Rows: the repeated elements "production"; "@ref#2": the third part of
     // a resource area's id, "<size>_<ware>_<yield>_<speed>" (get_path)
     std::string path;
-    int part = 0;       // 0: the kind's own row; 1: the linked macro (EntityKind::macro_ref); 2: that macro's component; 3: its projectile's macro
+    int part = 0;       // 0: the kind's own row; 1: the linked macro (EntityKind::macro_ref); 2: that macro's component; 3: its projectile's macro;
+                        // 4: the movements of that component's parts, as ship_motion.h makes a document of them
     std::string unit;   // catalog key shown after the value ("m³", "Cr", "s")
     std::string ref;    // Ref: the kind it points to
     std::string ref_by;  // Ref: what of that kind's row the value names, when not its id ("component/@ref": the macro)
@@ -190,6 +192,7 @@ struct EntityData {
     std::string macro, macro_path;     // part 1, when linked
     std::string component_path;        // part 2, when the kind has fields there
     std::string shot, shot_path;       // part 3: the projectile's macro, likewise
+    std::string motion_path;           // part 4: "<source geometry>.ani", likewise
     std::map<std::string, EntityValue> values;       // by field key, with the project
     std::map<std::string, EntityValue> game_values;  // without it (empty for an entity the project adds)
 };
@@ -323,6 +326,9 @@ public:
     };
     std::vector<Contradiction> contradictions(int lang) const;
 
+    // the tracks a ship would have with these rows of "motions", by its <source geometry>: to be seen before they are saved
+    std::optional<std::pair<std::string, std::vector<AniTrack>>> motion_tracks(const EntityKind& kind, std::string_view id, const EntityValue& rows, int lang) const;
+
     // a ship whose turrets fold out and never fire: it has nobody to give them targets (docs/ENTITIES.md, "Who fires the turrets")
     bool turrets_without_officer(const EntityKind& kind, std::string_view id) const;
 
@@ -366,6 +372,8 @@ private:
     };
     std::shared_ptr<const FileUses> read_uses(const std::string& path) const;
     std::shared_ptr<const UsesIndex> uses_index() const;
+    std::shared_ptr<const pugi::xml_document> motions(const pugi::xml_node& component, bool with_project, std::string* path = nullptr) const;
+    void edit_motions(EditedFiles& files, const Field& f, const EntityValue& value, const std::string& macro_file, const std::string& macro_name, const EntityKind& kind) const;
     void edit_into(EditedFiles& files, const EntityKind& kind, std::string_view id, const std::vector<EntityChange>& changes, int lang) const;
     bool same_without_project(const std::string& path) const;
     pugi::xml_node find_row(const pugi::xml_document& doc, const EntityKind& kind, std::string_view id) const;

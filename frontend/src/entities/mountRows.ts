@@ -83,19 +83,33 @@ export function tagsFor(kind: MountKind, size: string, rows: Row[], p: Point, ge
   return takes(usual, gear).length ? usual : offersFor(kind, size, gear).all?.tags ?? usual;
 }
 
-// On large ships turrets, engines and the shields beside them come in groups that are fitted together; every one of the
-// game's does. One group holds only like places. What a place may join, the nearest first
+// On large ships turrets, engines and the medium shields beside them come in groups; every one of the game's does. The places
+// of one kind in a group are alike and get the same equipment, and a shield in it is the shield of the turrets or engines there
 export const needsGroup = (r: Row, rows: Row[]) =>
   rows.some((o) => wordsOf(o, "group").length && !isOwnPlace(o)) && !(mountKind(r) === "weapon" || (mountKind(r) === "shield" && ["large", "extralarge"].includes(mountSize(r))));
-export function groupsFor(r: Row, rows: Row[]): string[] {
-  const p: Point = [at(r, "x"), at(r, "y"), at(r, "z")], key = (o: Row) => wordsOf(o, "tags").filter((w) => w !== "component").sort().join(" "), found = new Map<string, number>();
+export const membersOf = (g: string, rows: Row[], but?: Row): Row[] => (g ? rows.filter((o) => o !== but && wordsOf(o, "group").includes(g)) : []);
+// what a place may join: the groups with like places first, then those without one of its kind that it completes (a shield those of
+// turrets or engines, these the ones of shields alone), the nearest first in each. No group of the game mixes turrets and engines
+export function groupsFor(r: Row, rows: Row[], alikeOnly = false): string[] {
+  const p: Point = [at(r, "x"), at(r, "y"), at(r, "z")], key = (o: Row) => wordsOf(o, "tags").filter((w) => w !== "component").sort().join(" "), shield = mountKind(r) === "shield";
+  const like = new Map<string, number>(), other = new Map<string, number>();
   for (const g of new Set(rows.filter((o) => o !== r).flatMap((o) => wordsOf(o, "group")))) {
-    const same = rows.filter((o) => o !== r && wordsOf(o, "group").includes(g) && mountKind(o) === mountKind(r));
-    if (same.length && same.every((o) => key(o) === key(r))) found.set(g, Math.min(...same.map((o) => distance(o, p))));
+    const all = membersOf(g, rows, r), same = all.filter((o) => mountKind(o) === mountKind(r));
+    if (same.length ? !same.every((o) => key(o) === key(r)) : !all.every((o) => (shield ? ["turret", "engine"].includes(mountKind(o)) : mountKind(o) === "shield"))) continue;
+    (same.length ? like : other).set(g, Math.min(...(same.length ? same : all).map((o) => distance(o, p))));
   }
-  return [...found].sort((a, b) => a[1] - b[1]).map(([g]) => g);
+  return [like, ...(alikeOnly ? [] : [other])].flatMap((m) => [...m].sort((a, b) => a[1] - b[1]).map(([g]) => g));
 }
-// a place of one's own made to take other things, and with `both` its twin. A group holds only like places: it leaves its old one
+// the group a new place gets by itself. A shield set down beside places of one's own that have none becomes theirs; else like joins like
+function groupOf(r: Row, rows: Row[]): string {
+  if (mountKind(r) === "shield") {
+    const p: Point = [at(r, "x"), at(r, "y"), at(r, "z")], near = nearest(rows.filter((o) => o !== r && ["turret", "engine"].includes(mountKind(o)) && wordsOf(o, "group").length), p);
+    const g = near && isOwnPlace(near) ? wordsOf(near, "group")[0] : "";
+    if (g && groupsFor(r, rows).includes(g)) return g;
+  }
+  return groupsFor(r, rows, true)[0] ?? freshGroup(rows);
+}
+// a place of one's own made to take other things, and with `both` its twin. Where its group has places that are not like it now, it leaves that
 export function taking(rows: Row[], row: Row, tags: string, both: boolean): Row[] {
   const twin = both ? partnerOf(row, rows) : undefined;
   let next = rows;
@@ -103,7 +117,8 @@ export function taking(rows: Row[], row: Row, tags: string, both: boolean): Row[
     if (!r || !isOwnPlace(r)) continue;
     const to = { ...r, tags: textValue(tags) };
     const rest = next.map((x) => (x === r ? to : x));
-    const fits = !needsGroup(to, rest) ? to : { ...to, group: textValue(groupsFor(to, rest)[0] ?? freshGroup(rest)) };
+    const stays = groupsFor(to, rest).includes(wordsOf(to, "group")[0] ?? "");
+    const fits = !needsGroup(to, rest) || stays ? to : { ...to, group: textValue(groupOf(to, rest)) };
     next = rest.map((x) => (x === to ? fits : x));
   }
   return next;
@@ -111,6 +126,16 @@ export function taking(rows: Row[], row: Row, tags: string, both: boolean): Row[
 export function freshGroup(rows: Row[]): string {
   const used = new Set(rows.flatMap((r) => wordsOf(r, "group")));
   for (let i = 1; ; ++i) if (!used.has(`group_x4kit_${String(i).padStart(2, "0")}`)) return `group_x4kit_${String(i).padStart(2, "0")}`;
+}
+// a place of one's own put into group `g` (empty: one of its own), and with `both` its twin into the one across the ship
+export function grouped(rows: Row[], row: Row, g: string, both: boolean): Row[] {
+  const twin = both ? partnerOf(row, rows) : undefined, into = (list: Row[], r: Row, name: string) => list.map((x) => (x === r ? { ...x, group: textValue(name) } : x));
+  const next = into(rows, row, g || freshGroup(rows));
+  if (!twin || !isOwnPlace(twin)) return next;
+  if (!g) return into(next, twin, freshGroup(next));
+  const may = groupsFor(twin, next), across = membersOf(g, rows, row).filter((r) => r !== twin).map((r) => partnerOf(r, rows)).flatMap((r) => (r ? wordsOf(r, "group") : [g]));
+  const to = across.find((x) => may.includes(x));
+  return to ? into(next, twin, to) : next;
 }
 
 // a place moved or turned, and with `both` its twin on the other side alike
@@ -162,7 +187,7 @@ function made(kind: MountKind, size: string, rows: Row[], p: Point, turn: string
   let i = 1;
   while (names.has(`${kOwnPlace}${kind}_${String(i).padStart(2, "0")}`)) ++i;
   const r: Row = { name: textValue(`${kOwnPlace}${kind}_${String(i).padStart(2, "0")}`), tags: textValue(tagsFor(kind, size, rows, p, gear)), group: textValue(""), x: metres(p[0]), y: metres(p[1]), z: metres(p[2]), turn: textValue(turn) };
-  return needsGroup(r, rows) ? { ...r, group: textValue(groupsFor(r, rows)[0] ?? freshGroup(rows)) } : r;
+  return needsGroup(r, rows) ? { ...r, group: textValue(groupOf(r, rows)) } : r;
 }
 
 // How far most models of a kind reach below the point they are fixed at, in metres (medians of the game's 290 turrets and

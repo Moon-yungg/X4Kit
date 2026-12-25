@@ -17,6 +17,7 @@ import { fail, requestClose } from "../shell/documents";
 import { closeDocument, openDocument } from "../shell/workbench";
 import { Button, Checkbox, cx, formatDecimal, IconButton, EmptyState, ErrorState, NumberField, Picker, Section, SelectField, Skeleton, Slider, Spinner, Switch, TextField, toast, Toolbar, ToolbarSpacer } from "../ui";
 import { useLargeView } from "../LargeView";
+import { motionLabel } from "./motions";
 import { OwnMoves, type FileClip, type Moves } from "./OwnMoves";
 import { ShipStage, type OwnWay, type ShipPoint, type ShipZone } from "./shipStage";
 import "./ships.css";
@@ -144,7 +145,6 @@ const classLabel = (x: Template) => ({
 const kindOfTemplate = (kind: OwnKind, x: Template) => [kind === "ship" ? "" : classLabel(x), kind === "module" ? "" : x.size === "int" ? "" : t(sizes[x.size] ?? x.size)].filter(Boolean).join(" \u00B7 ");
 const whatLabel = (w: ShellPart["what"]) => ({ skin: t("Hull"), paint: t("Paint and signs"), glass: t("Glass"), screen: t("Screen"), light: t("Light effect"), moving: t("Moves") })[w];
 const zoneLabel = (z: ShipZone["kind"]) => ({ pad: t("Landing place"), approach: t("Way to it"), bay: t("Building place"), person: t("Someone stands or sits here"), eye: t("The pilot looks from here") })[z];
-const motionLabel = (motion = "") => ({ landinggears: t("Landing gear"), cockpit: t("Way into the cockpit"), dockingbay: t("Docking hatch"), turrethatch: t("Turret hatch") } as Record<string, string>)[motion] ?? t("moves");
 const roleLabel = (r: Exclude<Part["role"], "moves">) => ({ still: t("stands still"), turns: t("turns sideways"), tilts: t("tilts up and down"), recoils: t("recoils when firing") })[r];
 const missiles = (x?: Template) => x?.class === "missilelauncher" || x?.class === "missileturret";
 // the way a connection point looks, as the rotation that turns the game's +z there (x4::looking_along)
@@ -570,7 +570,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
                 {pieces.map((p) => (
                   <div key={p.name} className="form-row"><span className="form-label" title={p.name}>{p.name || t("without a name")}</span><div className="form-control">
                     <SelectField ariaLabel={t("Part of %1", p.name)} value={p.part} onChange={(part) => change({ pieces: { ...o.pieces, [p.name]: part } })}
-                      options={parts.map((x) => ({ value: x.name, label: `${x.name} (${x.role === "moves" ? motionLabel(x.motion) : roleLabel(x.role)})` }))} />
+                      options={parts.map((x) => ({ value: x.name, label: `${x.name} (${x.role === "moves" ? (motionLabel(x.motion) ?? t("moves")) : roleLabel(x.role)})` }))} />
                     <span className="form-note">{t("%1 triangles", p.triangles.toLocaleString(document.documentElement.lang || undefined))}</span>
                     {o.pieces[p.name] && (
                       <IconButton icon={Glyph.Reset} label={t("Choose by the name again")} onClick={() => {

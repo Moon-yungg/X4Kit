@@ -1,6 +1,6 @@
 import { describe, expect, it, test } from "vitest";
 import { byLabel, gunOf, slotLabels, type Slots } from "../equipment";
-import { alignedWith, groupsFor, likePlaces, mountKind, offersFor, partnerOf, placed, placedTogether, placesAt, sizesFor, tagsFor, takes, taking } from "./mountRows";
+import { alignedWith, groupsFor, grouped, likePlaces, mountKind, offersFor, partnerOf, placed, placedTogether, placesAt, sizesFor, tagsFor, takes, taking } from "./mountRows";
 import { readAngles, rotate, rotationOf, standingOn } from "../angles";
 import type { Row } from "./model";
 
@@ -66,6 +66,27 @@ describe("a new place", () => {
     expect([made[0].x.text, made[0].group.text]).toEqual(["0", "group_x4kit_01"]);
     expect(groupsFor(made[0], [...large, made[0]])).toEqual([]);
     expect(tagsFor("weapon", "large", large, [0, 0, 0])).toBe("weapon large arg_destroyer_01");
+  });
+  it("goes with a shield of its own", () => {
+    const shielded = [...large, row("con_shield_01", "shield medium standard hittable", "group_l", -45, 10, 0)];
+    const turret = placesAt("turret", "large", shielded, { at: [0, 20, 40], normal: [0, 1, 0] }, false)[0], rows = [...shielded, turret];
+    // set down beside it, the shield is the new turret's; beside the game's own turrets it joins the shields there
+    const beside = placesAt("shield", "medium", rows, { at: [2, 20, 40], normal: [0, 1, 0] }, false)[0];
+    expect(beside.group.text).toBe("group_x4kit_01");
+    expect(placesAt("shield", "medium", rows, { at: [-49, 10, 0], normal: [0, 1, 0] }, false)[0].group.text).toBe("group_l");
+    // it may join turrets and engines without a shield, a turret only like turrets or shields alone
+    expect(groupsFor(beside, [...rows, beside])).toEqual(["group_l", "group_x4kit_01", "group_r", "group_engines"]);
+    expect(groupsFor(turret, [...rows, beside])).toEqual(["group_x4kit_01"]);
+    // what the turret takes is changed: the shield stays with it
+    expect(taking([...rows, beside], turret, "turret large advanced", false).find((r) => r.name?.text === turret.name?.text)?.group?.text).toBe("group_x4kit_01");
+  });
+  it("changes its group on both sides", () => {
+    const two = placesAt("shield", "medium", large, { at: [-40, 12, 30], normal: [0, 1, 0] }, true), rows = [...large, ...two];
+    const of = (list: Row[]) => list.slice(-2).map((r) => r.group?.text);
+    const joined = grouped(rows, two[0], "group_l", true);
+    expect(of(joined)).toEqual(["group_l", "group_r"]);
+    expect(of(grouped(joined, joined.at(-2)!, "", true))).toEqual(["group_x4kit_01", "group_x4kit_02"]);
+    expect(of(grouped(joined, joined.at(-2)!, "", false))).toEqual(["group_x4kit_01", "group_r"]);
   });
   it("has no group on a small ship", () => {
     const small = [row("con_weapon_01", "weapon small combat advanced symmetry symmetry_1 symmetry_left platformcollision", "", -2, 0, 1), row("con_shield_01", "shield small advanced", "", 0, 1, 0)];

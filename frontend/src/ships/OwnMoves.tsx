@@ -33,7 +33,7 @@ const occasions = () => [
 ];
 const first: Pose = { when: "landing", turn: [0, 0, 90], shift: [0, 0, 0], seconds: 2 };
 
-function Fields({ label, unit, step, most, value, onChange }: { label: string; unit: string; step: number; most: number; value: Three; onChange: (v: Three) => void }) {
+export function Fields({ label, unit, step, most, value, onChange }: { label: string; unit: string; step: number; most: number; value: Three; onChange: (v: Three) => void }) {
   const axes = [t("Side axis (x)"), t("Upright axis (y)"), t("Lengthwise axis (z)")];
   return (
     <div className="ship-move-fields">

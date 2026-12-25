@@ -328,6 +328,24 @@ TEST(gamefs_a_broken_extension_is_left_out) {
     CHECK(threw);
 }
 
+TEST(extensions_nobody_can_read_are_named) {
+    FakeGame g;
+    const auto dir = g.root / "extensions";
+    g.ext("good", "", {});
+    FakeGame::put(dir / "Mod Full 1.2" / "nomad" / "content.xml", "<content id='nomad_id' name='Nomad'/>");
+    FakeGame::put(dir / "cut" / "content.xml", "<content id='cut'>");
+    FakeGame::put(dir / "empty" / "readme.txt", "nothing");
+    std::vector<std::string> warnings;
+    std::vector<x4::BadFolder> bad;
+    CHECK_EQ(x4::scan_extensions(dir, warnings, &bad).size(), std::size_t(1));
+    CHECK_EQ(bad.size(), std::size_t(2));
+    CHECK_EQ(warnings.size(), std::size_t(2));
+    for (auto& b : bad) {
+        if (b.inner.empty()) CHECK(b.id == "cut" && !b.error.empty());
+        else CHECK(b.id == "nomad_id" && b.name == "Nomad" && b.inner == "nomad" && b.folder.filename() == "Mod Full 1.2");
+    }
+}
+
 TEST(extensions_load_in_passes_by_folder_name) {
     auto ext = [](std::string id, std::string dir, std::vector<std::string> needs = {}) {
         x4::Extension e;

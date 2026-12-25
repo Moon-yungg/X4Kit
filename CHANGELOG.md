@@ -3,6 +3,19 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.15]
+
+- The movements of the game's ships play on their page: landing gear, canopy and ramp, docking and turret hatches, below the 3D
+  view, at the speed they have in the game, with a slider for every point in between.
+- And they can be changed: how long each takes there and back, how far each part goes and turns. The 3D view shows it at once, "As in
+  the game" takes it back. All ships with the same model share it. The game sets them off as before (landing, docking, flying
+  off); a changed movement has not been tried in the running game yet, so tell me how it looks.
+
+- A new turret on a large ship can have a new medium shield of its own: set the shield down beside it, or choose the turret under
+  "Same group as".
+- A mod the game cannot find is no longer passed over in silence: the search and the settings name mods whose folder lies one level
+  too deep in "extensions" or whose content.xml is broken.
+
 ## [0.9.14]
 
 - Before you delete something, X4Kit shows what still names it: ships, wares, jobs, game starts, missions and more, by name, each

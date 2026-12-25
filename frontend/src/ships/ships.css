@@ -53,6 +53,7 @@ fieldset.ship-import { margin: 0; border: 0; min-width: 0; }
 .ship-move-fields { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-16); padding: var(--space-2) var(--space-8) var(--space-2) var(--space-24); }
 .ship-move-label { width: var(--ship-move-label); color: var(--text-dim); }
 .ship-move-fields label { display: inline-flex; align-items: center; gap: var(--space-8); }
+.ship-move-fields .form-unit { min-width: 1.2em; }
 .ship-move-fields .ui-input { width: var(--ship-move-number); }
 .ship-pick-preview { display: flex; align-items: center; justify-content: center; padding: var(--space-16); }
 .ship-new { padding: 0 var(--space-8) var(--space-8); }

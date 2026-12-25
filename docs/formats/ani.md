@@ -11,7 +11,9 @@ Games 8.00 and 9.00, the 7 Egosoft DLCs, 2026-12-24. Reader and writer: `core/sr
   is put together from its key and the offsets.
 - Written for ships: X4Kit makes tracks from a glTF or FBX animation or from two poses (`core/src/own_motion.cpp`, SHIPS.md "Moving parts
   of your own"), read back to the same poses in `tests/test_ship.cpp`.
-- **Not known**: how the game treats a file X4Kit wrote.
+- Changed for ships of the game (`core/src/ship_motion.cpp`, SHIPS.md "Movements of the game's ships").
+- **Not known**: how the game treats a file X4Kit wrote; whether the duration here or the component's frames end a state. In the game's
+  files the duration equals the frames or is one frame more. Copied to the animation by `1161a20`.
 
 ## Layout
 

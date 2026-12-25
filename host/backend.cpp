@@ -334,6 +334,10 @@ json Backend::game_state() {
                              {"game", player.contains(e.id) ? player.at(e.id) : e.enabled}, {"on", loaded.contains(e.folder)}, {"dir", e.dir}, {"left", left(e)},
                              {"egosoft", e.id.starts_with("ego_dlc_") && x4::id_fits_folder(e)}, {"project", project_ && project_->id == e.id},
                              {"workshop", e.workshop}});
+    for (auto& b : fs.bad_folders())
+        installed.push_back({{"id", b.id}, {"name", b.name}, {"description", ""}, {"folder", b.inner.empty() ? utf8(b.folder) : utf8(b.folder / x4::utf8_path(b.inner))}, {"game", false}, {"on", false},
+                             {"dir", utf8(b.folder.filename())}, {"egosoft", false}, {"project", false}, {"workshop", ""},
+                             {"left", {{"why", b.inner.empty() ? "broken" : "nested"}, {"detail", b.inner.empty() ? b.error : b.inner}}}});
     return {{"state", "ready"},
             {"generation", generation_},
             {"notice", start_note_},

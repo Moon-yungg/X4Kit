@@ -92,3 +92,7 @@ pefile capstone numpy` and `X4EXE=<a copy of X4.exe>`; addresses are RVAs of tha
 | crew in a saved game | `448be0`, `6c8ff0`, `7b7dc0`; written `6c9230` | |
 | EMotionFX: nodes of an actor, a new actor instance | `15a9470`, `1593ab0` | level masks |
 | lip sync: name of a line's file | `14ee710`, `125cc70` | "lipsync" |
+| movements of a ship: event names, constructor, posting, received by parts | `22b8620`; `9a1950`, `99a510`, `116a4a0` | "activate_landinggears" |
+| cockpit open, closed; landing gear out, in | `540650`, `7dd550`, `7d0fe0`; `7dd930`, `7dd9c0`, `5424e0` | |
+| docking hatch open, closed; turret hatch | `53d0d0`, `53d160`, `53d650`, `53dbb0`, `53e410`; `4cfa70`, `4cfbf0` | |
+| substitutes of an extension; length of an animation | `1246400`; `1161a20` | "subst_" |

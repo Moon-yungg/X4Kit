@@ -73,6 +73,11 @@ often name a zone, which shows as the sector it lies in.
 
 Not covered: What each field does in the running game is read from its name and use in the data, not tested.
 
+## Movements: what a ship's parts do
+
+Landing gear, canopy and hatches stand in the `.ani` beside the ship's geometry: a field with `part = 4` is read from a document made of it
+(`x4/ship_motion.h`), and saving writes the `.ani` and the frames in the component. SHIPS.md, "Movements of the game's ships".
+
 ## Projectiles: what a gun fires
 
 Damage, rate, range and heat per shot stand in a third file, the macro that the gun's `properties/bullet/@class` names: a
@@ -126,6 +131,11 @@ the surface, and decides what the file needs:
 - `group`: all turrets, engines and medium shields of the game's L and XL ships are in one (1,100 turrets, no exception), S and M
   ships' nearly never (9 of 121), weapons and main shields hardly ever. A group's places of one kind always have the same tags. A new place joins the nearest group it
   matches, else it gets `group_x4kit_NN`.
+- **A turret and its shield** are one group with both: 526 groups of the game's ships hold turrets and medium shields, 68 engines and
+  medium shields, none turrets and engines (data, 9.00). The game asks for a turret's shield group by the turret
+  (`C.GetShieldGroup(object, component)`, `menu_ship_configuration.lua`, `checkMod`). So a medium shield may join turrets or engines that
+  have none ("Same group as"), a turret shields that stand alone, and a new shield set down beside a turret of one's own becomes its
+  shield. **Not tried in the game.**
 - The position stands off the clicked surface by as much as such equipment reaches below its own fixing point (`liftOf`,
   medians over the game's models): 2.7 m for the folding medium turrets of S and M ships, which the game puts into hollows,
   1.3 and 0.3 m for medium and small weapons, 0.4 m for large turrets, nothing for shields and the medium turrets of L and XL.

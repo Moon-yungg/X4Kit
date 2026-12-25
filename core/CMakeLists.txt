@@ -77,6 +77,7 @@ add_library(x4_core STATIC
     src/ship_project.cpp
     src/shell.cpp
     src/own_motion.cpp
+    src/ship_motion.cpp
     src/weapon_parts.cpp
 )
 target_include_directories(x4_core PUBLIC include PRIVATE src)

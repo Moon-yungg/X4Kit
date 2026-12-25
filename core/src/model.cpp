@@ -15,6 +15,7 @@
 #include "x4/gamefs.h"
 #include "x4/index.h"
 #include "x4/material.h"
+#include "x4/ship_motion.h"
 #include "x4/xmf.h"
 #include "x4/ani.h"
 #include "weapon_parts.h"
@@ -200,6 +201,7 @@ struct Loader {
     std::map<std::string, std::pair<std::unique_ptr<ComponentDoc>, std::string>> components;  // or the error
     std::map<std::string, std::pair<Mesh, std::string>> meshes;
     std::map<std::string, std::vector<AniTrack>> opening;     // by geometry: the tracks that open something
+    std::map<const ComponentDoc*, std::map<std::string, std::vector<ModelMove>>> moving;  // by part, likewise
     std::map<const ComponentDoc*, std::map<std::string, ModelDoor>> doors;  // by part, in the component's space
     struct Macro {
         std::optional<ResolvedMacro> found;
@@ -441,6 +443,68 @@ struct Loader {
         return out;
     }
 
+    // The movements of a component's parts: what hangs on a part goes with it
+    const std::map<std::string, std::vector<ModelMove>>& moves_of(const ComponentDoc& c) {
+        auto [it, fresh] = moving.try_emplace(&c);
+        auto& out = it->second;
+        if (!fresh || c.geometry.empty()) return out;
+        const auto given = opt.tracks.find(c.geometry);
+        const auto tracks = given != opt.tracks.end() ? given->second : component_tracks(fs, c.geometry);
+        struct Movement {
+            float seconds = 0, back = 0;
+            std::map<std::string, const AniTrack*> parts;
+        };
+        std::map<std::string, Movement> all;
+        for (auto& t : tracks) {
+            const auto s = motion_state(t.animation);
+            if (!s || !std::isfinite(t.duration) || t.duration <= 0 || s->piece == MotionState::Held) continue;
+            const bool stirs = std::ranges::any_of(std::span(t.keys).first(2), [](auto& keys) {
+                return std::ranges::any_of(keys, [&](auto& k) { return k.value != keys.front().value; });
+            });
+            if (!stirs) continue;
+            auto& m = all[s->id];
+            const float seconds = std::min(t.duration, 60.0f);
+            if (s->piece == MotionState::Back) m.back = std::max(m.back, seconds);
+            else m.seconds = std::max(m.seconds, seconds), m.parts.try_emplace(normalize_path(t.part), &t);
+        }
+        std::erase_if(all, [](auto& m) { return m.second.parts.empty(); });
+        if (all.empty()) return out;
+        std::map<std::string, std::pair<const ComponentDoc::Connection*, pugi::xml_node>> parts;
+        for (auto& con : c.connections)
+            for (auto part : con.node.child("parts").children("part")) parts.try_emplace(normalize_path(part.attribute("name").as_string()), &con, part);
+        for (auto& [name, part] : parts) {
+            if (!part.first->error.empty()) continue;
+            std::vector<std::pair<const std::string*, const std::pair<const ComponentDoc::Connection*, pugi::xml_node>*>> chain;  // from the part up
+            for (auto at = parts.find(name); at != parts.end() && chain.size() < 64; at = parts.find(normalize_path(at->second.first->node.attribute("parent").as_string())))
+                chain.emplace_back(&at->first, &at->second);
+            for (auto& [id, m] : all) {
+                ModelMove move{id, m.seconds, m.back > 0 ? m.back : m.seconds, {}};
+                const int steps = id == "loop" ? 60 : 30;
+                bool stirs = false;
+                if (std::ranges::none_of(chain, [&](auto& link) { return m.parts.contains(*link.first); })) continue;
+                for (int k = 0; k <= steps; ++k) {
+                    Transform to;
+                    for (auto& [part_name, link] : chain) {
+                        const auto t = m.parts.find(*part_name);
+                        if (t == m.parts.end()) continue;
+                        const Transform rest = c.within(link->second);
+                        Transform pose = ani_pose(*t->second, std::min(t->second->duration, m.seconds * static_cast<float>(k) / static_cast<float>(steps)));
+                        if (t->second->keys[0].empty()) pose.pos = rest.pos;
+                        if (t->second->keys[1].empty()) pose.rot = rest.rot;
+                        to = link->first->world * pose * rest.inverse() * link->first->world.inverse() * to;
+                    }
+                    for (float v : to.pos) if (!std::isfinite(v)) to = {};
+                    if (!move.way.empty())
+                        for (std::size_t n = 0; n < 4; ++n)
+                            stirs |= std::abs(to.rot[n] - move.way[0].rot[n]) > 1e-4f || (n < 3 && std::abs(to.pos[n] - move.way[0].pos[n]) > 1e-3f);
+                    move.way.push_back(to);
+                }
+                if (stirs) out[name].push_back(std::move(move));
+            }
+        }
+        return out;
+    }
+
     void add_parts(const ComponentDoc& c, const Transform& base, const std::string& slot) {
         if (!meshes_wanted) return;
         for (auto& con : c.connections)
@@ -474,6 +538,8 @@ struct Loader {
                 p.door = all.at(normalize_path(p.name));
                 for (auto& t : p.door->way) t = base * t * base.inverse();
             }
+        if (opt.moves && slot.empty())  // (docks and rooms of a large ship have their own, which it does not start)
+            if (auto& all = moves_of(c); all.contains(normalize_path(p.name))) p.moves = all.at(normalize_path(p.name));
         pugi::xml_node lods = part.child("lods");
         std::string geometry = c.geometry, file_part = p.name;
         if (!p.ref.empty()) {
@@ -515,7 +581,7 @@ struct Loader {
         }
         if (p.error.empty()) p.error = con.error;
         model.meshes.emplace_back();
-        if (!p.file.empty()) {
+        if (!p.file.empty() && opt.meshes) {
             auto [it, fresh] = meshes.try_emplace(p.file);
             if (fresh) {
                 try {
@@ -566,7 +632,10 @@ struct Loader {
         model.attachments[index].parts = model.parts.size() - before;
         connect(m, *c, world, where, own_loadout(m, opt.loadout == "none" ? "" : "default"), depth + 1);
         if (depth == 0)
-            for (std::size_t i = before; i < model.parts.size(); ++i) model.parts[i].slot_at = slot->world.pos, model.parts[i].slot_turn = slot->world.rot;
+            for (std::size_t i = before; i < model.parts.size(); ++i) {
+                model.parts[i].slot_at = slot->world.pos, model.parts[i].slot_turn = slot->world.rot;
+                if (const auto with = model.slot_moves.find(slot->node.attribute("name").as_string()); with != model.slot_moves.end()) model.parts[i].moves = with->second;
+            }
     }
 
     void check_choices(const ComponentDoc& c) {
@@ -666,6 +735,10 @@ Model load_model(const GameFs& fs, const AssetIndex& ix, std::string_view name, 
     l.model.component = c->node.attribute("name").as_string();
     l.model.component_file = c->file;
     l.model.geometry = c->geometry;
+    if (opt.moves)
+        for (auto& con : c->connections)
+            if (const std::string parent = normalize_path(con.node.attribute("parent").as_string()); !parent.empty())
+                if (auto& all = l.moves_of(*c); all.contains(parent)) l.model.slot_moves[con.node.attribute("name").as_string()] = all.at(parent);
     if (l.only.empty()) l.add_parts(*c, {}, {});
     if (!opt.connected || l.model.macro.empty()) {
         if (!opt.equip.empty()) throw Error(std::format("{} takes no equipment: only a macro with its connected parts does", name));

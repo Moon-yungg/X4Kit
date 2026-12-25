@@ -8,7 +8,7 @@ import type { ProjectInfo } from "./project";
 export interface Installed {
   id: string; name: string; description: string; folder: string; dir: string;
   game: boolean; on: boolean; egosoft: boolean; project: boolean; workshop: string;
-  left?: { why: "missing" | "off" | "ring" | "unreadable" | "double" | "reserved"; detail?: string } | null;
+  left?: { why: "missing" | "off" | "ring" | "unreadable" | "double" | "reserved" | "broken" | "nested"; detail?: string } | null;
 }
 
 export interface GameState {
@@ -17,7 +17,7 @@ export interface GameState {
   version?: string;
   extensions?: { id: string; name: string; version: string }[];
   // every extension found: `game` whether the game loads it (your choice in its menu, else its content.xml), `on` whether
-  // X4Kit does (its own switch in the settings goes first), `left` why not although it is switched on; `dir` its folder's name
+  // X4Kit does (its own switch in the settings goes first), `left` why not although it is switched on, or why the game does not even find it (broken, nested); `dir` its folder's name
   installed?: Installed[];
   project?: ProjectInfo | null;
   error?: string;

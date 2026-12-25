@@ -22,10 +22,12 @@
 #include "x4/film.h"
 #include "x4/icons.h"
 #include "x4/map_edit.h"
+#include "x4/project.h"
 #include "x4/ship.h"
 #include "x4/ui.h"
 #include "x4/error.h"
 #include "x4/message.h"
+#include "x4/ship_motion.h"
 #include "x4/xml_diff.h"
 #include "x4/xml_patch.h"
 
@@ -232,13 +234,22 @@ ProjectPatch project_patch(const GameFs& base, const std::filesystem::path& proj
     return {out, count + delta.ops - in_place, delta.ops, false, fresh, taken};
 }
 
+static std::string without_suffix(const std::string& path) { return path.substr(0, path.size() - 4); }
+
 std::vector<WrittenPatch> write_project_files(const GameFs& base, const std::filesystem::path& project, const EditedFiles& files, FileSet* more) {
     // the project's own files are named by its id in the game's file tree and stand at the rest of the path in its folder
     const std::string own = "extensions/" + normalize_path(parse_extension(project).dir) + "/";
     // every patch is made before the first is written: a failure leaves the project as it was
     std::vector<std::pair<std::string, ProjectPatch>> patches;
+    std::vector<std::pair<std::filesystem::path, std::vector<std::uint8_t>>> moved;  // no bytes: as the game's again
     for (auto& [path, doc] : files)
-        if (!path.starts_with(own)) {
+        if (path.ends_with(".ani")) {
+            if (!doc) throw Error(path + " is not the mod's own file: it cannot be deleted");
+            const auto game = component_tracks(base, without_suffix(path));
+            auto bytes = write_ani(moved_tracks(game, *doc));
+            if (bytes == write_ani(game)) bytes.clear();
+            moved.emplace_back(in_folder(project, std::filesystem::path("subst") / safe_relative(path)), std::move(bytes));
+        } else if (!path.starts_with(own)) {
             if (!doc) throw Error(path + " is not the mod's own file: it cannot be deleted");
             patches.emplace_back(path, ProjectPatch{});
         }
@@ -266,7 +277,7 @@ std::vector<WrittenPatch> write_project_files(const GameFs& base, const std::fil
     FileSet set;
     auto& put = more ? *more : set;
     for (auto& [path, doc] : files) {
-        if (!path.starts_with(own)) continue;
+        if (path.ends_with(".ani") || !path.starts_with(own)) continue;
         const auto dest = in_folder(project, safe_relative(path.substr(own.size())));
         if (doc) put.write(dest, to_string(*doc));
         else put.remove(dest);
@@ -278,7 +289,22 @@ std::vector<WrittenPatch> write_project_files(const GameFs& base, const std::fil
         else if (p.added || p.whole || !p.taken.empty()) put.write(dest, p.text);  // (else it is there as it should be)
         out.push_back({path, p.ops});
     }
+    for (auto& [file, bytes] : moved) {
+        if (bytes.empty()) put.remove(file);
+        else put.write(file, std::span<const std::uint8_t>(bytes));
+        const auto name = file.lexically_relative(project).generic_u8string();
+        out.push_back({std::string(name.begin(), name.end()), bytes.empty() ? std::size_t(0) : 1});
+    }
     put.commit();
+    for (auto& [path, doc] : files)  // of the files at one path the game takes the one that comes last: after the extension's own
+        if (path.ends_with(".ani") && path.starts_with("extensions/"))
+            for (auto& e : base.load_order())
+                if (path.starts_with("extensions/" + normalize_path(e.dir) + "/")) load_after(project, e.id);
+    for (auto& [file, bytes] : moved) {
+        std::error_code ec;  // (folders it leaves empty go, up to the mod's own)
+        if (bytes.empty())
+            for (auto dir = file.parent_path(); dir != project && std::filesystem::is_empty(dir, ec) && !ec && std::filesystem::remove(dir, ec);) dir = dir.parent_path();
+    }
     return out;
 }
 
@@ -835,7 +861,35 @@ static bool has_component_fields(const EntityKind& kind) { return has_fields_in(
 static bool is_missile(const pugi::xml_node& shot) { return std::string_view(shot.attribute("class").value()) == "missile"; }
 
 // An imported ship's places are turned where it is imported: another import would write them anew
-static bool out_of_reach(const Field& f, std::string_view id) { return f.part == 2 && f.fixed_rows && is_own_ware(id); }
+static bool out_of_reach(const Field& f, std::string_view id) { return (f.part == 2 || f.part == 4) && f.fixed_rows && is_own_ware(id); }
+
+// "<source geometry>.ani" where the game has one: its movements are read, and changed, as a document of that name (ship_motion.h)
+static std::string motion_path(const GameFs& base, const pugi::xml_node& component) {
+    const std::string geometry = normalize_path(component.child("source").attribute("geometry").value());
+    const auto* vf = geometry.empty() ? nullptr : base.find(geometry + ".ani");
+    return vf && vf->base ? geometry + ".ani" : std::string();
+}
+
+std::shared_ptr<const pugi::xml_document> EntityStore::motions(const pugi::xml_node& component, bool with_project, std::string* path) const {
+    const auto file = motion_path(*base_, component);
+    if (path) *path = file;
+    if (file.empty()) return {};
+    const std::pair key(file, with_project);
+    {
+        std::lock_guard lock(mutex_);
+        if (auto it = documents_.find(key); it != documents_.end()) return it->second;
+    }
+    const auto game = component_tracks(*base_, without_suffix(file));
+    std::shared_ptr<const pugi::xml_document> doc = motion_document(component, with_project && !same_without_project(file) ? component_tracks(*game_, without_suffix(file)) : game, game);
+    std::lock_guard lock(mutex_);
+    return documents_.emplace(key, doc).first->second;
+}
+
+std::optional<std::pair<std::string, std::vector<AniTrack>>> EntityStore::motion_tracks(const EntityKind& kind, std::string_view id, const EntityValue& rows, int lang) const {
+    for (auto& [path, doc] : edit(kind, id, {{"motions", rows}}, lang))
+        if (doc && path.ends_with(".ani")) return std::pair(without_suffix(path), moved_tracks(component_tracks(*base_, without_suffix(path)), *doc));
+    return std::nullopt;
+}
 
 std::string EntityStore::icon_of(const EntityKind& kind, const pugi::xml_node& row) const {
     try {
@@ -1080,11 +1134,19 @@ std::optional<EntityData> EntityStore::read(const EntityKind& kind, std::string_
         } catch (const Error&) {  // (likewise)
             d.shot_path.clear();
         }
-    d.summary.modified = base_row && (!same_element(row, base_row) || !same_element(macro, base_macro) || !same_element(component, base_component) || !same_element(shot, base_shot));
+    std::shared_ptr<const pugi::xml_document> motion, base_motion;
+    if (component && has_fields_in(kind, 4)) motion = motions(component, true, &d.motion_path), base_motion = motions(component, false);
+    if (motion && base_motion && base_row && !same_element(motion->document_element(), base_motion->document_element())) d.summary.modified = true;
+    d.summary.modified |= base_row && (!same_element(row, base_row) || !same_element(macro, base_macro) || !same_element(component, base_component) || !same_element(shot, base_shot));
 
     for (auto& s : kind.sections)
         for (auto& f : s.fields) {
             if (out_of_reach(f, id)) continue;
+            if (f.part == 4) {
+                d.values[f.key] = value_of(f, motion ? motion->document_element() : pugi::xml_node(), lang);
+                if (base_row) d.game_values[f.key] = value_of(f, base_motion ? base_motion->document_element() : pugi::xml_node(), lang);
+                continue;
+            }
             d.values[f.key] = value_of(f, f.part == 3 ? shot : f.part == 2 ? component : f.part == 1 ? macro : row, lang);
             if (base_row) d.game_values[f.key] = value_of(f, f.part == 3 ? base_shot : f.part == 2 ? base_component : f.part == 1 ? base_macro : base_row, lang);
         }
@@ -1796,6 +1858,48 @@ EditedFiles EntityStore::edit(const std::vector<EntityEdit>& edits, int lang) co
     return files;
 }
 
+// Into the tracks, and the times also into the frames of every component on that geometry: the ship's, and copies of it
+void EntityStore::edit_motions(EditedFiles& files, const Field& f, const EntityValue& value, const std::string& macro_file, const std::string& macro_name, const EntityKind& kind) const {
+    const auto macro = macro_element(files.contains(macro_file) ? *files.at(macro_file) : *document(macro_file), macro_name);
+    const std::string ref = macro.child("component").attribute("ref").value();
+    const auto found = index_->components.resolve(ref);
+    if (!found || !found->exists) throw Error(macro_name + " has no component");
+    const auto source = document(found->path);
+    std::string path;
+    const auto now = motions(find_component(*source, ref), true, &path), game = motions(find_component(*source, ref), false);
+    if (!now || !game) throw Error(macro_name + " has no movements");
+    auto& doc = files[path];
+    if (!doc) doc = std::make_unique<pugi::xml_document>(), doc->reset(*now);
+    set_fixed_rows(doc->document_element(), game->document_element(), f, value, kind);
+    const std::string geometry = without_suffix(path);
+    const auto tracks = component_tracks(*base_, geometry);
+    moved_tracks(tracks, *doc);  // (what it cannot do is said now, not while the files are written)
+    // the model's own component stands beside it; a copy's is a file of the project
+    std::set<std::string> around{found->path};
+    std::string original = geometry.ends_with("_data") ? geometry.substr(0, geometry.size() - 5) + ".xml" : "";
+    if (!original.empty() && base_->find(original)) around.insert(original);
+    else original.clear();
+    for (auto& e : index_->components.entries())
+        if (!e.wildcard && own_file(e.path) && exists(e.path)) around.insert(e.path);
+    auto on_it = [&](const pugi::xml_document& d) {
+        std::vector<pugi::xml_node> out;
+        for (auto c : d.document_element().children("component"))
+            if (normalize_path(c.child("source").attribute("geometry").value()) == geometry) out.push_back(c);
+        return out;
+    };
+    for (auto& file : around) {
+        if (on_it(files.contains(file) && files.at(file) ? *files.at(file) : *document(file)).empty()) continue;
+        for (auto c : on_it(editable(files, *this, file))) {
+            pugi::xml_node before;
+            std::shared_ptr<const pugi::xml_document> of;
+            if (!own_file(file) && base_->find(file)) before = find_component(*(of = document(file, false)), c.attribute("name").value());
+            else if (!original.empty())
+                if (auto same = on_it(*(of = document(original, false))); !same.empty()) before = same.front();
+            set_motion_frames(c, before, *doc, tracks);
+        }
+    }
+}
+
 void EntityStore::edit_into(EditedFiles& files, const EntityKind& kind, std::string_view id, const std::vector<EntityChange>& changes,
                             int lang) const {
     const bool begun = files.contains(kind.file);  // another entity of the same file changed it already
@@ -1847,6 +1951,11 @@ void EntityStore::edit_into(EditedFiles& files, const EntityKind& kind, std::str
                     set_path(component, f->path, change.value.text);
                 }
             }
+            continue;
+        } else if (f->part == 4) {
+            if (macro_file.empty()) throw Error(change.key + ": " + std::string(id) + " has no macro file");
+            if (out_of_reach(*f, id)) throw Error(change.key + ": " + std::string(id) + " is imported, with movements of its own");
+            edit_motions(files, *f, change.value, macro_file, macro_name, kind);
             continue;
         } else if (f->part == 3) {
             if (macro_file.empty()) throw Error(change.key + ": " + std::string(id) + " has no macro file");
@@ -2420,7 +2529,7 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
                         for (auto [row, text] : {std::pair(&a, &fc.before), std::pair(&b, &fc.after)}) {
                             *text += (text->empty() ? "" : ", ") + row->at(f.columns[0].key).text;
                             for (auto& column : f.columns)
-                                if (!column.readonly && &column != &f.columns[0]) *text += " " + row->at(column.key).text;
+                                if (!column.readonly && &column != &f.columns[0] && (f.part != 4 || a.at(column.key) != b.at(column.key))) *text += " " + row->at(column.key).text;
                         }
                     }
                 } else if (f.type == FieldType::Rows && fc.before == fc.after) {  // as many rows as before: which ones differ
@@ -2470,6 +2579,15 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
                 for (auto key : {"name", "description"}) n.node().remove_attribute(key);
         return xml_equal(a.document_element(), b.document_element());
     };
+    // a component whose animations only have other frames: the ship's movements say it
+    auto only_frames = [&](const pugi::xml_document& now, const pugi::xml_document& before) {
+        pugi::xml_document a, b;
+        a.reset(now), b.reset(before);
+        for (auto* d : {&a, &b})
+            for (auto n : d->select_nodes("//connection/animations/animation"))
+                for (auto key : {"start", "end"}) n.node().remove_attribute(key);
+        return xml_equal(a.document_element(), b.document_element());
+    };
     for (auto& [path, vf] : game_->files()) {
         const bool mine = (vf.base && vf.base->owner == project_) ||
                           std::any_of(vf.patches.begin(), vf.patches.end(), [&](auto& p) { return p.owner == project_; });
@@ -2511,6 +2629,11 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
                 }
                 only_companions |= xml_equal(rest.document_element(), document(path, false)->document_element());
             }
+        if (path.ends_with("_data.ani") && vf.base->owner == project_ && !own_file(path)) {
+            for (auto& [kind, id] : owners_of_component(path.substr(0, path.size() - 9) + ".xml"))
+                if (has_fields_in(*kind, 4)) known = true, entity_changes(*kind, id, path, 4);
+            if (known) continue;
+        }
         for (auto& kind : entity_kinds()) {  // (and so are the scripts it joined)
             if (!kind.leave_scripts || !(path.starts_with("md/") || path.find("/md/") != path.npos) || own_file(path)) continue;
             pugi::xml_document rest;
@@ -2545,8 +2668,14 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
             if (!names_only)
                 for (auto& [kind, id] : it->second) entity_changes(*kind, id, path, 1);
         }
+        bool frames_only = false;
         if (!known && !own_file(path) && path.ends_with(".xml") && std::string_view(document(path)->document_element().name()) == "components")
-            for (auto& [kind, id] : owners_of_component(path)) known = true, entity_changes(*kind, id, path, 2);
+            for (auto& [kind, id] : owners_of_component(path)) {
+                known = true;
+                if (frames_only = only_frames(*document(path), *document(path, false)); frames_only) break;
+                entity_changes(*kind, id, path, 2);
+            }
+        if (frames_only) continue;
         if (!known && path.find("/macros/") != path.npos && path.ends_with(".xml"))
             for (auto& [kind, id] : owners_of_shot(path)) known = true, entity_changes(*kind, id, path, 3);
         // a copy's own component is part of its being new

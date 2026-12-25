@@ -33,7 +33,8 @@
 - **Load order** (**code**):
   - The game takes the folders of `<game>\extensions\` in the order Windows gives them, then those of the user's extensions
     folder. It does not sort. On NTFS that is by upper-case name: digits, letters, `_` last (`A1 ab a_x`; measured). Folders
-    without a content.xml or starting with `.` are left out. (X4Kit sorts all of them in one list.)
+    without a content.xml or starting with `.` are left out. (X4Kit sorts all of them in one list, and names folders whose
+    content.xml is broken or lies one folder too deep: `BadFolder`.)
   - Three phases: `ego_dlc_ventures`; the other `ego_` folders; everything else. An `ego_` folder must be named like its id, and
     another folder's id must not start with `ego_`, else it is not loaded (X4Kit does the same, except for the open project).
   - Within a phase the game goes over the list again and again and loads each extension whose dependencies, the optional ones that

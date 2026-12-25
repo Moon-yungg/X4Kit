@@ -11,6 +11,7 @@
 
 #include "x4/gamefs.h"
 #include "x4/index.h"
+#include "x4/model.h"
 
 namespace x4host {
 
@@ -26,5 +27,8 @@ struct ModelContext {
 
 // handles a "model.*" method; throws x4::Error for an unknown one
 nlohmann::json handle_model(const ModelContext& ctx, const std::string& method, const nlohmann::json& params);
+
+// how movements take a part along, for the page (frontend/src/doors.ts, PartMotion)
+nlohmann::json moves_json(const std::vector<x4::ModelMove>& moves);
 
 }  // namespace x4host

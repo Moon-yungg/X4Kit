@@ -10,7 +10,8 @@ import { plainText } from "../ui/GameText";
 import { gameLanguage, t } from "../i18n";
 import { Glyph } from "../icons";
 import { Button, Checkbox, cx, formatDecimal, IconButton, NumberField, Select, Skeleton } from "../ui";
-import { alignedWith, freshGroup, groupsFor, isOwnPlace, kOwnPlace, likePlaces, mountKind, mountSize, needsGroup, offersFor, partnerOf, placedTogether, placesAt, sizesFor, takes, taking, type Gear, type MountKind, type Offer, type Point } from "./mountRows";
+import { alignedWith, groupsFor, isOwnPlace, kOwnPlace, grouped, likePlaces, membersOf, mountKind, mountSize, needsGroup, offersFor, partnerOf, placedTogether, placesAt, sizesFor, takes, taking, type Gear, type MountKind, type Offer, type Point } from "./mountRows";
+import { Motions, useMotions } from "./Motions";
 import { sameValue, textValue, type Row, type Value } from "./model";
 import "../ships/ships.css";
 
@@ -58,9 +59,9 @@ export function SpotFields({ at, onMove }: { at: Point; onMove: (at: Point) => v
 }
 
 // a place of one's own: what it takes, and what it is fitted together with
-function PlaceFields({ row, rows, labels, gear, onTake, onChange }: { row: Row; rows: Row[]; labels: Map<string, string>; gear: Gear[]; onTake: (tags: string) => void; onChange: (next: Row) => void }) {
+function PlaceFields({ row, rows, labels, gear, onTake, onGroup }: { row: Row; rows: Row[]; labels: Map<string, string>; gear: Gear[]; onTake: (tags: string) => void; onGroup: (group: string) => void }) {
   const group = row.group?.text.trim() ?? "", joins = groupsFor(row, rows);
-  const members = (g: string) => rows.filter((r) => r !== row && (r.group?.text ?? "").split(/\s+/).includes(g) && mountKind(r) === mountKind(row)).map((r) => labels.get(nameOf(r)) ?? nameOf(r));
+  const members = (g: string) => membersOf(g, rows, row).sort((a, b) => kinds.indexOf(mountKind(a) as MountKind) - kinds.indexOf(mountKind(b) as MountKind)).map((r) => labels.get(nameOf(r)) ?? nameOf(r));
   const alone = !members(group).length;
   // what it takes, told by what fits: the words themselves say nothing to anybody
   const key = (o: Offer) => o.gear.map((g) => g.macro).join(), kind = mountKind(row);
@@ -85,9 +86,9 @@ function PlaceFields({ row, rows, labels, gear, onTake, onChange }: { row: Row; 
         </label>
       )}
       {needsGroup(row, rows) && (
-        <label className="mount-group" title={t("On large ships the game fits the places of a group together: all get the same equipment.")}>
-          <span className="form-note">{t("Fitted together with")}</span>
-          <Select className="model-select" value={alone ? "" : group} aria-label={t("Fitted together with")} onChange={(e) => onChange({ ...row, group: textValue(e.target.value || freshGroup(rows)) })}>
+        <label className="mount-group" title={t("On large ships the game takes the places of a group together: turrets of a group get the same equipment, and a medium shield belongs to the turrets or engines in its group.")}>
+          <span className="form-note">{t("Same group as")}</span>
+          <Select className="model-select" value={alone ? "" : group} aria-label={t("Same group as")} onChange={(e) => onGroup(e.target.value)}>
             <option value="">{t("nothing, on its own")}</option>
             {joins.map((g) => <option key={g} value={g}>{members(g).slice(0, 3).join(", ") + (members(g).length > 3 ? " \u2026" : "")}</option>)}
           </Select>
@@ -97,13 +98,16 @@ function PlaceFields({ row, rows, labels, gear, onTake, onChange }: { row: Row; 
   );
 }
 
-export function ShipView({ macro, value, game, onChange, play }: {
+export function ShipView({ id, macro, value, game, onChange, play, motions }: {
+  id: string;
   macro: string;
   value: Value;
   game?: Value;  // undefined: the mod's own ship
   onChange: (v: Value) => void;
   play?: PlayValues | null;
+  motions?: { value: Value; game?: Value; onChange: (v: Value) => void };  // the movements of its parts
 }) {
+  const moving = useMotions(id, motions?.value);
   const rows = useMemo(() => value.rows ?? [], [value]);
   const [selected, setSelected] = useState("");
   const [also, setAlso] = useState(kNone);  // chosen along with it: they turn together
@@ -155,7 +159,6 @@ export function ShipView({ macro, value, game, onChange, play }: {
     setAdding({ kind, size: size ?? (sizes.find((s) => rows.some((r) => mountKind(r) === kind && mountSize(r) === s)) ?? sizes[0] ?? "medium") });
   };
   const possible = kinds.filter((k) => sizesFor(k, rows, gear).length);
-  const replace = (r: Row, next: Row) => onChange({ ...value, rows: rows.map((x) => (x === r ? next : x)) });
   const drop = (r: Row) => {
     onChange({ ...value, rows: rows.filter((x) => x !== r) });
     if (selected === nameOf(r)) select("");
@@ -188,8 +191,9 @@ export function ShipView({ macro, value, game, onChange, play }: {
   };
   return (
     <>
-      <div className="entity-model entity-model-ship"><Suspense fallback={<Skeleton />}><ModelView name={macro} panel={false} mount={mount} turns={turns} play={play} onSpot={onSpot} places={places} marks={marks} onChoose={select}
+      <div className="entity-model entity-model-ship"><Suspense fallback={<Skeleton />}><ModelView name={macro} panel={false} mount={mount} turns={turns} play={play} onScene={moving.onScene} onSpot={onSpot} places={places} marks={marks} onChoose={select}
         onPlace={(name, to) => onChange({ ...value, rows: gripped(name, to) })} onDragged={(name, to) => turnsOf(gripped(name, to))} /></Suspense></div>
+      {motions && <Motions {...motions} scene={moving.scene} error={moving.error} />}
       {groups.length > 0 && (
         <div className="mounts">
           <div className="mounts-head">
@@ -251,7 +255,7 @@ export function ShipView({ macro, value, game, onChange, play }: {
                       </div>
                       {on && <AngleFields value={readAngles(r.turn?.text)} onChange={turn} />}
                       {on && <SpotFields at={placeOf(r)} onMove={(at) => onChange({ ...value, rows: placedTogether(rows, r, also, { at }, both) })} />}
-                      {on && isOwnPlace(r) && <PlaceFields row={r} rows={rows} labels={labels} gear={gear} onTake={(tags) => onChange({ ...value, rows: taking(rows, r, tags, both) })} onChange={(next) => replace(r, next)} />}
+                      {on && isOwnPlace(r) && <PlaceFields row={r} rows={rows} labels={labels} gear={gear} onTake={(tags) => onChange({ ...value, rows: taking(rows, r, tags, both) })} onGroup={(g) => onChange({ ...value, rows: grouped(rows, r, g, both) })} />}
                     </div>
                   );
                 })}

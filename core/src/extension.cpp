@@ -73,11 +73,33 @@ Extension parse_extension(const std::filesystem::path& folder) {
     return e;
 }
 
-std::vector<Extension> scan_extensions(const std::filesystem::path& dir, std::vector<std::string>& warnings) {
+std::vector<Extension> scan_extensions(const std::filesystem::path& dir, std::vector<std::string>& warnings, std::vector<BadFolder>* bad) {
+    auto text = [](const std::filesystem::path& p) {
+        auto u = p.filename().u8string();
+        return std::string(u.begin(), u.end());
+    };
     std::vector<Extension> out;
     std::error_code ec;
     for (auto& de : std::filesystem::directory_iterator(dir, ec)) {
-        if (!de.is_directory() || !std::filesystem::exists(de.path() / "content.xml")) continue;
+        std::error_code no;
+        if (!de.is_directory(no)) continue;
+        if (!std::filesystem::exists(de.path() / "content.xml", no)) {
+            if (!bad || text(de.path()).starts_with('.')) continue;  // (the game passes those by, too)
+            for (auto& in : std::filesystem::directory_iterator(de.path(), no)) {
+                std::error_code none;
+                if (!in.is_directory(none) || !std::filesystem::exists(in.path() / "content.xml", none)) continue;
+                BadFolder b{de.path(), text(in.path()), text(in.path()), text(in.path()), ""};
+                try {
+                    const auto e = parse_extension(in.path());
+                    b.id = e.id;
+                    if (!e.name.empty()) b.name = e.name;
+                } catch (const Error&) {
+                }
+                warnings.push_back(text(de.path()) + ": its content.xml lies one folder too deep (" + b.inner + "); the game does not find it");
+                bad->push_back(std::move(b));
+            }
+            continue;
+        }
         try {
             out.push_back(parse_extension(de.path()));
             // installed: the game knows it by this folder
@@ -85,6 +107,7 @@ std::vector<Extension> scan_extensions(const std::filesystem::path& dir, std::ve
             out.back().dir.assign(u.begin(), u.end());
         } catch (const Error& e) {
             warnings.push_back(e.what());
+            if (bad) bad->push_back({de.path(), text(de.path()), text(de.path()), "", e.what()});
         }
     }
     return out;

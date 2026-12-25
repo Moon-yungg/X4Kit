@@ -10,6 +10,7 @@
 
 #include "check.h"
 #include "x4/ani.h"
+#include "x4/ship_motion.h"
 #include "x4/catalog.h"
 #include "x4/error.h"
 #include "x4/gamefs.h"
@@ -785,6 +786,59 @@ TEST(model_doors) {
     CHECK(!m.parts[4].door);
     CHECK(m.parts[5].door && m.parts[5].door->nearby);  // its trigger stands in the group of the part it is taken from
     CHECK(m.parts[6].door && m.parts[6].door->nearby && near(m.parts[6].door->way.back().pos[0], 3));
+}
+
+TEST(ship_motions) {
+    // a leg that goes 2 m down and turns, held, and back slower; the door of a room and a turret are none of the hull's
+    auto track = [](const char* part, const char* state, float seconds, float from, float to) {
+        auto t = x4::ani_track(part, state, seconds);
+        x4::AniKey a, b;
+        a.interpolation = b.interpolation = {2, 2, 2};
+        a.value = {0, from, 0}, b.value = {0, to, 0}, b.time = seconds;
+        t.keys[0] = {a, b};
+        a.value = {from / -4, 0, 0}, b.value = {to / -4, 0, 0};
+        t.keys[1] = {a, b};
+        return t;
+    };
+    const std::vector game{track("leg", "landinggears_activating", 1, 0, -2), track("leg", "landinggears_active", 1.0f / 30, -2, -2),
+                           track("leg", "landinggears_deactivating", 2, -2, 0), track("leg", "doors_opening", 1, 0, 1)};
+    CHECK(!x4::motion_state("doors_opening") && !x4::motion_state("turret_activating") && x4::motion_state("cockpit_open"));
+    pugi::xml_document c, was;
+    const char* xml = "<component name='s'><connections><connection name='c1'><animations><animation name='landinggears_activating' start='0' end='30'/>"
+                      "<animation name='landinggears_active' start='31' end='32'/><animation name='landinggears_deactivating' start='33' end='93'/>"
+                      "<animation name='other' start='100' end='110'/></animations><parts><part name='leg'/></parts></connection></connections></component>";
+    c.load_string(xml), was.load_string(xml);
+    auto doc = x4::motion_document(c.first_child(), game, game);
+    auto row = doc->first_child().first_child();
+    CHECK_EQ(std::string(row.attribute("name").value()), std::string("landinggears/leg"));
+    CHECK(!row.next_sibling() && near(row.attribute("there").as_float(), 1) && near(row.attribute("back").as_float(), 2) && near(row.attribute("y").as_float(), -2));
+    CHECK_EQ(std::string(row.attribute("turn").value()), std::string("28.65 0 0"));
+    CHECK(x4::write_ani(x4::moved_tracks(game, *doc)) == x4::write_ani(game));
+    x4::set_motion_frames(c.first_child(), was.first_child(), *doc, game);
+    CHECK(c.select_node("//animation[@name='landinggears_deactivating'][@start='33'][@end='93']"));
+
+    row.attribute("there").set_value("3");
+    row.attribute("y").set_value("-4");
+    row.attribute("turn").set_value("10 20 0");
+    const auto now = x4::moved_tracks(game, *doc);
+    CHECK_EQ(now.size(), game.size());
+    CHECK(near(now[0].duration, 3) && near(now[0].keys[0].back().time, 3) && near(now[0].keys[0].back().value[1], -4) && near(now[0].keys[0].front().value[1], 0));
+    CHECK(near(now[1].keys[0].front().value[1], -4) && near(now[2].duration, 2) && near(now[2].keys[0].front().value[1], -4) && near(now[2].keys[0].back().value[1], 0));
+    CHECK(x4::write_ani({now[3]}) == x4::write_ani({game[3]}));
+    x4::set_motion_frames(c.first_child(), was.first_child(), *doc, game);
+    auto frames = [&](const char* name) {
+        auto a = c.select_node((std::string("//animation[@name='") + name + "']").c_str()).node();
+        return std::pair(a.attribute("start").as_int(), a.attribute("end").as_int());
+    };
+    CHECK(frames("landinggears_activating") == std::pair(0, 90) && frames("landinggears_active") == std::pair(91, 92));
+    CHECK(frames("landinggears_deactivating") == std::pair(93, 153) && frames("other") == std::pair(160, 170));
+    const auto again = x4::motion_document(c.first_child(), x4::read_ani(x4::write_ani(now)), game);
+    auto r = again->first_child().first_child();
+    CHECK(near(r.attribute("there").as_float(), 3) && near(r.attribute("y").as_float(), -4) && std::string(r.attribute("turn").value()) == "10 20 0");
+    row.attribute("there").set_value("nothing");
+    bool threw = false;
+    try { x4::moved_tracks(game, *doc); } catch (const x4::Error&) { threw = true; }
+    CHECK(threw);
 }
 
 TEST(model_inside_view) {
