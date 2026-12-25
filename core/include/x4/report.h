@@ -58,8 +58,11 @@ struct Finding {
     std::string kind, id, name;  // the entity
     Message message;
     std::string label;           // of the field it is about, a catalog key; may be empty
+    std::size_t uses = 0;        // of something removed: how many still name it
 };
-std::vector<Finding> find_gaps(const EntityStore& store, int lang);
+// `scripts`: how many scripts lose something with an entity; without it only the libraries are looked through
+using ScriptsNaming = std::function<std::size_t(const std::string& kind, const std::string& id)>;
+std::vector<Finding> find_gaps(const EntityStore& store, int lang, const ScriptsNaming& scripts = {});
 
 // two clusters in one place of the map, or one given twice: most often two mods that do not know each other
 struct ClusterClash {

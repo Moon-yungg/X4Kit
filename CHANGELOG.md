@@ -3,6 +3,17 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.14]
+
+- Before you delete something, X4Kit shows what still names it: ships, wares, jobs, game starts, missions and more, by name, each
+  a link to its page. The red warning comes only when something really loses by it.
+- Ships, weapons and modules say what stays: the model remains in the game, and jobs or missions that name it can still use it.
+- Every page ends with one card "Used by": ships, wares, jobs, scripts and all else that names it, with icon and kind, to filter by
+  kind and to open. It takes the place of "Used in scripts". What stands only in the game's files is one folded line.
+- The mod check reports what your mod removed and other things still name.
+- Deleting a cluster names the clusters its gates lead to and the things of your own mod in it, not only their number.
+- A mission whose mod does not bring the text of its name is called by its script instead of "=ReadText999840-811110=".
+
 ## [0.9.13]
 
 - Imported ships can have moving parts of your own: folding wings, a ramp, a turning dish. Choose when an animation of your file

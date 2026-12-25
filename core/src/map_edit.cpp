@@ -378,17 +378,7 @@ public:
     }
 
     // a cluster with its sectors and their zones, lower case
-    std::vector<std::string> places_in(const std::string& cluster_macro) {
-        std::vector<std::string> out = {lower(cluster_macro)};
-        for (auto s : look(cluster_macro).child("connections").children("connection")) {
-            if (std::string_view(s.attribute("ref").value()) != "sectors") continue;
-            const std::string sector = s.child("macro").attribute("ref").value();
-            out.push_back(lower(sector));
-            for (auto z : look(sector).child("connections").children("connection")) out.push_back(lower(z.child("macro").attribute("ref").value()));
-        }
-        std::erase(out, "");
-        return out;
-    }
+    std::vector<std::string> places_in(const std::string& macro) { return map_places(store_, macro); }
 
     void drop_sector(const std::string& sector_macro) {
         const auto place = find_sector(sector_macro);
@@ -688,6 +678,40 @@ void put_back_with_cluster(const EntityStore& store, const pugi::xml_node& conne
     files = std::move(e.files);
 }
 
+std::vector<std::string> map_places(const EntityStore& store, std::string_view macro) {
+    // (needs no open project; the index may route a sector to a file without it: file_of)
+    std::shared_ptr<const pugi::xml_document> doc;
+    auto look = [&](const std::string& name) {
+        std::set<std::string> tried;
+        if (const auto m = store.index().macros.resolve(name); m && m->exists) {
+            doc = store.document(m->path);
+            tried.insert(m->path);
+            for (auto x : doc->document_element().children("macro"))
+                if (same(x.attribute("name").value(), name)) return x;
+        }
+        for (auto& e : store.index().macros.entries()) {
+            if (!e.exists || e.path.find("maps/xu_ep2_universe/") == std::string::npos || !tried.insert(e.path).second) continue;
+            doc = store.document(e.path);
+            for (auto x : doc->document_element().children("macro"))
+                if (same(x.attribute("name").value(), name)) return x;
+        }
+        return pugi::xml_node();
+    };
+    std::vector<std::string> out = {lower(macro)};
+    const auto place = look(std::string(macro));
+    const auto place_doc = doc;  // (held while its nodes are walked)
+    const bool cluster = std::string_view(place.attribute("class").value()) != "sector";
+    for (auto s : place.child("connections").children("connection")) {
+        if (cluster && std::string_view(s.attribute("ref").value()) != "sectors") continue;
+        const std::string inner = s.child("macro").attribute("ref").value();
+        out.push_back(lower(inner));
+        if (cluster)
+            for (auto z : look(inner).child("connections").children("connection")) out.push_back(lower(z.child("macro").attribute("ref").value()));
+    }
+    std::erase(out, "");
+    return out;
+}
+
 ClusterUses cluster_uses(const EntityStore& store, std::string_view which, int lang) {
     Editor e(store);
     ClusterUses out;
@@ -704,7 +728,7 @@ ClusterUses cluster_uses(const EntityStore& store, std::string_view which, int l
     if (out.connection.empty()) throw MessageError({L("This cluster is not on the map of the main game."), {}});
     auto name_of = [&](const char* kind, const std::string& id) {
         const auto d = store.read(*find_entity_kind(kind), id, lang);
-        return ClusterUses::Named{id, d && !d->summary.name.empty() ? d->summary.name : id};
+        return ClusterUses::Named{id, d && !d->summary.name.empty() ? d->summary.name : id, kind};
     };
     out.name = name_of("cluster", out.macro).name;
     out.owner = e.brought_by(kGalaxyFile, out.connection).value_or("");
@@ -714,8 +738,11 @@ ClusterUses cluster_uses(const EntityStore& store, std::string_view which, int l
         const auto [from, to] = joined(c);
         if (same(from, out.connection) == same(to, out.connection)) continue;
         ++out.gates;
-        elsewhere.emplace(lower(same(from, out.connection) ? to : from), 0);
-        if (!named(g_before, "connection", "name", c.attribute("name").value())) ++out.own;
+        const auto there = lower(same(from, out.connection) ? to : from);
+        const auto at = clusters.find(there);
+        const auto other = at == clusters.end() ? ClusterUses::Named{there, there, "cluster"} : name_of("cluster", at->second);
+        if (elsewhere.emplace(there, 0).second) out.neighbours.push_back(other);
+        if (!named(g_before, "connection", "name", c.attribute("name").value())) out.own.push_back(other);
     }
     for (auto c : g.children("connection")) {
         const auto [from, to] = joined(c);
@@ -730,7 +757,7 @@ ClusterUses cluster_uses(const EntityStore& store, std::string_view which, int l
     auto here = [&](std::string_view macro) { return std::count(places.begin(), places.end(), lower(macro)) > 0; };
     for (auto& p : places) {
         out.keys.push_back("macro." + p);
-        if (p != places[0] && e.own_place(p) && std::string_view(e.look(p).attribute("class").value()) == "sector") ++out.own;
+        if (p != places[0] && e.own_place(p) && std::string_view(e.look(p).attribute("class").value()) == "sector") out.own.push_back(name_of("sector", e.look(p).attribute("name").value()));
     }
     if (store.exists(kGodFile)) {
         const auto god = store.document(kGodFile), god_before = store.document(kGodFile, false);
@@ -738,7 +765,7 @@ ClusterUses cluster_uses(const EntityStore& store, std::string_view which, int l
             if (!here(s.child("location").attribute("macro").value())) continue;
             const std::string id = s.attribute("id").value();
             out.stations.push_back(name_of("startstation", id));
-            if (!named(god_before->document_element().child("stations"), "station", "id", id)) ++out.own;
+            if (!named(god_before->document_element().child("stations"), "station", "id", id)) out.own.push_back(out.stations.back());
         }
     }
     if (store.exists("libraries/jobs.xml"))

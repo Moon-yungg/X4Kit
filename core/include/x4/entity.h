@@ -261,6 +261,19 @@ struct ProjectChange {
     std::string where;              // of a mission: which step
 };
 
+// what names an entity, elsewhere in the game's files (the scripts: ScriptStore::uses)
+struct EntityUse {
+    std::string kind, id, name;  // who does; empty kind: no kind describes it, `id` is what the file calls it
+    std::string path;            // the file
+    bool by_macro = false;       // by its macro only: goes on working while the macro is there (EntityUses::macro_stays)
+    bool page = false;           // it has a page of its own
+    bool minor = false;          // advertising signs, colours of clothes, who stands around: nobody misses it, no reason to warn
+};
+struct EntityUses {
+    std::vector<EntityUse> uses;  // by kind, then by name
+    bool macro_stays = false;     // removing it leaves its model and values in the game: only its ware goes
+};
+
 // Reads and edits entities of one pair of game views. Thread-safe; merged documents are kept while the store lives.
 class EntityStore {
 public:
@@ -293,6 +306,10 @@ public:
     // after a reload: the documents `before` has read that are still the same (the game's own, and those the project
     // touches neither then nor now), so that a save does not read them all anew
     void take_over(const EntityStore& before);
+
+    // What names an entity; also one that the project has removed. Reads the libraries and all macros at the first call
+    // (about a second), after a save only the changed ones. `kind`: also "character" (`id`: its macro)
+    EntityUses uses(std::string_view kind, std::string_view id, int lang) const;
 
     // everything the project's patches change, in entity terms where a kind describes the file
     std::vector<ProjectChange> project_changes(int lang) const;
@@ -342,6 +359,13 @@ public:
     EditedFiles put_back(const EntityKind& kind, std::string_view id) const;
 
 private:
+    struct FileUses;
+    struct UsesIndex {
+        std::map<std::string, std::shared_ptr<const FileUses>> files;
+        std::map<std::string, std::pair<const EntityKind*, std::string>> by_macro;  // lower case
+    };
+    std::shared_ptr<const FileUses> read_uses(const std::string& path) const;
+    std::shared_ptr<const UsesIndex> uses_index() const;
     void edit_into(EditedFiles& files, const EntityKind& kind, std::string_view id, const std::vector<EntityChange>& changes, int lang) const;
     bool same_without_project(const std::string& path) const;
     pugi::xml_node find_row(const pugi::xml_document& doc, const EntityKind& kind, std::string_view id) const;
@@ -370,6 +394,9 @@ private:
     using RowsByValue = std::map<std::string, pugi::xml_node>;
     mutable std::map<std::pair<std::string, std::string>, std::shared_ptr<const RowsByValue>> by_value_;
     mutable std::shared_ptr<const std::vector<OrderInfo>> orders_;
+    mutable std::mutex uses_mutex_;
+    mutable std::shared_ptr<const UsesIndex> uses_;
+    mutable std::map<std::string, std::shared_ptr<const FileUses>> known_uses_;  // taken over, until the index is made
 };
 
 // one value at a simple path below an element ("price/@min", "production[@method='default']/@time", "text()"; a step

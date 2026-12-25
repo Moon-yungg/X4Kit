@@ -161,7 +161,7 @@ function ScriptDocument({ id }: { id: string }) {
     },
   };
   const removeOwn = async () => {
-    if (!(await askRemoval(summary.name))) return;
+    if (!(await askRemoval(summary.name, { kind: "script", id }))) return;
     await untilReloaded(doc, () => request("mission.remove", { id })).then(() => {
       discard(doc);
       closeDocument(doc);

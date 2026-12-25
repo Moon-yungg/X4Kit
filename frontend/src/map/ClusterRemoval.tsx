@@ -1,20 +1,20 @@
 // Deleting a cluster that is not one's own: what hangs on it, said loudly, and nothing happens before that is ticked off
 import { useEffect, useState } from "react";
 import { request } from "../bridge";
-import { showNumber } from "../entities/fields";
+import { countUses, entityItem, scriptItem, UseGroups, type UseGroup } from "../entities/uses";
 import { gameLanguage, gameState } from "../game";
 import { t } from "../i18n";
-import { Glyph, glyph } from "../icons";
+import { Glyph } from "../icons";
 import { fail } from "../shell/documents";
 import { askForMod } from "../shell/ModDialogs";
+import { DangerBox } from "../shell/questions";
 import { untilReloaded } from "../shell/reload";
-import { Button, Checkbox, Dialog, plainText, Skeleton, toast } from "../ui";
-import "./map.css";
+import { Button, Checkbox, Dialog, Skeleton, toast } from "../ui";
 
-interface Named { id: string; name: string; nameKey?: boolean }
+interface Named { id: string; name: string; kind: string; nameKey?: boolean }
 interface Uses {
   pending?: boolean;  // the scripts are still being read
-  connection: string; name: string; gates: number; own: number;
+  connection: string; name: string; gates: number; neighbours: Named[]; own: Named[];
   cutOff: Named[]; begin: Named[]; starts: Named[]; scripts: Named[]; stations: Named[]; jobs: Named[];
 }
 
@@ -49,45 +49,25 @@ export function ClusterRemoval({ cluster, name, doc, onDone, onClose }: { cluste
       fail(e as Error);
     }
   };
-  const groups: [string, Named[] | number][] = uses ? [
-    [t("Game starts that begin here"), uses.begin],
-    [t("Missions and scripts that name it"), uses.scripts],
-    [t("Clusters that lose their only connection"), uses.cutOff],
-    [t("Things of your own mod, deleted for good"), uses.own],
-    [t("Stations that go with it"), uses.stations],
-    [t("Gates that go with it"), uses.gates],
-    [t("Jobs whose ships belong here"), uses.jobs],
-    [t("Game starts that name it"), uses.starts],
-  ] : [];
+  const things = (label: string, all: Named[], count?: number): UseGroup => ({ label, count, items: all.map((x) => entityItem(x.kind, x)) });
+  const groups: UseGroup[] = uses ? [
+    things(t("Game starts that begin here"), uses.begin),
+    { label: t("Missions and scripts that name it"), pending: uses.pending, items: uses.scripts.map(scriptItem) },
+    things(t("Clusters that lose their only connection"), uses.cutOff),
+    things(t("Things of your own mod, deleted for good"), uses.own),
+    things(t("Stations that go with it"), uses.stations),
+    things(t("Clusters the gates that go with it lead to"), uses.neighbours),
+    things(t("Jobs whose ships belong here"), uses.jobs),
+    things(t("Game starts that name it"), uses.starts),
+  ].filter((g) => g.pending || countUses([g])) : [];
   return (
     <Dialog title={t("Delete the cluster %1?", name)} role="alertdialog" onClose={busy ? null : onClose}
       footer={<>
         <Button autoFocus onClick={onClose} disabled={busy}>{t("Cancel")}</Button>
         <Button variant="danger" icon={Glyph.Delete} data-delete-cluster disabled={!sure || busy || !uses || uses.pending} onClick={() => void remove()}>{t("Delete cluster")}</Button>
       </>}>
-      <div className="cluster-danger" role="alert">
-        <span className="ui-glyph" aria-hidden="true">{glyph(Glyph.Warning)}</span>
-        <div>
-          <div className="cluster-danger-title">{t("This can break the game")}</div>
-          <p>{t("Without this cluster, missions can get stuck, game starts can fail and ships can be missing. Try it with a new game, not with a saved game you want to keep.")}</p>
-        </div>
-      </div>
-      {error ? <p className="form-note">{t(error)}</p> : !uses ? <Skeleton /> : (
-        <div className="cluster-uses">
-          {groups.map(([label, all]) => {
-            const count = typeof all === "number" ? all : all.length;
-            if (label === groups[1][0] && uses.pending) return <div key={label} className="cluster-use"><span>{label}</span><span className="map-count">{"\u2026"}</span></div>;
-            if (!count) return null;
-            if (typeof all === "number") return <div key={label} className="cluster-use"><span>{label}</span><span className="map-count">{showNumber(count)}</span></div>;
-            return (
-              <details key={label}>
-                <summary className="cluster-use"><span><span className="ui-glyph" aria-hidden="true">{glyph(Glyph.ChevronRight)}</span>{label}</span><span className="map-count">{showNumber(count)}</span></summary>
-                <ul>{all.map((x) => <li key={x.id} title={x.id}>{x.nameKey ? t(x.name) : plainText(x.name)}</li>)}</ul>
-              </details>
-            );
-          })}
-        </div>
-      )}
+      <DangerBox text={t("Without this cluster, missions can get stuck, game starts can fail and ships can be missing. Try it with a new game, not with a saved game you want to keep.")} />
+      {error ? <p className="form-note">{t(error)}</p> : !uses ? <Skeleton /> : <div className="use-scroll"><UseGroups groups={groups} onOpen={onClose} /></div>}
       {!error && <Checkbox checked={sure} onChange={setSure} disabled={busy} label={t("I understand that this can break missions, game starts and saved games")} />}
     </Dialog>
   );

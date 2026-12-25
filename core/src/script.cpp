@@ -9,6 +9,8 @@
 #include "project_text.h"
 #include "script_parts.h"
 #include "x4/error.h"
+#include "x4/entity.h"
+#include "x4/map_edit.h"
 #include "x4/message.h"
 #include "x4/md5.h"
 
@@ -181,6 +183,7 @@ namespace {
 constexpr std::pair<const char*, const char*> kPrefixes[] = {
     {"faction", "faction"}, {"race", "race"}, {"sector", "macro"}, {"cluster", "macro"}, {"job", "job"}, {"traffic", "job"},
     {"gamestart", "gamestart"}, {"stationplan", "stationplan"}, {"startstation", "startstation"},
+    {"loadout", "loadout"}, {"people", "people"}, {"droplist", "droplist"}, {"role", "role"},
 };
 }  // namespace
 
@@ -295,12 +298,16 @@ std::vector<std::string> ScriptStore::keys_of(std::string_view kind, std::string
     if (!k) return keys;
     if (k->file == "libraries/wares.xml") {
         keys.push_back("ware." + std::string(id));
-        if (game_->find(k->file)) {
-            auto row = missions_->document(k->file)->document_element().find_child_by_attribute("ware", "id", std::string(id).c_str());
+        for (const bool now : {true, false}) {  // (one the project has removed: as the game has it)
+            if (!(now ? game_ : base_)->find(k->file)) continue;
+            const auto wares = missions_->document(k->file, now);
+            const auto row = wares->document_element().find_child_by_attribute("ware", "id", std::string(id).c_str());
+            if (!row) continue;
             if (std::string ref = row.child("component").attribute("ref").value(); !ref.empty()) {
                 keys.push_back("macro." + lower(ref));
                 *macro = ref;
             }
+            break;
         }
         return keys;
     }
@@ -381,6 +388,23 @@ std::optional<ScriptUses> ScriptStore::uses(std::string_view kind, std::string_v
     std::string macro;
     const auto keys = keys_of(kind, id, &macro);
     return uses_of(keys, macro, lang, wait);
+}
+
+std::optional<std::vector<EntityScriptUse>> scripts_of(const ScriptStore& scripts, const EntityStore& store, std::string_view kind, std::string_view id,
+                                                        bool macro_stays, int lang, bool wait) {
+    const bool place = kind == "cluster" || kind == "sector";
+    std::vector<std::string> keys;
+    if (place)
+        for (auto& p : map_places(store, id)) keys.push_back("macro." + p);
+    auto found = place ? scripts.naming(keys, lang, wait) : scripts.uses(kind, id, lang, wait);
+    if (!found) return std::nullopt;
+    std::vector<EntityScriptUse> out;
+    for (auto& u : found->scripts) {
+        if (kind == "script" && u.script.id == normalize_path(id)) continue;  // (its cues name each other)
+        const bool lasts = macro_stays && std::all_of(u.keys.begin(), u.keys.end(), [](auto& k) { return k.starts_with("macro."); });
+        out.push_back({std::move(u), !lasts});
+    }
+    return out;
 }
 
 std::optional<ScriptUses> ScriptStore::uses_of(const std::vector<std::string>& keys, const std::string& macro, int lang, bool wait) const {

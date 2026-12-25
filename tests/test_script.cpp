@@ -93,7 +93,7 @@ struct World {
             in.push_back({path, root / src});
         };
         add("md/story_test.xml", kStory);
-        add("md/setup.xml", "<mdscript name='Setup'><cues><cue name='Start'/></cues></mdscript>");
+        add("md/setup.xml", "<mdscript name='Setup'><cues><cue name='Start'><actions><loadout ref='big_guns'/><people ref='crew'/><drop ref='loot'/><person role='pilot'/><other ref='no_guns'/></actions></cue></cues></mdscript>");
         add("aiscripts/order.get.xml", "<aiscript name='order.get'><attention><actions><find ware='ware.energy' job=\"'argon_job'\"/></actions></attention></aiscript>");
         add("t/0001-l044.xml", "<language id='44'><page id='100'><t id='1'>Hello</t></page></language>");
         add("libraries/wares.xml", "<wares><ware id='energy' name='Energy' transport='container'/><ware id='sat' name='Satellite' transport='equipment' tags='equipment satellite'><component ref='sat_macro'/></ware></wares>");
@@ -188,6 +188,15 @@ TEST(script_names_in_an_expression) {
     CHECK_EQ(keys(x4::script_literals("{1001, 2} + readtext.{20}.{3}")), std::string("{1001,2} {20,3}"));
     auto l = x4::script_literals("x == md.Setup.Start");
     CHECK(l.size() == 1 && l[0].pos == 5 && l[0].len == 14);
+}
+
+// plain ids, only where their element says what they are
+TEST(script_names_by_id) {
+    World w;
+    auto s = w.store();
+    const std::pair<const char*, const char*> named[] = {{"loadout", "big_guns"}, {"people", "crew"}, {"droplist", "loot"}, {"role", "pilot"}};
+    for (auto& [kind, id] : named) CHECK_EQ(s.uses(kind, id, x4::kEnglish)->scripts.size(), std::size_t(1));
+    CHECK(s.uses("loadout", "no_guns", x4::kEnglish)->scripts.empty());
 }
 
 TEST(script_analysis) {

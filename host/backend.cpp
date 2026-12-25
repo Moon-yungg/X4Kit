@@ -671,6 +671,18 @@ json Backend::handle(const std::string& method, const json& params) {
                 reload(false);
                 return json::array();
             }
+    if (method == "entity.uses") {  // for the page and before something is removed; the page asks again while the scripts are read
+        const auto store = entities(v, project ? project->id : std::string());
+        const auto kind = params.value("kind", std::string()), id = params.value("id", std::string());
+        const int lang = params.value("lang", x4::kEnglish);
+        const auto all = store->uses(kind, id, lang);
+        json uses = json::array(), scripts = json::array();
+        for (auto& u : all.uses) uses.push_back({{"kind", u.kind}, {"id", u.id}, {"name", u.name}, {"path", u.path}, {"page", u.page}, {"breaks", !u.minor && !(u.by_macro && all.macro_stays)}, {"minor", u.minor}});
+        const auto named = x4::scripts_of(*script_store(missions(v, project ? project->id : std::string())), *store, kind, id, all.macro_stays, lang, false);
+        if (named)
+            for (auto& s : *named) scripts.push_back({{"id", s.use.script.id}, {"name", s.use.script.name}, {"nameKey", s.use.script.name_key}, {"breaks", s.breaks}});
+        return {{"macroStays", all.macro_stays}, {"uses", std::move(uses)}, {"scripts", std::move(scripts)}, {"pending", !named}};
+    }
     if (method.starts_with("entity.")) {
         auto store = entities(v, project ? project->id : std::string());
         return handle_entity(*store, [&](const x4::EditedFiles& files) {
@@ -999,11 +1011,17 @@ json Backend::handle(const std::string& method, const json& params) {
                                 {"message", {{"text", c.message.text}, {"args", c.message.args}}}});
         const auto store = entities(v, project->id);
         const int lang = params.value("lang", x4::kEnglish);
+        const auto scripts = script_store(missions(v, project->id));
+        const auto breaking = [&](const std::string& kind, const std::string& id) {
+            // (what is removed has no macro left to be named by)
+            const auto all = x4::scripts_of(*scripts, *store, kind, id, true, lang);
+            return static_cast<std::size_t>(std::count_if(all->begin(), all->end(), [](auto& u) { return u.breaks; }));
+        };
         auto& order = fs.load_order();
         auto pos = std::find_if(order.begin(), order.end(), [&](auto& e) { return e.id == project->id; });
         return {{"loadPosition", pos - order.begin() + 1}, {"loadCount", order.size()}, {"applied", applied},
                 {"errors", errors}, {"ownFiles", own}, {"files", files}, {"overlaps", overlaps}, {"problems", problems},
-                {"findings", findings_json(x4::find_gaps(*store, lang))}, {"clashes", clashes_json(x4::cluster_clashes(*store, lang), fs)}};
+                {"findings", findings_json(x4::find_gaps(*store, lang, breaking))}, {"clashes", clashes_json(x4::cluster_clashes(*store, lang), fs)}};
     }
     if (method == "project.install") {
         // pack into X4Kit's own build folder, then copy into the extensions folder the user picked (install only

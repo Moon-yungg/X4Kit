@@ -262,4 +262,13 @@ private:
     mutable std::shared_ptr<const Index> index_;
 };
 
+// The scripts that name an entity, and which of them that breaks when it is removed (one that names only the macro of a ship
+// goes on while the game has that: EntityUses::macro_stays). nullopt as ScriptStore::uses
+struct EntityScriptUse {
+    ScriptUse use;
+    bool breaks = true;
+};
+std::optional<std::vector<EntityScriptUse>> scripts_of(const ScriptStore& scripts, const EntityStore& store, std::string_view kind, std::string_view id,
+                                                        bool macro_stays, int lang, bool wait = true);
+
 }  // namespace x4

@@ -9,7 +9,7 @@ import { t } from "../i18n";
 import { Glyph } from "../icons";
 import { shortcutText } from "../shell/commands";
 import { fail, saveDocument } from "../shell/documents";
-import { askRemoval } from "../shell/questions";
+import { askRemoval, askTakeOut } from "../shell/questions";
 import { reading, untilReloaded, useWorking } from "../shell/reload";
 import { closeDocument, openDocument, pinDocument } from "../shell/workbench";
 import { Button, Checkbox, cx, Dialog, EmptyState, ErrorState, GameText, IconButton, plainText, Section, Skeleton, Spinner, TextField, toast, Toolbar, ToolbarSpacer, ToolbarText } from "../ui";
@@ -26,7 +26,7 @@ import { PaintPreview } from "./paint";
 import { rangeOf } from "./RangeWidget";
 import { shotFieldShown } from "./ShotWidget";
 import { Cards } from "./Cards";
-import { UsedInScripts } from "../scripts/UsedInScripts";
+import { UsedBy } from "./uses";
 
 // three.js loads with the first ship that is opened
 const ModelView = lazy(() => import("../ModelView"));
@@ -171,7 +171,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
     return (
       <EmptyState icon={Glyph.Delete} title={t("%1 is removed from the game by your mod", gone.name)} text={t("Restored, it is again as the game has it.")}
         action={working ? undefined : { label: t("Restore"), icon: Glyph.Undo, onClick: () => void restore(kindId, id, gone.name) }}>
-        {working && <Spinner />}
+        {working ? <Spinner /> : <UsedBy kind={kindId} id={id} />}
       </EmptyState>
     );
   if (missing) return <ErrorState title={t("%1 is not in the game any more", id)} error={t("It may belong to an extension that is switched off.")} />;
@@ -198,7 +198,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
   const labelOf = (key: string) => kind.sections.flatMap((s) => s.fields).find((f) => f.key === key)?.label ?? key;
   // "entity.revert" takes back every change; of a copy or a new item nothing is left then, so that asks first
   const remove = async () => {
-    if (added && !(await askRemoval(name))) return;
+    if (added && !(await askRemoval(name, { kind: kindId, id }))) return;
     try {
       await untilReloaded(doc, () => request("entity.revert", { kind: kindId, id, lang: gameLanguage() }));
     } catch (e) {
@@ -207,6 +207,13 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
     discard(doc);
     if (added) closeDocument(doc);
     toast(added ? t("%1 was removed from your mod", name) : t("%1 is back to the game's own", name), { severity: "success" });
+  };
+  const takeOut = async () => {
+    if (!(await askTakeOut(name, { kind: kindId, id }))) return;
+    await untilReloaded(doc, () => request("entity.remove", { kind: kindId, id, lang: gameLanguage() })).then(() => {
+      discard(doc);
+      toast(t("%1 is removed from the game", name), { severity: "success" });
+    }, fail);
   };
   // a name that is emptied is not taken (fields.tsx): said, as the old one comes back
   const emptied = (e: SyntheticEvent) => {
@@ -229,7 +236,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
         <Button icon={Glyph.Duplicate} variant="quiet" disabled={!project || dirty || working} onClick={() => setDialog("duplicate")}>{t("Duplicate")}</Button>
         {!added && changed && <Button icon={Glyph.Reset} variant="quiet" disabled={!project || dirty || working} onClick={() => void remove()}>{t("Reset to game")}</Button>}
         {(added || !fixedPlaces.has(kindId)) && (
-          <Button icon={Glyph.Delete} variant="quiet" disabled={!project || dirty || working} onClick={() => (added ? void remove() : setDialog("remove"))}>{added ? t("Remove from mod") : t("Remove from the game")}</Button>
+          <Button icon={Glyph.Delete} variant="quiet" disabled={!project || dirty || working} onClick={() => void (added ? remove() : takeOut())}>{added ? t("Remove from mod") : t("Remove from the game")}</Button>
         )}
         {!added && kindId === "cluster" && <Button icon={Glyph.Delete} variant="quiet" disabled={!project || dirty || working} onClick={() => setDialog("remove")}>{t("Delete cluster")}</Button>}
         <IconButton icon={Glyph.Code} label={t("What gets written")} onClick={() => setDialog("patch")} />
@@ -281,25 +288,12 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
             );
           })}
           {kindId === "job" && <JobShips values={{ faction: value("faction"), ship_faction: value("ship_faction"), ship_tags: value("ship_tags"), ship_size: value("ship_size") }} />}
-          <UsedInScripts kind={kindId} id={id} />
+          <UsedBy kind={kindId} id={id} />
         </Cards>
         </EntityPlace.Provider>
       </div></Refused.Provider>
       {dialog === "remove" && kindId === "cluster" && (
         <ClusterRemoval cluster={id} name={plainText(name)} doc={doc} onClose={() => setDialog("")} onDone={() => (discard(doc), closeDocument(doc))} />
-      )}
-      {dialog === "remove" && kindId !== "cluster" && (
-        <Dialog title={t("Remove %1 from the game?", name)} role="alertdialog" size="narrow" onClose={() => setDialog("")}
-          footer={<><Button onClick={() => setDialog("")}>{t("Cancel")}</Button><Button variant="primary" onClick={() => {
-            setDialog("");
-            untilReloaded(doc, () => request("entity.remove", { kind: kindId, id, lang: gameLanguage() })).then(() => {
-              discard(doc);
-              toast(t("%1 is removed from the game", name), { severity: "success" });
-            }, fail);
-          }}>{t("Remove")}</Button></>}>
-          <p>{t("With your mod switched on, the game no longer has it. If something else in the game still needs it, such as a recipe, a ship or a mission, there can be errors.")}</p>
-          <p className="form-note">{t("You can restore it at any time: in the list under \u201cRemoved by your mod\u201d or in \u201cMy mod\u201d.")}</p>
-        </Dialog>
       )}
       {dialog === "duplicate" && <DuplicateDialog kind={kindId} entity={entity} onClose={() => setDialog("")} />}
       {dialog === "patch" && <PatchDialog kind={kindId} id={id} changes={draft.changes} onClose={() => setDialog("")} />}

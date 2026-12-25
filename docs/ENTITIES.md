@@ -223,6 +223,25 @@ Changing a job's faction offers to change "Ship design of", "Owner" and "In spac
 Civilian traffic (`traffic`, 69 jobs with `<masstraffic>`) is a kind of its own: it has a ship group of `libraries/ships.xml`
 instead of a ship, and places down to a single module.
 
+## What hangs on an entity
+
+`EntityStore::uses(kind, id, lang)` (`core/src/uses.cpp`; CLI `entity <kind> <id> --uses`, host and MCP `entity.uses`) lists what names an
+entity: other entities, rows of files no kind describes, and with `scripts_of` the missions and scripts. The index behind it reads the
+libraries and the macro files once (about a second), is kept, and takes over the unchanged files after a save.
+
+- Which attribute names what comes from the forms' reference fields and the table `kRules`; an id counts only where its kind is meant
+  (the faction `argon` is not the race `argon`). Pictures, sounds, effects and the lists for old saved games are left out.
+- **Breaks or stays.** Taking a ship, weapon or module of the game out removes its ware only; the macro stays (`macro_stays`), so ship
+  groups, loadouts and scripts that name the macro go on working. A macro of the project's own goes with it, and those break.
+- **Minor** (`EntityUse::minor`): advertising signs, clothes, who stands around. Listed, never a reason to warn.
+- Removing an entity, a mission or a script asks with that list (`shell/questions.tsx`, `entities/uses.tsx`; not yet own NPCs, windows and menus); the red box and its checkbox come only when something
+  breaks. Each page ends with the card "Used by": one
+  list of entities and scripts with icon and kind, filtered by kind. Rows without a page of their own are one folded line, "Other game data".
+- The mod check reports each removed entity that is still named, once, with the number (docs/REPORTS.md).
+
+What the game does with a name that leads nowhere is mostly to log it and leave the entry out (messages in the exe); not tried in the
+running game.
+
 ## Adding a kind
 
 Kinds are data in `core/src/entities/*.cpp` (`x4/entity.h` explains each member): file, row XPath, name, icon, group
@@ -257,7 +276,7 @@ schemas, the values of all entries and the game's own menus; the few that are gu
 rests on the name; the sign beside it appears only with the mouse over the row, so a long form stays quiet.
 `entity --kinds` lists them, `--coverage` what no form reaches.
 
-Under every form stands which scripts name the thing ("Used in scripts", SCRIPTS.md).
+The scripts that name the thing stand in the card "Used by" under every form (SCRIPTS.md).
 
 The game's basic lists are in `core/src/entities/masterdata.cpp` (colours, loot, discounts and commissions, equipment
 modifications, paints, ship selections, crews, roles, posts, kinds of rooms and what they are drawn from) and `universe.cpp` (`regionyield`). Each stands in the area

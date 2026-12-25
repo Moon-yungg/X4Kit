@@ -473,7 +473,30 @@ const std::set<std::string_view> kSold = {"ship", "weapon", "shield", "engine", 
 
 }  // namespace
 
-std::vector<Finding> find_gaps(const EntityStore& store, int lang) {
+// what the project took out while others still name it
+static void find_left_behind(const EntityStore& store, int lang, const ScriptsNaming& scripts, const std::vector<ProjectChange>& changes, std::vector<Finding>& out) {
+    std::set<std::pair<std::string, std::string>> seen;
+    for (auto& c : changes) {
+        if (c.action != "removed" || !seen.emplace(c.kind, c.id).second) continue;
+        std::string kind = c.kind, id = c.id;
+        if (kind == "clusterposition") {  // the cluster at that place
+            const auto galaxy = store.document("maps/xu_ep2_universe/galaxy.xml", false);
+            kind = "cluster";
+            id.clear();  // (compared, not put into an XPath: a name may hold a quote)
+            for (auto n : galaxy->select_nodes("//connection"))
+                if (c.id == n.node().attribute("name").value()) id = n.node().child("macro").attribute("ref").value();
+            if (id.empty()) continue;
+        }
+        if (!find_entity_kind(kind)) continue;
+        const auto all = store.uses(kind, id, lang);
+        std::size_t n = 0;
+        for (auto& u : all.uses) n += !u.minor && !(u.by_macro && all.macro_stays);
+        if (scripts) n += scripts(kind, id);
+        if (n) out.push_back({true, kind, id, c.name, {L("Your mod removes it, but other things still name it."), {}}, {}, n});
+    }
+}
+
+std::vector<Finding> find_gaps(const EntityStore& store, int lang, const ScriptsNaming& scripts) {
     std::vector<Finding> out;
     if (store.project().empty()) return out;
     const auto texts = own_texts(store);
@@ -511,7 +534,9 @@ std::vector<Finding> find_gaps(const EntityStore& store, int lang) {
         return lost;
     };
     std::set<std::pair<std::string, std::string>> seen;
-    for (auto& change : store.project_changes(lang)) {
+    const auto changes = store.project_changes(lang);
+    find_left_behind(store, lang, scripts, changes, out);
+    for (auto& change : changes) {
         auto kind = find_entity_kind(change.kind);
         if (!kind || kind->lookup || change.action == "removed" || !seen.emplace(change.kind, change.id).second) continue;
         std::optional<EntityData> d;

@@ -621,6 +621,11 @@ void EntityStore::take_over(const EntityStore& before) {
         // (one the project did not touch is the game's own; when it does now, it is what to compare with)
         if (!key.second) documents_.emplace(key, doc);
         else if (before.same_without_project(key.first)) documents_.emplace(std::pair(key.first, same_without_project(key.first)), doc);
+    // (when the other one is still reading them, this one reads them itself)
+    std::scoped_lock own(uses_mutex_);
+    if (std::unique_lock theirs(before.uses_mutex_, std::try_to_lock); theirs && !uses_)
+        for (auto& [path, uses] : before.uses_ ? before.uses_->files : before.known_uses_)
+            if (before.same_without_project(path) && same_without_project(path)) known_uses_.emplace(path, uses);
 }
 
 // the rows are plain children of one element ("/wares/ware"), or of several and of any name ("/equipmentmods/*/*")
@@ -876,6 +881,8 @@ std::string EntityStore::readable(std::string_view raw, int lang, bool forms) co
 std::string EntityStore::name_of(const EntityKind& kind, const pugi::xml_node& row, int lang) const {
     auto raw = get_path(row, kind.name).value_or("");
     auto name = raw.empty() ? std::string() : readable(raw, lang);
+    for (auto e : {"\\(", "\\)"})  // (written out in the file itself: "TS1 S-Ship \(Test\)")
+        for (std::size_t at; (at = name.find(e)) != std::string::npos;) name.erase(at, 1);
     if (name.empty() && kind.name_text)
         name = kind.name_text(row, [&](const char* other, std::string_view id) {
             auto k = find_entity_kind(other);

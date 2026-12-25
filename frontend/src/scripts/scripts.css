@@ -89,10 +89,6 @@
 .script-mark { border-bottom: 1px dotted var(--text-disabled); }
 .script-mark-link { border-bottom-color: var(--accent); }
 
-.script-use { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-4) var(--space-12); padding: var(--space-4) var(--space-8); }
-.script-use-cues { flex: 1; min-width: 200px; display: flex; flex-wrap: wrap; gap: 0 var(--space-12); color: var(--text-dim); font-size: var(--font-11); }
-.script-use-count { color: var(--text-dim); font-variant-numeric: tabular-nums; }
-.script-by-class > summary { padding: var(--space-8); color: var(--text-dim); cursor: pointer; }
 @container (max-width: 760px) {
   .script-split { grid-template-columns: minmax(180px, 2fr) minmax(0, 3fr); }
 }

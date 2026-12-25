@@ -102,6 +102,7 @@ entities (wares, ships, factions ... as forms, docs/ENTITIES.md; --lang N names 
   entity <kind> <id> <field>=<value> ...
                                      change them: writes the patches of the one --project
   entity <kind> <id> --duplicate <new id> [--name N] | --remove
+  entity <kind> <id> --uses          what names it, scripts included; breaks: loses something when it is removed
                                      a copy of its own (ships and modules with their own macro), or take it out
   entity --changes                   what the one --project changes, in plain words
 
@@ -2021,6 +2022,21 @@ int cmd_entity(const Args& a) {
         }
         return 0;
     }
+    if (a.has("uses")) {
+        if (a.pos.size() != 3) throw x4::Error("usage: entity <kind> <id> --uses");
+        if (a.pos[1] != "character" && a.pos[1] != "script" && !x4::find_entity_kind(a.pos[1])) throw x4::Error("unknown kind " + a.pos[1]);
+        const int lang = static_cast<int>(number_opt(a, "lang", x4::kEnglish));
+        const ProjectStore opened;
+        const auto all = opened.store->uses(a.pos[1], a.pos[2], lang);
+        auto line = [](bool breaks, const std::string& kind, const std::string& id, const std::string& name) { std::cout << (breaks ? "breaks" : "stays") << "\t" << kind << "\t" << id << "\t" << name << "\n"; };
+        for (auto& u : all.uses) line(!u.minor && !(u.by_macro && all.macro_stays), u.kind.empty() ? u.path : u.kind, u.id, u.name);
+        auto missions = std::make_shared<const x4::MissionStore>(opened.with, opened.without, opened.project, opened.texts);
+        const x4::ScriptStore store(missions, opened.with, opened.without, opened.project, opened.texts);
+        const auto scripts = *x4::scripts_of(store, *opened.store, a.pos[1], a.pos[2], all.macro_stays, lang);
+        for (auto& s : scripts) line(s.breaks, "script", s.use.script.id, s.use.script.name);
+        std::cerr << all.uses.size() << " entities, " << scripts.size() << " scripts\n";
+        return 0;
+    }
     const bool changes = a.has("changes"), whole = a.has("duplicate") || a.has("remove"), save = a.pos.size() > 3 || whole;
     const auto projects = g_fs_options.extension_folders;
     if ((changes || save) && projects.size() != 1) throw x4::Error("this needs exactly one --project <dir>");
@@ -2120,7 +2136,7 @@ int map_edit(const Args& a, int lang) {
     if (what == "remove") return opened.write(x4::remove_place(store, arg(2)));
     if (what == "uses") {
         const auto u = x4::cluster_uses(store, arg(2), lang);
-        std::cout << u.name << "\t" << u.connection << "\t" << (u.owner.empty() ? "the game" : u.owner) << "\ngates\t" << u.gates << "\nof the project\t" << u.own << "\n";
+        std::cout << u.name << "\t" << u.connection << "\t" << (u.owner.empty() ? "the game" : u.owner) << "\ngates\t" << u.gates << "\nof the project\t" << u.own.size() << "\n";
         auto list = [](const char* label, const std::vector<x4::ClusterUses::Named>& all) {
             for (auto& x : all) std::cout << label << "\t" << x.id << "\t" << x.name << "\n";
         };
@@ -2226,8 +2242,13 @@ int cmd_report(const Args& a) {
     }
     if (what == "gaps") {
         if (store.project().empty()) throw x4::Error("report gaps: needs exactly one --project <dir>");
-        const auto found = x4::find_gaps(store, lang);
-        for (auto& f : found) std::cout << (f.serious ? "problem" : "hint") << "\t" << f.kind << "\t" << f.id << "\t" << f.name << "\t" << f.label << "\t" << f.message.str() << "\n";
+        auto missions = std::make_shared<const x4::MissionStore>(opened.with, opened.without, opened.project, opened.texts);
+        const x4::ScriptStore scripts(missions, opened.with, opened.without, opened.project, opened.texts);
+        const auto found = x4::find_gaps(store, lang, [&](const std::string& kind, const std::string& id) {
+            const auto all = x4::scripts_of(scripts, store, kind, id, true, lang);
+            return static_cast<std::size_t>(std::count_if(all->begin(), all->end(), [](auto& u) { return u.breaks; }));
+        });
+        for (auto& f : found) std::cout << (f.serious ? "problem" : "hint") << "\t" << f.kind << "\t" << f.id << "\t" << f.name << "\t" << f.label << "\t" << f.message.str() << (f.uses ? " (" + std::to_string(f.uses) + ")" : "") << "\n";
         std::cerr << found.size() << " findings\n";
         return 0;
     }

@@ -25,7 +25,7 @@ export interface CheckResult {
   ownFiles: number;
   files: { path: string; kind: string; applied: number; errors: number; messages: CheckMessage[]; others: string[] }[];
   overlaps: { kind: string; target: string; earlier: string; later: string; earlierSel: string; laterSel: string }[];
-  findings: { serious: boolean; kind: string; id: string; name: string; label: string; message: { text: string; args: string[] } }[];
+  findings: { serious: boolean; kind: string; id: string; name: string; label: string; uses?: number; message: { text: string; args: string[] } }[];
   clashes: Clash[];
   problems: (
     | { path: string; problem: "missingBase" | "notXml" | "oldResources" }

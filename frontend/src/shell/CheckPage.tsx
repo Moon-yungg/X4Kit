@@ -47,6 +47,7 @@ function FindingGroup({ list }: { list: Finding[] }) {
         <div key={i} className="check-row">
           <EntityIcon kind={f.kind} id={f.id} />
           <EntityLink title={f.id} onClick={() => openDocument(`entity:${f.kind}:${f.id}`)}><GameText text={f.name || f.id} /></EntityLink>
+          {!!f.uses && <span className="check-group-text">{t("Named by: %1", f.uses.toLocaleString(document.documentElement.lang || undefined))}</span>}
           {f.label && <span className="check-group-text">{t(f.label)}</span>}
         </div>
       ))}

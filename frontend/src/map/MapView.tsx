@@ -362,7 +362,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
               onDelete={() => setDeleting(current.cluster)}
               onRemove={(macro) => {
                 const kind = macro === current.cluster.macro ? "cluster" : "sector", name = kind === "cluster" ? current.cluster.name : current.sector.name;
-                void askRemoval(name).then((yes) => {
+                void askRemoval(name, { kind, id: macro }).then((yes) => {
                   if (!yes) return;
                   setSelected("");
                   void change("entity.remove", { kind, id: macro }, t("%1 was removed from your mod", name));

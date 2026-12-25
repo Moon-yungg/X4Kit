@@ -1,0 +1,28 @@
+/* the card on an entity's page: icon and name, the kind in a column of its own */
+.use-table { max-height: calc(var(--space-16) * 30); overflow: auto; }
+.use-rows { position: relative; }
+.use-row { position: absolute; inset: 0 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, 220px); align-items: center; gap: var(--space-12); }
+.use-name { display: flex; align-items: center; gap: var(--space-8); min-width: 0; overflow: hidden; white-space: nowrap; }
+.use-name > .ui-glyph { flex: none; width: 18px; text-align: center; }
+.use-cues { display: flex; gap: var(--space-12); min-width: 0; overflow: hidden; color: var(--text-dim); font-size: var(--font-11); }
+.use-kind { overflow: hidden; color: var(--text-dim); text-overflow: ellipsis; white-space: nowrap; }
+.used-by > .use-groups { margin-top: var(--space-8); }
+/* on the page of a removed entity */
+.ui-empty > .used-by { width: 100%; max-width: 900px; margin-top: var(--space-16); color: var(--text); text-align: left; }
+/* in a question: a heading with its number, the names below */
+.use-groups { display: flex; flex-direction: column; gap: var(--space-8); }
+.use-head { display: flex; justify-content: space-between; gap: var(--space-8); }
+.use-count { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.use-items { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-12); }
+.use-items .ui-button { padding: 0 var(--space-4); min-height: 0; height: auto; }
+.use-fold > summary { display: flex; align-items: center; gap: var(--space-8); color: var(--text-dim); cursor: pointer; list-style: none; }
+.use-fold > summary .ui-glyph { font-size: var(--font-10); }
+.use-fold[open] > summary .ui-glyph { rotate: 90deg; }
+.use-fold .use-items { max-height: calc(var(--space-16) * 15); overflow: auto; padding: var(--space-4) 0 0 var(--space-16); }
+.used-by .use-only.ui-combo-trigger { flex: none; width: 220px; }
+.use-title { margin: var(--space-8) 0; color: var(--text-dim); }
+.use-scroll { min-height: 0; overflow: auto; }
+.danger-box { display: flex; align-items: flex-start; gap: var(--space-12); padding: var(--space-16); border: 2px solid var(--danger); border-radius: var(--radius-card); background: var(--danger-soft); }
+.danger-box .ui-glyph { color: var(--danger); font-size: calc(var(--font-14) * 2); line-height: 1; }
+.danger-title { font-size: var(--font-20); }
+.danger-box p { margin: var(--space-4) 0 0; }

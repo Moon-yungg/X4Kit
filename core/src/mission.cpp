@@ -1084,8 +1084,10 @@ MissionSummary MissionStore::summary(const std::string& path, const MissionScan&
     m.own = !project_.empty() && m.source == project_;
     if (m.own) m.group = L("Your own missions");
     std::set<std::string> seen;
+    // (a mod may name a text it does not bring: "=ReadText999840-811110=" is no name)
+    auto told = [](const std::string& name) { return !name.empty() && name.find("=ReadText") == std::string::npos; };
     for (auto& n : s.names)
-        if (auto name = readable(n, lang); !name.empty() && seen.insert(name).second) m.missions.push_back(name);
+        if (auto name = readable(n, lang); told(name) && seen.insert(name).second) m.missions.push_back(name);
     Reader reader{texts_(lang), texts_(kEnglish)};
     for (auto& k : s.variants) {
         if (!reader.db->raw(k) && !reader.english->raw(k)) continue;
@@ -1101,7 +1103,7 @@ MissionSummary MissionStore::summary(const std::string& path, const MissionScan&
         const auto own = file.substr(0, file.rfind('.'));
         auto& group = std::find(s.groups.begin(), s.groups.end(), own) != s.groups.end() ? own : s.groups[0];
         auto row = document("libraries/missiongroups.xml")->document_element().find_child_by_attribute("group", "id", group.c_str());
-        if (auto key = parse_text_ref(row.attribute("name").value())) m.name = reader.said(*key);
+        if (auto key = parse_text_ref(row.attribute("name").value())) if (auto name = reader.said(*key); told(name)) m.name = name;
     }
     if (m.name.empty())
         if (auto label = label_for(kScripts, script)) {

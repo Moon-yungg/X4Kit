@@ -12,7 +12,7 @@ The area "Reports" (`frontend/src/reports/`), `x4/report.h`, on the CLI `report 
 
 | Page | What | Core |
 | --- | --- | --- |
-| Mod check | patches that miss, values that contradict each other, what the mod's own things lack, clusters of two mods in one place | `find_gaps`, `cluster_clashes`, `project.check` |
+| Mod check | patches that miss, values that contradict each other, what the mod's own things lack, what it removed and other things still name (docs/ENTITIES.md), clusters of two mods in one place | `find_gaps`, `cluster_clashes`, `project.check` |
 | Balance | ships, guns, shields, engines beside those of their class, as a chart and a table | `make_report("balance:ship")`, `:weapon`, `:shield`, `:engine` |
 | Costs and profit | a ware's ingredients, the cost of its whole chain, the profit of one line | `"economy"` |
 | Factions at a glance | sectors, stations, ships by jobs, enemies and friends | `"factions"` |

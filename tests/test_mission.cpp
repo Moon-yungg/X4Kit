@@ -195,6 +195,19 @@ TEST(mission_list_holds_scripts_with_missions_by_readable_names) {
     CHECK_EQ(list[1].missions.size(), std::size_t(1));
 }
 
+// a mod's script names a text it does not bring: called by its script, not "=ReadText100-777="
+TEST(mission_without_its_name_text) {
+    World w;
+    w.put("mod/md/lost_convoy.xml", "<mdscript name='Lost_Convoy'><cues><cue name='A'><actions><create_offer cue='A' name='{100,777}' description='{100,2}'/></actions></cue></cues></mdscript>");
+    w.reload();
+    std::size_t found = 0;
+    for (auto& m : w.store().list(49)) {
+        CHECK(m.name.find("ReadText") == std::string::npos);
+        found += m.script == "Lost_Convoy" && m.missions.empty();
+    }
+    CHECK_EQ(found, std::size_t(1));
+}
+
 TEST(mission_course_shows_literals_and_leaves_expressions_as_they_are) {
     World w;
     auto d = *w.store().read(kId, 44);

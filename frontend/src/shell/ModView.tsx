@@ -20,6 +20,7 @@ import { GameText, hasGameMarkup, plainText } from "../ui/GameText";
 import { fail } from "./documents";
 import { guardDrafts } from "./guard";
 import { newMod, openMod, OpeningNote, useOpening } from "./ModDialogs";
+import { kindById } from "../entities/model";
 import { askRemoval } from "./questions";
 import { untilReloaded, useWorking } from "./reload";
 import { closeDocument, openDocument } from "./workbench";
@@ -116,7 +117,7 @@ function ChangeList({ changes }: { changes: Change[] }) {
   // what is new in the mod is deleted, not taken back: asked first, and its page goes with it
   const revert = async (c: Change, field?: string) => {
     const own = isOwn(c) && !field;
-    if (own && !(await askRemoval(nameOf(c)))) return;
+    if (own && !(await askRemoval(nameOf(c), c.kind === "mission" ? { kind: "script", id: c.id } : c.kind === "script" || kindById(c.kind) ? { kind: c.kind, id: c.id } : undefined))) return;
     try {
       await untilReloaded(kChanges, () => send(c, field));
     } catch (e) {

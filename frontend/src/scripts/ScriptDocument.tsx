@@ -110,7 +110,7 @@ export function ScriptDocument({ id }: { id: string }) {
     setPlace({ line: p.line, column: p.column, key: Date.now() });
   };
   const back = async () => {
-    if (summary.own && !(await askRemoval(summary.name))) return;
+    if (summary.own && !(await askRemoval(summary.name, { kind: "script", id }))) return;
     await untilReloaded(doc, () => request(summary.own ? "script.remove" : "script.revert", { id })).then(() => {
       discard(doc);
       if (summary.own) closeDocument(doc);

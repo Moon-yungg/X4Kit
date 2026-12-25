@@ -1,5 +1,6 @@
 add_library(x4_core STATIC
     src/catalog.cpp
+    src/uses.cpp
     src/walkmap.cpp
   src/floor.cpp
     src/entity.cpp

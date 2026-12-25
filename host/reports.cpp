@@ -105,7 +105,7 @@ json clashes_json(const std::vector<x4::ClusterClash>& clashes, const x4::GameFs
 json findings_json(const std::vector<x4::Finding>& findings) {
     json out = json::array();
     for (auto& f : findings)
-        out.push_back({{"serious", f.serious}, {"kind", f.kind}, {"id", f.id}, {"name", f.name}, {"label", f.label}, {"message", {{"text", f.message.text}, {"args", f.message.args}}}});
+        out.push_back({{"serious", f.serious}, {"kind", f.kind}, {"id", f.id}, {"name", f.name}, {"label", f.label}, {"uses", f.uses}, {"message", {{"text", f.message.text}, {"args", f.message.args}}}});
     return out;
 }
 

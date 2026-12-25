@@ -1275,7 +1275,7 @@ TEST(map_delete_a_cluster_of_the_game_and_put_it_back) {
     CHECK_EQ(u.connection, std::string("Cluster_01_connection"));
     CHECK_EQ(u.owner, std::string());
     CHECK_EQ(u.gates, 1);
-    CHECK_EQ(u.own, 1);
+    CHECK_EQ(u.own.size(), 1u);
     CHECK_EQ(u.stations.size(), std::size_t(2));
     CHECK_EQ(u.cut_off.size(), std::size_t(1));
     CHECK_EQ(u.keys.size(), std::size_t(3));
@@ -1359,6 +1359,56 @@ TEST(report_what_a_mod_leaves_open) {
     for (auto& g : gaps) gone |= g.serious && g.id == "cells" && g.message.text == "%1 does not exist." && g.message.args.at(0) == "gone";
     CHECK(gone);
     CHECK_EQ(gaps.size(), std::size_t(2));  // (and the method's name, which this small game does not have either)
+}
+
+// who names an entity, and what of that a removal breaks
+TEST(uses_of_entities) {
+    World w;
+    auto told = [&](const char* k, const char* id) {
+        std::string out;
+        const auto all = w.store().uses(k, id, 44);
+        for (auto& u : all.uses) out += (out.empty() ? "" : " ") + (u.kind.empty() ? "?" : u.kind) + ":" + u.id + (u.by_macro && all.macro_stays ? "~" : "");
+        return out;
+    };
+    // a recipe's ingredient, what a module goes with, a region's resource; not the ware itself
+    CHECK_EQ(told("ware", "ice"), std::string("ware:cells moduleplan:prod_a region:rocks"));
+    CHECK_EQ(told("ware", "cells"), std::string("research:seta"));
+    CHECK_EQ(told("research", "seta"), std::string());  // (the modification of that id is the ware itself)
+    // a faction by its own word only: the race of the same name is another thing
+    const auto argon = told("faction", "argon");
+    for (auto who : {"ware:cells", "job:patrol", "moduleplan:prod_a", "startstation:a", "faction:antigone"}) CHECK(argon.find(who) != argon.npos);
+    CHECK(argon.find("faction:argon") == argon.npos);
+    CHECK_EQ(told("race", "argon"), std::string());
+    CHECK_EQ(told("race", "boron"), std::string("moduleplan:prod_b"));
+    CHECK_EQ(told("colour", "blue"), std::string("uiplace:f"));
+    // the game's ship leaves its macro behind, one of the mod's own does not
+    CHECK_EQ(told("ship", "ship_a"), std::string("?:prod_a~"));
+    CHECK(w.store().uses("ship", "ship_a", 44).macro_stays);
+    w.save(w.store().duplicate(kind("ship"), "ship_a", "ship_b", "Mine", 44));
+    CHECK(!w.store().uses("ship", "ship_b", 44).macro_stays);
+    // a cluster by its sectors and zones, too
+    const auto cluster = told("cluster", "Cluster_01_macro");
+    CHECK_EQ(cluster, std::string("startstation:a"));
+    CHECK_EQ(told("nothing", "x"), std::string());
+
+    // the mod check tells what is named after it is gone, once, and nothing of what stays usable
+    w.save(w.store().remove(kind("ware"), "ice"));
+    w.save(w.store().remove(kind("ship"), "ship_a"));
+    CHECK_EQ(told("ware", "ice"), std::string("ware:cells moduleplan:prod_a region:rocks"));
+    std::size_t left = 0, ships = 0;
+    for (auto& g : x4::find_gaps(w.store(), 44, [](auto& k, auto& id) { return std::size_t(k == "ware" && id == "ice" ? 2 : 0); }))
+        if (g.uses) (g.id == "ice" ? left : ships) += g.uses;
+    CHECK_EQ(left, std::size_t(5));
+    CHECK_EQ(ships, std::size_t(0));
+
+    // what is taken over after a save is as if read anew
+    auto before = w.store();
+    before.uses("ware", "ice", 44);
+    w.save(w.store().put_back(kind("ware"), "ice"));
+    auto recipe = w.store().read(kind("ware"), "cells", 44)->values["production"];
+    recipe.rows.at(0)["ingredients"].rows.clear();
+    w.save(w.store().edit(kind("ware"), "cells", {{"production", recipe}}, 44));
+    CHECK_EQ(told("ware", "ice"), std::string("moduleplan:prod_a region:rocks"));
 }
 
 // rows of any name (`*`), whose name is itself a column: what an equipment modification may bring along

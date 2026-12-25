@@ -61,6 +61,7 @@ Wares, ships, factions ... as forms ([ENTITIES.md](ENTITIES.md)). `--lang N` nam
 | `entity <kind> --table [<field>,...] [--sort [-]<field>]` | all of a kind side by side, tab-separated: names for references, `""` for the usual fields, `-` sorts down; what has no value stands last |
 | `entity <kind> <id>` | its values, with the game's own where the project differs |
 | `entity <kind> <id> <field>=<value> ...` | change them and write the patches of the one `--project`; lists (recipes, relations) only in the editor |
+| `entity <kind> <id> --uses` | what names it: `breaks` or `stays`, kind, id, name; the scripts, too |
 | `entity <kind> <id> --duplicate <new id> [--name N]`, `--remove` | a copy with values of its own (ships and modules bring their own macro file); take an entity out |
 | `entity --changes` | what the one `--project` changes, in plain words |
 
@@ -131,7 +132,7 @@ and its lip sync (`.../lipsync/<id>.xpm`); the page is the voice (ANIMATIONS.md,
 | --- | --- |
 | `report` | the names of the reports |
 | `report <name> [--mine] [--galaxy <macro>] [--lang N]` | `balance:ship`, `balance:weapon`, `balance:shield`, `balance:engine`, `economy`, `factions`, `universe`; `--mine`: only what the project adds or changes |
-| `report gaps` | what the project's own things lack: texts, sellers, recipes, prices, pictures |
+| `report gaps` | what the project's own things lack: texts, sellers, recipes, prices, pictures; what it removed and other things still name |
 | `report clashes` | clusters of mods that lie on top of another |
 | `report snapshot -o <file>` | the values of this version of the game, without mods |
 | `report versions <file> [<file>]` | what changed since that snapshot, and whether it touches the project |

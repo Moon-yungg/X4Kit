@@ -41,6 +41,7 @@ const std::vector<McpMethod>& mcp_methods() {
         {"entity.table", "{kind, fields[], lang}", "a kind as a table"},
         {"entity.texts", "{kind, id, key}", "a text field in every language"},
         {"entity.orders", "{lang}", "the tasks ships can have, with their settings"},
+        {"entity.uses", "{kind, id, lang}", "what names an entity: other entities and scripts; breaks: it loses something when the entity is removed"},
         {"entity.jobShips", "{faction, tags, size, lang}", "the ships a job may pick"},
         {"entity.preview", "{kind, id, changes, lang}", "the patch a save would write"},
         {"entity.save", "{kind, id, changes: {field: {text} | {rows: [{column: {text}}]}}, lang}", "changes values", true},

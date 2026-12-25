@@ -50,14 +50,18 @@ struct TakenOut {
 TakenOut take_out_cluster(const EntityStore& store, std::string_view connection, int nth);
 
 // What hangs on a cluster and breaks or goes with it: told before take_out_cluster
+// a cluster's or sector's macro and those of the sectors and zones in it, lower case
+std::vector<std::string> map_places(const EntityStore& store, std::string_view macro);
+
 struct ClusterUses {
     struct Named {
-        std::string id, name;
+        std::string id, name, kind;
     };
     std::string connection, macro, name;
     std::string owner;                  // the extension that brings it; empty: the game
     int gates = 0;                      // connections to other clusters
-    int own = 0;                        // sectors, gates and stations of the project there: nothing puts these back
+    std::vector<Named> neighbours;      // where these lead, a cluster once
+    std::vector<Named> own;             // sectors, gates and stations of the project there: nothing puts these back
     std::vector<Named> cut_off;         // clusters whose only connection it is
     std::vector<Named> stations, jobs;  // at the start of a game
     std::vector<Named> begin;           // game starts that begin there

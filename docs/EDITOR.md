@@ -56,7 +56,7 @@ open mod asks for one. Raw files are the "Game files" area.
 | `host/entities.*` | the entity requests over `x4::EntityStore` (ENTITIES.md) |
 | `frontend/src/characters/`, `host/characters.*` | the NPCs area: list, pages, parts, import with preview, over `x4/character.h` (CHARACTERS.md) |
 | `frontend/src/capture/`, `host/capture.*` | the face recorder: webcam, video and recordings of other programs onto an NPC's face, for spoken lines and animations ([ANIMATIONS.md](ANIMATIONS.md) "Webcam"); `window.__x4kitRecorder` for UI automation |
-| `frontend/src/scripts/`, `host/scripts.*` | the scripts area: list, steps, source, own texts, "Used in scripts", over `x4::ScriptStore` (SCRIPTS.md) |
+| `frontend/src/scripts/`, `host/scripts.*` | the scripts area: list, steps, source, own texts, the scripts in "Used by", over `x4::ScriptStore` (SCRIPTS.md) |
 | `frontend/src/missions/`, `host/missions.*` | the missions area: list, page and requests over `x4::MissionStore` (MISSIONS.md) |
 
 `i18n.ts` knows two kinds of keys: dotted ids with `{name}` placeholders, in every catalog, and English sentences with

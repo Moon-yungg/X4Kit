@@ -56,7 +56,7 @@
   game's icons and the ship's 3D model; "My mod" lists every change in plain words and takes it back.
 - Jobs, station modules, station planning and ware lists as forms.
 - The galaxy map (MAP.md): owners, conditions and resources by colour, sector forms, clusters moved by dragging.
-- Scripts: every Mission Director script as steps and as source with links, own scripts, "Used in scripts" on the pages of
+- Scripts: every Mission Director script as steps and as source with links, own scripts, "Used by" on the pages of
   things (checked against the game's schema, not played yet; SCRIPTS.md).
 - Missions as a course of steps: texts, spoken lines, conditions, rewards, times; steps added and moved, missions of one's
   own from building blocks (checked against the game's schema, not played yet), what offers pay (MISSIONS.md).

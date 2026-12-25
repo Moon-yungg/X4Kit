@@ -32,10 +32,10 @@ json handle_map(const x4::EntityStore& store, const x4::AssetIndex& index, const
         const auto u = x4::cluster_uses(store, text("cluster"), lang);
         auto named = [](const std::vector<x4::ClusterUses::Named>& list) {
             json out = json::array();
-            for (auto& x : list) out.push_back({{"id", x.id}, {"name", x.name}});
+            for (auto& x : list) out.push_back({{"id", x.id}, {"name", x.name}, {"kind", x.kind}});
             return out;
         };
-        json out = {{"connection", u.connection}, {"macro", u.macro}, {"name", u.name}, {"owner", u.owner}, {"gates", u.gates}, {"own", u.own}, {"cutOff", named(u.cut_off)},
+        json out = {{"connection", u.connection}, {"macro", u.macro}, {"name", u.name}, {"owner", u.owner}, {"gates", u.gates}, {"neighbours", named(u.neighbours)}, {"own", named(u.own)}, {"cutOff", named(u.cut_off)},
                     {"stations", named(u.stations)}, {"jobs", named(u.jobs)}, {"begin", named(u.begin)}, {"starts", named(u.starts)}};
         // (the page asks again while the scripts are read, as for script.uses)
         const auto scripts = help.naming(u.keys, lang);

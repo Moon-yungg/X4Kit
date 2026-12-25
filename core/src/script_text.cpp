@@ -135,7 +135,12 @@ std::vector<ScriptLiteral> literals_of(std::string_view element, std::string_vie
     }
     if (called && std::all_of(value.begin() + static_cast<std::ptrdiff_t>(from), value.begin() + static_cast<std::ptrdiff_t>(from + length), [](char c) { return is_word(c) || c == '.'; }))
         return {{from, length, called + std::string(value.substr(from, length)), {}}};
+    // plain ids: <loadout ref="..."/>, <people ref="..."/>, <drop ref="..."/>, <person role="..."/>
+    const char* plain = attribute == "ref" ? (element == "loadout" ? "loadout." : element == "people" ? "people." : element == "drop" ? "droplist." : nullptr)
+                        : attribute == "role" && element == "person" ? "role." : nullptr;
+    if (plain && std::all_of(value.begin(), value.end(), is_word)) return {{0, value.size(), plain + std::string(value), {}}};
     if (attribute == "job") quoted("job", 0);
+    else if (attribute == "drop") quoted("droplist", 0);
     else if (attribute == "constructionplan") quoted("stationplan", 0);
     else if (attribute == "godstationentry") quoted("startstation", 0);
     else if (auto module = value.find("player.module"); module != std::string_view::npos && value.find('\'') != std::string_view::npos) {

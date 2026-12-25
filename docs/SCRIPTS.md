@@ -108,7 +108,7 @@ Recognised in every attribute that holds an expression: `ware.x`, `faction.x`, `
 `{page,id}`, `readtext.{page}.{id}`, `md.Script.Cue`, and the names of cues in the same script. Quoted text and comments
 are not names. A thing with a page in X4Kit opens; others only show their name.
 
-The other way round every page of a thing shows "Used in scripts": script, cue and count, one's own first; a click opens the
+The other way round every page of a thing shows them in its card "Used by": script and cues; a click opens the
 script there. Scripts that name only its class (`class.satellite`) stand apart. A page has no such section when no script
 names the thing.
 

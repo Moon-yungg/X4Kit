@@ -18,7 +18,7 @@ import { LookView, PartsEditor } from "./PartsEditor";
 import { isNothing, lookOf, lookValue, modelPath, shownRefs, type Look } from "./parts";
 import { openRecorder } from "../capture/recorderState";
 import { Cards } from "../entities/Cards";
-import { UsedInScripts } from "../scripts/UsedInScripts";
+import { UsedBy } from "../entities/uses";
 import "./characters.css";
 
 const ModelView = lazy(() => import("../ModelView"));
@@ -156,7 +156,7 @@ export function CharacterDocument({ id }: { id: string }) {
               }} />
             </div>
           </Section>
-          <UsedInScripts kind="character" id={id} />
+          <UsedBy kind="character" id={id} />
         </Cards>
       </div>
       {copying && <DuplicateNpc like={id} name={name} look={look} onClose={() => setCopying(false)} />}
