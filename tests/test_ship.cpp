@@ -230,6 +230,17 @@ TEST(collision_shapes) {
     CHECK_EQ(mesh.type, 12);
     CHECK_EQ(mesh.triangles, std::size_t(24));
     CHECK_THROWS(x4::write_mesh_jcs(pos, std::vector<std::uint32_t>{0, 1, 99}));
+
+    // 9.00 keeps them in another layout: there and back nothing is lost, and Jolt reads the same from both
+    for (const auto& old : {x4::write_hull_jcs(pieces), x4::write_hull_jcs({pos}), x4::write_mesh_jcs(pos, idx)}) {
+        CHECK_EQ(x4::jcs_layout(old), 800);
+        const auto now = x4::jcs_for(old, 900);
+        CHECK_EQ(x4::jcs_layout(now), 900);
+        CHECK(x4::jcs_for(now, 900) == now && x4::jcs_for(now, 800) == old);
+        CHECK_EQ(x4::read_trusted_jcs(now).triangles, x4::read_trusted_jcs(old).triangles);
+        CHECK_EQ(x4::jcs_layout(std::span(now).first(now.size() - 1)), 0);
+    }
+    CHECK_THROWS(x4::jcs_for(std::vector<std::uint8_t>(40, 0xff), 900));
 }
 
 TEST(ship_fit_to_template) {

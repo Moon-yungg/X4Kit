@@ -1528,3 +1528,56 @@ TEST(every_field_says_what_it_does) {
     look("mission.new.", x4::new_mission_fields());
     CHECK_EQ(without, std::string());
 }
+
+// what a mod adds must not hang on an entry of a DLC or another mod: a player without that one would not get it
+TEST(entity_copies_do_not_hang_on_another_mods_entries) {
+    World w;
+    // one loaded before the mod and one after it: then the copies stand in the middle, beside an entry of the first
+    for (std::string m : {"a_dlc", "zz_mod"}) {
+        w.put("ext/" + m + "/content.xml", "<content id='" + m + "'/>");
+        w.put("ext/" + m + "/libraries/wares.xml", "<diff><add sel='/wares'><ware id='theirs_" + m + "'/></add></diff>");
+        w.put("ext/" + m + "/index/macros.xml", "<diff><add sel='/index'><entry name='their_" + m + "' value='x'/></add></diff>");
+        w.put("ext/" + m + "/libraries/icons.xml", "<diff><add sel='/icons'><icon name='theirs_" + m + "' texture='x.tga'/></add></diff>");
+        w.put("ext/" + m + "/t/0001-l044.xml", "<diff><add sel='/language'><page id='" + std::string(m == "a_dlc" ? "700000" : "700001") + "'><t id='1'>x</t></page></add></diff>");
+    }
+    w.reload();
+    const char* files[] = {"mod/libraries/wares.xml", "mod/index/macros.xml", "mod/libraries/icons.xml", "mod/t/0001-l044.xml"};
+    auto text = [&](const char* f) {
+        std::ifstream in(w.root / f, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), {});
+    };
+    w.save(w.store().duplicate(kind("ship"), "ship_a", "ship_b", "Nova II", 44));
+    w.save(w.store().duplicate(kind("ship"), "ship_a", "ship_c", "Nova III", 44));
+    for (auto f : files) CHECK(text(f).find("pos=") == std::string::npos && text(f).find("their") == std::string::npos);
+    // as X4Kit wrote it up to 0.9.15: the next save puts it right
+    for (auto f : files) {
+        const std::string path = std::string(f).substr(4);
+        auto o = x4::project_diff_options(path);
+        o.append_new = false;
+        w.put(f, x4::to_string(*x4::make_diff(*w.base->merge_xml(path).doc, *w.game->merge_xml(path).doc, o).diff));
+    }
+    CHECK(text(files[0]).find("theirs") != std::string::npos);
+    CHECK(text(files[1]).find("their_a_dlc") != std::string::npos);
+    w.reload();
+    // the check of the mod tells it, once for each ship, unless the mod requires the other one
+    auto told = [&] {
+        std::size_t n = 0;
+        for (auto& f : x4::find_gaps(w.store(), 44)) n += f.serious && f.message.str().find("beside an entry of a_dlc") != std::string::npos;
+        return n;
+    };
+    CHECK(told() > 0);
+    w.put("mod/content.xml", "<content id='my_mod'><dependency id='a_dlc'/></content>");
+    w.reload();
+    CHECK_EQ(told(), std::size_t(0));
+    w.put("mod/content.xml", "<content id='my_mod'/>");
+    w.reload();
+    w.save(w.store().duplicate(kind("ship"), "ship_a", "ship_d", "Nova IV", 44));
+    for (auto f : files) CHECK(text(f).find("pos=") == std::string::npos && text(f).find("their") == std::string::npos);
+    // the other mods go: all three are there, named
+    std::filesystem::remove_all(w.root / "ext");
+    w.reload();
+    for (auto id : {"ship_b", "ship_c", "ship_d"}) {
+        auto d = w.store().read(kind("ship"), id, 44);
+        CHECK(d && d->macro == std::string(id) + "_macro" && !d->macro_path.empty() && d->summary.name.starts_with("Nova I"));
+    }
+}

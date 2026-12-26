@@ -188,7 +188,7 @@ std::vector<VoiceLine> project_lines(const std::filesystem::path& project) {
     for (auto it = std::filesystem::recursive_directory_iterator(root, ec); !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
         std::error_code e;
         if (!it->is_regular_file(e)) continue;
-        auto u8 = std::filesystem::relative(it->path(), root, e).generic_u8string();
+        auto u8 = it->path().lexically_relative(root).generic_u8string();
         if (auto l = line_of(normalize_path(std::string(u8.begin(), u8.end())))) out.push_back(*l);
     }
     std::sort(out.begin(), out.end());

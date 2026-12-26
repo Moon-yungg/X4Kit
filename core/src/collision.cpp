@@ -1,4 +1,4 @@
-// Collision shapes through Jolt 5.0.0, the version whose files the game reads (x4/collision.h, docs/formats/jcs.md)
+// Collision shapes through Jolt 5.0.0, whose files are 8.00's; 9.00's are made from them (x4/collision.h, docs/formats/jcs.md)
 #ifdef _MSC_VER
 #pragma warning(push, 0)
 #endif
@@ -26,9 +26,13 @@
 
 #include "x4/collision.h"
 
+#include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <mutex>
+#include <optional>
+#include <unordered_set>
 #include <string>
 
 #include "x4/error.h"
@@ -219,8 +223,181 @@ std::vector<std::vector<float>> convex_pieces(std::span<const float> positions, 
     return out;
 }
 
-JcsInfo read_trusted_jcs(std::span<const std::uint8_t> file) {
+namespace {
+
+// Walks a shape file of one layout and writes it in the other. What differs: sizes of lists (64 bits, then 32) and the head
+// of a mesh's tree
+class Relayout {
+public:
+    Relayout(std::span<const std::uint8_t> in, bool from_new, bool to_new) : in_(in), from_new_(from_new), to_new_(to_new) { out.reserve(in.size() + 64); }
+    std::vector<std::uint8_t> out;
+    void run() {
+        shape(0);
+        if (at_ != in_.size()) fail();
+    }
+
+private:
+    [[noreturn]] static void fail() { throw Error("collision shape: not a file of 8.00 or 9.00"); }
+    std::span<const std::uint8_t> take(std::size_t n) {
+        if (n > in_.size() - at_) fail();
+        at_ += n;
+        return in_.subspan(at_ - n, n);
+    }
+    void copy(std::size_t n) {
+        const auto b = take(n);
+        out.insert(out.end(), b.begin(), b.end());
+    }
+    static std::uint32_t word(std::span<const std::uint8_t> b, std::size_t at) {
+        std::uint32_t v;
+        std::memcpy(&v, b.data() + at, 4);
+        return v;
+    }
+    void put(std::uint64_t v, std::size_t n) {
+        std::uint8_t b[8];
+        std::memcpy(b, &v, 8);  // (little-endian, as the files)
+        out.insert(out.end(), b, b + n);
+    }
+    std::uint32_t id() {
+        const auto v = word(take(4), 0);
+        put(v, 4);
+        return v;
+    }
+    // a list's length, of things of at least `each` bytes
+    std::size_t size(std::size_t each) {
+        std::uint64_t v = 0;
+        const auto b = take(from_new_ ? 4 : 8);
+        std::memcpy(&v, b.data(), b.size());
+        if (v > (in_.size() - at_) / each) fail();
+        return static_cast<std::size_t>(v);
+    }
+    void put_size(std::size_t n) { put(n, to_new_ ? 4 : 8); }
+    void list(std::size_t each) {
+        const auto n = size(each);
+        put_size(n);
+        copy(n * each);
+    }
+
+    void shape(int depth) {
+        if (depth > 16) fail();
+        const auto n = id();
+        if (n == ~0u || n < known_) return;  // none, or one that came before
+        if (n != known_++) fail();
+        const auto type = take(1)[0];
+        out.push_back(type);
+        copy(8);  // user data
+        switch (type) {
+            case 0: copy(8); break;                  // sphere: density, radius
+            case 1: copy(4 + 12 + 4); break;         // box: density, half extent, convex radius
+            case 6:                                  // convex hull: density, centre, inertia, box; points, faces, planes, corners
+                copy(4 + 12 + 64 + 24);
+                list(32), list(4), list(16), list(1);
+                copy(12);
+                break;
+            case 7:                                  // compound: centre, box, inner radius; children's places; tree
+                copy(12 + 24 + 4);
+                list(28), list(64);
+                break;
+            case 9: copy(12 + 16); break;            // turned and moved
+            case 10: copy(12); break;                // scaled
+            case 11: copy(12 + 12); break;           // another centre of mass
+            case 12: tree(); break;
+            default: fail();  // (the game's files hold no other)
+        }
+        const auto children = size(4);
+        put_size(children);
+        for (std::size_t i = 0; i < children; ++i) shape(depth + 1);
+        const auto materials = size(4);
+        put_size(materials);
+        for (std::size_t i = 0; i < materials; ++i)
+            if (id() != ~0u) fail();  // (the game has none in its files)
+    }
+
+    // A mesh's tree. Its head: box, root, since 9.00 the bits a block's number takes, offset and scale of the corners. Offsets
+    // count words from the front, so each moves with that word. A block of triangles begins with the way from it to its
+    // corners: in bytes, since 9.00 in words
+    void tree() {
+        constexpr std::uint32_t offset_mask = (1u << 28) - 1, none = 15;
+        constexpr std::size_t old_head = 52;
+        const auto n = size(1);
+        const auto from = take(n);
+        std::vector<std::uint8_t> t(from.begin(), from.end());
+        if (from_new_) {
+            if (n < old_head + 4) fail();
+            t.erase(t.begin() + 28, t.begin() + 32);
+        } else if (n < old_head) fail();
+        const std::uint32_t shift = from_new_ ? 1 : 0;  // of the offsets as they stand in `t` now
+        std::vector<std::size_t> open = {24};           // where a child's word stands
+        std::uint32_t last_block = 0;
+        std::unordered_set<std::size_t> blocks;
+        std::size_t seen = 0;
+        while (!open.empty()) {
+            const auto at = open.back();
+            open.pop_back();
+            if (++seen > n / 4) fail();  // a tree that comes back to itself
+            auto w = word(t, at);
+            const auto count = w >> 28;
+            if (count == none) continue;
+            if ((w & offset_mask) < shift + old_head / 4) fail();
+            const std::uint32_t old = (w & offset_mask) - shift;
+            const std::size_t to = std::size_t{old} * 4;
+            if (count) {  // triangles
+                if (to + 4 > t.size()) fail();
+                last_block = std::max(last_block, old);
+                if (to < old_head || !blocks.insert(to).second) fail();  // (a block two nodes name would be changed twice)
+                auto way = word(t, to);
+                if (from_new_ ? way >= 1u << 29 : way % 4 != 0) fail();  // (Jolt's highest three bits tell of data of one's own)
+                way = from_new_ ? way * 4 : way;
+                if (std::size_t{way} + to >= t.size()) fail();
+                if (to_new_) way /= 4;
+                std::memcpy(t.data() + to, &way, 4);
+            } else {  // four children: their boxes, then their words
+                if (to + 64 > t.size()) fail();
+                for (std::size_t k = 0; k < 4; ++k) open.push_back(to + 48 + k * 4);
+            }
+            w = count << 28 | ((old + (to_new_ ? 1 : 0)) & offset_mask);
+            std::memcpy(t.data() + at, &w, 4);
+        }
+        if (to_new_) {
+            const auto bits = static_cast<std::uint32_t>(std::bit_width(last_block + 1));
+            std::uint8_t b[4];
+            std::memcpy(b, &bits, 4);
+            t.insert(t.begin() + 28, b, b + 4);
+        }
+        put_size(t.size());
+        out.insert(out.end(), t.begin(), t.end());
+    }
+
+    std::span<const std::uint8_t> in_;
+    std::size_t at_ = 0;
+    std::uint32_t known_ = 0;
+    bool from_new_, to_new_;
+};
+
+std::optional<std::vector<std::uint8_t>> relayout(std::span<const std::uint8_t> file, bool from_new, bool to_new) {
+    try {
+        Relayout r(file, from_new, to_new);
+        r.run();
+        return std::move(r.out);
+    } catch (const Error&) {
+        return std::nullopt;
+    }
+}
+
+}  // namespace
+
+int jcs_layout(std::span<const std::uint8_t> file) { return relayout(file, true, true) ? 900 : relayout(file, false, false) ? 800 : 0; }
+
+std::vector<std::uint8_t> jcs_for(std::span<const std::uint8_t> file, int game_version) {
+    const int layout = jcs_layout(file);
+    if (!layout) throw Error("collision shape: not a file of 8.00 or 9.00");
+    const bool now = layout >= 900, want = game_version >= 900;
+    if (now == want) return {file.begin(), file.end()};
+    return *relayout(file, now, want);
+}
+
+JcsInfo read_trusted_jcs(std::span<const std::uint8_t> any) {
     start();
+    const auto file = jcs_for(any, 800);  // Jolt 5.0.0 reads
     In in;
     in.bytes = file;
     JPH::Shape::IDToShapeMap shapes;

@@ -266,7 +266,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
           {entity.macro && entity.macroPath && (
             <Section title={t("3D model")} className="entity-section entity-section-wide">
               {entity.values.mounts?.rows?.length || entity.values.motions?.rows?.length
-                ? <ShipView id={id} macro={entity.macro} value={value("mounts")} game={game("mounts")} onChange={(v) => change("mounts", v)} play={play}
+                ? <ShipView id={id} macro={entity.macro} group={entity.summary.group} value={value("mounts")} game={game("mounts")} onChange={(v) => change("mounts", v)} play={play}
                     motions={entity.values.motions?.rows?.length ? { value: value("motions"), game: game("motions"), onChange: (v) => change("motions", v) } : undefined} />
                 : <div className="entity-model"><Suspense fallback={<Skeleton />}><ModelView name={entity.macro} panel={false} range={range} play={play} /></Suspense></div>}
             </Section>

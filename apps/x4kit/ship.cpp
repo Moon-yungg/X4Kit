@@ -103,6 +103,7 @@ int ani_rewrite(const x4::GameFs& fs, const std::string& filter) {
 
 // every part's collision shapes worked out from its collision mesh and set against the game's (docs/formats/jcs.md)
 int jcs_check(const x4::GameFs& fs, const std::string& filter) {
+    const int version = std::atoi(fs.game_version().c_str());
     std::vector<std::string> stems;
     for (auto& [path, vf] : fs.files())
         if (path.ends_with("-hull.jcs") && path.find(filter) != path.npos) stems.push_back(path.substr(0, path.size() - 9));
@@ -127,6 +128,9 @@ int jcs_check(const x4::GameFs& fs, const std::string& filter) {
             const auto c1 = read(stem + "-collision1.xmf");
             if (hull.empty()) continue;
             try {
+                fact(std::format("layout of {}: hull", x4::jcs_layout(hull)), stem);
+                if (x4::jcs_for(x4::jcs_for(hull, 800), version) != hull) fact("hull: not the same after going to 8.00 and back", stem);
+                if (!mesh.empty() && x4::jcs_for(x4::jcs_for(mesh, 800), version) != mesh) fact("mesh: not the same after going to 8.00 and back", stem);
                 const auto h = x4::read_trusted_jcs(hull);
                 fact(std::format("hull: type {}{}", h.type, h.type == 7 ? std::format(" (compound of {:3})", h.children) : ""), stem);
                 if (c0.empty()) {
@@ -149,7 +153,7 @@ int jcs_check(const x4::GameFs& fs, const std::string& filter) {
                     fact(parts.size() == h.children ? "compound: one piece per separate part of the collision mesh" : std::format("compound: {} pieces than the mesh has separate parts", h.children > parts.size() ? "more" : "fewer"), std::format("{} {} of {}", stem, h.children, parts.size()));
                 }
                 if (h.type == 6) {
-                    const auto own = x4::write_hull_jcs({m0.positions});
+                    const auto own = x4::jcs_for(x4::write_hull_jcs({m0.positions}), version);
                     std::size_t off = 0;
                     if (own.size() == hull.size())
                         for (std::size_t k = 0; k < own.size(); ++k) off += own[k] != hull[k];
@@ -161,7 +165,7 @@ int jcs_check(const x4::GameFs& fs, const std::string& filter) {
                 }
                 const auto m = x4::read_trusted_jcs(mesh);
                 const auto m1 = c1.empty() ? m0 : x4::xmf_mesh(x4::read_xmf(c1));
-                const auto own = x4::write_mesh_jcs(m1.positions, m1.indices);
+                const auto own = x4::jcs_for(x4::write_mesh_jcs(m1.positions, m1.indices), version);
                 const auto o = x4::read_trusted_jcs(own);
                 bool box = true;
                 for (std::size_t k = 0; k < 3; ++k) box &= std::abs(o.min[k] - m.min[k]) < 1e-3f * (1 + std::abs(m.min[k])) && std::abs(o.max[k] - m.max[k]) < 1e-3f * (1 + std::abs(m.max[k]));

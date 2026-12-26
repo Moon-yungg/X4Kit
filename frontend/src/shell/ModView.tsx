@@ -14,6 +14,7 @@ import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { closeProject, installProject, packProject, pickFolder, unpackProject, zipProject } from "../project";
 import { NotLoadedNote } from "./NotLoadedNote";
+import { askVersion, ShapesNote, useShapes } from "./ShapesNote";
 import { Banner, Button, cx, EmptyState, EntityLink, IconButton, Skeleton, Spinner, toast } from "../ui";
 import { useViewState } from "../services/viewState";
 import { GameText, hasGameMarkup, plainText } from "../ui/GameText";
@@ -246,17 +247,22 @@ export function ModNavigator() {
   const opening = useOpening();
   const changes = useChanges();
   const working = useWorking(kChanges);
+  const shapes = useShapes();
   const pack = async () => {
+    const version = await askVersion();
+    if (version === null) return;
     const out = await pickFolder(t("Where should the finished mod go?"));
-    if (out) toast(t("Built in %1", (await packProject(out)).folder), { severity: "success", duration: 0 });
+    if (out) toast(t("Built in %1", (await packProject(out, version)).folder), { severity: "success", duration: 0 });
   };
   const [zipping, setZipping] = useState(false);
   const zip = async () => {
+    const version = await askVersion();
+    if (version === null) return;
     const out = await pickFolder(t("Where should the ZIP file go?"));
     if (!out) return;
     setZipping(true);
     try {
-      toast(t("Ready to hand on: %1", (await zipProject(out)).file), { severity: "success", duration: 0 });
+      toast(t("Ready to hand on: %1", (await zipProject(out, version)).file), { severity: "success", duration: 0 });
     } finally {
       setZipping(false);
     }
@@ -285,6 +291,7 @@ export function ModNavigator() {
         </div>
       </div>
       <NotLoadedNote className="mod-packed" />
+      <ShapesNote shapes={shapes} className="mod-packed" />
       {project.packed && <PackedNote />}
       <div className={cx("section-title", "nav-section")}>{t("Changes")}{working && <> <Spinner /></>}</div>
       {!changes ? <Skeleton /> : changes.length ? <ChangeList changes={changes} /> : <EmptyState title={t("Nothing changed yet")} text={t("What you save shows up here.")} />}

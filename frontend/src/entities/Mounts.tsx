@@ -8,9 +8,9 @@ import type { PlayValues } from "../PlayPanel";
 import { request } from "../bridge";
 import { plainText } from "../ui/GameText";
 import { gameLanguage, t } from "../i18n";
-import { Glyph } from "../icons";
+import { Glyph, glyph } from "../icons";
 import { Button, Checkbox, cx, formatDecimal, IconButton, NumberField, Select, Skeleton } from "../ui";
-import { alignedWith, groupsFor, isOwnPlace, kOwnPlace, grouped, likePlaces, membersOf, mountKind, mountSize, needsGroup, offersFor, partnerOf, placedTogether, placesAt, sizesFor, takes, taking, type Gear, type MountKind, type Offer, type Point } from "./mountRows";
+import { alignedWith, groupsFor, isOwnPlace, kOwnPlace, grouped, likePlaces, membersOf, mountKind, mountSize, needsGroup, offersFor, oversized, partnerOf, placedTogether, placesAt, sizesFor, takes, taking, type Gear, type MountKind, type Offer, type Point } from "./mountRows";
 import { FoldHead, useFold } from "./Fold";
 import { Motions, useMotions } from "./Motions";
 import { sameValue, textValue, type Row, type Value } from "./model";
@@ -99,9 +99,17 @@ function PlaceFields({ row, rows, labels, gear, onTake, onGroup }: { row: Row; r
   );
 }
 
-export function ShipView({ id, macro, value, game, onChange, play, motions }: {
+// a place or a size made for larger ships: said, never forbidden
+const TooLarge = ({ size }: { size: string }) => (
+  <span className="mount-oversized" data-oversized title={t("Size %1 is made for larger ships: on this one the model may stand out far. You can add it all the same.", sizeShort(size))}>
+    <span className="ui-glyph" aria-hidden>{glyph(Glyph.Warning)}</span>{t("may be too large")}
+  </span>
+);
+
+export function ShipView({ id, macro, group, value, game, onChange, play, motions }: {
   id: string;
   macro: string;
+  group?: string;  // the ship's size, "Large (L)"
   value: Value;
   game?: Value;  // undefined: the mod's own ship
   onChange: (v: Value) => void;
@@ -161,6 +169,7 @@ export function ShipView({ id, macro, value, game, onChange, play, motions }: {
     const sizes = sizesFor(kind, rows, gear);
     setAdding({ kind, size: size ?? (sizes.find((s) => rows.some((r) => mountKind(r) === kind && mountSize(r) === s)) ?? sizes[0] ?? "medium") });
   };
+  const tooLarge = (kind: MountKind | "", size: string) => !!kind && oversized(kind, size, rows, group);
   const possible = kinds.filter((k) => sizesFor(k, rows, gear).length);
   const drop = (r: Row) => {
     onChange({ ...value, rows: rows.filter((x) => x !== r) });
@@ -213,8 +222,12 @@ export function ShipView({ id, macro, value, game, onChange, play, motions }: {
                 {possible.map((k) => <option key={k} value={k}>{kindLabel(k)}</option>)}
               </Select>
               <Select className="model-select" value={adding.size} aria-label={t("Size")} onChange={(e) => add(adding.kind, e.target.value)}>
-                {sizesFor(adding.kind, rows, gear).map((s) => <option key={s} value={s}>{sizeShort(s)}</option>)}
+                {[false, true].map((big) => {
+                  const list = sizesFor(adding.kind, rows, gear).filter((s) => tooLarge(adding.kind, s) === big).map((s) => <option key={s} value={s}>{sizeShort(s)}</option>);
+                  return list.length > 0 && <optgroup key={String(big)} label={big ? t("Larger than the ship") : t("Fits the size of the ship")}>{list}</optgroup>;
+                })}
               </Select>
+              {tooLarge(adding.kind, adding.size) && <TooLarge size={adding.size} />}
               <span>{t("Click the spot on the hull in the 3D view.")}</span>
               <Button variant="quiet" onClick={() => setAdding(null)}>{t("Cancel")}</Button>
             </div>
@@ -245,6 +258,7 @@ export function ShipView({ id, macro, value, game, onChange, play, motions }: {
                           toggle(e);
                         }}>
                         <span>{labels.get(name)}</span>
+                        {isOwnPlace(r) && tooLarge(mountKind(r), mountSize(r)) && <TooLarge size={mountSize(r)} />}
                         <span className="form-note">{shown(r)}</span>
                         {isOwnPlace(r) && (
                           <IconButton icon={Glyph.Delete} label={t("Remove this place")} onClick={(e) => {

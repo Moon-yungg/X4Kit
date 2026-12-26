@@ -65,7 +65,7 @@ const std::vector<Tool>& tools() {
         {"mod_close", "Close the mod", "Closes the open mod; nothing is lost, every change is already in its folder", {}, {}, Does::Write},
         {"mod_changes", "What the mod changes", "Everything the open mod changes, in plain words", {{"lang", lang}, {"find", find}, {"from", from}, {"limit", limit}}, {}},
         {"mod_check", "Check the mod", "Applies the mod's patches to the game: errors, problems, overlaps with other mods", {}, {}},
-        {"mod_pack", "Build the mod", "Builds the mod as the game loads it (catalogs) into a folder; not into the game", {{"out", text("the folder the build goes into")}, {"zip", flag("as one ZIP file to hand on or upload, instead of a folder")}}, {"out"}, Does::Write},
+        {"mod_pack", "Build the mod", "Builds the mod as the game loads it (catalogs) into a folder; not into the game", {{"out", text("the folder the build goes into")}, {"zip", flag("as one ZIP file to hand on or upload, instead of a folder")}, {"version", number("800 or 900: the X4 the build is for (default: the installed one). Only for a mod with models of its own, whose collision shapes differ")}}, {"out"}, Does::Write},
 
         {"find", "Find anything", "Entities of every kind and missions whose name or id holds the text", {{"text", text("e.g. \"Hull Parts\" or hullparts")}, {"lang", lang}}, {"text"}},
         {"entity_kinds", "Kinds of entities", "Without `kind`: every kind there is. With it: that kind's fields, their types, units and choices", {{"kind", kind}}, {}},
@@ -369,7 +369,11 @@ json McpServer::call_tool(const std::string& name, const json& args) {
     }
     if (name == "mod_changes") return rows(ask("project.changes"));
     if (name == "mod_check") return say(ask("project.check"));
-    if (name == "mod_pack") return say(ask("project.pack", {{"out", str("out")}, {"zip", args.value("zip", false)}}));
+    if (name == "mod_pack") {
+        json p = {{"out", str("out")}, {"zip", args.value("zip", false)}};
+        if (args.contains("version")) p["version"] = args["version"];
+        return say(ask("project.pack", p));
+    }
 
     if (name == "find") {
         const auto wanted = x4::folded(str("text"));

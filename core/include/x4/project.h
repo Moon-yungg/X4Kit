@@ -32,23 +32,36 @@ void create_project(const std::filesystem::path& dir, const NewProject& p);
 // extension, too. False when it says so already
 bool load_after(const std::filesystem::path& project, const std::string& id);
 
+// The collision shapes (.jcs) a project brings. 9.00 reads another layout than 8.00 and crashes on the wrong one
+// (docs/formats/jcs.md)
+struct ProjectShapes {
+    std::size_t count = 0;
+    std::vector<std::filesystem::path> other;  // those this game version cannot read
+};
+ProjectShapes project_shapes(const std::filesystem::path& project, int game_version);
+// writes those anew for this game version, all or none; returns how many
+std::size_t convert_shapes(const std::filesystem::path& project, int game_version);
+
 struct PackResult {
     std::filesystem::path folder;
     std::size_t ext = 0, subst = 0, loose = 0;
+    std::size_t shapes = 0;  // collision shapes in it
 };
 
 // Builds `project` into <out>/<id>/. Every XML file must parse. A folder already there is replaced only when an
-// earlier pack made it (marker file), never otherwise. Throws Error.
-PackResult pack_project(const std::filesystem::path& project, const std::filesystem::path& out);
+// earlier pack made it (marker file), never otherwise. `game_version` (800, 900): the X4 it is for; collision shapes go into
+// it in that version's layout and content.xml asks for that X4, the project keeps its own; 0: as they are. Throws Error.
+PackResult pack_project(const std::filesystem::path& project, const std::filesystem::path& out, int game_version = 0);
 
 // The same build as one file to hand on (Nexus, a forum, a friend): <out>/<folder>-<version>.zip with the mod's folder in
-// it, to be unpacked into X4's extensions folder. X4Kit's own notes stay out. Never replaces a file: "... (2).zip"
+// it, to be unpacked into X4's extensions folder. X4Kit's own notes stay out. Never replaces a file: "... (2).zip". With
+// `game_version` and collision shapes in the mod the name says which X4 it is for: "...-X4-9.00.zip"
 struct ZipResult {
     std::filesystem::path file;
     std::size_t files = 0;
     std::uint64_t bytes = 0;  // of the ZIP
 };
-ZipResult zip_project(const std::filesystem::path& project, const std::filesystem::path& out);
+ZipResult zip_project(const std::filesystem::path& project, const std::filesystem::path& out, int game_version = 0);
 
 struct UnpackResult {
     std::size_t ext = 0, subst = 0, loose = 0;  // files written

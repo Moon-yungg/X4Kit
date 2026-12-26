@@ -11,6 +11,7 @@ import { Banner, Button, EmptyState, EntityLink, ErrorState, Section, Skeleton }
 import { ClashCard, clashKey } from "../reports/ClashCard";
 import { FileIcon } from "../FileIcon";
 import { NotLoadedNote } from "./NotLoadedNote";
+import { ShapesNote, useShapes } from "./ShapesNote";
 import { openDocument } from "./workbench";
 
 const File = ({ path }: { path: string }) => (
@@ -67,6 +68,7 @@ function groupsOf(list: Finding[]): Finding[][] {
 export function CheckPage() {
   const project = useGame().project;
   const generation = useGeneration();
+  const shapes = useShapes();
   const [result, setResult] = useState<CheckResult | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -96,10 +98,11 @@ export function CheckPage() {
       <div className="start-inner">
         <h1>{t("Check: %1", project.name || project.id)}</h1>
         <NotLoadedNote />
-        <Banner severity={broken ? "danger" : unsure ? "warning" : files ? "success" : "info"}>
+        <ShapesNote shapes={shapes} />
+        {(broken || unsure || !shapes?.other) && <Banner severity={broken ? "danger" : unsure ? "warning" : files ? "success" : "info"}>
           {unsure ? t("All changes reach the game, but something here needs a look.") : broken ? (result.errors || result.problems.length > contradictions.length ? t("Some changes do not reach the game.") : t("Values that contradict each other"))
             : files ? t("Everything fits: all changes find their place in the game.") : t("Nothing changed yet")}
-        </Banner>
+        </Banner>}
         <p className="check-summary">
           {t("Changes made: %1", result.applied)}{" \u00b7 "}{t("New files: %1", result.ownFiles)}{" \u00b7 "}{t("Loaded as extension %1 of %2", result.loadPosition, result.loadCount)}
         </p>

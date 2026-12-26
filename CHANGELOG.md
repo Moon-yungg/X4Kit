@@ -3,6 +3,21 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.16]
+
+- **X4 9.00 crashed on ships, station modules, weapons and rooms with models of your own** made with X4Kit: 9.00 stores collision
+  shapes differently from 8.00, and X4Kit still wrote the old way. It now writes what your game reads. A mod you already have shows a
+  notice in "My mod" and in the check, with one click to convert it; then build or install it again. Tried in the game with an imported ship.
+- Mods with models of their own: "Build" and "As ZIP" ask whether the build is for X4 8.00 or 9.00.
+- Main guns (weapons of size L and XL) for the pilot on any ship: "Add a place" now offers them, and "What fits here" says which ones the
+  place takes. Tried in the game with a destroyer's gun on a small freighter; XL guns are untested, so tell me how it goes.
+- Sizes made for larger ships are marked "may be too large" when you add a place, and at the place itself. You can add them all the same.
+- Mods that Vortex deploys as links are read in full: before, X4Kit listed them in the settings, but their ships, wares and other files
+  were missing.
+- What you add to a mod (copied ships and wares, texts, pictures) no longer hangs on an entry of a DLC or another mod you have installed.
+  Before, players without that DLC or mod could miss it. Saving an older mod again puts it right in the files X4Kit wrote itself.
+- The mod check names ships, wares and other things that still hang on a DLC or mod yours does not require.
+
 ## [0.9.15]
 
 - The movements of ships, the game's and those a mod brings, play on their page: landing gear, canopy and ramp, docking and turret hatches, below the 3D

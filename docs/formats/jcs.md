@@ -2,9 +2,18 @@
 
 ## Status
 
-Game 8.00 (version.dat 800), 2026-12-21. Writer and reader: `core/src/collision.cpp` (`x4/collision.h`), through **Jolt
-Physics 5.0.0** (MIT, pinned in `scripts/setup_deps.py`). Check: `x4kit-cli mesh --check-shapes [text]` (all ship
-components: 9 s).
+Games 8.00 and 9.00, 2026-12-26. Writer and reader: `core/src/collision.cpp` (`x4/collision.h`), through **Jolt
+Physics 5.0.0** (MIT, pinned in `scripts/setup_deps.py`), whose files are 8.00's; 9.00's are made from them (`jcs_for`). Check:
+`x4kit-cli mesh --check-shapes [text]` (all ship components: 9 s).
+
+- **9.00 has another layout** ("The two layouts" below), same names, no mark: **proven in the running game** by a crash: an
+  imported ship with 8.00's files, X4 9.00's dump stands in Jolt's `Shape::sRestoreFromBinaryState` with a shape type out of
+  range, read from the wrong place. The same mod with nothing but these files in 9.00's layout loads: **seen in the game**.
+- Over all of 9.00, **offline**: 22 568 hulls and 20 297 meshes built from the collision meshes are the game's bytes, and each
+  file of the game goes to 8.00's layout and back unchanged. 12 files are still in 8.00's layout (11 of the Timelines start menu
+  scene, one light cone of a Xenon corvette): left over by Egosoft, whether the game ever reads them is not known.
+
+What follows was counted in 8.00.
 
 - The files are Jolt's own `Shape::SaveWithChildren` streams: **offline, proven**: every `.jcs` of the ships reads with
   Jolt 5.0.0 (built with `JPH_USE_STD_VECTOR`, so array sizes are 64 bits) to its last byte and is written again byte for
@@ -27,6 +36,23 @@ components: 9 s).
 - Compounds: how Egosoft cuts a hull is not known (the pieces follow neither the separate parts of the mesh: 8 of 253 do,
   nor LODs). X4Kit cuts its own (x4/collision.h, `convex_pieces`).
 
+## The two layouts
+
+| | 8.00 | 9.00 |
+| --- | --- | --- |
+| length of every list (points, faces, planes, corners, a compound's children and tree, a mesh's tree), number of child shapes and of materials | 64 bits | 32 bits |
+| head of a mesh's tree | box (24 bytes), root node (4), offset and scale of the corners (24) | a word more after the root: the bits the number of a triangle block takes, `bit_width(offset of the last block in words)` (holds for all 2247 meshes of the S ships) |
+| offsets of nodes and blocks (low 28 bits, in words from the front) | | one more, for that word |
+| first word of a triangle block: the way from it to the mesh's corners | bytes | words |
+
+All else is the same (user data stays 64 bits). `jcs_layout` tells them apart by walking the whole file: every size has to fit and
+the last byte has to be the last. Where a version between the two switched is not known; X4Kit takes 9.00 as the border.
+
+What X4Kit does: an import writes the layout of the installed game. A build is for one version (the page asks when the mod has
+such files, `pack --for`), its files are written so and the build's content.xml asks for that X4 (`<dependency version>`); the project
+keeps its own. "Convert" in My mod and the check, or
+`x4kit-cli shapes <dir> --for 9.00`, writes a project's files anew (mods made with X4Kit up to 0.9.15 hold 8.00's).
+
 ## What the game does without them
 
 **Research** (strings and the code that uses them in X4.exe 8.00): the loader looks for `%s\%s-hull` and `-mesh` with the
@@ -38,4 +64,5 @@ else `<part>-collision.xmf`. Whether that fallback works in the running game is 
 ## Reading is for trusted files only
 
 Jolt believes the sizes in a stream. X4Kit reads `.jcs` only for checks over the game's own files and its own output
-(`read_trusted_jcs`); it never reads one from a mod or a user. No fuzz target for that reason.
+(`read_trusted_jcs`); it never gives Jolt one from a mod or a user. The walk through the layouts (`jcs_layout`, `jcs_for`) does
+take a mod's files: it checks every size itself and is fuzzed (target `jcs`).

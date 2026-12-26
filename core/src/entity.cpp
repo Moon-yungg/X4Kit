@@ -48,8 +48,25 @@ static constexpr const char* kExists = L("There is a %1 already: choose another 
 static constexpr const char* kGone = L("There is no %1 any more.");
 static constexpr const char* kBackwards = L("The range is the wrong way round: its beginning lies above its end.");
 
+// Lists the game looks up by id or name: what a mod adds goes to their end. Beside a neighbour it would hang on that one, and
+// a neighbour of a DLC or another mod is not there for every player: the game then leaves the new entry out
+static const std::vector<std::string>& lists_by_name() {
+    static const std::vector<std::string> lists = [] {
+        std::vector<std::string> out = {"/index/entry", "/language/page", "/language/page/t", "/icons/icon", "/macros/macro", "/components/component",
+                                        "/macros/macro/connections/connection", "/components/component/connections/connection"};
+        for (auto& k : entity_kinds())
+            if (k.rows.find_first_of("*[") == std::string::npos) out.push_back(k.rows);
+        std::sort(out.begin(), out.end());
+        out.erase(std::unique(out.begin(), out.end()), out.end());
+        return out;
+    }();
+    return lists;
+}
+
 DiffOptions project_diff_options(std::string_view path) {
     DiffOptions o;
+    o.append_new = true;
+    o.unordered_lists = lists_by_name();
     // scripts are long lists of elements without a key: a changed value must not replace the block around it
     o.pair_in_place = path.starts_with("md/") || path.find("/md/") != std::string_view::npos || path.starts_with("aiscripts/") || path.find("/aiscripts/") != std::string_view::npos;
     // an NPC with another look: whole, so that it also fits after another mod that exchanged its parts
@@ -114,7 +131,10 @@ ProjectPatch project_patch(const GameFs& base, const std::filesystem::path& proj
     auto keep_out = [&] { return MessageError({L("X4Kit could not add this change to the mod's own patch %1 without changing what that does. Nothing was written."), {path}}); };
     // a patch X4Kit wrote itself (it would write the very same text) is simply written anew: nothing of an author's
     // to keep, and taking something back then shortens it instead of adding the opposite
-    if (to_string(*make_diff(*merged, *now, options).diff) == text) {
+    // (up to 0.9.15 it hung new entries on their neighbours: written anew, such a patch loses that)
+    auto before = options;
+    before.append_new = false;
+    if (to_string(*make_diff(*merged, *now, options).diff) == text || to_string(*make_diff(*merged, *now, before).diff) == text) {
         if (!full.ops) return {};
         auto all = to_string(*full.diff);
         return {all, full.ops, full.ops, false, all, {}};
@@ -227,7 +247,7 @@ ProjectPatch project_patch(const GameFs& base, const std::filesystem::path& proj
     auto check = clone(*merged);
     try {
         auto again = parse_xml(out, path);
-        if (apply_diff(*check, again->document_element()).errors() > misses || !xml_equal(*check, edited)) throw keep_out();
+        if (apply_diff(*check, again->document_element()).errors() > misses || make_diff(*check, edited, options).ops) throw keep_out();
     } catch (const Error&) {
         throw keep_out();
     }

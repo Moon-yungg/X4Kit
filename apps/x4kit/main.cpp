@@ -297,6 +297,8 @@ projects (an extension in source form: content.xml + files at their game paths, 
                                      every file at its path, subst files under subst/, the mod's patches as written
   pack <dir> <out> [--zip]           build <out>/<id>/ (content.xml, ext_01.cat/.dat, subst_01, loose ui/);
                                      --zip: as one ZIP file to hand on
+                                     --for 8.00|9.00: collision shapes (.jcs) as that X4 reads them
+  shapes <dir> [--for 8.00|9.00]     for which X4 a mod's collision shapes are; --for: write them anew for that one
   install <built> --to <folder>      copy a pack output into an extensions folder (replaces only its own)
   uninstall <id> --from <folder>     remove an extension install put there
 
@@ -786,15 +788,31 @@ int cmd_unpack(const Args& a) {
 }
 
 int cmd_pack(const Args& a) {
-    if (a.pos.size() < 3) throw x4::Error("usage: pack <project dir> <out dir> [--zip]");
+    if (a.pos.size() < 3) throw x4::Error("usage: pack <project dir> <out dir> [--zip] [--for 8.00|9.00]");
+    const auto version = a.get("for");
+    if (a.has("for") && version != "8.00" && version != "9.00") throw x4::Error("--for takes 8.00 or 9.00");
+    const int target = version == "9.00" ? 900 : version == "8.00" ? 800 : 0;
     if (a.has("zip")) {
-        auto z = x4::zip_project(x4::utf8_path(a.pos[1]), x4::utf8_path(a.pos[2]));
+        auto z = x4::zip_project(x4::utf8_path(a.pos[1]), x4::utf8_path(a.pos[2]), target);
         std::cout << "wrote " << z.file.string() << ": " << z.files << " files, " << z.bytes << " bytes\n";
         return 0;
     }
-    auto r = x4::pack_project(x4::utf8_path(a.pos[1]), x4::utf8_path(a.pos[2]));
+    auto r = x4::pack_project(x4::utf8_path(a.pos[1]), x4::utf8_path(a.pos[2]), target);
     std::cout << "built " << r.folder.string() << ": " << r.ext << " files in ext_01.cat, " << r.subst
               << " in subst_01.cat, " << r.loose << " loose\n";
+    return 0;
+}
+
+// a mod's collision shapes: for which X4 they are, and written anew for the other
+int cmd_shapes(const Args& a) {
+    if (a.pos.size() < 2) throw x4::Error("usage: shapes <project dir> [--for 8.00|9.00]");
+    const auto project = x4::utf8_path(a.pos[1]);
+    const auto version = a.get("for");
+    if (a.has("for") && version != "8.00" && version != "9.00") throw x4::Error("--for takes 8.00 or 9.00");
+    if (a.has("for")) std::cout << x4::convert_shapes(project, version == "9.00" ? 900 : 800) << " collision shapes written for X4 " << version << "\n";
+    const auto now = x4::project_shapes(project, 900), old = x4::project_shapes(project, 800);
+    std::cout << now.count << " collision shapes: " << old.other.size() << " for X4 9.00, " << now.other.size() << " for 8.00, "
+              << now.count - now.other.size() - old.other.size() << " neither\n";
     return 0;
 }
 
@@ -871,7 +889,7 @@ int cmd_log(const Args& a) {
             }
             if (newest > written)
                 std::cout << "  STALE: " << e.id << " changed after the log (" << local_time(newest) << ", "
-                          << std::filesystem::relative(which, e.folder).generic_string() << "): run the game again\n";
+                          << which.lexically_relative(e.folder).generic_string() << "): run the game again\n";
         }
     }
 
@@ -2458,7 +2476,7 @@ int main(int argc, char** argv) {
             else if (s == "--no-user") g_no_user = true;
             else if (s == "--no-workshop") g_no_workshop = true;
             else if (s == "--id" || s == "--name" || s == "--author" || s == "--description" || s == "--to" ||
-                     s == "--from")
+                     s == "--from" || s == "--for")
                 a.opt[s.substr(2)] = value();
             else if (s == "--ext-dir") g_fs_options.extension_dirs.push_back(x4::utf8_path(value()));
             else if (s == "--nondiff") {
@@ -2537,6 +2555,7 @@ int main(int argc, char** argv) {
         if (c == "check") return cmd_check(a);
         if (c == "author") return cmd_author(a);
         if (c == "pack") return cmd_pack(a);
+        if (c == "shapes") return cmd_shapes(a);
         if (c == "unpack") return cmd_unpack(a);
         if (c == "install") return cmd_install(a);
         if (c == "log") return cmd_log(a);

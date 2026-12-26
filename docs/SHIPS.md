@@ -264,6 +264,9 @@ loadout is used as it is; only where a ship is built, a ware with the tag `allow
 
 ## In the game
 
+Tried once (2026-12-26, X4 9.00, a ship imported onto a Terran corvette): the game crashed as it loaded the ship, on collision
+shapes in 8.00's layout (formats/jcs.md). X4Kit writes 9.00's since 0.9.16, and with those the ship loads. The points below are still to be looked at.
+
 To be seen only there, in this order (test mod: built from `scripts/ships/make_test_ship.py` + `ship import` on the
 Argon Nova, see the report of 2026-12-21):
 

@@ -170,7 +170,7 @@ button.status-item:hover { background: var(--hover); color: var(--text); }
 
 /* a packed mod: the way to its editable form */
 .mod-packed { margin: var(--space-4); }
-.mod-packed .ui-banner-text { display: flex; flex-direction: column; gap: var(--space-4); align-items: flex-start; }
+.mod-packed .ui-banner-text, .shapes-note .ui-banner-text { display: flex; flex-direction: column; gap: var(--space-4); align-items: flex-start; }
 .mod-progress { color: var(--text-dim); }
 
 /* a mod being opened, where it was asked for */

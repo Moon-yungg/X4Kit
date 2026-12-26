@@ -136,7 +136,9 @@ geometry is 106 MB; as text in a message it took about 1.3 s longer to show (23 
 | `project.close` | | `true`; the game reloads without it |
 | `project.author` | `{path, text, was}` | `{ops, file, written, taken, removed?, created?}` (`removed`: back at the game's own, the earlier patch is gone): the mod's patch for `path` so that it gives `text`; operations of the author's that still fit stay as written, comments and `if` too. `was`: the merged text the edit was made from. A stale one, or a patch file that came or went on disk since, is refused; without `was` an edit that takes out the author's operations is, too. A path nobody has becomes a new file; the game view reloads |
 | `project.check` | | `{loadPosition, loadCount, applied, errors, ownFiles, files[], overlaps[], problems[]}` (as `x4kit-cli check`; a problem `contradiction` names an entity's field and carries `message: {text, args}`) |
-| `project.pack` | `{out, zip?}` | `{folder, ext, subst, loose}` (as `x4kit-cli pack`); with `zip` `{file, files, bytes}` |
+| `project.shapes` | | `{count, other, game, packed}`: collision shapes of the mod, `other` those this game cannot read |
+| `project.convertShapes` | | `{written}`: those written anew for the installed game |
+| `project.pack` | `{out, zip?, version?}` | `{folder, ext, subst, loose}` (as `x4kit-cli pack`); with `zip` `{file, files, bytes}` |
 | `files.icon` | `{name, directory}` | `{width,height,rgba}` (base64) or null |
 | `files.search` | `{query, limit?, mine?}` | `{total, results[]}`: virtual paths containing the text, name hits and short paths first; at most 10 000 (the page scrolls them virtually) |
 | `hover.info` | `{word, lang}` | the code editor's hover: `{kind:"text", ref, text}` for `{page,id}`, `{kind:"macro", name, path, exists, owner, class, component, display}` or `{kind:"component", ...}` via the merged macro/component index (built once per game view), or null |

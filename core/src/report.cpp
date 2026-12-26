@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <map>
+#include <optional>
 #include <queue>
 #include <set>
 
@@ -496,6 +498,91 @@ static void find_left_behind(const EntityStore& store, int lang, const ScriptsNa
     }
 }
 
+namespace {
+
+// Entries the project adds beside a neighbour (`pos="after"`) that only a DLC or another mod brings, which it does not require:
+// the game leaves them out for a player without that one. By file: the attributes' values of such an entry -> whose neighbour
+class HungEntries {
+public:
+    explicit HungEntries(const EntityStore& store) : store_(store) {
+        for (auto& e : store.game().load_order())
+            if (e.id == store.project())
+                for (auto& d : e.dependencies)
+                    if (!d.optional && !d.id.empty()) sure_.insert(d.id);
+        sure_.insert(store.project());
+        // (a DLC a required mod requires itself)
+        for (bool more = true; more;) {
+            more = false;
+            for (auto& e : store.game().load_order())
+                if (e.id != store.project() && sure_.contains(e.id))
+                    for (auto& d : e.dependencies)
+                        if (!d.optional && !d.id.empty()) more = sure_.insert(d.id).second || more;
+        }
+    }
+    // the extension's id, empty when the entry is there for everybody
+    std::string on(const std::string& path, const std::string& attribute, const std::string& value) {
+        auto [it, fresh] = files_.try_emplace(path);
+        if (fresh) read(path, it->second);
+        auto found = it->second.find({attribute, value});
+        return found == it->second.end() ? std::string() : found->second;
+    }
+
+private:
+    using Hung = std::map<std::pair<std::string, std::string>, std::string>;
+    void read(const std::string& path, Hung& out) {
+        const auto* file = store_.game().find(path);
+        if (!file || !file->base) return;
+        try {
+            const FileRef* mine = nullptr;
+            for (auto& p : file->patches)
+                if (p.owner == store_.project()) mine = &p;
+            if (!mine) return;
+            const auto patch = parse_xml(store_.game().read(*mine), mine->origin());
+            const auto beside = [](pugi::xml_node op) {
+                const std::string_view pos = op.attribute("pos").value();
+                return std::string_view(op.name()) == "add" && (pos == "after" || pos == "before");
+            };
+            if (!is_diff_document(*patch) || std::none_of(patch->document_element().begin(), patch->document_element().end(), beside)) return;
+            // the file for a player who has only what the project requires, then with one more at a time
+            const auto with = [&](std::size_t foreign) {
+                auto doc = parse_xml(store_.game().read(*file->base), path);
+                std::size_t n = 0;
+                for (auto& p : file->patches) {
+                    if (&p == mine) break;
+                    if (!sure_.contains(p.owner) && n++ >= foreign) continue;
+                    if (auto d = parse_xml(store_.game().read(p), p.origin()); is_diff_document(*d)) apply_diff(*doc, d->document_element());
+                }
+                return apply_diff(*doc, patch->document_element());
+            };
+            std::vector<std::string> owners;
+            for (auto& p : file->patches) {
+                if (&p == mine) break;
+                if (!sure_.contains(p.owner)) owners.push_back(p.owner);
+            }
+            const auto alone = with(0), all = with(owners.size());
+            for (std::size_t n = 0; n < owners.size(); ++n) {
+                std::optional<PatchReport> now;
+                std::size_t i = 0;
+                for (auto op : patch->document_element().children()) {
+                    if (op.type() != pugi::node_element) continue;
+                    const auto at = i++;
+                    if (!beside(op) || at >= alone.ops.size() || alone.ops[at].status != OpStatus::NotFound || all.ops[at].status != OpStatus::Applied) continue;
+                    if (!now) now = with(n + 1);
+                    if (now->ops[at].status != OpStatus::Applied) continue;
+                    for (auto c : op.children())
+                        for (auto a : c.attributes()) out.try_emplace({a.name(), a.value()}, owners[n]);
+                }
+            }
+        } catch (const Error&) {  // (a file that cannot be read is told by the check of the patches)
+        }
+    }
+    const EntityStore& store_;
+    std::set<std::string> sure_;
+    std::map<std::string, Hung> files_;
+};
+
+}  // namespace
+
 std::vector<Finding> find_gaps(const EntityStore& store, int lang, const ScriptsNaming& scripts) {
     std::vector<Finding> out;
     if (store.project().empty()) return out;
@@ -536,6 +623,7 @@ std::vector<Finding> find_gaps(const EntityStore& store, int lang, const Scripts
     std::set<std::pair<std::string, std::string>> seen;
     const auto changes = store.project_changes(lang);
     find_left_behind(store, lang, scripts, changes, out);
+    HungEntries hung(store);
     for (auto& change : changes) {
         auto kind = find_entity_kind(change.kind);
         if (!kind || kind->lookup || change.action == "removed" || !seen.emplace(change.kind, change.id).second) continue;
@@ -547,6 +635,13 @@ std::vector<Finding> find_gaps(const EntityStore& store, int lang, const Scripts
         if (!d) continue;
         const bool added = d->summary.added;
         auto tell = [&](bool serious, Message m, std::string label = {}) { out.push_back({serious, kind->id, change.id, d->summary.name, std::move(m), std::move(label)}); };
+        if (added) {
+            auto on = hung.on(kind->file, kind->id_attribute, change.id);
+            if (on.empty() && !d->macro.empty()) on = hung.on("index/macros.xml", "name", d->macro);
+            for (auto& e : store.game().extensions())
+                if (!on.empty() && e.id == on && !e.name.empty()) { on = e.name; break; }
+            if (!on.empty()) tell(true, {L("It is written beside an entry of %1, which your mod does not require: players without that one do not get it."), {on}});
+        }
 
         std::function<void(const std::vector<Field>&, const std::map<std::string, EntityValue>&, const std::map<std::string, EntityValue>*, const std::string&)> walk =
             [&](const std::vector<Field>& fields, const std::map<std::string, EntityValue>& now, const std::map<std::string, EntityValue>* game, const std::string& list) {

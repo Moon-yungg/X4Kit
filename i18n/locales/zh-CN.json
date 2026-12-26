@@ -4681,5 +4681,16 @@
   "How long the way back takes.": "返回所需的时间。",
   "How far the part goes along this axis of its own.": "部件沿自身此轴移动的距离。",
   "How far the part turns about its own three axes: side, upright, lengthwise.": "部件绕自身三轴（横轴、竖轴、纵轴）旋转的角度。",
-  "%1 would no longer move at all. Leave it a little of its way: your mod's own file is the only place that knows it.": "%1 将完全不再移动。请保留少许移动幅度：只有你的模组自身的文件记录了该动作。"
+  "%1 would no longer move at all. Leave it a little of its way: your mod's own file is the only place that knows it.": "%1 将完全不再移动。请保留少许移动幅度：只有你的模组自身的文件记录了该动作。",
+  "Fits the size of the ship": "适合飞船尺寸",
+  "Larger than the ship": "大于飞船",
+  "may be too large": "可能过大",
+  "Size %1 is made for larger ships: on this one the model may stand out far. You can add it all the same.": "%1 尺寸是为更大的飞船设计的：在这艘飞船上，模型可能会明显突出。仍然可以添加。",
+  "It is written beside an entry of %1, which your mod does not require: players without that one do not get it.": "它写在 %1 的条目旁边，而你的模组并未将其列为必需：没有它的玩家将得不到此内容。",
+  "The models of this mod were made for X4 %1. X4 %2 crashes when it loads them.": "此模组的模型是为 X4 %1 制作的。X4 %2 加载它们时会崩溃。",
+  "Convert to X4 %1": "转换为 X4 %1",
+  "Converted. The mod now fits X4 %1.": "已转换。此模组现在适用于 X4 %1。",
+  "For which version of X4?": "用于哪个版本的 X4？",
+  "Your mod brings its own models. X4 9.00 stores their collision shapes differently from 8.00, and each version crashes on those of the other. Your mod itself stays as it is; for both versions, build it twice.": "你的模组带有自己的模型。X4 9.00 存储其碰撞形状的方式与 8.00 不同，任一版本读取另一版本的形状都会崩溃。模组本身保持不变；若要支持两个版本，请构建两次。",
+  "X4 %1 (installed)": "X4 %1（已安装）"
 }

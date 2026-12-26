@@ -103,8 +103,11 @@ json handle_game_test(const GameTestContext& ctx, const std::string& method, con
         if (g_off && g_bench.empty()) throw x4::Error("an automated X4Kit does not start the game (--test-bench)");
         const auto start = g_bench.empty() ? std::optional(x4::game_start(ctx.game->game_folder(), ctx.steam)) : std::nullopt;  // (nothing is copied when it cannot start)
         std::size_t files = 0;
-        if (!place.in_place) {
-            const auto built = x4::pack_project(project.folder, data_folder() / "builds");
+        const int version = std::atoi(ctx.game->game_version().c_str());
+        if (place.in_place) {
+            if (!x4::is_packed_extension(project.folder)) x4::convert_shapes(project.folder, version);  // (the wrong ones crash the game)
+        } else {
+            const auto built = x4::pack_project(project.folder, data_folder() / "builds", version);
             std::filesystem::create_directories(place.extensions);
             files = x4::install_extension(built.folder, place.extensions).size();
         }

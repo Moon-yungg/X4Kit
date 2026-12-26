@@ -126,6 +126,16 @@ the surface, and decides what the file needs:
   turrets on S and M, `standard` ones on L and XL). Where nothing on sale takes those (a mod with equipment of its own), the
   words of everything on sale in that size together. "What fits here" sets them by hand, told by the names of what fits
   (`offersFor`, host `model.equipment`).
+- **Main guns** (weapons of size L) nearly all ask for a word of their one ship (`arg_destroyer_01`), so a new place gets the words
+  of the 7 on sale and takes any of them; beside a main gun of the ship's own it takes that one's. **Code** (9.00): the ship menu asks
+  `IsUpgradeMacroCompatible` (`2225d0`), and that compares nothing but tags (`11fb30`: each of the gun's is among the place's), neither
+  size nor type nor maker of the ship. The menu's Lua (`checkCompatibility`) keeps Xenon and Kha'ak equipment to ships of their
+  own. Not offered: guns tagged `mandatory`. XL is there whenever one is on sale; the game's only one is 1.2 km long, a part of the
+  Erlking, but mods bring others. **Tried in the game** (9.00): the
+  Behemoth's gun on an S freighter whose place got the gun's words, mounted by a script (`apply_loadout`). Not tried: buying one at a
+  wharf, XL.
+- **Sizes made for larger ships** (`oversized`) are marked "may be too large", in the choice of sizes and at the place: by the classes
+  alone, and not where the ship has a place of that kind and size, or a larger one, by itself. Nothing is hidden or refused.
 - Places of the ship itself are all connections with one of the four kinds. `component` marks an equipment's own side; the Star
   Wars mod writes it on its ships' places too, so it does not rule a place out. New places are made without it.
 - `group`: all turrets, engines and medium shields of the game's L and XL ships are in one (1,100 turrets, no exception), S and M
@@ -138,7 +148,7 @@ the surface, and decides what the file needs:
   shield. **Not tried in the game.**
 - The position stands off the clicked surface by as much as such equipment reaches below its own fixing point (`liftOf`,
   medians over the game's models): 2.7 m for the folding medium turrets of S and M ships, which the game puts into hollows,
-  1.3 and 0.3 m for medium and small weapons, 0.4 m for large turrets, nothing for shields and the medium turrets of L and XL.
+  7.5, 1.3 and 0.3 m for large, medium and small weapons, 0.4 m for large turrets, nothing for shields and the medium turrets of L and XL.
 
 The 3D view shows them before they are saved: the page sends its own places along (`places` of `model.mesh` and
 `model.slots`, `ModelOptions::places`), which stand in for those of the file. A new one gets the equipment "Fill empty

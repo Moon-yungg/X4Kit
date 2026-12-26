@@ -302,7 +302,8 @@ GameFs::Layer GameFs::read_layer(const Extension& e, bool project, int version) 
             continue;
         }
         if (!it->is_regular_file()) continue;
-        auto key = normalize_path(std::filesystem::relative(it->path(), e.folder).generic_string());
+        // by its name here, not relative(): that follows a link, and Vortex can deploy every file of a mod as one
+        auto key = normalize_path(it->path().lexically_relative(e.folder).generic_string());
         if (skip_loose(key)) continue;
         // a project keeps its substitutes under subst/ (packed into subst_01.cat, docs/PROJECTS.md)
         if (project && key.starts_with("subst/")) l.subst_loose[key.substr(6)] = it->path();

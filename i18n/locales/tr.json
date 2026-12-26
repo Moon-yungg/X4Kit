@@ -4681,5 +4681,16 @@
   "How long the way back takes.": "Dönüşün ne kadar sürdüğü.",
   "How far the part goes along this axis of its own.": "Parçanın kendi bu ekseni boyunca ne kadar gittiği.",
   "How far the part turns about its own three axes: side, upright, lengthwise.": "Parçanın kendi üç ekseni etrafında ne kadar döndüğü: enine, dikey, boyuna.",
-  "%1 would no longer move at all. Leave it a little of its way: your mod's own file is the only place that knows it.": "%1 artık hiç hareket etmez. Biraz yol bırak: bu hareketi yalnızca modunun kendi dosyası biliyor."
+  "%1 would no longer move at all. Leave it a little of its way: your mod's own file is the only place that knows it.": "%1 artık hiç hareket etmez. Biraz yol bırak: bu hareketi yalnızca modunun kendi dosyası biliyor.",
+  "Fits the size of the ship": "Geminin boyutuna uygun",
+  "Larger than the ship": "Gemiden büyük",
+  "may be too large": "çok büyük olabilir",
+  "Size %1 is made for larger ships: on this one the model may stand out far. You can add it all the same.": "%1 boyutu daha büyük gemiler için yapılmıştır: bu gemide model çok dışarı taşabilir. Yine de ekleyebilirsiniz.",
+  "It is written beside an entry of %1, which your mod does not require: players without that one do not get it.": "Modunuzun gerektirmediği %1 öğesinin bir girdisinin yanına yazılmış: buna sahip olmayan oyuncular onu alamaz.",
+  "The models of this mod were made for X4 %1. X4 %2 crashes when it loads them.": "Bu modun modelleri X4 %1 için yapılmış. X4 %2 bunları yüklerken çöker.",
+  "Convert to X4 %1": "X4 %1 için dönüştür",
+  "Converted. The mod now fits X4 %1.": "Dönüştürüldü. Mod artık X4 %1 ile uyumlu.",
+  "For which version of X4?": "Hangi X4 sürümü için?",
+  "Your mod brings its own models. X4 9.00 stores their collision shapes differently from 8.00, and each version crashes on those of the other. Your mod itself stays as it is; for both versions, build it twice.": "Modunuz kendi modellerini getiriyor. X4 9.00 bunların çarpışma şekillerini 8.00'dan farklı saklar ve her sürüm diğerininkilerde çöker. Modun kendisi olduğu gibi kalır; iki sürüm için de iki kez oluşturun.",
+  "X4 %1 (installed)": "X4 %1 (yüklü)"
 }

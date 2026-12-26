@@ -23,6 +23,7 @@
 #include <algorithm>
 
 #include "x4/catalog.h"
+#include "x4/collision.h"
 #include "x4/error.h"
 #include "x4/files.h"
 #include "x4/film.h"
@@ -1027,22 +1028,48 @@ json Backend::handle(const std::string& method, const json& params) {
                 {"errors", errors}, {"ownFiles", own}, {"files", files}, {"overlaps", overlaps}, {"problems", problems},
                 {"findings", findings_json(x4::find_gaps(*store, lang, breaking))}, {"clashes", clashes_json(x4::cluster_clashes(*store, lang), fs)}};
     }
+    if (method == "project.shapes") {
+        // collision shapes of the mod: whether a build has to say for which X4 it is, and whether this game can read them
+        const int game = std::atoi(fs.game_version().c_str());
+        std::size_t count = 0, other = 0;
+        if (project)
+            for (auto& [path, vf] : fs.files()) {
+                if (!path.ends_with(".jcs")) continue;
+                auto look = [&](const x4::FileRef& f) {
+                    if (f.owner != project->id || !f.size) return;
+                    ++count;
+                    const int layout = x4::jcs_layout(fs.read(f));
+                    other += layout && (layout >= 900) != (game >= 900);
+                };
+                if (vf.base) look(*vf.base);
+                for (auto& p : vf.patches) look(p);
+            }
+        return {{"count", count}, {"other", other}, {"game", game}, {"packed", project && x4::is_packed_extension(project->folder)}};
+    }
+    if (method == "project.convertShapes") {
+        if (!project) throw x4::Error("no project is open");
+        const auto n = x4::convert_shapes(project->folder, std::atoi(fs.game_version().c_str()));
+        if (n) reload(false);
+        return {{"written", n}};
+    }
     if (method == "project.install") {
         // pack into X4Kit's own build folder, then copy into the extensions folder the user picked (install only
         // replaces a folder X4Kit put there: x4::install_extension)
         if (!project) throw x4::Error("no project is open");
-        auto built = x4::pack_project(project->folder, data_folder() / "builds");
+        auto built = x4::pack_project(project->folder, data_folder() / "builds", std::atoi(fs.game_version().c_str()));
         auto written = x4::install_extension(built.folder, x4::utf8_path(params.value("to", "")));
         return {{"folder", utf8(x4::utf8_path(params.value("to", "")) / x4::utf8_path(project->dir))},
                 {"files", written.size()}};
     }
     if (method == "project.pack") {
         if (!project) throw x4::Error("no project is open");
+        const int target = params.value("version", std::atoi(fs.game_version().c_str()));
+        if (params.contains("version") && target != 800 && target != 900) throw x4::Error("version is 800 or 900");
         if (params.value("zip", false)) {
-            auto z = x4::zip_project(project->folder, x4::utf8_path(params.value("out", "")));
+            auto z = x4::zip_project(project->folder, x4::utf8_path(params.value("out", "")), target);
             return {{"file", utf8(z.file)}, {"files", z.files}, {"bytes", z.bytes}};
         }
-        auto r = x4::pack_project(project->folder, x4::utf8_path(params.value("out", "")));
+        auto r = x4::pack_project(project->folder, x4::utf8_path(params.value("out", "")), target);
         return {{"folder", utf8(r.folder)}, {"ext", r.ext}, {"subst", r.subst}, {"loose", r.loose}};
     }
     throw x4::Error("unknown method " + method);

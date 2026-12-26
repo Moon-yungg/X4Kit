@@ -374,6 +374,28 @@ TEST(extensions_load_in_passes_by_folder_name) {
 }
 
 // ext_NN_diff_vXXX.cat and ext_vXXX.cat: files for one game version (docs/formats/catalog.md)
+// Vortex's "Symlink Deployment": the mod's folder is real, each file in it a link to its staging folder
+TEST(a_mod_whose_files_are_links) {
+    FakeGame g;
+    g.base("01.cat", {{"libraries/wares.xml", kWares}});
+    const auto staging = g.root / "staging", mod = g.root / "extensions" / "linked";
+    std::filesystem::create_directories(mod / "libraries");
+    std::error_code ec;
+    for (auto& [path, body] : std::vector<std::pair<std::string, std::string>>{
+             {"content.xml", "<content id=\"linked\" version=\"100\"/>"},
+             {"libraries/wares.xml", "<diff><replace sel=\"//ware[@id='a']/@price\">10</replace></diff>"},
+             {"libraries/own.xml", "<own/>"}}) {
+        FakeGame::put(staging / path, body);
+        std::filesystem::create_symlink(staging / path, mod / path, ec);
+        if (ec) return;  // (Windows lets only administrators and developer mode make links; the Linux build runs it)
+    }
+    x4::GameFsOptions o;
+    o.game = g.root;
+    auto fs = x4::GameFs::open(o);
+    CHECK(fs->find("extensions/linked/libraries/own.xml") != nullptr);
+    CHECK_EQ(std::string(fs->merge_xml("libraries/wares.xml").doc->select_node("//ware[@id='a']/@price").attribute().value()), std::string("10"));
+}
+
 TEST(catalogs_of_a_game_version_and_loose_files_beside_them) {
     FakeGame g;
     const auto dir = g.root / "x";

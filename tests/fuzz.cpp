@@ -20,6 +20,7 @@
 #include "x4/ani.h"
 #include "x4/catalog.h"
 #include "x4/character.h"
+#include "x4/collision.h"
 #include "x4/error.h"
 #include "x4/gamefs.h"
 #include "x4/gamelog.h"
@@ -256,6 +257,11 @@ void synthetic_seeds(std::vector<Target>& t) {
         add("xmf", x4::write_xmf(f));
     }
     {
+        const std::vector<float> at = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1};
+        const std::vector<std::uint32_t> ix = {0, 1, 2, 0, 1, 3, 0, 2, 3, 1, 2, 4, 1, 3, 4, 2, 3, 4};
+        for (const auto& shape : {x4::write_hull_jcs({at}), x4::write_hull_jcs({at, at}), x4::write_mesh_jcs(at, ix)}) add("jcs", shape), add("jcs", x4::jcs_for(shape, 900));
+    }
+    {
         // part animations: one track that moves and turns, one without keys
         auto gun = x4::ani_track("part_gun", "gun_firing", 0.5f);
         gun.keys[0].resize(3), gun.keys[1].resize(1);
@@ -304,12 +310,13 @@ void game_seeds(std::vector<Target>& t, const x4::GameFs& fs, std::mt19937_64& r
     auto target = [&](const char* name) -> Target& {
         return *std::find_if(t.begin(), t.end(), [&](auto& x) { return std::string_view(x.name) == name; });
     };
-    std::vector<const x4::VirtualFile*> xmf, xac, xml, diffs, textures, motions, faces, parts;
+    std::vector<const x4::VirtualFile*> xmf, xac, xml, diffs, textures, motions, faces, parts, shapes;
     for (auto& [path, vf] : fs.files()) {
         if (!vf.base || vf.base->size == 0) continue;
         if (path.ends_with(".xmf") && vf.base->size < 200'000) xmf.push_back(&vf);
         else if (path.ends_with(".xac") && vf.base->size < 2'000'000) xac.push_back(&vf);
         else if (path.ends_with(".ani") && vf.base->size < 100'000) parts.push_back(&vf);
+        else if (path.ends_with(".jcs") && vf.base->size < 50'000) shapes.push_back(&vf);
         else if (path.ends_with(".xsm") && vf.base->size < 300'000) motions.push_back(&vf);
         else if (path.ends_with(".xpm") && vf.base->size < 300'000) faces.push_back(&vf);  // (lip sync: 72 000 of them)
         else if (path.ends_with(".xml") && vf.base->size < 60'000) xml.push_back(&vf);
@@ -321,6 +328,7 @@ void game_seeds(std::vector<Target>& t, const x4::GameFs& fs, std::mt19937_64& r
         std::shuffle(v.begin(), v.end(), rng);
         for (std::size_t i = 0; i < v.size() && i < n; ++i) take(*v[i]);
     };
+    sample(shapes, 40, [&](auto& vf) { target("jcs").seeds.push_back(fs.read(*vf.base)); });
     sample(xmf, 60, [&](auto& vf) { target("xmf").seeds.push_back(fs.read(*vf.base)); });
     sample(parts, 30, [&](auto& vf) { target("ani").seeds.push_back(fs.read(*vf.base)); });
     sample(motions, 40, [&](auto& vf) {
@@ -457,6 +465,11 @@ int main(int argc, char** argv) {
                            const auto f = x4::read_xmf(b);
                            if (f.data_end == b.size() && f.notes.empty() && x4::write_xmf(f) != b && x4::read_xmf(x4::write_xmf(f)).buffers.size() != f.buffers.size())
                                throw std::runtime_error("written again, it reads otherwise");
+                       }});
+    targets.push_back({"jcs", {}, [](const Bytes& b) {
+                           // (the walk through the layouts alone: Jolt itself reads trusted files only)
+                           if (const int layout = x4::jcs_layout(b); layout && x4::jcs_for(x4::jcs_for(b, layout == 900 ? 800 : 900), layout).size() != b.size())
+                               throw std::runtime_error("there and back it has another size");
                        }});
     targets.push_back({"ani", {}, [](const Bytes& b) {
                            const auto t = x4::read_ani(b);

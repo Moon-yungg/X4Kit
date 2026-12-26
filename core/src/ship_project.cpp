@@ -879,8 +879,9 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
                 if (box.max[k] - box.min[k] < thick) box.min[k] -= thick / 2, box.max[k] += thick / 2;
             shape = write_hull_jcs({box_mesh(box).positions});
         }
-        out.files.push_back({stem + "-hull.jcs", std::move(shape)});
-        out.files.push_back({stem + "-mesh.jcs", write_mesh_jcs(c1.positions, c1.indices)});
+        const int version = std::atoi(fs.game_version().c_str());
+        out.files.push_back({stem + "-hull.jcs", jcs_for(shape, version)});
+        out.files.push_back({stem + "-mesh.jcs", jcs_for(write_mesh_jcs(c1.positions, c1.indices), version)});
         return lods.size();
     };
     struct Written {

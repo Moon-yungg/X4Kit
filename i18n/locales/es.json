@@ -4681,5 +4681,16 @@
   "How long the way back takes.": "Cuánto tarda el regreso.",
   "How far the part goes along this axis of its own.": "Cuánto se desplaza la pieza a lo largo de este eje propio.",
   "How far the part turns about its own three axes: side, upright, lengthwise.": "Cuánto gira la pieza sobre sus tres ejes: transversal, vertical y longitudinal.",
-  "%1 would no longer move at all. Leave it a little of its way: your mod's own file is the only place that knows it.": "%1 dejaría de moverse por completo. Déjale un poco de recorrido: solo el archivo de tu mod lo conoce."
+  "%1 would no longer move at all. Leave it a little of its way: your mod's own file is the only place that knows it.": "%1 dejaría de moverse por completo. Déjale un poco de recorrido: solo el archivo de tu mod lo conoce.",
+  "Fits the size of the ship": "Adecuado al tamaño de la nave",
+  "Larger than the ship": "Más grande que la nave",
+  "may be too large": "puede ser demasiado grande",
+  "Size %1 is made for larger ships: on this one the model may stand out far. You can add it all the same.": "El tamaño %1 está pensado para naves más grandes: en esta el modelo puede sobresalir mucho. Aun así puedes añadirlo.",
+  "It is written beside an entry of %1, which your mod does not require: players without that one do not get it.": "Está escrito junto a una entrada de %1, que tu mod no requiere: los jugadores que no lo tengan no lo recibirán.",
+  "The models of this mod were made for X4 %1. X4 %2 crashes when it loads them.": "Los modelos de este mod se hicieron para X4 %1. X4 %2 se cierra al cargarlos.",
+  "Convert to X4 %1": "Convertir a X4 %1",
+  "Converted. The mod now fits X4 %1.": "Convertido. El mod ya es para X4 %1.",
+  "For which version of X4?": "¿Para qué versión de X4?",
+  "Your mod brings its own models. X4 9.00 stores their collision shapes differently from 8.00, and each version crashes on those of the other. Your mod itself stays as it is; for both versions, build it twice.": "Tu mod trae modelos propios. X4 9.00 guarda sus formas de colisión de otra manera que 8.00, y cada versión se cierra con las de la otra. Tu mod no cambia; para ambas versiones, créalo dos veces.",
+  "X4 %1 (installed)": "X4 %1 (instalada)"
 }

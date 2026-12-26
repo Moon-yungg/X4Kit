@@ -4681,5 +4681,16 @@
   "How long the way back takes.": "Jak dlouho trvá cesta zpět.",
   "How far the part goes along this axis of its own.": "Jak daleko se díl posune podél této své osy.",
   "How far the part turns about its own three axes: side, upright, lengthwise.": "O kolik se díl otočí kolem svých tří os: příčné, svislé, podélné.",
-  "%1 would no longer move at all. Leave it a little of its way: your mod's own file is the only place that knows it.": "%1 by se už vůbec nehýbalo. Nechte mu kousek dráhy: zná ho jen vlastní soubor vašeho modu."
+  "%1 would no longer move at all. Leave it a little of its way: your mod's own file is the only place that knows it.": "%1 by se už vůbec nehýbalo. Nechte mu kousek dráhy: zná ho jen vlastní soubor vašeho modu.",
+  "Fits the size of the ship": "Odpovídá velikosti lodi",
+  "Larger than the ship": "Větší než loď",
+  "may be too large": "možná příliš velké",
+  "Size %1 is made for larger ships: on this one the model may stand out far. You can add it all the same.": "Velikost %1 je určena pro větší lodě: na této může model hodně přečnívat. Přesto ji můžete přidat.",
+  "It is written beside an entry of %1, which your mod does not require: players without that one do not get it.": "Je zapsáno vedle položky z %1, kterou váš mod nevyžaduje: hráči bez ní to nedostanou.",
+  "The models of this mod were made for X4 %1. X4 %2 crashes when it loads them.": "Modely tohoto modu byly vytvořeny pro X4 %1. X4 %2 při jejich načtení spadne.",
+  "Convert to X4 %1": "Převést pro X4 %1",
+  "Converted. The mod now fits X4 %1.": "Převedeno. Mod je teď pro X4 %1.",
+  "For which version of X4?": "Pro kterou verzi X4?",
+  "Your mod brings its own models. X4 9.00 stores their collision shapes differently from 8.00, and each version crashes on those of the other. Your mod itself stays as it is; for both versions, build it twice.": "Tvůj mod přináší vlastní modely. X4 9.00 ukládá jejich kolizní tvary jinak než 8.00 a každá verze na těch druhých spadne. Samotný mod zůstane, jak je; pro obě verze ho sestav dvakrát.",
+  "X4 %1 (installed)": "X4 %1 (nainstalovaná)"
 }

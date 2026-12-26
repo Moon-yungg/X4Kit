@@ -4681,5 +4681,16 @@
   "How long the way back takes.": "Сколько длится обратный ход.",
   "How far the part goes along this axis of its own.": "Насколько деталь сдвигается вдоль этой своей оси.",
   "How far the part turns about its own three axes: side, upright, lengthwise.": "Насколько деталь поворачивается вокруг трёх своих осей: поперечной, вертикальной, продольной.",
-  "%1 would no longer move at all. Leave it a little of its way: your mod's own file is the only place that knows it.": "%1 совсем перестанет двигаться. Оставьте немного хода: он записан только в файле вашего мода."
+  "%1 would no longer move at all. Leave it a little of its way: your mod's own file is the only place that knows it.": "%1 совсем перестанет двигаться. Оставьте немного хода: он записан только в файле вашего мода.",
+  "Fits the size of the ship": "Подходит по размеру корабля",
+  "Larger than the ship": "Больше корабля",
+  "may be too large": "может быть слишком большим",
+  "Size %1 is made for larger ships: on this one the model may stand out far. You can add it all the same.": "Размер %1 рассчитан на более крупные корабли: на этом модель может сильно выступать. Добавить его всё равно можно.",
+  "It is written beside an entry of %1, which your mod does not require: players without that one do not get it.": "Записано рядом с записью из %1, которую ваш мод не требует: игроки без неё этого не получат.",
+  "The models of this mod were made for X4 %1. X4 %2 crashes when it loads them.": "Модели этого мода сделаны для X4 %1. X4 %2 вылетает при их загрузке.",
+  "Convert to X4 %1": "Преобразовать для X4 %1",
+  "Converted. The mod now fits X4 %1.": "Преобразовано. Теперь мод подходит для X4 %1.",
+  "For which version of X4?": "Для какой версии X4?",
+  "Your mod brings its own models. X4 9.00 stores their collision shapes differently from 8.00, and each version crashes on those of the other. Your mod itself stays as it is; for both versions, build it twice.": "Ваш мод содержит собственные модели. X4 9.00 хранит их формы столкновений иначе, чем 8.00, и каждая версия вылетает на формах другой. Сам мод не меняется; для обеих версий соберите его дважды.",
+  "X4 %1 (installed)": "X4 %1 (установлена)"
 }

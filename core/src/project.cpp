@@ -6,8 +6,11 @@
 #include <format>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <set>
+#include <span>
 
+#include "x4/collision.h"
 #include "x4/entity.h"
 #include "x4/error.h"
 #include "x4/extension.h"
@@ -276,7 +279,56 @@ static void fill_languages(std::vector<CatalogInput>& files, const std::filesyst
     std::sort(files.begin(), files.end(), [](auto& a, auto& b) { return a.path < b.path; });
 }
 
-PackResult pack_project(const std::filesystem::path& project, const std::filesystem::path& out) {
+namespace {
+
+bool is_shape(const CatalogInput& f) { return normalize_path(f.path).ends_with(".jcs"); }
+
+// the file's bytes in the layout of this version; nothing when they are so already, or are no shape X4Kit knows
+std::optional<std::vector<std::uint8_t>> shape_anew(const std::filesystem::path& file, int game_version) {
+    const auto text = read_bytes(file);
+    const std::span bytes(reinterpret_cast<const std::uint8_t*>(text.data()), text.size());
+    const int layout = jcs_layout(bytes);
+    if (!layout || (layout >= 900) == (game_version >= 900)) return std::nullopt;
+    return jcs_for(bytes, game_version);
+}
+
+// The oldest X4 a build with collision shapes is for, in its content.xml: a build for 8.00 of a mod made in 9.00 would not be
+// loaded there, and 8.00 would crash on shapes of 9.00
+void say_version(const std::filesystem::path& content, int game_version) {
+    const auto doc = load_xml_file(content);
+    auto root = doc->document_element();
+    auto needs = root.find_child([](const pugi::xml_node& n) { return std::string_view(n.name()) == "dependency" && !n.attribute("id") && n.attribute("version"); });
+    const bool now = game_version >= 900;
+    if (needs ? (needs.attribute("version").as_int() >= 900) == now : !now) return;
+    if (!needs) (needs = root.prepend_child("dependency")).append_attribute("version");
+    needs.attribute("version").set_value(now ? 900 : game_version);
+    save_xml(*doc, content);
+}
+
+}  // namespace
+
+ProjectShapes project_shapes(const std::filesystem::path& project, int game_version) {
+    ProjectShapes r;
+    const auto files = scan_project(project);
+    for (auto* group : {&files.ext, &files.subst, &files.loose})
+        for (auto& f : *group)
+            if (is_shape(f)) {
+                ++r.count;
+                if (shape_anew(f.source, game_version)) r.other.push_back(f.source);
+            }
+    return r;
+}
+
+std::size_t convert_shapes(const std::filesystem::path& project, int game_version) {
+    FileSet set;
+    std::size_t n = 0;
+    for (auto& file : project_shapes(project, game_version).other)
+        if (const auto bytes = shape_anew(file, game_version)) set.write(file, *bytes), ++n;
+    set.commit();
+    return n;
+}
+
+PackResult pack_project(const std::filesystem::path& project, const std::filesystem::path& out, int game_version) {
     auto ext = parse_extension(project);
     auto files = scan_project(project);
     // a broken XML file would only show as a game log line; refuse to build it
@@ -300,14 +352,29 @@ PackResult pack_project(const std::filesystem::path& project, const std::filesys
     write_file(made.at / ".x4kit-folder", ext.dir + "\n");
     const auto texts = made.at / ".x4kit-texts";
     fill_languages(files.ext, texts);
+    const auto shapes = made.at / ".x4kit-shapes";
+    for (auto* group : {&files.ext, &files.subst, &files.loose})
+        for (auto& f : *group) {
+            if (!is_shape(f)) continue;
+            ++r.shapes;
+            const auto bytes = game_version ? shape_anew(f.source, game_version) : std::nullopt;
+            if (!bytes) continue;
+            const auto anew = shapes / std::to_string(r.shapes);
+            std::filesystem::create_directories(shapes);
+            write_file(anew, *bytes);
+            std::filesystem::last_write_time(anew, std::filesystem::last_write_time(f.source));  // (the same build has the same catalog)
+            f.source = anew;
+        }
     if (!files.ext.empty()) write_catalog(made.at / "ext_01.cat", files.ext);
-    std::filesystem::remove_all(texts);
     if (!files.subst.empty()) write_catalog(made.at / "subst_01.cat", files.subst);
     for (auto& f : files.loose) {
         auto dest = made.at / utf8_path(f.path);
         std::filesystem::create_directories(dest.parent_path());
         std::filesystem::copy_file(f.source, dest);
     }
+    std::filesystem::remove_all(texts);
+    std::filesystem::remove_all(shapes);
+    if (game_version && r.shapes) say_version(made.at / "content.xml", game_version);
     write_file(made.at / kMarker, "built by X4Kit\n");  // (not from where: the folder may be handed on)
     replace_folder(made.at, r.folder);
     r.ext = files.ext.size();
@@ -316,12 +383,13 @@ PackResult pack_project(const std::filesystem::path& project, const std::filesys
     return r;
 }
 
-ZipResult zip_project(const std::filesystem::path& project, const std::filesystem::path& out) {
+ZipResult zip_project(const std::filesystem::path& project, const std::filesystem::path& out, int game_version) {
     const auto ext = parse_extension(project);
     if (is_inside(out, project)) throw MessageError({L("Choose a folder outside the mod: its next build would hold the ZIP file, too."), {}});
     std::filesystem::create_directories(out);
     const Building work(out / ".x4kit-zip");  // beside the result: the drive the user picked has the room
-    const auto built = pack_project(project, work.at).folder;
+    const auto made = pack_project(project, work.at, game_version);
+    const auto& built = made.folder;
     std::vector<ZipInput> files;
     for (auto& f : files_below(built))
         if (!f.filename().native().starts_with(std::filesystem::path::value_type('.')))
@@ -332,6 +400,7 @@ ZipResult zip_project(const std::filesystem::path& project, const std::filesyste
     if (int v = 0; !ext.version.empty() && std::from_chars(ext.version.data(), ext.version.data() + ext.version.size(), v).ptr == ext.version.data() + ext.version.size() && v >= 0)
         name += std::format("-{}.{:02}", v / 100, v % 100);
     else if (is_folder_name(ext.version)) name += "-" + ext.version;
+    if (game_version && made.shapes) name += std::format("-X4-{}.{:02}", game_version / 100, game_version % 100);
     ZipResult r;
     r.files = files.size();
     r.file = out / utf8_path(name + ".zip");

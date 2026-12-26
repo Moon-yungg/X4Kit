@@ -4681,5 +4681,16 @@
   "How long the way back takes.": "戻るのにかかる時間。",
   "How far the part goes along this axis of its own.": "部品自身のこの軸に沿って動く距離。",
   "How far the part turns about its own three axes: side, upright, lengthwise.": "部品自身の3つの軸（左右、上下、前後）まわりの回転量。",
-  "%1 would no longer move at all. Leave it a little of its way: your mod's own file is the only place that knows it.": "%1 はまったく動かなくなります。少しだけ動きを残してください。この動きはMod自身のファイルにしかありません。"
+  "%1 would no longer move at all. Leave it a little of its way: your mod's own file is the only place that knows it.": "%1 はまったく動かなくなります。少しだけ動きを残してください。この動きはMod自身のファイルにしかありません。",
+  "Fits the size of the ship": "船のサイズに合う",
+  "Larger than the ship": "船より大きい",
+  "may be too large": "大きすぎる可能性あり",
+  "Size %1 is made for larger ships: on this one the model may stand out far. You can add it all the same.": "サイズ %1 はより大きな船向けです。この船ではモデルが大きくはみ出す場合があります。それでも追加できます。",
+  "It is written beside an entry of %1, which your mod does not require: players without that one do not get it.": "MOD が必須としていない %1 の項目の隣に書かれています。それを持たないプレイヤーには表示されません。",
+  "The models of this mod were made for X4 %1. X4 %2 crashes when it loads them.": "この MOD のモデルは X4 %1 用に作られています。X4 %2 は読み込むとクラッシュします。",
+  "Convert to X4 %1": "X4 %1 用に変換",
+  "Converted. The mod now fits X4 %1.": "変換しました。この MOD は X4 %1 に対応しました。",
+  "For which version of X4?": "どのバージョンの X4 用ですか？",
+  "Your mod brings its own models. X4 9.00 stores their collision shapes differently from 8.00, and each version crashes on those of the other. Your mod itself stays as it is; for both versions, build it twice.": "この MOD には独自のモデルが含まれています。X4 9.00 は当たり判定の形状を 8.00 とは異なる形式で保存し、どちらのバージョンも他方の形式ではクラッシュします。MOD 自体は変わりません。両方に対応するには 2 回ビルドしてください。",
+  "X4 %1 (installed)": "X4 %1（インストール済み）"
 }

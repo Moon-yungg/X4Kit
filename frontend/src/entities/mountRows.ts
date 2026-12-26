@@ -62,11 +62,22 @@ export function offersFor(kind: MountKind, size: string, gear: readonly Gear[]):
   return { all: of.length ? { tags: joined(kind, size, of), gear: of } : null, each: [...found.values()] };
 }
 
-// the sizes to choose from: what the ship has already, and what is sold for many ships (a weapon of size L fits one
-// ship's own places only)
+// The main guns of destroyers and battleships. Nearly each asks for a word of its one ship (arg_destroyer_01), so there are no usual words: a
+// new place gets those of all that are sold, and "What fits here" narrows it down
+const isMainGun = (kind: MountKind, size: string) => kind === "weapon" && ["large", "extralarge"].includes(size);
+
+// Made for larger ships than this one? By the classes alone (`group`: the ship's, "Large (L)"), and not where the ship has such a
+// place, or a larger one, by itself
+const kSizes = ["small", "medium", "large", "extralarge"];
+export function oversized(kind: MountKind, size: string, rows: Row[], group = ""): boolean {
+  const ship = ["XS", "S", "M", "L", "XL"].indexOf(/\((XS|S|M|L|XL)\)/.exec(group)?.[1] ?? "") - 1, at = kSizes.indexOf(size);
+  return ship >= -1 && at > ship && !rows.some((r) => !isOwnPlace(r) && mountKind(r) === kind && kSizes.indexOf(mountSize(r)) >= at);
+}
+
+// the sizes to choose from: what the ship has already, and what is sold for other ships too
 export function sizesFor(kind: MountKind, rows: Row[], gear: readonly Gear[] = []): string[] {
   const usual = { turret: ["medium", "large"], weapon: ["small", "medium"], engine: [], shield: ["medium"] }[kind] as string[];
-  return ["small", "medium", "large", "extralarge"].filter((s) => (usual.includes(s) && (!gear.length || gearOf(kind, s, gear).length)) || alike(rows, kind, s).length);
+  return ["small", "medium", "large", "extralarge"].filter((s) => (isMainGun(kind, s) && gearOf(kind, s, gear).length) || (usual.includes(s) && (!gear.length || gearOf(kind, s, gear).length)) || alike(rows, kind, s).length);
 }
 
 // The words that say what fits: those of the nearest place of its kind and size, without what is about that place alone.
@@ -76,6 +87,7 @@ export function tagsFor(kind: MountKind, size: string, rows: Row[], p: Point, ge
   const like = nearest(alike(rows, kind, size), p);
   if (like && isOwnPlace(like)) return wordsOf(like, "tags").join(" ");
   if (like) return wordsOf(like, "tags").filter((w) => !/^(symmetry|platformcollision$|mandatory$|component$)/.test(w)).join(" ");
+  if (isMainGun(kind, size)) return offersFor(kind, size, gear).all?.tags ?? [kind, size].join(" ");
   const has = (word: string) => rows.some((r) => wordsOf(r, "tags").includes(word));
   const grouped = rows.some((r) => wordsOf(r, "group").length), family = kind === "weapon" || (has("advanced") && !has("standard")) ? "advanced" : "standard";  // (most weapons on sale are "advanced")
   const hit = size === "medium" && kind !== "engine" ? (grouped ? "hittable" : "unhittable") : "";
@@ -195,7 +207,7 @@ function made(kind: MountKind, size: string, rows: Row[], p: Point, turn: string
 // The small ships' folding turrets are the ones "unhittable"
 function liftOf(kind: MountKind, size: string, tags: string): number {
   if (kind === "turret") return size === "large" ? 0.4 : tags.split(" ").includes("unhittable") ? 2.7 : 0;
-  return kind === "weapon" ? (size === "small" ? 0.3 : size === "medium" ? 1.3 : 0) : 0;
+  return kind === "weapon" ? (size === "small" ? 0.3 : size === "medium" ? 1.3 : size === "large" ? 7.5 : 0) : 0;
 }
 
 // a new place on the hull, and with `both` its twin on the other side, unless it is in the middle
@@ -205,7 +217,7 @@ export function placesAt(kind: MountKind, size: string, rows: Row[], spot: { at:
   const normal: Point = middle && Math.abs(spot.normal[0]) < 0.5 ? [0, spot.normal[1], spot.normal[2]] : spot.normal;
   const tags = tagsFor(kind, size, rows, spot.at, gear);
   // (a place for everything on sale holds a mod's guns: how deep those reach, nobody has measured)
-  const up = (tags === offersFor(kind, size, gear).all?.tags ? 0 : liftOf(kind, size, tags)) / (Math.hypot(...normal) || 1);
+  const up = (tags === offersFor(kind, size, gear).all?.tags && !(isMainGun(kind, size) && size === "large") ? 0 : liftOf(kind, size, tags)) / (Math.hypot(...normal) || 1);
   const p: Point = [middle ? 0 : spot.at[0] + normal[0] * up, spot.at[1] + normal[1] * up, spot.at[2] + normal[2] * up];
   const turn = kind === "engine" ? [0, 0, 0] as const : standingOn(normal);  // (an engine pushes to the front, wherever it sits)
   const first = made(kind, size, rows, p, anglesText([...turn]), gear);

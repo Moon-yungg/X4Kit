@@ -149,6 +149,10 @@ as the game sees it, let X4Kit write the `<diff>`.
   (a moved entry is no op), and new ones go in by one plain `<add sel="/wares">`. The parent's other children
   (`/wares/production`) keep their order and anchors. The self-check then sorts those entries by content on both sides
   before comparing; every other element stays order-sensitive.
+  Saving a mod (`project_diff_options`) always does this, for every list the game looks up by id or name: the rows of the
+  entity kinds, `/index/entry`, `/icons/icon`, text pages and texts, macros, components and their connections. An entry
+  anchored beside one of a DLC or another mod would miss for a player without that one. A patch that X4Kit wrote itself
+  with such anchors is written anew at the next save; an author's own stays, and `report gaps` names what hangs.
 - `DiffResult::positional_steps` / `relative_steps` count the positions left; `diff` and `author` print them.
 - `--replace-threshold N` replaces an element whole when patching it needs more than N ops (default never, the most
   compatible with other mods).

@@ -105,7 +105,8 @@ export function Select({ value, defaultValue, children, onChange, onFocus, onBlu
       const top = below >= Math.min(menuHeight, 150) || below >= above
         ? Math.min(rect.bottom + 3, window.innerHeight - pad)
         : Math.max(pad, rect.top - menuHeight - 3);
-      const width = rect.width;
+      // (the names of groups are longer than what a narrow list has to choose from: S, M, L)
+      const width = choices.some((choice) => choice.kind === 'group') ? Math.min(Math.max(rect.width, 220), window.innerWidth - pad * 2) : rect.width;
       const left = Math.max(pad, Math.min(rect.left, window.innerWidth - width - pad));
       setPosition({ top, left, width, maxHeight: top < rect.top ? Math.min(menuHeight, above - 3) : Math.min(maxHeight, window.innerHeight - top - pad) });
     };
@@ -122,7 +123,7 @@ export function Select({ value, defaultValue, children, onChange, onFocus, onBlu
       window.removeEventListener('resize', place);
       document.removeEventListener('scroll', place, true);
     };
-  }, [open, choices.length]);
+  }, [open, choices]);
 
   useEffect(() => {
     if (open && activeIndex >= 0) optionRefs.current.get(activeIndex)?.scrollIntoView({ block: 'nearest' });

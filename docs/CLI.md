@@ -132,7 +132,7 @@ and its lip sync (`.../lipsync/<id>.xpm`); the page is the voice (ANIMATIONS.md,
 | --- | --- |
 | `report` | the names of the reports |
 | `report <name> [--mine] [--galaxy <macro>] [--lang N]` | `balance:ship`, `balance:weapon`, `balance:shield`, `balance:engine`, `economy`, `factions`, `universe`; `--mine`: only what the project adds or changes |
-| `report gaps` | what the project's own things lack: texts, sellers, recipes, prices, pictures; what it removed and other things still name |
+| `report gaps` | what the project's own things lack: texts, sellers, recipes, prices, pictures; what it removed and other things still name; entries written beside one of a DLC or mod it does not require |
 | `report clashes` | clusters of mods that lie on top of another |
 | `report snapshot -o <file>` | the values of this version of the game, without mods |
 | `report versions <file> [<file>]` | what changed since that snapshot, and whether it touches the project |
@@ -283,7 +283,8 @@ your own mod out while authoring it).
 | `author <dir> <path> <edited.xml> [--short]` | write the project's patch for `<path>` against the game without the project |
 | `check <dir>` | apply the project on top of the game and the active extensions, report per file and every overlap with another extension |
 | `unpack <packed> <dir>` | the source form of a packed extension: every file of its `ext_` catalogs at its path, `subst_` files under `subst/`, loose files as they are; a later catalog wins as in the game. `pack` builds it again |
-| `pack <dir> <out> [--zip]` | build `<out>/<id>/`: content.xml, ext_01 and subst_01 catalogs, loose UI files; `--zip`: one ZIP file of it to hand on |
+| `pack <dir> <out> [--zip] [--for 8.00\|9.00]` | build `<out>/<id>/`: content.xml, ext_01 and subst_01 catalogs, loose UI files; `--zip`: one ZIP file of it to hand on; `--for`: collision shapes as that X4 reads them (formats/jcs.md) |
+| `shapes <dir> [--for 8.00\|9.00]` | for which X4 the collision shapes of a mod are; `--for` writes them anew for that one |
 | `install <built> --to <folder>` | copy a pack output into an extensions folder; replaces only a folder X4Kit installed |
 | `uninstall <id> --from <folder>` | remove an extension X4Kit installed there (pack's marker), nothing else |
 

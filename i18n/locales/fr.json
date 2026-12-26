@@ -4681,5 +4681,16 @@
   "How long the way back takes.": "Durée du retour.",
   "How far the part goes along this axis of its own.": "Distance parcourue par la pièce le long de cet axe propre.",
   "How far the part turns about its own three axes: side, upright, lengthwise.": "Rotation de la pièce autour de ses trois axes : transversal, vertical, longitudinal.",
-  "%1 would no longer move at all. Leave it a little of its way: your mod's own file is the only place that knows it.": "%1 ne bougerait plus du tout. Laissez-lui un peu de course : seul le fichier de votre mod la connaît."
+  "%1 would no longer move at all. Leave it a little of its way: your mod's own file is the only place that knows it.": "%1 ne bougerait plus du tout. Laissez-lui un peu de course : seul le fichier de votre mod la connaît.",
+  "Fits the size of the ship": "Adapté à la taille du vaisseau",
+  "Larger than the ship": "Plus grand que le vaisseau",
+  "may be too large": "peut-être trop grand",
+  "Size %1 is made for larger ships: on this one the model may stand out far. You can add it all the same.": "La taille %1 est prévue pour des vaisseaux plus grands : sur celui-ci, le modèle peut dépasser largement. Vous pouvez quand même l'ajouter.",
+  "It is written beside an entry of %1, which your mod does not require: players without that one do not get it.": "C'est écrit à côté d'une entrée de %1, que votre mod n'exige pas : les joueurs qui ne l'ont pas ne l'obtiennent pas.",
+  "The models of this mod were made for X4 %1. X4 %2 crashes when it loads them.": "Les modèles de ce mod ont été créés pour X4 %1. X4 %2 plante quand il les charge.",
+  "Convert to X4 %1": "Convertir pour X4 %1",
+  "Converted. The mod now fits X4 %1.": "Converti. Le mod convient maintenant à X4 %1.",
+  "For which version of X4?": "Pour quelle version de X4 ?",
+  "Your mod brings its own models. X4 9.00 stores their collision shapes differently from 8.00, and each version crashes on those of the other. Your mod itself stays as it is; for both versions, build it twice.": "Votre mod apporte ses propres modèles. X4 9.00 enregistre leurs formes de collision autrement que 8.00, et chaque version plante avec celles de l'autre. Votre mod reste tel quel ; pour les deux versions, générez-le deux fois.",
+  "X4 %1 (installed)": "X4 %1 (installée)"
 }

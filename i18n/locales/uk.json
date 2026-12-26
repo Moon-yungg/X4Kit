@@ -4681,5 +4681,16 @@
   "How long the way back takes.": "Скільки триває зворотний хід.",
   "How far the part goes along this axis of its own.": "Наскільки деталь зсувається вздовж цієї своєї осі.",
   "How far the part turns about its own three axes: side, upright, lengthwise.": "Наскільки деталь повертається навколо трьох своїх осей: поперечної, вертикальної, поздовжньої.",
-  "%1 would no longer move at all. Leave it a little of its way: your mod's own file is the only place that knows it.": "%1 зовсім перестане рухатися. Залиште трохи ходу: він записаний лише у файлі вашого мода."
+  "%1 would no longer move at all. Leave it a little of its way: your mod's own file is the only place that knows it.": "%1 зовсім перестане рухатися. Залиште трохи ходу: він записаний лише у файлі вашого мода.",
+  "Fits the size of the ship": "Відповідає розміру корабля",
+  "Larger than the ship": "Більше за корабель",
+  "may be too large": "може бути завеликим",
+  "Size %1 is made for larger ships: on this one the model may stand out far. You can add it all the same.": "Розмір %1 призначений для більших кораблів: на цьому модель може сильно виступати. Додати його все одно можна.",
+  "It is written beside an entry of %1, which your mod does not require: players without that one do not get it.": "Записано поруч із записом з %1, якого ваш мод не вимагає: гравці без нього цього не отримають.",
+  "The models of this mod were made for X4 %1. X4 %2 crashes when it loads them.": "Моделі цього мода зроблено для X4 %1. X4 %2 аварійно завершується під час їх завантаження.",
+  "Convert to X4 %1": "Перетворити для X4 %1",
+  "Converted. The mod now fits X4 %1.": "Перетворено. Тепер мод підходить для X4 %1.",
+  "For which version of X4?": "Для якої версії X4?",
+  "Your mod brings its own models. X4 9.00 stores their collision shapes differently from 8.00, and each version crashes on those of the other. Your mod itself stays as it is; for both versions, build it twice.": "Ваш мод містить власні моделі. X4 9.00 зберігає їхні форми зіткнень інакше, ніж 8.00, і кожна версія аварійно завершується на формах іншої. Сам мод не змінюється; для обох версій зберіть його двічі.",
+  "X4 %1 (installed)": "X4 %1 (встановлено)"
 }

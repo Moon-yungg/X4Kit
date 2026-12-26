@@ -4681,5 +4681,16 @@
   "How long the way back takes.": "Jak długo trwa powrót.",
   "How far the part goes along this axis of its own.": "Jak daleko część przesuwa się wzdłuż tej własnej osi.",
   "How far the part turns about its own three axes: side, upright, lengthwise.": "O ile część obraca się wokół swoich trzech osi: poprzecznej, pionowej, podłużnej.",
-  "%1 would no longer move at all. Leave it a little of its way: your mod's own file is the only place that knows it.": "%1 w ogóle przestałoby się poruszać. Zostaw kawałek drogi: zna ją tylko własny plik twojego moda."
+  "%1 would no longer move at all. Leave it a little of its way: your mod's own file is the only place that knows it.": "%1 w ogóle przestałoby się poruszać. Zostaw kawałek drogi: zna ją tylko własny plik twojego moda.",
+  "Fits the size of the ship": "Pasuje do rozmiaru statku",
+  "Larger than the ship": "Większe niż statek",
+  "may be too large": "może być za duże",
+  "Size %1 is made for larger ships: on this one the model may stand out far. You can add it all the same.": "Rozmiar %1 jest przeznaczony dla większych statków: na tym model może mocno wystawać. Mimo to możesz go dodać.",
+  "It is written beside an entry of %1, which your mod does not require: players without that one do not get it.": "Jest zapisane obok wpisu z %1, którego twój mod nie wymaga: gracze bez niego tego nie dostaną.",
+  "The models of this mod were made for X4 %1. X4 %2 crashes when it loads them.": "Modele tego moda powstały dla X4 %1. X4 %2 zawiesza się przy ich wczytywaniu.",
+  "Convert to X4 %1": "Przekształć dla X4 %1",
+  "Converted. The mod now fits X4 %1.": "Przekształcono. Mod pasuje teraz do X4 %1.",
+  "For which version of X4?": "Dla której wersji X4?",
+  "Your mod brings its own models. X4 9.00 stores their collision shapes differently from 8.00, and each version crashes on those of the other. Your mod itself stays as it is; for both versions, build it twice.": "Twój mod zawiera własne modele. X4 9.00 zapisuje ich kształty kolizji inaczej niż 8.00, a każda wersja zawiesza się na tych z drugiej. Sam mod pozostaje bez zmian; dla obu wersji zbuduj go dwa razy.",
+  "X4 %1 (installed)": "X4 %1 (zainstalowana)"
 }

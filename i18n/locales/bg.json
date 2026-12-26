@@ -4681,5 +4681,16 @@
   "How long the way back takes.": "Колко трае обратният път.",
   "How far the part goes along this axis of its own.": "Колко далеч се движи частта по тази своя ос.",
   "How far the part turns about its own three axes: side, upright, lengthwise.": "На колко градуса се завърта частта около трите си оси: напречна, вертикална, надлъжна.",
-  "%1 would no longer move at all. Leave it a little of its way: your mod's own file is the only place that knows it.": "%1 изобщо няма да се движи повече. Оставете му малко път: само собственият файл на мода ви го познава."
+  "%1 would no longer move at all. Leave it a little of its way: your mod's own file is the only place that knows it.": "%1 изобщо няма да се движи повече. Оставете му малко път: само собственият файл на мода ви го познава.",
+  "Fits the size of the ship": "Подходящи за размера на кораба",
+  "Larger than the ship": "По-големи от кораба",
+  "may be too large": "може да е твърде голямо",
+  "Size %1 is made for larger ships: on this one the model may stand out far. You can add it all the same.": "Размер %1 е предназначен за по-големи кораби: на този моделът може да стърчи много. Въпреки това можете да го добавите.",
+  "It is written beside an entry of %1, which your mod does not require: players without that one do not get it.": "Записано е до запис от %1, който вашият мод не изисква: играчите без него няма да го получат.",
+  "The models of this mod were made for X4 %1. X4 %2 crashes when it loads them.": "Моделите на този мод са направени за X4 %1. X4 %2 се срива, когато ги зареди.",
+  "Convert to X4 %1": "Преобразуване за X4 %1",
+  "Converted. The mod now fits X4 %1.": "Преобразувано. Модът вече е за X4 %1.",
+  "For which version of X4?": "За коя версия на X4?",
+  "Your mod brings its own models. X4 9.00 stores their collision shapes differently from 8.00, and each version crashes on those of the other. Your mod itself stays as it is; for both versions, build it twice.": "Вашият мод носи собствени модели. X4 9.00 съхранява формите им за сблъсък различно от 8.00 и всяка версия се срива при тези на другата. Самият мод остава какъвто е; за двете версии го създайте два пъти.",
+  "X4 %1 (installed)": "X4 %1 (инсталирана)"
 }

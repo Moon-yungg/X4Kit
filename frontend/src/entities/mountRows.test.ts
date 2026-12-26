@@ -1,6 +1,6 @@
 import { describe, expect, it, test } from "vitest";
 import { byLabel, gunOf, slotLabels, type Slots } from "../equipment";
-import { alignedWith, groupsFor, grouped, likePlaces, mountKind, offersFor, partnerOf, placed, placedTogether, placesAt, sizesFor, tagsFor, takes, taking } from "./mountRows";
+import { alignedWith, groupsFor, grouped, likePlaces, mountKind, offersFor, oversized, partnerOf, placed, placedTogether, placesAt, sizesFor, tagsFor, takes, taking } from "./mountRows";
 import { readAngles, rotate, rotationOf, standingOn } from "../angles";
 import type { Row } from "./model";
 
@@ -125,6 +125,32 @@ describe("what a new place takes", () => {
     expect(names(tagsFor("turret", "medium", ship, [0, 1, 0], gear))).toEqual(["Odd", "Quad", "Dual"]);
     expect(placesAt("turret", "medium", ship, { at: [2, 1, 0], normal: [0, 1, 0] }, true, gear).map((r) => names(r.tags.text).length)).toEqual([3, 3]);
     expect(sizesFor("turret", ship, gear)).toEqual(["medium"]);
+  });
+  it("takes any main gun, whichever ship it was made for", () => {
+    const guns = [
+      { macro: "arg", name: "Argon main gun", tags: "arg_destroyer_01 component large weapon " }, { macro: "bor", name: "Boron main gun", tags: "advanced component large weapon " },
+      { macro: "kha", name: "Kha'ak beam", tags: "combat component large mandatory ship_kha_l_destroyer_01 weapon" },
+    ];
+    const hull = [at("con_turret_01", "turret medium standard", 9)], both = placesAt("weapon", "large", hull, { at: [5, 0, 40], normal: [0, 1, 0] }, true, guns);
+    expect(sizesFor("weapon", hull, guns)).toEqual(["large"]);
+    expect(sizesFor("weapon", hull)).toEqual(["small", "medium"]);  // (nothing known yet of what is sold)
+    expect(both.map((r) => takes(r.tags.text, guns).map((g) => g.macro))).toEqual([["arg", "bor"], ["arg", "bor"]]);
+    expect(both.map((r) => r.group.text)).toEqual(["", ""]);
+    expect([both[0].x.text, both[0].y.text]).toEqual(["5", "7.5"]);  // (they reach that far below their fixing point)
+    // beside a gun of the ship's own it follows that, and can be opened to the others
+    const own = [...hull, at("con_weapon_01", "weapon large arg_destroyer_01 symmetry_1", 5)], rows = [...own, ...placesAt("weapon", "large", own, { at: [5, 0, 40], normal: [0, 1, 0] }, false, guns)];
+    expect(takes(rows[2].tags.text, guns).map((g) => g.macro)).toEqual(["arg"]);
+    expect(taking(rows, rows[2], offersFor("weapon", "large", guns).all!.tags, false)[2].tags.text.split(" ").sort()).toEqual(["advanced", "arg_destroyer_01", "large", "weapon"]);
+  });
+  it("says which sizes are made for larger ships", () => {
+    const small = [at("con_weapon_01", "weapon small", 2)], big = (group: string, rows = small) => ["small", "medium", "large", "extralarge"].filter((s) => oversized("weapon", s, rows, group));
+    expect(big("Small (S)")).toEqual(["medium", "large", "extralarge"]);
+    expect(big("Large (L)")).toEqual(["extralarge"]);
+    expect([big("Very large (XL)"), big("Other"), big("")]).toEqual([[], [], []]);
+    // what the ship has by itself fits, what was added to it proves nothing
+    expect(big("Small (S)", [...small, at("con_weapon_02", "weapon large", 0)])).toEqual(["extralarge"]);
+    expect(big("Large (L)", [...small, at("con_x4kit_weapon_01", "weapon extralarge", 0)])).toEqual(["extralarge"]);
+    expect(sizesFor("weapon", small, [{ macro: "xl", name: "XL", tags: "component weapon extralarge mine" }])).toEqual(["small", "extralarge"]);
   });
   it("can be made to take other things, with its twin", () => {
     const rows = [...ship, ...placesAt("weapon", "small", ship, { at: [2.2, 0, 3], normal: [0, 1, 0] }, true, gear)];

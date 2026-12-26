@@ -15,6 +15,7 @@
 #include "x4/inflate.h"
 #include "x4/blender.h"
 #include "x4/catalog.h"
+#include "x4/collision.h"
 #include "x4/extension.h"
 #include "x4/files.h"
 #include "x4/message.h"
@@ -223,6 +224,34 @@ TEST(zip_of_a_mod_to_hand_on) {
     // not into the mod itself: the next build would hold it
     CHECK_THROWS(x4::zip_project(f.root / "src/my_mod", f.root / "src/my_mod/sub"));
     CHECK(!std::filesystem::exists(f.root / "src/my_mod/sub"));
+}
+
+TEST(collision_shapes_for_the_version_a_build_is_for) {
+    Folder f;
+    const std::vector<float> cube = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1};
+    const auto old = x4::write_hull_jcs({cube}), now = x4::jcs_for(old, 900);
+    const std::string old_text(old.begin(), old.end()), now_text(now.begin(), now.end());
+    f.put("src/my_mod/content.xml", "<content id='my_mod' version='105'><dependency id='ego_dlc_split' version='700'/></content>");
+    f.put("src/my_mod/assets/a-hull.jcs", old_text);
+    f.put("src/my_mod/assets/b-hull.jcs", "not a shape");  // (goes along as it is)
+    const auto mod = f.root / "src/my_mod";
+    CHECK_EQ(x4::pack_project(mod, f.root / "out", 900).shapes, std::size_t(2));
+    CHECK(f.get("out/my_mod/ext_01.dat") == now_text + "not a shape");
+    CHECK(!std::filesystem::exists(f.root / "out/my_mod/.x4kit-shapes"));
+    CHECK(f.get("out/my_mod/content.xml").contains("<dependency version=\"900\""));  // (8.00 would crash on it)
+    f.put("src/my_mod/content.xml", "<content id='my_mod' version='105'><dependency version='900'/></content>");
+    x4::pack_project(mod, f.root / "out", 800);
+    CHECK(f.get("out/my_mod/ext_01.dat") == old_text + "not a shape");
+    CHECK(f.get("out/my_mod/content.xml").contains("<dependency version=\"800\""));  // (8.00 would not load it)
+    x4::pack_project(mod, f.root / "out");
+    CHECK(f.get("out/my_mod/content.xml").contains("version='900'"));
+    CHECK(f.get("out/my_mod/ext_01.dat") == old_text + "not a shape");
+    CHECK_EQ(x4::zip_project(mod, f.root / "zip", 900).file.filename().string(), std::string("my_mod-1.05-X4-9.00.zip"));
+    CHECK(f.get("src/my_mod/assets/a-hull.jcs") == old_text);  // the project keeps its own
+    CHECK_EQ(x4::project_shapes(mod, 900).other.size(), std::size_t(1));
+    CHECK_EQ(x4::convert_shapes(mod, 900), std::size_t(1));
+    CHECK(f.get("src/my_mod/assets/a-hull.jcs") == now_text);
+    CHECK_EQ(x4::project_shapes(mod, 900).other.size(), std::size_t(0));
 }
 
 TEST(pack_and_install_leave_the_source_alone) {
