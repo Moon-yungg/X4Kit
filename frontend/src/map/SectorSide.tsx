@@ -33,7 +33,7 @@ export const showShare = (n: number) => `${showNumber(n * 100)} %`;
 const types: Record<string, string> = { factory: "Factory", tradingstation: "Trading station", defence: "Defence station", shipyard: "Shipyard", wharf: "Wharf", piratebase: "Pirate base" };
 const stationType = (type: string) => t(types[type] ?? "Station");
 
-export function SectorSide({ placed, galaxy, find, owner, wareName, yieldName, onShow, building, onGate, onNoGate, onRegion, onNoRegion, onOwnRegion, onSector, onRemove, onDelete }: {
+export function SectorSide({ placed, galaxy, find, owner, wareName, yieldName, onShow, building, onGate, onNoGate, onRegion, onNoRegion, onOwnRegion, onSector, onRemove, onDelete, onSky }: {
   placed: Placed;
   galaxy: Galaxy;
   find: (macro: string) => Placed | undefined;
@@ -49,6 +49,7 @@ export function SectorSide({ placed, galaxy, find, owner, wareName, yieldName, o
   onOwnRegion: (connection: string) => void;
   onSector: () => void;
   onRemove: (macro: string) => void;
+  onSky: () => void;  // another sky for the cluster
   onDelete: () => void;  // the whole cluster, which is not the mod's own
 }) {
   const s = placed.sector;
@@ -127,6 +128,7 @@ export function SectorSide({ placed, galaxy, find, owner, wareName, yieldName, o
       <Button variant={building ? "primary" : "quiet"} icon={Glyph.Add} className="map-add" aria-pressed={building} onClick={onGate}>{t("Build a gate")}</Button>
       <div className="map-side-buttons">
         {placed.cluster.sectors.length < 3 && <Button icon={Glyph.Add} onClick={onSector}>{t("New sector here")}</Button>}
+        {galaxy.editable && <Button icon={Glyph.Planet} data-sky title={t("Planets, sun and nebula. All sectors of a cluster share them.")} onClick={onSky}>{t("Change the sky")}</Button>}
         {(placed.cluster.own || s.own) && (
           <Button icon={Glyph.Delete} onClick={() => onRemove(placed.cluster.own && placed.cluster.sectors.length === 1 ? placed.cluster.macro : s.own ? s.macro : placed.cluster.macro)}>{t("Remove from mod")}</Button>
         )}

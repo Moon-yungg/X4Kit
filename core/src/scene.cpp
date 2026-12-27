@@ -472,7 +472,9 @@ GltfFile read_ufbx(std::span<const std::uint8_t> bytes, SceneFormat format, File
     } opener{files};
     o.load_external_files = files != nullptr;
     o.ignore_missing_external_files = true;
-    o.obj_search_mtl_by_filename = files != nullptr;
+    // (asked for only when it is there: a model that names no .mtl misses none)
+    std::error_code ec;
+    o.obj_search_mtl_by_filename = files != nullptr && std::filesystem::exists(std::filesystem::path(path).replace_extension(".mtl"), ec);
     o.open_file_cb.fn = [](void* user, ufbx_stream* stream, const char* p, size_t len, const ufbx_open_file_info*) -> bool {
         auto* f = static_cast<Opener*>(user)->files;
         if (!f) return false;

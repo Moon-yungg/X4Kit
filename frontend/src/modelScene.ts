@@ -64,6 +64,7 @@ export interface MeshData {
   normals: Packed | null;
   indices: Packed;
   uvs: Packed;
+  skyUvs?: Packed | null;  // half floats, six a vertex: the second to fourth set, asked for with `sky`
   uvs2: Packed | null;  // half floats: a second set, for light and for the dirt laid over a hull
   colors: Packed | null;  // the tint, 4 bytes a vertex
   masks: Packed | null;   // paint, -, dirt, -
@@ -150,6 +151,14 @@ export function readParts(data: MeshData): ShownPart[] {
   attributes.tint = new BufferAttribute(data.colors ? new Uint8Array(bytes(data.colors)) : new Uint8Array(position.count * 4).fill(255), 4, true);
   attributes.mask = new BufferAttribute(data.masks ? new Uint8Array(bytes(data.masks)) : new Uint8Array(position.count * 4), 4, true);
   if (data.uvs2) attributes.uv2nd = new Float16BufferAttribute(new Uint16Array(bytes(data.uvs2)), 2);
+  if (data.skyUvs) {
+    const all = new Uint16Array(bytes(data.skyUvs)), n = position.count;
+    for (let set = 0; set < 3; ++set) {
+      const own = new Uint16Array(n * 2);
+      for (let v = 0; v < n; ++v) own[v * 2] = all[v * 6 + set * 2], own[v * 2 + 1] = all[v * 6 + set * 2 + 1];
+      attributes[`uvSky${set + 1}`] = new Float16BufferAttribute(own, 2);
+    }
+  }
   const buffers = new Buffers(attributes, index);
   return data.parts.map((p) => ({ ...p, id: nextPart++, buffers, shape: p.like === undefined ? p.bounds : data.parts[p.like].bounds }));
 }

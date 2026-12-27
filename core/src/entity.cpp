@@ -54,7 +54,7 @@ static constexpr const char* kBackwards = L("The range is the wrong way round: i
 static const std::vector<std::string>& lists_by_name() {
     static const std::vector<std::string> lists = [] {
         std::vector<std::string> out = {"/index/entry", "/language/page", "/language/page/t", "/icons/icon", "/macros/macro", "/components/component",
-                                        "/macros/macro/connections/connection", "/components/component/connections/connection"};
+                                        "/macros/macro/connections/connection", "/components/component/connections/connection", "/materiallibrary/collection", "/materiallibrary/collection/material"};
         for (auto& k : entity_kinds())
             if (k.rows.find_first_of("*[") == std::string::npos) out.push_back(k.rows);
         std::sort(out.begin(), out.end());
@@ -72,6 +72,8 @@ DiffOptions project_diff_options(std::string_view path) {
     o.pair_in_place = path.starts_with("md/") || path.find("/md/") != std::string_view::npos || path.starts_with("aiscripts/") || path.find("/aiscripts/") != std::string_view::npos;
     // an NPC with another look: whole, so that it also fits after another mod that exchanged its parts
     if (path == "libraries/character_macros.xml") o.replace_over = {{"/macros/macro/properties/models", 2}};
+    // a sky without its stars: one op, not one for each of up to 35 000
+    if (path.find("assets/environments/") != path.npos) o.replace_over = {{"/components/component/layers/layer/lights", 100}};
     return o;
 }
 
@@ -742,7 +744,9 @@ std::vector<std::string> EntityStore::patch_lines(const EntityKind& kind, std::s
     std::vector<std::pair<std::shared_ptr<const pugi::xml_document>, pugi::xml_node>> rows;
     for (bool with : {false, true}) {
         auto doc = document(path, with);
-        if (auto row = doc ? find_row(*doc, kind, id) : pugi::xml_node()) rows.emplace_back(doc, row);
+        auto row = doc ? find_row(*doc, kind, id) : pugi::xml_node();
+        if (!row && doc && kind.id == "cluster") row = macro_element(*doc, id);  // (the sky stands in its macro)
+        if (row) rows.emplace_back(doc, row);
     }
     auto within = [](pugi::xml_node n, pugi::xml_node row) {
         for (; n; n = n.parent())
@@ -2776,6 +2780,11 @@ void EntityStore::edit_into(EditedFiles& files, const EntityKind& kind, std::str
         if (f->part == 0 && cleared(*f, change.value)) prune_way(element, game_row, *f);
     }
     if (component) settle_limits(component, changes, kind);
+    if (kind.lower_macros && row_changed)
+        for (auto& found : row.select_nodes(".//@macro | .//@sector | .//@zone | .//@galaxy")) {
+            auto at = found.attribute();
+            if (const std::string is = at.value(), low = lower_ascii(is); is != low) at.set_value(low.c_str());
+        }
     // (before the document goes: `row` stands in it)
     if (!macro_file.empty()) rename_macro(files, *this, macro_file, macro_name, before, row);
     if (!row_changed && !begun) files.erase(kind.file);
@@ -3230,6 +3239,7 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
         }
         return out;
     };
+    bool sky_told = false;
     auto entity_changes = [&](const EntityKind& kind, const std::string& id, const std::string& path, int part) {
         ProjectChange c;
         c.kind = kind.id;
@@ -3325,6 +3335,10 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
                 out.push_back(std::move(fc));
                 any = true;
             }
+        if (!any && kind.id == "cluster" && sky_changed(*this, id)) {  // its picture came with the other sky: that is told by the map's file
+            sky_told = true;
+            return;
+        }
         if (!any) {  // something the form does not show
             c.action = "changed";
             out.push_back(c);
@@ -3470,6 +3484,7 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
             if (!pointed.empty() && xml_equal(rest.document_element(), document(path, false)->document_element())) continue;
         }
         const auto before_file = out.size();
+        sky_told = false;
         for (auto& kind : entity_kinds()) {
             if (kind.file != path || kind.lookup) continue;
             known = true;
@@ -3514,7 +3529,21 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
         if (own_file(path) && path.find("/structures/dock/") != path.npos && path.find(kPadCopy) != path.npos) known = true;
         // what duplicating and renaming bring along is told by the entity already
         if (own_file(path) && known) continue;
-        if (std::vector<MapAddition> regions; out.size() == before_file && !own_file(path) && only_map_additions(*this, path, regions)) {
+        std::vector<std::string> skies;
+        if (std::vector<MapAddition> regions; out.size() == before_file && !own_file(path) && only_map_additions(*this, path, regions, skies)) {
+            for (auto& cluster : skies) {
+                ProjectChange c;
+                c.kind = "cluster";
+                c.id = cluster;
+                c.name = sky_name(*this, cluster, lang);
+                c.path = path;
+                c.action = "changed";
+                c.field = "sky";
+                c.label = L("Sky");
+                c.before = c.name;
+                c.after = sky_name(*this, sky_of(*this, cluster), lang);
+                out.push_back(std::move(c));
+            }
             // what gates and new sectors put into the game's map files is told by themselves; a region says it here
             for (auto& r : regions) {
                 ProjectChange c;
@@ -3532,6 +3561,7 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
         if (own_file(path) && path.find("/maps/") != std::string::npos) continue;
         if ((path == "index/macros.xml" || path == "index/components.xml" || path == "libraries/icons.xml") && only_own_entries(*document(path), *document(path, false))) continue;
         if (known && out.size() == before_file && names_only) continue;
+        if (known && out.size() == before_file && sky_told) continue;
         if (!known || out.size() == before_file) {  // (also a row of a known file that no kind takes)
             ProjectChange c;
             c.path = path;

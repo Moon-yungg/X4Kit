@@ -12,6 +12,7 @@
 #include <meshoptimizer.h>
 #include <nlohmann/json.hpp>
 
+#include "own_meshes.h"
 #include "own_motion.h"
 #include "project_text.h"
 #include "shell.h"
@@ -51,10 +52,14 @@ bool simple_id(std::string_view s) {
            std::all_of(s.begin(), s.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; });
 }
 
+}  // namespace
+
 std::string backslashes(std::string s) {
     std::replace(s.begin(), s.end(), '/', '\\');
     return s;
 }
+
+namespace {
 
 std::string file_name(const std::filesystem::path& p) {
     const auto s = p.filename().u8string();
@@ -106,6 +111,8 @@ void tangents(const Mesh& m, std::vector<V3>& tan, std::vector<std::uint8_t>& si
         sign[v] = B[0] * dv[v][0] + B[1] * dv[v][1] + B[2] * dv[v][2] >= 0 ? 255 : 0;
     }
 }
+
+}  // namespace
 
 // a hull mesh as the game writes its own: position, normal, tangent, texture coordinates, tint and masks, 36 bytes
 std::vector<std::uint8_t> hull_xmf(const Mesh& m, const std::vector<std::string>& materials) {
@@ -174,6 +181,8 @@ std::vector<std::uint8_t> collision_xmf(const Mesh& c) {
     f.buffers = {std::move(v), std::move(ix)};
     return write_xmf(f);
 }
+
+namespace {
 
 // a simpler hull: every material group alone, its open edges kept so that groups still meet
 Mesh simplified(const Mesh& m, float share) {
@@ -309,6 +318,8 @@ std::string size_of_ware(std::string_view ware) {  // ship_own_<size>_<id>
     return a == ware.npos || b == ware.npos ? std::string() : std::string(ware.substr(a + 1, b - a - 1));
 }
 
+}  // namespace
+
 // <size> and <size_raw> of a part, and its levels of detail with their materials
 void fill_part(pugi::xml_node part, const Bounds& b, const std::vector<std::string>& materials, std::size_t lods) {
     auto lod_list = part.append_child("lods");
@@ -355,6 +366,8 @@ Mesh box_mesh(const Bounds& b) {
     m.groups.push_back({"", 0, static_cast<std::uint32_t>(m.indices.size())});
     return m;
 }
+
+namespace {
 
 // the groups of a hull that belong to one part, in the part's own space, and which materials they wear
 Mesh part_mesh(const ShipFit& fit, const WeaponPart& part, const std::vector<std::string>& materials, std::vector<std::string>& used) {
@@ -504,6 +517,8 @@ void write_plans(EditedFiles& files, const DocumentSource& documents, const std:
     }
 }
 
+}  // namespace
+
 void index_entry(pugi::xml_node index, const std::string& name, const std::string& path) {
     while (auto e = index.find_child_by_attribute("entry", "name", name.c_str())) index.remove_child(e);
     if (path.empty()) return;
@@ -511,6 +526,8 @@ void index_entry(pugi::xml_node index, const std::string& name, const std::strin
     entry.append_attribute("name") = name.c_str();
     entry.append_attribute("value") = backslashes(path.substr(0, path.size() - 4)).c_str();
 }
+
+namespace {
 
 pugi::xml_node macro_in(const pugi::xml_document& doc, std::string_view name) {
     auto same = [](std::string_view a, std::string_view b) {
@@ -603,6 +620,110 @@ std::vector<ProjectShip> project_ships(const std::filesystem::path& project, Own
     }
     std::sort(out.begin(), out.end(), [](auto& a, auto& b) { return a.id < b.id; });
     return out;
+}
+
+// materials: one per material of the model, on the game's hull shader with its own pictures
+std::vector<std::string> write_materials(const MaterialOutput& to, const std::vector<int>& groups) {
+    const auto hull_material = to.library.select_node("collection[@name='generic']/material[@name='generic_p1_hulltexture']").node();
+    std::vector<std::string> material_names;
+    std::map<int, std::optional<Image>> decoded;
+    auto image = [&](int index) -> const Image* {
+        if (index < 0 || index >= static_cast<int>(to.model.images.size())) return nullptr;
+        auto [it, fresh] = decoded.try_emplace(index);
+        if (fresh) {
+            const auto& f = to.model.images[static_cast<std::size_t>(index)];
+            try {
+                if (!f.bytes.empty()) it->second = decode_image(f.bytes);
+            } catch (const Error&) {
+                to.notes.push_back({L("The picture %1 cannot be read and is left out."), {f.name}});
+            }
+        }
+        return it->second ? &*it->second : nullptr;
+    };
+    auto solid = [](std::array<std::uint8_t, 4> c) {
+        Image img{4, 4, {}};
+        for (int i = 0; i < 16; ++i) img.rgba.insert(img.rgba.end(), c.begin(), c.end());
+        return img;
+    };
+    auto srgb = [](float linear) {
+        const float v = std::clamp(linear, 0.0f, 1.0f);
+        return v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1 / 2.4f) - 0.055f;
+    };
+    std::set<std::string> taken;
+    std::map<int, std::string> made;  // (a weapon's parts share their materials)
+    for (std::size_t g = 0; g < groups.size(); ++g) {
+        const int mi = groups[g];
+        if (const auto it = made.find(mi); it != made.end()) {
+            material_names.push_back(it->second);
+            continue;
+        }
+        const GltfMaterial m = mi >= 0 && mi < static_cast<int>(to.model.materials.size()) ? to.model.materials[static_cast<std::size_t>(mi)] : GltfMaterial{"", {0.7f, 0.7f, 0.7f, 1}, 0, 0.6f};
+        std::string mname;
+        for (char c : m.name.empty() ? std::string("hull") : m.name)
+            mname += std::isalnum(static_cast<unsigned char>(c)) ? static_cast<char>(std::tolower(static_cast<unsigned char>(c))) : '_';
+        mname = mname.substr(0, 40);
+        while (!taken.insert(mname).second) mname += "_";
+        material_names.push_back(to.name + "." + mname);
+        made[mi] = material_names.back();
+        auto e = pugi::xml_node(to.collection).append_child("material");
+        e.append_attribute("name") = mname.c_str();
+        e.append_attribute("shader") = "P1_complex_surface.fx";
+        e.append_attribute("blendmode") = "NONE";
+        e.append_attribute("preview") = "none";
+        auto props = e.append_child("properties");
+        auto prop = [&](const char* type, const char* key, const std::string& value) {
+            auto p = props.append_child("property");
+            p.append_attribute("type") = type;
+            p.append_attribute("name") = key;
+            p.append_attribute("value") = value.c_str();
+        };
+        // base colour times its factor; without a picture, the factor alone
+        Image diffuse = image(m.base_image) ? *image(m.base_image) : solid({255, 255, 255, 255});
+        const std::array<float, 3> f{srgb(m.base_color[0]), srgb(m.base_color[1]), srgb(m.base_color[2])};
+        if (f != std::array<float, 3>{1, 1, 1})
+            for (std::size_t i = 0; i < diffuse.rgba.size(); i += 4)
+                for (int k = 0; k < 3; ++k) diffuse.rgba[i + static_cast<std::size_t>(k)] = static_cast<std::uint8_t>(std::lround(diffuse.rgba[i + static_cast<std::size_t>(k)] * f[static_cast<std::size_t>(k)]));
+        prop("BitMap", "diffuse_map", to.texture(mname + "_diff", diffuse, TextureKind::Color));
+        if (to.step) to.step();
+        const Image* normal = image(m.normal_image);
+        prop("BitMap", "normal_map", to.texture(mname + "_normal", normal ? *normal : solid({128, 128, 255, 255}), TextureKind::Normal));
+        if (to.step) to.step();
+        // smoothness is 1 - roughness, metalness as it is (glTF: green and blue of one picture; FBX, OBJ: one each)
+        Image smooth = solid({static_cast<std::uint8_t>(std::lround(255 * (1 - m.roughness))), 0, 0, 255});
+        Image metal = solid({static_cast<std::uint8_t>(std::lround(255 * m.metallic)), 0, 0, 255});
+        if (const Image* mr = image(m.metal_rough_image)) {
+            smooth = metal = *mr;
+            for (std::size_t i = 0; i < mr->rgba.size(); i += 4) {
+                smooth.rgba[i] = static_cast<std::uint8_t>(255 - std::lround(mr->rgba[i + 1] * m.roughness));
+                metal.rgba[i] = static_cast<std::uint8_t>(std::lround(mr->rgba[i + 2] * m.metallic));
+            }
+        }
+        if (const Image* r = image(m.roughness_image)) {
+            smooth = *r;
+            for (std::size_t i = 0; i < r->rgba.size(); i += 4) smooth.rgba[i] = static_cast<std::uint8_t>(255 - r->rgba[i]);
+        }
+        if (const Image* r = image(m.metallic_image)) metal = *r;
+        prop("BitMap", "smooth_map", to.texture(mname + "_smooth", smooth, TextureKind::Gray));
+        prop("BitMap", "metal_map", to.texture(mname + "_metal", metal, TextureKind::Gray));
+        if (to.step) to.step();
+        const bool glows = m.emissive[0] + m.emissive[1] + m.emissive[2] > 0.001f;
+        if (glows) {
+            Image glow = image(m.emissive_image) ? *image(m.emissive_image) : solid({255, 255, 255, 255});
+            for (std::size_t i = 0; i < glow.rgba.size(); i += 4)
+                for (int k = 0; k < 3; ++k) glow.rgba[i + static_cast<std::size_t>(k)] = static_cast<std::uint8_t>(std::lround(glow.rgba[i + static_cast<std::size_t>(k)] * srgb(m.emissive[static_cast<std::size_t>(k)])));
+            prop("BitMap", "color_glow_map", to.texture(mname + "_glow", glow, TextureKind::Color));
+        }
+        if (to.step) to.step();
+        // the rest as the game's own hull material has it: dirt, fine detail, strengths
+        for (auto p : hull_material.child("properties").children("property")) {
+            const std::string key = p.attribute("name").value();
+            if (key == "diffuse_map" || key == "normal_map" || key == "smooth_map" || key == "metal_map" || key == "color_glow_map") continue;
+            if (key == "color_glowStr" && !glows) continue;
+            props.append_copy(p);
+        }
+        if (glows && !props.find_child_by_attribute("property", "name", "color_glowStr")) prop("Float", "color_glowStr", "1.0");
+    }
+    return material_names;
 }
 
 ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::string& mod, const GltfFile& model, const ShipTemplate& given,
@@ -764,110 +885,11 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
         collection = lib.document_element().append_child("collection");  // (at the end: no other mod's entry becomes an anchor)
         collection.append_attribute("name") = out.ware.c_str();
     }
-    const auto hull_material = library->document_element().select_node("collection[@name='generic']/material[@name='generic_p1_hulltexture']").node();
-    std::vector<std::string> material_names;
-    std::map<int, std::optional<Image>> decoded;
-    auto image = [&](int index) -> const Image* {
-        if (index < 0 || index >= static_cast<int>(model.images.size())) return nullptr;
-        auto [it, fresh] = decoded.try_emplace(index);
-        if (fresh) {
-            const auto& f = model.images[static_cast<std::size_t>(index)];
-            try {
-                if (!f.bytes.empty()) it->second = decode_image(f.bytes);
-            } catch (const Error&) {
-                out.notes.push_back({L("The picture %1 cannot be read and is left out."), {f.name}});
-            }
-        }
-        return it->second ? &*it->second : nullptr;
-    };
-    auto solid = [](std::array<std::uint8_t, 4> c) {
-        Image img{4, 4, {}};
-        for (int i = 0; i < 16; ++i) img.rgba.insert(img.rgba.end(), c.begin(), c.end());
-        return img;
-    };
-    auto texture = [&](const std::string& stem, const Image& img, TextureKind kind) {
+    const auto material_names = write_materials({collection, library->document_element(), model, out.ware, [&](const std::string& stem, const Image& img, TextureKind kind) {
         const std::string path = texture_folder(out.ware) + "/" + stem;
         out.files.push_back({path + ".gz", gzip(write_dds(img, kind, static_cast<std::uint32_t>(o.max_texture)))});
         return backslashes(own + path);
-    };
-    auto srgb = [](float linear) {
-        const float v = std::clamp(linear, 0.0f, 1.0f);
-        return v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1 / 2.4f) - 0.055f;
-    };
-    std::set<std::string> taken;
-    std::map<int, std::string> made;  // (a weapon's parts share their materials)
-    for (std::size_t g = 0; g < fit.group_material.size(); ++g) {
-        const int mi = fit.group_material[g];
-        if (const auto it = made.find(mi); it != made.end()) {
-            material_names.push_back(it->second);
-            continue;
-        }
-        const GltfMaterial m = mi >= 0 && mi < static_cast<int>(model.materials.size()) ? model.materials[static_cast<std::size_t>(mi)] : GltfMaterial{"", {0.7f, 0.7f, 0.7f, 1}, 0, 0.6f};
-        std::string mname;
-        for (char c : m.name.empty() ? std::string("hull") : m.name)
-            mname += std::isalnum(static_cast<unsigned char>(c)) ? static_cast<char>(std::tolower(static_cast<unsigned char>(c))) : '_';
-        mname = mname.substr(0, 40);
-        while (!taken.insert(mname).second) mname += "_";
-        material_names.push_back(out.ware + "." + mname);
-        made[mi] = material_names.back();
-        auto e = collection.append_child("material");
-        e.append_attribute("name") = mname.c_str();
-        e.append_attribute("shader") = "P1_complex_surface.fx";
-        e.append_attribute("blendmode") = "NONE";
-        e.append_attribute("preview") = "none";
-        auto props = e.append_child("properties");
-        auto prop = [&](const char* type, const char* key, const std::string& value) {
-            auto p = props.append_child("property");
-            p.append_attribute("type") = type;
-            p.append_attribute("name") = key;
-            p.append_attribute("value") = value.c_str();
-        };
-        // base colour times its factor; without a picture, the factor alone
-        Image diffuse = image(m.base_image) ? *image(m.base_image) : solid({255, 255, 255, 255});
-        const std::array<float, 3> f{srgb(m.base_color[0]), srgb(m.base_color[1]), srgb(m.base_color[2])};
-        if (f != std::array<float, 3>{1, 1, 1})
-            for (std::size_t i = 0; i < diffuse.rgba.size(); i += 4)
-                for (int k = 0; k < 3; ++k) diffuse.rgba[i + static_cast<std::size_t>(k)] = static_cast<std::uint8_t>(std::lround(diffuse.rgba[i + static_cast<std::size_t>(k)] * f[static_cast<std::size_t>(k)]));
-        prop("BitMap", "diffuse_map", texture(mname + "_diff", diffuse, TextureKind::Color));
-        step();
-        const Image* normal = image(m.normal_image);
-        prop("BitMap", "normal_map", texture(mname + "_normal", normal ? *normal : solid({128, 128, 255, 255}), TextureKind::Normal));
-        step();
-        // smoothness is 1 - roughness, metalness as it is (glTF: green and blue of one picture; FBX, OBJ: one each)
-        Image smooth = solid({static_cast<std::uint8_t>(std::lround(255 * (1 - m.roughness))), 0, 0, 255});
-        Image metal = solid({static_cast<std::uint8_t>(std::lround(255 * m.metallic)), 0, 0, 255});
-        if (const Image* mr = image(m.metal_rough_image)) {
-            smooth = metal = *mr;
-            for (std::size_t i = 0; i < mr->rgba.size(); i += 4) {
-                smooth.rgba[i] = static_cast<std::uint8_t>(255 - std::lround(mr->rgba[i + 1] * m.roughness));
-                metal.rgba[i] = static_cast<std::uint8_t>(std::lround(mr->rgba[i + 2] * m.metallic));
-            }
-        }
-        if (const Image* r = image(m.roughness_image)) {
-            smooth = *r;
-            for (std::size_t i = 0; i < r->rgba.size(); i += 4) smooth.rgba[i] = static_cast<std::uint8_t>(255 - r->rgba[i]);
-        }
-        if (const Image* r = image(m.metallic_image)) metal = *r;
-        prop("BitMap", "smooth_map", texture(mname + "_smooth", smooth, TextureKind::Gray));
-        prop("BitMap", "metal_map", texture(mname + "_metal", metal, TextureKind::Gray));
-        step();
-        const bool glows = m.emissive[0] + m.emissive[1] + m.emissive[2] > 0.001f;
-        if (glows) {
-            Image glow = image(m.emissive_image) ? *image(m.emissive_image) : solid({255, 255, 255, 255});
-            for (std::size_t i = 0; i < glow.rgba.size(); i += 4)
-                for (int k = 0; k < 3; ++k) glow.rgba[i + static_cast<std::size_t>(k)] = static_cast<std::uint8_t>(std::lround(glow.rgba[i + static_cast<std::size_t>(k)] * srgb(m.emissive[static_cast<std::size_t>(k)])));
-            prop("BitMap", "color_glow_map", texture(mname + "_glow", glow, TextureKind::Color));
-        }
-        step();
-        // the rest as the game's own hull material has it: dirt, fine detail, strengths
-        for (auto p : hull_material.child("properties").children("property")) {
-            const std::string key = p.attribute("name").value();
-            if (key == "diffuse_map" || key == "normal_map" || key == "smooth_map" || key == "metal_map" || key == "color_glow_map") continue;
-            if (key == "color_glowStr" && !glows) continue;
-            props.append_copy(p);
-        }
-        if (glows && !props.find_child_by_attribute("property", "name", "color_glowStr")) prop("Float", "color_glowStr", "1.0");
-    }
+    }, step, out.notes}, fit.group_material);
 
     // the meshes: LOD 0 as fitted, three simpler ones; collision from LOD 0 and 1 as the game's files are made
     const std::string data = data_folder(like.folder, out.ware);

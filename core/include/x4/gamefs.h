@@ -188,9 +188,10 @@ public:
     std::optional<FileRef> own_file(std::string_view path) const;
     // the document at such a path, with the patches other extensions have for it; throws Error when there is none
     MergeResult merge_own(std::string_view path, NonDiffMode mode = NonDiffMode::Append, bool overlaps = false) const;
-    // The patches at a path without a base that the game never opens. None of them are an extension's new files, whole XML
-    // or anything else, which it opens by their long name, and patches for such a file: `named` says whether an index names
-    // the path (asked only where that decides it)
+    // The files at a path without a base that the game never opens: patches for nothing, and all that lies at
+    // extensions/<other>/<a path of the game>. None of them are an extension's new files, whole XML or anything else, which it
+    // opens by their long name, and patches for such a file: `named` says whether an index names the path (asked only where
+    // that decides it)
     std::vector<FileRef> lost_patches(const VirtualFile& vf, const std::function<bool()>& named) const;
 
     // an extension's file for a merge; null when the game cannot load it: it skips this one file and merges the others

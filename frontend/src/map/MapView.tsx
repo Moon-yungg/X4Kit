@@ -19,6 +19,7 @@ import { askRemoval } from "../shell/questions";
 import { untilReloaded, useWorking } from "../shell/reload";
 import { EntityPicker } from "../entities/EntityPicker";
 import { ClusterRemoval } from "./ClusterRemoval";
+import { SkyPicker } from "./SkyPicker";
 import { NewPlaceDialog } from "./MapDialogs";
 import { Button, cx, ErrorState, SearchField, SelectField, Skeleton, IconButton, Toolbar, ToolbarSpacer, toast } from "../ui";
 import { limits, STEPS, stepColour, valueStep, yieldNames, yieldStep } from "./bands";
@@ -91,6 +92,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
   const [creating, setCreating] = useState<{ at: Point } | { cluster: Cluster } | null>(null);
   const [regionFor, setRegionFor] = useState("");
   const [deleting, setDeleting] = useState<Cluster | null>(null);
+  const [skyFor, setSkyFor] = useState<Cluster | null>(null);
   const [drag, setDrag] = useState<{ cluster: string; at: Point; free: boolean } | null>(null);
   const [view, setView] = useState<View | null>(null);
   const [size, setSize] = useState({ w: 800, h: 600 });
@@ -360,6 +362,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
               onOwnRegion={(connection) => void change<{ id: string }>("map.ownRegion", { cluster: current.cluster.macro, connection }, t("These resources are this sector's own now")).then((r) => r && openDocument(entityDoc("region", r.id)))}
               onSector={() => setCreating({ cluster: current.cluster })}
               onDelete={() => setDeleting(current.cluster)}
+              onSky={() => setSkyFor(current.cluster)}
               onRemove={(macro) => {
                 const kind = macro === current.cluster.macro ? "cluster" : "sector", name = kind === "cluster" ? current.cluster.name : current.sector.name;
                 void askRemoval(name, { kind, id: macro }).then((yes) => {
@@ -422,6 +425,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
               setSelected("");
             }} />
         )}
+        {skyFor && <SkyPicker cluster={skyFor.macro} name={skyFor.name} doc={kMap} onClose={() => setSkyFor(null)} />}
         {regionFor && (
           <EntityPicker kind="region" filter={(r) => !/test/i.test(r.id)} onCancel={() => setRegionFor("")}
             onPick={(region) => {

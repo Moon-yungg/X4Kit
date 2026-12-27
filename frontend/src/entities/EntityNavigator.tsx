@@ -13,6 +13,7 @@ import { groupHeading } from "../ui/groupHeading";
 import "../ships/ships.css";
 import { MyShips } from "../ships/MyShips";
 import { PadList } from "../ships/LandingPads";
+import { SkyList } from "../sky/Skies";
 import { columnsOf } from "./columns";
 import { entityDoc, isDirty, kResearchTree, tableDoc, useDraftVersion } from "./drafts";
 import { restore } from "./EntityDocument";
@@ -23,12 +24,15 @@ import { folded } from "../folded";
 
 type Line = { group: string; count: number; open: boolean } | { row: Summary; gone?: boolean };
 const kLandingPads = "landingpad";
+const kSkies = "sky";
 const kGone = "\0removed";  // the group of what the mod took out, always the last
 
 export function EntityNavigator({ area }: { area: string }) {
   const kinds = useKinds().filter((k) => k.area === area);
   const [chosen, setChosen] = useViewState<Record<string, string>>("navigatorKind", {});
   const landing = area === "ships" && chosen[area] === kLandingPads;  // (no entity kind: a pad is made of files, not of fields)
+  const skies = area === "universe" && chosen[area] === kSkies;  // (likewise)
+  const apart = landing || skies;
   const kind = kinds.find((k) => k.id === chosen[area]) ?? kinds[0];
   const { rows: all, error } = useEntities(kind?.id);
   // sectors and clusters: those of the galaxy chosen on the map (a mod may bring a galaxy of its own)
@@ -111,14 +115,14 @@ export function EntityNavigator({ area }: { area: string }) {
       {area === "stations" && <MyShips kind="module" />}
       <div className="nav-kinds" role="tablist" aria-orientation="vertical">
         {kinds.map((k) => (
-          <button key={k.id} type="button" role="tab" aria-selected={k === kind && !landing} className={cx("nav-kind", k === kind && !landing && "nav-kind-active")}
+          <button key={k.id} type="button" role="tab" aria-selected={k === kind && !apart} className={cx("nav-kind", k === kind && !apart && "nav-kind-active")}
             onClick={() => {
               setChosen({ ...chosen, [area]: k.id });
               setQuery("");
             }}>
             <span className="ui-glyph" aria-hidden="true">{glyph(kindGlyph(k))}</span>
             {t(k.plural)}
-            {k === kind && !landing && rows && <span className="nav-count">{rows.length.toLocaleString(document.documentElement.lang || undefined)}</span>}
+            {k === kind && !apart && rows && <span className="nav-count">{rows.length.toLocaleString(document.documentElement.lang || undefined)}</span>}
           </button>
         ))}
         {area === "ships" && (
@@ -127,8 +131,14 @@ export function EntityNavigator({ area }: { area: string }) {
             {t("Landing pads")}
           </button>
         )}
+        {area === "universe" && (
+          <button type="button" role="tab" aria-selected={skies} data-kind={kSkies} className={cx("nav-kind", skies && "nav-kind-active")} onClick={() => setChosen({ ...chosen, [area]: kSkies })}>
+            <span className="ui-glyph" aria-hidden="true">{glyph(Glyph.Planet)}</span>
+            {t("Skies")}
+          </button>
+        )}
       </div>
-      {landing ? <PadList /> : <>
+      {landing ? <PadList /> : skies ? <SkyList /> : <>
       {kind.id === "research" && <div className="ship-new"><Button icon={Glyph.Routes} onClick={() => openDocument(kResearchTree)}>{t("Research tree")}</Button></div>}
       <div className="nav-search">
         <SearchField value={query} onChange={setQuery} placeholder={t("Search %1", t(kind.plural))} list={box} />

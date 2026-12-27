@@ -255,6 +255,14 @@ TEST(collision_shapes_for_the_version_a_build_is_for) {
         CHECK_EQ(s.count, std::size_t(2));
         CHECK(s.v9.empty() && s.v8.size() == 1 && s.v8[0] == "assets/a-hull.jcs");
     }
+    // what no part asks for is left over; without the component (another mod's) that is not known
+    CHECK(x4::mod_shapes(mod).unused.empty());
+    f.put("src/my_mod/assets/s.xml", "<components><component name='s'><source geometry='extensions\\my_mod\\assets'/><part name='B'/></component></components>");
+    CHECK_EQ(x4::mod_shapes(mod).unused.size(), std::size_t(1));
+    x4::pack_project(mod, f.root / "out2");
+    CHECK(x4::mod_shapes(f.root / "out2/my_mod").unused.contains("assets/a-hull.jcs"));
+    f.put("src/my_mod/assets/more.xml", "<diff><add sel='//parts'><part name='A'/></add></diff>");
+    CHECK(x4::mod_shapes(mod).unused.empty());
     CHECK_EQ(x4::convert_shapes(mod, 900), std::size_t(1));
     CHECK(f.get("src/my_mod/assets/a-hull.jcs") == now_text);
     CHECK_EQ(x4::project_shapes(mod, 900).other.size(), std::size_t(0));

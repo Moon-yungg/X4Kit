@@ -49,6 +49,7 @@ add_library(x4_backend STATIC
     animations.cpp
     capture.cpp
     map.cpp
+    sky.cpp
     reports.cpp
     gameicons.cpp
 )

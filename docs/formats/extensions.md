@@ -74,7 +74,8 @@
    textures and other binary files that way (`second_`), `read_index_file` whole XML files with the patches other mods have for that
    long name (`GameFs::merge_own`). `verify` and `check` tell such new files from patches for nothing (`GameFs::lost_patches`): a `<diff>` is
    lost when no file is there, and also at `extensions/<dlc>/libraries/...` whose file is merged into the game's, unless an index names the
-   long path. **Seen in the game** by a user (debug.txt, 225 mods): 158 such files opened; a patch for `extensions/ego_dlc_.../libraries/jobs.xml` never.
+   long path. **Seen in the game** by a user (debug.txt, 225 mods): 158 such files opened; a patch for `extensions/ego_dlc_.../libraries/jobs.xml` never,
+   nor whole files at `extensions/ego_dlc_.../libraries/rooms.xml` and `roomgroups.xml` (6 of one mod): whatever lies at `extensions/<other>/<a path of the game>` is lost.
 
 A **non-XML** file in `ext_` at a base path does not replace the game's (**code**): it lies under `extensions/<folder>/<path>`, where
 nobody looks for it unless told to. Replacing is what `subst_` catalogs do, and a **new** file that the game asks for by a plain

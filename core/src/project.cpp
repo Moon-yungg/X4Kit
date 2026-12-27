@@ -5,6 +5,7 @@
 #include <chrono>
 #include <format>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -17,6 +18,7 @@
 #include "x4/files.h"
 #include "x4/message.h"
 #include "x4/xml.h"
+#include "x4/xml_patch.h"
 #include "x4/zip.h"
 
 namespace x4 {
@@ -319,8 +321,50 @@ ProjectShapes project_shapes(const std::filesystem::path& project, int game_vers
     return r;
 }
 
+namespace {
+
+// assets/x_data of assets/x_data/part-hull.jcs and of the <source geometry> that names it, with or without "extensions/<mod>/"
+std::string geometry_of(std::string_view path) {
+    std::string p = normalize_path(path);
+    if (p.starts_with("extensions/"))
+        if (const auto slash = p.find('/', 11); slash != std::string::npos) p.erase(0, slash + 1);
+    while (p.ends_with('/')) p.pop_back();
+    return p;
+}
+
+// Which of these shapes nothing asks for: the game opens <geometry>/<part>-hull.jcs for a part of a component. Only where a component
+// of this mod has the geometry (else it may be another mod's); a <part> any patch adds counts for all, since its component may be anywhere
+std::set<std::string> unused_shapes(const std::vector<std::string>& shapes, const std::vector<std::function<std::string()>>& xml) {
+    std::map<std::string, std::set<std::string>> parts;  // geometry -> its parts
+    std::set<std::string> added, out;
+    for (auto& read : xml) try {
+        const auto text = read();
+        if (!text.contains("<part") && !text.contains("geometry")) continue;
+        const auto doc = parse_xml(std::string_view(text), "xml");
+        if (is_diff_document(*doc))
+            for (auto& n : doc->select_nodes("//part/@name")) added.insert(normalize_path(n.attribute().value()));
+        for (auto& c : doc->select_nodes("//component[source/@geometry]"))
+            for (auto& s : c.node().select_nodes("source/@geometry")) {
+                auto& names = parts[geometry_of(s.attribute().value())];
+                for (auto& n : c.node().select_nodes(".//part/@name")) names.insert(normalize_path(n.attribute().value()));
+            }
+    } catch (const std::exception&) {
+        return {};  // (what an unreadable file asks for is not known)
+    }
+    for (auto& name : shapes) {
+        const auto slash = name.rfind('/'), dash = name.rfind('-');
+        if (slash == std::string::npos || dash == std::string::npos || dash < slash) continue;
+        const auto part = name.substr(slash + 1, dash - slash - 1);
+        if (const auto it = parts.find(geometry_of(name.substr(0, slash))); it != parts.end() && !it->second.contains(part) && !added.contains(part)) out.insert(name);
+    }
+    return out;
+}
+
+}  // namespace
+
 ModShapes mod_shapes(const std::filesystem::path& folder) {
     ModShapes r;
+    std::vector<std::function<std::string()>> xml;  // read only where there are old shapes
     auto count = [&](const std::string& name, std::span<const std::uint8_t> bytes) {
         ++r.count;
         const int layout = jcs_layout(bytes);
@@ -332,12 +376,17 @@ ModShapes mod_shapes(const std::filesystem::path& folder) {
         for (auto& path : list_catalogs(folder, prefix, 900)) {
             const auto cat = std::make_shared<const Catalog>(Catalog::open(path));
             for (auto& e : cat->entries()) {
-                if (!e.key.ends_with(".jcs")) continue;
+                if (!e.key.ends_with(".jcs") && !e.key.ends_with(".xml")) continue;
                 if (e.size == 0) last.erase(e.key);
                 else last[e.key] = {cat, &e};
             }
         }
-        for (auto& [name, at] : last) packed.insert(name), count(name, at.first->read(*at.second));
+        for (auto& [name, at] : last)
+            if (packed.insert(name); name.ends_with(".jcs")) count(name, at.first->read(*at.second));
+            else xml.push_back([at] {
+                const auto bytes = at.first->read(*at.second);
+                return std::string(bytes.begin(), bytes.end());
+            });
     }
     std::vector<CatalogInput> loose;
     if (is_packed_extension(folder)) {  // (what lies beside the catalogs is read where they have no such file)
@@ -351,7 +400,13 @@ ModShapes mod_shapes(const std::filesystem::path& folder) {
         if (is_shape(f) && !packed.contains(normalize_path(f.path))) {
             const auto text = read_bytes(f.source);
             count(normalize_path(f.path), {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()});
+        } else if (const auto name = normalize_path(f.path); name.ends_with(".xml") && !packed.contains(name)) {
+            xml.push_back([source = f.source] {
+                const auto bytes = read_bytes(source);
+                return std::string(bytes.begin(), bytes.end());
+            });
         }
+    if (!r.v8.empty()) r.unused = unused_shapes(r.v8, xml);
     return r;
 }
 

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -43,6 +44,7 @@ ProjectShapes project_shapes(const std::filesystem::path& project, int game_vers
 struct ModShapes {
     std::size_t count = 0;
     std::vector<std::string> v8, v9;  // those of 8.00 and of 9.00; the rest are shapes X4Kit does not know
+    std::set<std::string> unused;  // of v8: left over, no part of the mod's components has the name, so the game never opens them
 };
 ModShapes mod_shapes(const std::filesystem::path& folder);
 // writes those anew for this game version, all or none; returns how many

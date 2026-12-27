@@ -485,12 +485,13 @@ TEST(a_mods_own_models_below_another_extensions_path) {
 // (extensions/<other>/... in a mod: a new file there, a patch for the other's, or a patch for nothing)
 TEST(patches_without_a_base_are_told_from_new_files) {
     FakeGame g;
-    g.base("01.cat", {{"libraries/jobs.xml", "<jobs/>"}, {"index/macros.xml", "<index/>"}});
+    g.base("01.cat", {{"libraries/jobs.xml", "<jobs/>"}, {"libraries/rooms.xml", "<rooms/>"}, {"index/macros.xml", "<index/>"}});
     g.ext("ego_dlc_x", "", {{"libraries/jobs.xml", "<jobs><job id='a'/></jobs>"}, {"md/story.xml", "<mdscript/>"}});
     const std::string ship = "extensions/ego_dlc_x/assets/ship.xml";
     g.ext("a_mod", "", {{ship, "<macros><macro name='m'/></macros>"}, {"extensions/ego_dlc_x/assets/ship.xmf", "x"}});
     g.ext("b_mod", "", {{"extensions/a_mod/" + ship, "<diff><add sel='/macros/macro' type='@size'>s</add></diff>"},
                         {"extensions/ego_dlc_x/libraries/jobs.xml", "<diff><remove sel='//job'/></diff>"},
+                        {"extensions/ego_dlc_x/libraries/rooms.xml", "<rooms/>"}, {"extensions/ego_dlc_x/libraries/new.xml", "<new/>"},
                         {"extensions/ego_dlc_x/md/story.xml", "<diff/>"}, {"extensions/ego_dlc_x/md/none.xml", "<diff/>"}});
     x4::GameFsOptions o;
     o.game = g.root;
@@ -503,6 +504,8 @@ TEST(patches_without_a_base_are_told_from_new_files) {
     CHECK_EQ(lost("extensions/ego_dlc_x/md/story.xml"), std::size_t(9));  // (the DLC's own)
     CHECK_EQ(lost("extensions/ego_dlc_x/md/none.xml"), std::size_t(1));
     CHECK_EQ(lost("extensions/ego_dlc_x/libraries/jobs.xml"), std::size_t(1));  // merged into the game's, never opened by this name
+    CHECK_EQ(lost("extensions/ego_dlc_x/libraries/rooms.xml"), std::size_t(1));  // a whole file no more than a patch
+    CHECK_EQ(lost("extensions/ego_dlc_x/libraries/new.xml"), std::size_t(0));
     named = true;
     CHECK_EQ(lost("extensions/ego_dlc_x/libraries/jobs.xml"), std::size_t(0));
     const auto m = fs->merge_own("extensions/a_mod/" + ship);

@@ -6,12 +6,13 @@ import { Film } from "./FilmPlayer";
 import { MusicPreview } from "./MusicPlayer";
 import { kindById, useEntities, type Summary } from "./model";
 
-export function EntityPicker({ kind, current, exclude = [], filter, size, onPick, onPickMany, onCancel }: {
+export function EntityPicker({ kind, current, exclude = [], filter, size, title, onPick, onPickMany, onCancel }: {
   kind: string;
   current?: string;
   exclude?: string[];
   filter?: (row: Summary) => boolean;
   size?: number;  // of the pictures beside the list, for kinds chosen by their looks
+  title?: string;  // what is chosen, when it is not the thing itself
   onPick: (id: string, name: string, row: Summary | undefined) => void;
   onPickMany?: (rows: Summary[]) => void;  // several at once
   onCancel: () => void;
@@ -26,7 +27,7 @@ export function EntityPicker({ kind, current, exclude = [], filter, size, onPick
   }));
   return (
     <Picker
-      title={t("Choose: %1", t(kindById(kind)?.label ?? kind))}
+      title={t("Choose: %1", title ?? t(kindById(kind)?.label ?? kind))}
       placeholder={t("Search by name")}
       entries={entries}
       error={error || undefined}

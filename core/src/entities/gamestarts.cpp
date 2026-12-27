@@ -274,6 +274,7 @@ void add_gamestart_kinds(std::vector<EntityKind>& kinds) {
     start.glyph = "Play";
     start.file = "libraries/gamestarts.xml";
     start.rows = "/gamestarts/gamestart";
+    start.lower_macros = true;
     start.icon = "@image";
     // (the stations the game builds for one start only: the trader's factory, the scientist's headquarters)
     start.companions = {{"libraries/god.xml", "//quota", "gamestart"}};

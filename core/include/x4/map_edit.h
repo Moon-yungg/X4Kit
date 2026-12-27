@@ -28,6 +28,16 @@ struct MapEdit {
 };
 
 MapEdit add_cluster(const EntityStore& store, const NewCluster& what, int lang);
+// the cluster whose sky it has in the game (macro; itself, where the project did not change that; empty: none has it), or an own sky
+std::string sky_of(const EntityStore& store, std::string_view cluster);
+// whether the project gave a cluster of the game (or of another mod) another sky than it has there
+bool sky_changed(const EntityStore& store, std::string_view cluster);
+// The name of a sky_of: the cluster's, or the title of the own sky
+std::string sky_name(const EntityStore& store, std::string_view like, int lang);
+// Another sky for a cluster: its scenery, and its picture where that came with the old one; for a cluster of the project also the planets the
+// encyclopedia lists and the music, which for one of the game stay (terraforming, stories and the workforce count on them). `like`: a cluster (the sky it has in the game) or an own sky; a cluster of the game with itself gets its own back. All sectors of a
+// cluster share it. `start`: files edited already, for one write
+EditedFiles set_sky(const EntityStore& store, std::string_view cluster, std::string_view like, EditedFiles start = {});
 MapEdit add_sector(const EntityStore& store, const NewSector& what, int lang);
 // a pair of gates between sectors of two clusters (macros); inside one the game has superhighways instead
 MapEdit add_gate(const EntityStore& store, std::string_view from, std::string_view to);
@@ -81,6 +91,6 @@ void put_back_gate_ends(const EntityStore& store, const pugi::xml_node& connecti
 struct MapAddition {
     std::string connection, cluster, region;
 };
-bool only_map_additions(const EntityStore& store, const std::string& path, std::vector<MapAddition>& regions);
+bool only_map_additions(const EntityStore& store, const std::string& path, std::vector<MapAddition>& regions, std::vector<std::string>& skies);
 
 }  // namespace x4

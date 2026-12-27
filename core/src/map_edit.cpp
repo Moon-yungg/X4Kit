@@ -7,11 +7,14 @@
 #include <numbers>
 #include <optional>
 #include <set>
+#include <sstream>
 
 #include "project_text.h"
+#include "sky_places.h"
 #include "x4/error.h"
 #include "x4/map.h"
 #include "x4/message.h"
+#include "x4/sky.h"
 
 namespace x4 {
 
@@ -450,6 +453,142 @@ std::string base_of(const std::string& macro) {
 
 }  // namespace
 
+namespace {
+
+pugi::xml_node scenery(const pugi::xml_node& cluster) { return named(cluster.child("connections"), "connection", "ref", "content"); }
+
+// what it shows: <macro><component ref="Cluster_14"/></macro>, or a macro by its name
+std::string shows(const pugi::xml_node& cluster) {
+    const auto m = scenery(cluster).child("macro");
+    return m.attribute("ref") ? m.attribute("ref").value() : m.child("component").attribute("ref").value();
+}
+
+std::string as_text(const pugi::xml_node& n) {
+    std::ostringstream out;
+    if (n) n.print(out, "", pugi::format_raw);
+    return out.str();
+}
+
+std::string as_text(const pugi::xml_attribute& a) { return a.value(); }
+
+bool is_own_sky(std::string_view s) { return lower(std::string(s)).starts_with(kOwnSky); }
+
+// a cluster as it is without the project; none: the project made it. `held` keeps its document
+pugi::xml_node game_cluster(const EntityStore& store, std::string_view cluster, std::shared_ptr<const pugi::xml_document>& held) {
+    const auto m = store.index().macros.resolve(std::string(cluster));
+    if (!m || !m->exists || store.own_file(m->path)) return {};
+    held = store.document(m->path, false);
+    return named(held->document_element(), "macro", "name", cluster);
+}
+
+// where a cluster's sky comes from: another cluster, or a sky of the project's own, which has the planets' names and people of the
+// cluster it was copied from, as far as the planets are still there
+struct SkySource {
+    std::string cluster;             // whose <properties> go with it; may be empty
+    pugi::xml_document content;      // the connection "content"
+    std::set<std::string> parts;     // of an own one, lower case
+    bool own = false;
+};
+std::set<std::string> sky_parts(const EntityStore& store, std::string_view sky) {
+    std::set<std::string> out;
+    const auto at = store.index().components.resolve(std::string(sky));
+    if (!at || !at->exists) return out;
+    const auto doc = store.document(at->path);
+    for (auto p : find_component(*doc, sky).select_nodes("connections/connection/parts/part")) out.insert(lower(p.node().attribute("name").value()));
+    return out;
+}
+void find_source(const EntityStore& store, Editor& e, std::string_view like, SkySource& s) {
+    if (is_own_sky(like)) {
+        const auto at = store.index().components.resolve(std::string(like));
+        if (!at || !at->exists) throw Error("no sky " + std::string(like));
+        s.own = true, s.parts = sky_parts(store, like);
+        for (auto& note : own_skies(store.project_folder()))
+            if (same(note.id, like)) s.cluster = note.like;
+        auto c = s.content.append_child("connection");
+        c.append_attribute("ref").set_value("content");
+        auto component = c.append_child("macro").append_child("component");
+        component.append_attribute("connection").set_value("space");
+        component.append_attribute("ref").set_value(std::string(like).c_str());
+        return;
+    }
+    // (its sky in the game, whichever the project gave it since)
+    std::shared_ptr<const pugi::xml_document> held;
+    auto from = game_cluster(store, like, held);
+    if (!from) from = e.look(like);
+    if (!from || std::string_view(from.attribute("class").value()) != "cluster") throw Error("no cluster " + std::string(like) + " to take the sky from");
+    s.cluster = like;
+    if (auto c = scenery(from)) s.content.append_copy(c);
+}
+// planets and moons of a <system> that the sky does not draw; those naming no part are only told of
+void drop_planets(pugi::xml_node system, const std::set<std::string>& parts) {
+    auto drop = [&](pugi::xml_node list, const char* tag) {
+        for (auto p = list.child(tag); p;) {
+            const auto next = p.next_sibling(tag);
+            if (const auto part = p.attribute("part"); part && !parts.contains(lower(part.value()))) list.remove_child(p);
+            p = next;
+        }
+    };
+    auto planets = system.child("planets");
+    drop(planets, "planet");
+    for (auto p : planets.children("planet")) drop(p.child("moons"), "moon");
+}
+// what a sector says of planets no longer there
+void drop_worlds(Editor& e, std::string_view cluster, const std::set<std::string>& planets) {
+    for (auto c : e.look(cluster).child("connections").children("connection")) {
+        if (std::string_view(c.attribute("ref").value()) != "sectors") continue;
+        const std::string sector = c.child("macro").attribute("ref").value();
+        const auto have = named(e.root(kDefaultsFile), "dataset", "macro", sector).child("properties").child("worlds").children("world");
+        if (std::all_of(have.begin(), have.end(), [&](auto w) { return planets.contains(lower(w.attribute("part").value())); })) continue;
+        auto properties = named(e.root(kDefaultsFile), "dataset", "macro", sector).child("properties");
+        auto worlds = properties.child("worlds");
+        for (auto w = worlds.child("world"); w;) {
+            const auto next = w.next_sibling("world");
+            if (!planets.contains(lower(w.attribute("part").value()))) worlds.remove_child(w);
+            w = next;
+        }
+        if (!worlds.first_child()) properties.remove_child(worlds);
+    }
+}
+
+}  // namespace
+
+std::string sky_component(const EntityStore& store, std::string_view cluster) {
+    // (for lists: without the copies an Editor makes)
+    const auto m = store.index().macros.resolve(std::string(cluster));
+    if (m && m->exists) {
+        const auto doc = store.document(m->path);
+        if (const auto n = named(doc->document_element(), "macro", "name", cluster)) return shows(n);
+    }
+    if (store.project().empty()) return "";
+    Editor e(store);
+    return shows(e.look(cluster));
+}
+std::string game_sky(const EntityStore& store, std::string_view cluster) {
+    std::shared_ptr<const pugi::xml_document> held;
+    return shows(game_cluster(store, cluster, held));
+}
+std::string cluster_name(const EntityStore& store, std::string_view cluster) {
+    const std::string name = named(store.document(kDefaultsFile)->document_element(), "dataset", "macro", cluster).child("properties").child("identification").attribute("name").value();
+    return name.empty() ? std::string(cluster) : name;
+}
+EditedFiles planets_gone(const EntityStore& store, std::string_view sky, const std::set<std::string>& parts) {
+    Editor e(store);
+    const auto game = store.document(kDefaultsFile);
+    for (auto& s : list_skies(store)) {
+        if (!same(s.id, sky)) continue;
+        for (auto& cluster : s.clusters) {
+            if (!e.own_place(cluster)) continue;
+            const auto system = named(game->document_element(), "dataset", "macro", cluster).child("properties").child("system");
+            pugi::xml_document after;
+            after.append_copy(system);
+            drop_planets(after.first_child(), parts);
+            if (system && as_text(after.first_child()) != as_text(system)) drop_planets(named(e.root(kDefaultsFile), "dataset", "macro", cluster).child("properties").child("system"), parts);
+            drop_worlds(e, cluster, parts);
+        }
+    }
+    return std::move(e.files);
+}
+
 MapEdit add_cluster(const EntityStore& store, const NewCluster& what, int lang) {
     check_name(what.name);
     check_area(what.sunlight, what.economy, what.security);
@@ -462,8 +601,8 @@ MapEdit add_cluster(const EntityStore& store, const NewCluster& what, int lang) 
         if (auto at = position_of(c); std::string_view(c.attribute("ref").value()) == "clusters" &&
                                       std::abs(at.x - what.x) < kClusterWidth / 2 && std::abs(at.z - what.z) < kClusterHeight / 2)
             throw MessageError({L("There is a cluster already."), {}});
-    auto like = e.look(what.like);
-    if (!like || std::string_view(like.attribute("class").value()) != "cluster") throw Error("no cluster " + what.like + " to take the sky from");
+    SkySource like;
+    find_source(store, e, what.like, like);
 
     const std::string base = "Cluster_" + std::to_string(e.free_cluster_number()), macro_name = base + "_macro";
     auto connection = e.galaxy().append_child("connection");
@@ -476,22 +615,106 @@ MapEdit add_cluster(const EntityStore& store, const NewCluster& what, int lang) 
 
     e.own_macro("clusters", macro_name, "cluster", "standardcluster");
     // the scenery: planets, suns and nebulae are one component per cluster; the game itself never shares one
-    for (auto c : like.child("connections").children("connection"))
-        if (std::string_view(c.attribute("ref").value()) == "content") e.macro(macro_name).child("connections").append_copy(c);
+    if (auto c = like.content.first_child()) e.macro(macro_name).child("connections").append_copy(c);
 
     const auto name = e.text(what.name, lang);
     // the defaults of the model without its names: the planets belong to the scenery
     pugi::xml_document copy;
-    if (auto d = named(store.document(kDefaultsFile)->document_element(), "dataset", "macro", what.like)) copy.append_copy(d.child("properties"));
+    if (auto d = named(store.document(kDefaultsFile, game_sky(store, like.cluster).empty())->document_element(), "dataset", "macro", like.cluster)) copy.append_copy(d.child("properties"));
     auto properties = e.dataset(macro_name);
     auto id = properties.append_child("identification");
     id.append_attribute("name").set_value(name.c_str());
     if (auto image = copy.child("properties").child("identification").attribute("image")) id.append_copy(image);
     for (auto n : copy.child("properties").children())
         if (std::string_view(n.name()) == "sounds" || std::string_view(n.name()) == "system") properties.append_copy(n);
+    if (like.own) drop_planets(properties.child("system"), like.parts);
 
     e.sector(macro_name, base, 1, name, {}, what.sunlight, what.economy, what.security);
     return {std::move(e.files), macro_name};
+}
+
+
+std::string sky_of(const EntityStore& store, std::string_view cluster) {
+    const std::string mine = sky_component(store, cluster);
+    if (mine.empty() || is_own_sky(mine)) return mine;
+    if (same(game_sky(store, cluster), mine)) return std::string(cluster);
+    for (auto c : store.document(kGalaxyFile, false)->document_element().find_child_by_attribute("macro", "class", "galaxy").child("connections").children("connection")) {
+        const std::string other = c.child("macro").attribute("ref").value();
+        if (std::string_view(c.attribute("ref").value()) != "clusters" || same(other, cluster)) continue;
+        if (same(game_sky(store, other), mine)) return other;
+    }
+    return "";
+}
+
+bool sky_changed(const EntityStore& store, std::string_view cluster) {
+    if (store.project().empty()) return false;
+    std::shared_ptr<const pugi::xml_document> held;
+    const auto game = game_cluster(store, cluster, held);
+    return game && !same(shows(game), sky_component(store, cluster));
+}
+
+std::string sky_name(const EntityStore& store, std::string_view like, int lang) {
+    if (!is_own_sky(like)) return store.readable(cluster_name(store, like), lang);
+    for (auto& note : own_skies(store.project_folder()))
+        if (same(note.id, like) && !note.title.empty()) return note.title;
+    return std::string(like);
+}
+
+EditedFiles set_sky(const EntityStore& store, std::string_view cluster, std::string_view like, EditedFiles start) {
+    Editor e(store);
+    e.files = std::move(start);
+    const bool own = e.own_place(cluster);
+    if (own && same(cluster, like)) return std::move(e.files);
+    SkySource from;
+    find_source(store, e, like, from);
+    auto before = sky_of(store, cluster);
+    if (is_own_sky(before))
+        for (auto& note : own_skies(store.project_folder()))
+            if (same(note.id, before)) before = note.like;
+    auto connections = e.macro(cluster).child("connections");
+    const auto old = scenery(e.macro(cluster));
+    const auto fresh = from.content.first_child();
+    if (auto here = old.child("macro").child("component").attribute("ref"), there = fresh.child("macro").child("component").attribute("ref"); !own && here && there) {
+        here.set_value(there.value());  // (the smallest patch, that others go along with)
+    } else if (fresh) {
+        if (old) connections.insert_copy_before(fresh, old);
+        else if (own) connections.prepend_copy(fresh);
+        else connections.append_copy(fresh);  // (where the game has it)
+        if (old) connections.remove_child(old);
+    } else if (old)
+        connections.remove_child(old);
+
+    const auto game = store.document(kDefaultsFile)->document_element(), base = store.document(kDefaultsFile, false)->document_element();
+    auto of = [&](std::string_view macro) {
+        const auto d = named(base, "dataset", "macro", macro);
+        return (d ? d : named(game, "dataset", "macro", macro)).child("properties");
+    };
+    const auto was = of(before), now = of(from.cluster);
+    auto mine = named(e.root(kDefaultsFile), "dataset", "macro", cluster).child("properties");
+    if (!mine) mine = e.dataset(std::string(cluster));
+    auto id = mine.child("identification");
+    const auto image = now.child("identification").attribute("image");
+    if (!own) {
+        // what the game tells of its own planets stays, and with it terraforming, stories and the workforce: only what one sees is another
+        if (id && image && as_text(id.attribute("image")) == as_text(was.child("identification").attribute("image"))) id.attribute("image").set_value(image.value());
+        return std::move(e.files);
+    }
+    mine.remove_child("system");  // (the planets belong to the scenery)
+    if (auto n = now.child("system")) mine.append_copy(n);
+    if (from.own) drop_planets(mine.child("system"), from.parts);
+    // what was chosen since stays
+    if (as_text(mine.child("sounds")) == as_text(was.child("sounds"))) {
+        mine.remove_child("sounds");
+        if (auto n = now.child("sounds")) mine.append_copy(n);
+    }
+    if (id && as_text(id.attribute("image")) == as_text(was.child("identification").attribute("image"))) {
+        id.remove_attribute("image");
+        if (image) id.append_copy(image);
+    }
+    std::set<std::string> planets;
+    for (auto p : mine.child("system").child("planets").children("planet")) planets.insert(lower(p.attribute("part").value()));
+    drop_worlds(e, cluster, planets);
+    return std::move(e.files);
 }
 
 MapEdit add_sector(const EntityStore& store, const NewSector& what, int lang) {
@@ -867,7 +1090,7 @@ TakenOut take_out_cluster(const EntityStore& store, std::string_view connection,
     return done();
 }
 
-bool only_map_additions(const EntityStore& store, const std::string& path, std::vector<MapAddition>& regions) {
+bool only_map_additions(const EntityStore& store, const std::string& path, std::vector<MapAddition>& regions, std::vector<std::string>& skies) {
     if (path.find("maps/") == std::string::npos || !store.exists(path)) return false;
     const std::string mark = Editor(store).mark();
     pugi::xml_document now;
@@ -895,6 +1118,11 @@ bool only_map_additions(const EntityStore& store, const std::string& path, std::
     for (auto m : before.document_element().children("macro")) {
         auto list = m.child("connections"), left = named(now.document_element(), "macro", "name", m.attribute("name").value()).child("connections");
         if (!left) continue;
+        if (auto a = scenery(m), b = scenery(left.parent()); !same(shows(m), shows(left.parent()))) {
+            skies.push_back(m.attribute("name").value());
+            if (a) list.remove_child(a);
+            if (b) left.remove_child(b);
+        }
         for (auto c = list.first_child(); c;) {
             auto next = c.next_sibling();
             if (std::string_view(c.attribute("ref").value()) == "gates" && !named(left, "connection", "name", c.attribute("name").value())) list.remove_child(c);

@@ -1,9 +1,10 @@
 // One entity as a page: who it is, then its sections as cards. The XML stays out of sight ("What gets written" shows
 // the patch for those who want it).
-import { lazy, Suspense, useEffect, useMemo, useState, type SyntheticEvent } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
 import { request } from "../bridge";
 import { gameLanguage, useGame, useGeneration } from "../game";
 import { ClusterRemoval } from "../map/ClusterRemoval";
+import { SkyRowOfCluster, useClusterSky } from "../map/SkyPicker";
 import { useMainGalaxy } from "../map/galaxyChoice";
 import { t } from "../i18n";
 import { Glyph } from "../icons";
@@ -12,13 +13,13 @@ import { fail, saveDocument } from "../shell/documents";
 import { askRemoval, askTakeOut } from "../shell/questions";
 import { reading, untilReloaded, useWorking } from "../shell/reload";
 import { closeDocument, openDocument, pinDocument } from "../shell/workbench";
-import { Button, Checkbox, cx, Dialog, EmptyState, ErrorState, GameText, IconButton, plainText, Section, Skeleton, Spinner, TextField, toast, Toolbar, ToolbarSpacer, ToolbarText } from "../ui";
+import { Button, Checkbox, cx, Dialog, EmptyState, ErrorState, GameText, IconButton, Picker, plainText, Section, Skeleton, Spinner, TextField, toast, Toolbar, ToolbarSpacer, ToolbarText } from "../ui";
 import { currentValue, discard, endStep, entityDoc, forgetSaved, isDirty, justSaved, redo, refusalOf, setField, setFields, undo, useDraft, useSaving } from "./drafts";
 import { EntityIcon } from "./EntityIcon";
 import { Refused } from "./fields";
 import { JobShips } from "./JobShips";
 import { EntityPlace } from "./Translations";
-import { kindById, plainEntity, sameValue, useEntities, useKinds, useRemoved, type Entity, type Value } from "./model";
+import { kindById, plainEntity, sameValue, useEntities, useKinds, useRemoved, type Entity, type Field, type Value } from "./model";
 import { startWidgets } from "./starts";
 import { PlainFields, RowsWidget, widgets } from "./widgets";
 import { ShipView } from "./Mounts";
@@ -142,6 +143,27 @@ function wholeStation(kind: string, id: string, entity: Entity): { plan?: string
   return macro ? { name: macro } : null;
 }
 
+// "Add a value": those the card leaves out, and the field that was chosen is ready to type in
+function MoreValues({ fields, onAdd }: { fields: Field[]; onAdd: (key: string) => void }) {
+  const [picking, setPicking] = useState(false);
+  const button = useRef<HTMLDivElement>(null);
+  return (
+    <div ref={button}>
+      <Button icon={Glyph.Add} variant="quiet" data-add-value title={t("Values this one does not have yet")} onClick={() => setPicking(true)}>{t("Add a value")}</Button>
+      {picking && (
+        <Picker title={t("Add a value")} placeholder={t("Search by name")} entries={fields.map((f) => ({ key: f.key, label: t(f.label), help: f.help && t(f.help) }))} renderLabel={(e) => <span title={e.help || undefined}>{e.label}</span>}
+          onCancel={() => setPicking(false)}
+          onPick={(key) => {
+            const card = button.current?.parentElement;
+            setPicking(false);
+            onAdd(key);
+            window.setTimeout(() => card?.querySelector<HTMLElement>(`[data-field="${key}"] :is(input, button)`)?.focus(), 60);
+          }} />
+      )}
+    </div>
+  );
+}
+
 export function EntityDocument({ kind: kindId, id }: { kind: string; id: string }) {
   useMainGalaxy(kindId === "gamestart");  // (which sections a start shows depends on it)
   useKinds();
@@ -152,6 +174,8 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
   const saving = useSaving(), working = useWorking(doc);
   const project = useGame().project;
   const [dialog, setDialog] = useState<"" | "duplicate" | "patch" | "remove">("");
+  const [wanted, setWanted] = useState<string[]>([]);  // shown though the file does not name them
+  const sky = useClusterSky(kindId === "cluster" ? id : null);
   const place = useMemo(() => ({ kind: kindId, id }), [kindId, id]);
 
   // the numbers "Try out" in the 3D view works with: as typed, and as the game has them
@@ -184,7 +208,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
   const value = (key: string) => currentValue(entity, draft, key);
   const game = (key: string) => (added ? undefined : (entity.game[key] ?? { text: "" }));
   const dirty = isDirty(doc);
-  const changed = added || dirty || Object.keys(entity.values).some((k) => !sameValue(value(k), entity.game[k]));
+  const changed = added || dirty || !!sky?.changed || Object.keys(entity.values).some((k) => !sameValue(value(k), entity.game[k]));
   const name = draft.changes.name?.text || entity.values.name?.display || entity.values.name?.text || entity.summary.name;
   const change = (key: string, v: Parameters<typeof setField>[2]) => {
     pinDocument(doc);
@@ -283,10 +307,16 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
             if (s.widget === "mounts" || s.widget === "motions") return null;  // below the 3D model
             const fields = s.fields.filter((f) => s.widget === "shot" ? shotFieldShown(f.key, value, (k) => entity.game[k]) || f.key in draft.changes : (!f.ifThere || value(f.key).text !== "" || f.key in draft.changes) && (own || f.type === "rows" || !s.widget || ["price", "place", "colour", "factionlook", "paintpattern"].includes(s.widget) || value(f.key).text !== "" || (entity.game[f.key]?.text ?? "") !== ""));
             if (!fields.length) return null;
+            // values its file does not name are left out so that the card stays short: each can be added
+            const more = s.widget === "stats" && project ? s.fields.filter((f) => !f.ifThere && !f.readonly && !fields.includes(f) && !wanted.includes(f.key)) : [];
+            fields.push(...s.fields.filter((f) => wanted.includes(f.key) && !fields.includes(f)));
+            fields.sort((a, b) => s.fields.indexOf(a) - s.fields.indexOf(b));
             const Widget = own?.widget ?? (s.widget ? (widgets[s.widget] ?? RowsWidget) : PlainFields);
             return (
               <Section key={s.id} title={t(s.label)} className={cx("entity-section", !own?.narrow && s.widget !== "owners" && s.fields.some((f) => f.type === "rows") && "entity-section-wide")}>
                 <Widget section={{ ...s, fields }} value={value} game={game} dirty={(k) => k in draft.changes} onChange={change} onChanges={changeAll} sameShot={entity.sameShot} saved={(k) => entity.values[k] ?? { text: "" }} labelOf={labelOf} group={entity.summary.group} />
+                {more.length > 0 && <MoreValues fields={more} onAdd={(key) => setWanted([...wanted, key])} />}
+                {sky && s.id === "general" && <SkyRowOfCluster cluster={id} name={plainText(name)} doc={doc} sky={sky} resting={dirty || saving || working} />}
               </Section>
             );
           })}

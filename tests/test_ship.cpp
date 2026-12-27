@@ -149,6 +149,8 @@ TEST(scene_finds_pictures_by_their_names) {
     CHECK_EQ(g.materials.size(), std::size_t(1));
     CHECK(g.materials[0].base_image >= 0);
     CHECK(g.materials[0].normal_image >= 0);
+    for (auto& note : g.notes)
+        for (auto& arg : note.args) CHECK(arg.find(".mtl") == arg.npos);  // (none is named, so none is missed)
 }
 
 TEST(scene_gltf_with_its_own_files) {
@@ -324,6 +326,32 @@ x4::GltfChannel turning(int node, std::vector<float> times, std::vector<Quat> tu
     c.node = node, c.times = std::move(times);
     for (auto& q : turns) c.values.insert(c.values.end(), q.begin(), q.end());
     return c;
+}
+
+// what is turned or mirrored in the file takes its light from the same side as its shape
+TEST(ship_fit_turns_normals_with_the_object) {
+    for (const float side : {1.0f, -1.0f})
+        for (const Quat& turn : {about({1, 0, 0}, 90), about({1, 0, 0}, -90), about({1, 2, 3}, 40)}) {
+            auto g = box_scene();
+            auto& p = g.meshes[0].primitives[0];
+            for (std::size_t i = 0; i < p.positions.size(); i += 3) {  // (every corner's points away from the middle)
+                const float x = p.positions[i], y = p.positions[i + 1], z = p.positions[i + 2], l = std::sqrt(x * x + y * y + z * z);
+                p.normals.insert(p.normals.end(), {x / l, y / l, z / l});
+            }
+            g.nodes.clear();
+            add_node(g, "hull", -1, 0, {}, turn, {side, 1, 1});
+            x4::ShipImportOptions o;
+            o.id = "box";
+            const auto fit = x4::fit_ship(g, box_template(), o);
+            for (std::size_t i = 0; i < fit.hull.positions.size(); i += 3) {
+                float along = 0, l = 0;
+                for (std::size_t k = 0; k < 3; ++k) {
+                    const float d = fit.hull.positions[i + k] - (fit.bounds.max[k] + fit.bounds.min[k]) / 2;
+                    along += d * fit.hull.normals[i + k], l += d * d;
+                }
+                CHECK(along > 0.999f * std::sqrt(l));
+            }
+        }
 }
 
 // a hull, a wing (turned and mirrored in the file, as exporters leave them) with a flap and an empty for the engine below it

@@ -1,0 +1,20 @@
+.sky-page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.sky-body { flex: 1; min-height: 0; display: flex; }
+.sky-body > .sky-canvas { flex: 1; min-width: 0; height: auto; position: relative; }
+.sky-host { position: absolute; inset: 0; }
+.sky-host > canvas { display: block; }
+.sky-ways { position: absolute; left: var(--space-8); top: var(--space-8); display: flex; border: 1px solid var(--border); background: var(--bg-raised); }
+.sky-way { padding: 3px var(--space-8); border: 0; background: none; color: var(--text-dim); font: inherit; }
+.sky-way:hover { color: var(--text); }
+.sky-way-on { color: var(--text); background: var(--bg-selected); }
+.sky-find { position: absolute; left: var(--space-8); bottom: var(--space-8); }
+.sky-side { overflow-y: auto; }
+.sky-side .form-row, .sky-side .sky-part { padding-right: var(--space-12); }
+.sky-parts { display: flex; flex-direction: column; margin: var(--space-8) 0; }
+.sky-part { display: flex; align-items: center; gap: var(--space-8); height: 28px; padding: 0 var(--space-8); border: 0; background: none; color: var(--text); font: inherit; text-align: left; }
+.sky-part:hover { background: var(--bg-hover); }
+.sky-part-on { background: var(--bg-selected); }
+.sky-swatch { width: 14px; height: 14px; border: 1px solid var(--border); margin-left: auto; }
+.sky-form { border-top: 1px solid var(--border); padding: var(--space-8) 0; }
+.sky-look { margin-top: var(--space-8); }
+.sky-choices { display: flex; flex-direction: column; gap: var(--space-4); max-height: 300px; overflow-y: auto; padding: var(--space-8); }

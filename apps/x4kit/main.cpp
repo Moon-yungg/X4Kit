@@ -18,6 +18,8 @@
 #include <thread>
 #include <vector>
 
+#include <nlohmann/json.hpp>
+
 #include "commands.h"
 #include "x4/mission.h"
 #include "x4/blender.h"
@@ -38,6 +40,8 @@
 #include "x4/project.h"
 #include "x4/report.h"
 #include "x4/script.h"
+#include "x4/sky.h"
+#include "x4/sky_json.h"
 #include "x4/ship_motion.h"
 #include "x4/text.h"
 #include "x4/texture.h"
@@ -171,11 +175,20 @@ spoken lines (their lip sync files; docs/ANIMATIONS.md, "Webcam")
                                      --project's own lip sync for it
   voice --check                      every lip sync file made anew of its curves moves the face the same way
 
+sky (what is seen around a cluster: planets, nebulae, stars, suns; docs/SKIES.md)
+  sky list                           every sky and the clusters that show it; the --project's own first
+  sky show <sky | cluster>           its parts and lights as JSON
+  sky copy <sky | cluster> <id> [<title>]    one of the --project's own: sky_own_<id>
+  sky edit <sky> <changes.json>      places, sizes, looks, pictures, lights, parts taken out; one of the game by patches
+  sky add <sky> <addition.json>      parts of another sky, or an own planet, picture, backdrop or 3D model
+  sky remove <sky>                   delete an own one no cluster shows; one of the game: as it was
+
 map (the galaxy: clusters, sectors, gates; docs/MAP.md)
   map [--links] [--lang N]           clusters with grid position and their sectors: owner at the start, sunlight,
                                      economy, security, resources; --links: gates and superhighways
   map new-cluster <name> <column> <row> <like cluster>     a cluster of the --project's own with one sector; the sky
                                      comes from another cluster; new-sector <cluster> <name> adds to a cluster
+  map sky <cluster> [<like>]         the cluster an own one has its sky from; or gives it another: a cluster's, or an own sky
   map gate <sector> <sector>         a pair of gates; no-gate <connection> takes one out (--links names them)
   map region <sector> <region>       a resource region there; own-region | no-region <cluster> <connection>
   map remove <cluster | sector>      take out what the --project added, with its gates
@@ -566,6 +579,15 @@ private:
     std::optional<std::set<std::string>> paths_;
 };
 
+// what to do about a file at extensions/<other>/<a path of the game>, which nothing opens
+std::string instead_of(const x4::GameFs& fs, const std::string& path) {
+    const auto slash = path.starts_with("extensions/") ? path.find('/', 11) : std::string::npos;
+    if (slash == std::string::npos) return "";
+    const auto own = path.substr(slash + 1);
+    const auto game = fs.find(own);
+    return game && game->base ? ", it belongs at " + own : "";
+}
+
 int cmd_verify(const Args& a) {
     auto& fs = game();
     IndexPaths names(fs);
@@ -582,7 +604,7 @@ int cmd_verify(const Args& a) {
             if (const auto lost = fs.lost_patches(vf, [&] { return names.contains(path); }); !lost.empty()) {
                 std::cerr << path << ": patches without a base file (";
                 for (auto& p : lost) std::cerr << p.owner << " ";
-                std::cerr << ")\n";
+                std::cerr << ")" << instead_of(fs, path) << "\n";
                 continue;
             }
             base = fs.own_file(path);
@@ -728,7 +750,8 @@ int cmd_check(const Args& a) {
         if (!vf.base) {
             const auto lost = fs.lost_patches(vf, [&] { return names.contains(path); });
             if (std::any_of(lost.begin(), lost.end(), [&](auto& p) { return p.owner == ext.id; })) {
-                std::cerr << path << ": the project patches a file that does not exist\n";
+                const auto hint = instead_of(fs, path);
+                std::cerr << path << (hint.empty() ? ": the project patches a file that does not exist" : ": the game never opens this" + hint) << "\n";
                 ++errors;
                 continue;
             }
@@ -869,20 +892,22 @@ int cmd_shapes(const Args& a) {
         const auto u = p.filename().u8string();
         return std::string(u.begin(), u.end());
     };
-    std::size_t old = 0, with_old = 0;
+    std::size_t old = 0, with_old = 0, left = 0;
     for (auto& mod : mods) try {
         const auto s = x4::mod_shapes(mod);
         if (several && !s.count) continue;
         std::cout << (several ? named(mod) + ": " : "") << s.count << " collision shapes: " << s.v9.size() << " for X4 9.00, " << s.v8.size() << " for 8.00, "
                   << s.count - s.v9.size() - s.v8.size() << " neither\n";
-        for (auto& name : s.v8) std::cout << "  8.00  " << name << "\n";
-        old += s.v8.size(), with_old += !s.v8.empty();
+        for (auto& name : s.v8) std::cout << "  8.00  " << name << (s.unused.contains(name) ? "  (left over: no part uses it)" : "") << "\n";
+        const auto used = s.v8.size() - s.unused.size();
+        old += used, with_old += used > 0, left += s.unused.size();
     } catch (const std::exception& e) {  // (one that cannot be read must not hide the others)
         if (!several) throw;
         std::cerr << named(mod) << ": " << e.what() << "\n";
     }
-    if (several) std::cout << mods.size() << " mods, " << with_old << " of them with " << old << " shapes for 8.00\n";
+    if (several) std::cout << mods.size() << " mods, " << with_old << " of them with " << old << " shapes for 8.00 in use\n";
     if (old) std::cout << "X4 9.00 can crash on shapes for 8.00\n";
+    if (left) std::cout << left << " shapes for 8.00 are left over: no part has their name, so the game never opens them\n";
     return 0;
 }
 
@@ -2397,6 +2422,10 @@ int map_edit(const Args& a, int lang) {
     };
     if (what == "new-cluster")
         return made(x4::add_cluster(store, {arg(2), number(arg(3)) * x4::kClusterWidth, number(arg(4)) * x4::kClusterHeight, arg(5)}, lang));
+    if (what == "sky") {
+        if (a.pos.size() < 4) return std::cout << x4::sky_of(store, arg(2)) << "\n", 0;
+        return opened.write(x4::set_sky(store, arg(2), arg(3)));
+    }
     if (what == "new-sector") return made(x4::add_sector(store, {arg(2), arg(3)}, lang));
     if (what == "gate") return made(x4::add_gate(store, arg(2), arg(3)));
     if (what == "region") return made(x4::add_region(store, arg(2), arg(3)));
@@ -2431,6 +2460,53 @@ int map_edit(const Args& a, int lang) {
         return r;
     }
     throw x4::Error("map " + what + ": no such command");
+}
+
+// sky list | show <sky or cluster> | copy <like> <id> [title] | edit <sky> <changes.json> | add <sky> <addition.json> | remove <sky>
+int cmd_sky(const Args& a) {
+    if (a.pos.size() < 2) throw x4::Error("sky: list, show, copy, edit, add or remove (x4kit-cli --help)");
+    const auto& what = a.pos[1];
+    auto arg = [&](std::size_t i) {
+        if (a.pos.size() <= i) throw x4::Error("sky " + what + ": something is missing (x4kit-cli --help)");
+        return a.pos[i];
+    };
+    const int lang = static_cast<int>(number_opt(a, "lang", x4::kEnglish));
+    const ProjectStore opened;
+    const auto& store = *opened.store;
+    if (what == "list") {
+        for (auto& s : x4::list_skies(store)) {
+            const auto j = x4::sky_summary_json(store, s, lang);
+            std::cout << s.id << "\t" << (s.own ? "own\t" + s.title : "\t") << "\t";
+            for (auto& c : j["clusters"]) std::cout << (&c == &j["clusters"][0] ? "" : ", ") << c["name"].get<std::string>();
+            std::cout << "\n";
+        }
+        return 0;
+    }
+    if (what == "show") {
+        auto id = arg(2);
+        for (auto& s : x4::list_skies(store))
+            for (auto& c : s.clusters)
+                if (x4::normalize_path(c) == x4::normalize_path(id)) id = s.id;
+        const auto materials = x4::MaterialLibrary::load(*opened.with);
+        std::cout << x4::sky_json(store, x4::read_sky(store, materials, id), lang).dump(2) << "\n";
+        return 0;
+    }
+    if (g_fs_options.extension_folders.size() != 1) throw x4::Error("this needs exactly one --project <dir>");
+    auto write = [&](const x4::SkyFiles& f) {
+        x4::write_sky(*opened.without, g_fs_options.extension_folders[0], f);
+        for (auto& n : f.notes) std::cout << "note: " << n.str() << "\n";
+        std::cout << f.id << "\t" << f.files.size() << " files written, " << f.gone.size() << " taken out\n";
+        return 0;
+    };
+    if (what == "copy") return write(x4::copy_sky(store, arg(2), arg(3), a.pos.size() > 4 ? a.pos[4] : ""));
+    if (what == "remove") return write(x4::remove_sky(store, arg(2)));
+    if (what != "edit" && what != "add") throw x4::Error("sky " + what + ": no such command");
+    std::ifstream in(x4::utf8_path(arg(3)), std::ios::binary);
+    const auto j = nlohmann::json::parse(in, nullptr, false);
+    if (!j.is_object()) throw x4::Error(arg(3) + " is no JSON object");
+    const auto materials = x4::MaterialLibrary::load(*opened.with);
+    if (what == "edit") return write(x4::edit_sky(store, materials, arg(2), x4::sky_changes(j, x4::read_sky(store, materials, arg(2)))));
+    return write(x4::add_to_sky(store, materials, arg(2), x4::sky_addition(j)));
 }
 
 int cmd_map(const Args& a) {
@@ -2634,7 +2710,8 @@ int main(int argc, char** argv) {
             else if (s == "-o" || s == "--replace-threshold") a.opt[s == "-o" ? "o" : s.substr(2)] = value();
             else if (s == "-h" || s == "--help") { std::cout << kUsage; return 0; }
             else if (s.starts_with("--")) a.opt[s.substr(2)] = "";
-            else if (s.starts_with("-") && s.size() > 1) a.opt[s.substr(1)] = "";
+            else if (s.starts_with("-") && s.size() > 1 && !(s[1] >= '0' && s[1] <= '9'))  // (-3 is a number)
+                a.opt[s.substr(1)] = "";
             else a.pos.push_back(s);
         } catch (const x4::Error& e) {
             std::cerr << "error: " << e.what() << "\n";
@@ -2694,6 +2771,7 @@ int main(int argc, char** argv) {
         if (c == "mission") return cmd_mission({a.pos, a.opt, {}, {}}, g_fs_options);
         if (c == "script") return cmd_script({a.pos, a.opt, {}, {}}, g_fs_options);
         if (c == "map") return cmd_map(a);
+        if (c == "sky") return cmd_sky(a);
         if (c == "report") return cmd_report(a);
         if (c == "macro") return cmd_macro(a);
         if (c == "mesh") return cmd_mesh(a);

@@ -118,6 +118,7 @@ struct EntityKind {
     std::string file;            // "libraries/wares.xml"
     std::string rows;            // XPath of the row elements in it: "/wares/ware"
     std::string id_attribute = "id";
+    bool lower_macros = false;         // the game finds the macros and places these rows name only in lower case
     std::string name = "@name";        // where the readable name is (a text reference)
     std::string description;           // likewise, for the header
     std::string icon;                  // XPath of the icon name (row element, else the macro's: see icon_part)

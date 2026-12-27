@@ -146,6 +146,8 @@ constexpr float kNoUv = -30000;  // in `uvs2`: this vertex has no second coordin
 
 class SceneWriter {
 public:
+    // `sky`: every further set of coordinates goes along, since a sky's planets and nebulae read up to four
+    explicit SceneWriter(bool sky = false) : sky_(sky) {}
     // describes the part it adds in `part`: its index range, material groups, counts and bounds
     // `file`: whose mesh this is, unchanged. A second one of it draws the first one's range: `place` (rigid, game space) says
     // how that one is moved to become this one, `like` which of the answer's parts it is, `index` which this one is
@@ -178,7 +180,11 @@ public:
         }
         // one more set of coordinates: the third, where a hull's dirt lies, or for light the second, of its second picture
         const bool uv1 = m.uvs1.size() == n * 2, uv2 = m.uvs2.size() == n * 2;
-        if (uv1 || uv2 || !uvs2_.empty()) {
+        if (sky_)
+            for (std::size_t v = 0; v < n; ++v)
+                for (auto* set : {&m.uvs1, &m.uvs2, &m.uvs3})
+                    for (int c = 0; c < 2; ++c) sky_uvs_.push_back(half(set->size() == n * 2 ? (*set)[v * 2 + c] : kNoUv));
+        if (!sky_ && (uv1 || uv2 || !uvs2_.empty())) {
             uvs2_.resize(std::size_t(base) * 2, half(kNoUv));
             const std::size_t at = uvs2_.size();
             if (uv2)
@@ -250,6 +256,7 @@ public:
                 {"normals", no_normals_ ? json(nullptr) : out.put(normals_)},  // null: the page computes them
                 {"uvs", out.put(uvs_)},
                 {"uvs2", uvs2_.empty() ? json(nullptr) : out.put(uvs2_)},
+                {"skyUvs", sky_uvs_.empty() ? json(nullptr) : out.put(sky_uvs_)},
                 {"colors", colors_.empty() ? json(nullptr) : out.put(colors_)},
                 {"masks", masks_.empty() ? json(nullptr) : out.put(masks_)},
                 {"indices", out.put(indices_)},
@@ -313,6 +320,8 @@ private:
     std::vector<float> positions_, uvs_;
     std::vector<std::int8_t> normals_;
     std::vector<std::uint8_t> colors_, masks_;
+    bool sky_ = false;
+    std::vector<std::uint16_t> sky_uvs_;  // three pairs a vertex, kNoUv where the mesh has no such set
     std::vector<std::uint16_t> uvs2_;
     std::set<std::string> used_, laid_;  // material names
     std::vector<std::uint32_t> indices_;
@@ -377,7 +386,7 @@ std::string stem(const std::string& path) {
 
 // how the page is to draw a material: `kind`, the textures it needs and the values its shader reads (docs/formats/xmf.md,
 // "Materials"). Unknown names are left out: those parts stay plain
-json materials_json(const x4::MaterialLibrary& lib, const SceneWriter& w, bool actor = false) {
+json materials_json(const x4::MaterialLibrary& lib, const SceneWriter& w, bool actor = false, bool sky = false) {
     json out = json::object();
     for (auto& name : w.materials()) {
         const auto* m = lib.find(name);
@@ -385,7 +394,11 @@ json materials_json(const x4::MaterialLibrary& lib, const SceneWriter& w, bool a
         const auto& shader = m->shader;
         auto has = [&](const char* s) { return shader.find(s) != std::string::npos; };
         const char* kind = "solid";
-        if (lib.effects().contains(m->name)) kind = m->blend == "DISTORTION" ? "distortion" : "light";
+        if (sky && has("atmosphere_scattering")) kind = "atmosphere";  // (some are ADDITIVE, as light is)
+        else if (sky && has("p1_aurora")) kind = "light";
+        else if (lib.effects().contains(m->name)) kind = m->blend == "DISTORTION" ? "distortion" : "light";
+        else if (has("atmosphere_scattering")) kind = "atmosphere";
+        else if (has("p1_planet_") || has("sun_surface")) kind = "planet";
         else if (has("cornea")) kind = "cornea";  // a clear shell over the eye that only reflects
         else if (has("_logo")) kind = "logo";     // both are filled in by the game: its owner's logo, the ship's code
         else if (has("_idcode")) kind = "code";
@@ -398,6 +411,15 @@ json materials_json(const x4::MaterialLibrary& lib, const SceneWriter& w, bool a
         for (const char* p : {"diffuse_map", "normal_map", "smooth_map", "metal_map", "color_glow_map", "diffuse_detail_map",
                               "color_dirt_map", "diffuse_detail3d_map", "height_map", "normal_detail_map", "diffuse2_map", "uvoffset_map"})
             if (auto f = m->map(p); !f.empty()) maps[p] = f;
+        if (std::string_view(kind) == "planet")
+            for (const char* p : {"color_height_map", "color_climate_map", "polar_map", "cloudmap_map", "densecloudmap_map"})
+                if (auto f = m->map(p); !f.empty()) maps[p] = f;
+        if (sky)
+            for (const char* p : {"diffuse3_map", "alpha1_map", "alpha2_map", "alpha3_map", "citymap_map", "clouds_mask_map", "clouds_detail_mask_map",
+                                  "moisture_map", "water_map", "color_extraglow_map"})
+                if (auto f = m->map(p); !f.empty()) maps[p] = f;
+        if (has("starfield"))
+            if (auto f = m->map("diffuse3_map"); !f.empty()) maps["diffuse3_map"] = f;
         if (w.laid().contains(name))  // the shaders take this layer only where a mesh has the coordinates for it
             if (auto f = m->map("diffuse_paint_map"); !f.empty()) maps["diffuse_paint_map"] = f;
         for (auto& [k, v] : m->values)
@@ -406,7 +428,7 @@ json materials_json(const x4::MaterialLibrary& lib, const SceneWriter& w, bool a
         // characters' normal maps run up the picture, all others down (docs/formats/xac.md, "Tangents")
         if (actor && maps.contains("normal_map") && maps["normal_map"].get<std::string>().find("_bump") == std::string::npos)
             values["normal_up"] = 1;
-        out[name] = {{"kind", kind}, {"shader", shader}, {"maps", maps}, {"values", values}, {"colors", colors}};
+        out[name] = {{"kind", kind}, {"shader", shader}, {"blend", m->blend}, {"maps", maps}, {"values", values}, {"colors", colors}};
     }
     return out;
 }
@@ -718,6 +740,7 @@ json mesh_request(const ModelContext& ctx, const json& params) {
     if (auto c = character_of(ctx, t.name)) return character_mesh(ctx, *c);
     const int wanted = std::clamp(params.value("lod", 0), 0, kMaxLod);
     const bool connected = params.value("connected", false);
+    const bool sky = params.value("sky", false);  // for a sky's page
     x4::ModelOptions opt;
     opt.doors = opt.moves = true;
     opt.places = places_of(params);
@@ -739,7 +762,7 @@ json mesh_request(const ModelContext& ctx, const json& params) {
             opt.lod = lod;
             auto m = x4::load_model(*ctx.game, *ctx.index, t.name, opt);
             try {
-                SceneWriter w;
+                SceneWriter w(sky);
                 json parts = json::array();
                 for (std::size_t i = 0; i < m.parts.size(); ++i) {
                     auto& p = m.parts[i];
@@ -765,7 +788,7 @@ json mesh_request(const ModelContext& ctx, const json& params) {
                     parts.push_back(std::move(part));
                 }
                 auto r = w.result(ctx, std::move(parts));
-                r["materials"] = materials_json(materials, w);
+                r["materials"] = materials_json(materials, w, false, sky);
                 r["maker"] = maker;
                 r["patternScale"] = pattern_scale(ctx, t.name);
                 r["front"] = -1;

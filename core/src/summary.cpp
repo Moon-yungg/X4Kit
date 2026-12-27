@@ -8,6 +8,7 @@
 #include "x4/catalog.h"
 #include "x4/character.h"
 #include "x4/ship.h"
+#include "x4/sky.h"
 #include "x4/mission.h"
 #include "x4/xml.h"
 
@@ -208,7 +209,7 @@ std::vector<ProjectChange> with_character_changes(const EntityStore& store, cons
 
 std::vector<ProjectChange> project_summary(const EntityStore& store, const MissionStore& missions, const std::filesystem::path& project,
                                            const std::string& mod, int lang) {
-    return with_ui_changes(store, project, with_ship_changes(project, mod, with_character_changes(store, project, mod, with_mission_changes(missions, store.project_changes(lang), lang))), lang);
+    return with_ui_changes(store, project, with_sky_changes(store, project, mod, with_ship_changes(project, mod, with_character_changes(store, project, mod, with_mission_changes(missions, store.project_changes(lang), lang))), lang), lang);
 }
 
 }  // namespace x4

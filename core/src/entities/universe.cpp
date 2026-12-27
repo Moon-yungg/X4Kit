@@ -117,6 +117,11 @@ void add_universe_kinds(std::vector<EntityKind>& kinds) {
 
     auto cluster = place("cluster", L("Cluster"), L("Clusters"), "Group");
     cluster.accept = [](const pugi::xml_node& d) { return part_of_galaxy(d, false); };
+    // the picture of the encyclopedia: what one sees there (some have none, "enc_TODO")
+    cluster.icon_of = [](const pugi::xml_node& d) {
+        const std::string image = d.child("properties").child("identification").attribute("image").value();
+        return image == "enc_TODO" ? std::string() : image;
+    };
     cluster.sections = {
         {"general", L("General"), "", {name, description,
             {.key = "music", .label = L("Music"), .type = FieldType::Ref, .path = "properties/sounds/music/@ref", .ref = "music", .optional = true},

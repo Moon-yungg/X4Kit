@@ -16,6 +16,8 @@ import { characterName, useCharacter, useCharacters } from "../characters/model"
 import { MyCharacterDocument } from "../characters/MyCharacterDocument";
 import { Interiors } from "../ships/Interiors";
 import { LandingPadPage } from "../ships/LandingPads";
+import { SkyPage } from "../sky/SkyPage";
+import { skyName, useSkies } from "../sky/Skies";
 import { ShipImport } from "../ships/ShipImport";
 import { lazy as lazyPage, Suspense as PageSuspense } from "react";
 import "../capture/recorderState";  // (how a recording saves)
@@ -215,6 +217,7 @@ const pages: Record<string, { glyph: number; label: string }> = {
   newcockpit: { glyph: Glyph.Import, label: "Import a cockpit, bridge or room" },
   newpad: { glyph: Glyph.Import, label: "Landing pad" },
   landingpad: { glyph: Glyph.Download, label: "Landing pad" },
+  sky: { glyph: Glyph.Planet, label: "Sky" },
   interiors: { glyph: Glyph.Eye, label: "Cockpits and rooms" },
 };
 
@@ -234,6 +237,7 @@ export function DocumentTab(props: IDockviewPanelHeaderProps) {
         : kind === "report" ? <ReportTitle id={id.slice(7)} />
         : kind.endsWith("character") ? <CharacterTitle doc={id} />
         : kind.endsWith("animation") ? <AnimationTitle doc={id} />
+        : kind === "sky" ? <SkyTitle doc={id} />
         : file ? <FileTitle path={file} />
         : <PageTitle doc={id} />}
       <IconButton className="doc-tab-close" icon={Glyph.Cancel} label={t("Close")} onMouseDown={(e) => e.stopPropagation()}
@@ -249,6 +253,11 @@ function PageTitle({ doc }: { doc: string }) {
   useDraftVersion();
   const page = pages[doc.split(":")[0]] ?? pages.start;
   return <><span className="ui-glyph">{glyph(page.glyph)}</span><span className="tab-name">{t(page.label)}{isDirty(doc) && " *"}</span></>;
+}
+function SkyTitle({ doc }: { doc: string }) {
+  useDraftVersion();
+  const sky = useSkies().skies?.find((s) => s.id === doc.slice(4));
+  return <><span className="ui-glyph">{glyph(Glyph.Planet)}</span><span className="tab-name">{sky ? skyName(sky) : t("Sky")}{isDirty(doc) && " *"}</span></>;
 }
 function FileTitle({ path }: { path: string }) {
   useDraftVersion();
@@ -316,6 +325,7 @@ const panels: Record<string, FunctionComponent<IDockviewPanelProps<any>>> = {
   newcockpit: ({ params }) => <ShipImport kind="cockpit" id={params.id.slice(11)} />,
   newpad: ({ params }) => <ShipImport kind="pad" id={params.id.slice(7)} />,
   landingpad: ({ params }) => <LandingPadPage key={params.id} macro={params.id.slice(11)} />,
+  sky: ({ params }) => <SkyPage key={params.id} id={params.id.slice(4)} />,
   interiors: () => <Interiors />,
   animation: ({ params }) => <AnimationDocument path={params.id.slice(10)} />,
   myanimation: ({ params }) => <MyAnimationDocument id={params.id.slice(12)} />,

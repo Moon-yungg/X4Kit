@@ -7,12 +7,15 @@ import {
   Vector3, Vector4, type CompressedPixelFormat, type IUniform,
 } from "three";
 import { requestBuffers } from "./buffers";
+import { skyMaterial, skyTextures, type SkyLightUniforms } from "./sky/skyMaterials";
 
 export interface MaterialData {
   // solid; cutout, decal: holes by alpha; glass: blended; multimat: finish by vertex; unlit: screens; light, distortion:
   // effects; logo, code: pictures the game fills in at run time, the owner's logo and the ship's code; cornea: only shines
-  kind: "solid" | "cutout" | "decal" | "glass" | "multimat" | "unlit" | "light" | "distortion" | "logo" | "code" | "cornea";
+  // planet, atmosphere: of skies (sky/skyMaterials.ts)
+  kind: "solid" | "cutout" | "decal" | "glass" | "multimat" | "unlit" | "light" | "distortion" | "logo" | "code" | "cornea" | "planet" | "atmosphere";
   shader: string;
+  blend?: string;
   maps: Record<string, string>;
   values: Record<string, number>;
   colors: Record<string, [number, number, number, number]>;
@@ -584,13 +587,24 @@ export class GameMaterials {
   };
   private paint: Paint = kPlain;
 
-  constructor(private data: Record<string, MaterialData>, paint: Paint | null = null, logo = "") {
+  // sky: drawn as the sky of a cluster, with that light and at that scale
+  constructor(private data: Record<string, MaterialData>, paint: Paint | null = null, logo = "", private sky?: { light: SkyLightUniforms; scale: number }) {
     this.setOwner(paint, logo);
   }
 
   // more materials (another slot's equipment)
   add(data: Record<string, MaterialData>) {
     this.data = { ...this.data, ...data };
+  }
+
+  // looks otherwise from now on; there again after the next refresh()
+  restyle(name: string, data: MaterialData) {
+    this.data[name] = data;
+    this.made.get(name)?.material.dispose();
+    this.made.delete(name);
+  }
+  uniformsOf(name: string) {
+    return this.made.get(name)?.uniforms;
   }
 
   // whose ship it is: the paint, and the logo's texture. Their pictures have to be loaded (wanted) and taken (refresh)
@@ -617,6 +631,8 @@ export class GameMaterials {
   }
 
   private texturesOf(m: MaterialData): Record<string, Wanted> {
+    const own = this.sky && skyTextures(m);
+    if (own) return own;
     return m.kind === "logo" && this.logo ? { diffuse_map: { file: this.logo, color: true } } : texturesOf(m);
   }
 
@@ -724,6 +740,8 @@ export class GameMaterials {
   }
 
   private make(m: MaterialData, textures: Record<string, Texture>, moves: UvMove[]): Made {
+    const own = this.sky && skyMaterial(m, textures, this.sky.light, this.sky.scale);
+    if (own) return { ...own, moves: [] };
     const value = (names: string[], fallback: number) => names.map((n) => m.values[n]).find((v) => v !== undefined) ?? fallback;
     // glass without a picture is clear, not white
     const color = m.colors.diffuse_color ?? [1, 1, 1, m.kind === "glass" && !m.maps.diffuse_map ? 0.12 : 1];

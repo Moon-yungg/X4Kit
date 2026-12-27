@@ -3,6 +3,27 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.18]
+
+- **Skies of your own:** the new category "Skies" under "Universe" shows the sky of every cluster in 3D, seen from the middle as in the game or from outside. Change it as it is, for the
+  clusters that have it, or build one of your own like it:
+  move, turn, resize and remove planets, moons, rings and nebulae, change the colour and brightness of the sun, and give any cluster the result.
+  "Reset to game" brings a changed one back.
+  Take planets and nebulae from other skies, or bring your own: a planet from a picture (with lights at night, relief and atmosphere), a picture in the sky or all around it, or a 3D
+  model (GLB, glTF, FBX, OBJ). Own skies are tried in the game, a changed sky of the game is not yet, so tell me how it goes. Command line: `sky`.
+- **Another sky for any cluster:** "Sky" on the cluster's page, or "Change the sky" on the map, gives a cluster of your mod or of the game the planets, sun and nebula of another
+  one, or a sky of your own. All sectors of a cluster share one sky. For a cluster of the game only the view changes: its missions and terraforming stay, and one click brings the
+  original back. Not tried in the running game yet, so tell me how it goes.
+- **Add a value:** pages left out what a ship, weapon, engine or module does not have a value for, such as the factors for shield capacity, shield recharge and weapon heat, and there was no
+  way to add it. "Add a value" at the end of a card now lists what is missing. Thanks to bardman2341.
+- **Game starts with a sector of your choice begin again:** X4 went back to the main menu ("Player sector ... not found"), because it knows the names of places only in lower
+  case there. If you have such a start, change anything on its page and save: that puts it right.
+- **Imported models:** objects that are turned or mirrored in the file are lit from the right side now. Their shape was right, their shading was not: import such a ship, module or pad
+  again to get it. A model of yours that has only unturned objects is as it was.
+- Command line: negative numbers work as values (`map new-cluster Name -5 5 ...`).
+- Command line: `verify` and `check` warn again about whole files at paths like "extensions/ego_dlc_boron/libraries/rooms.xml", which the game never opens, and say where
+  they belong. `shapes` marks old collision shapes that no part uses: those are harmless, as the 20 of the Timelines DLC. Thanks to Torsten.
+
 ## [0.9.17]
 
 - **Landing pads on any ship:** "Add a landing pad" on a ship's page, choose the size, click the spot on the hull. Move, turn and mirror it like

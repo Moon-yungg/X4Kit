@@ -48,13 +48,6 @@ std::string utf8(const std::filesystem::path& p) {
     return {s.begin(), s.end()};
 }
 
-json message_json(const x4::Message& m) { return {{"text", m.text}, {"args", m.args}}; }
-json messages_json(const std::vector<x4::Message>& list) {
-    json out = json::array();
-    for (auto& m : list) out.push_back(message_json(m));
-    return out;
-}
-
 // "argon.marine.male", "character_argon_male_pilot_01_macro": the words the page makes a name of
 std::vector<std::string> words(std::string_view s) {
     std::vector<std::string> out{""};

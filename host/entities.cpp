@@ -5,6 +5,7 @@
 
 #include "models.h"
 #include "x4/error.h"
+#include "x4/map_edit.h"
 #include "x4/model.h"
 #include "x4/xml.h"
 #include "x4/xml_diff.h"
@@ -14,6 +15,11 @@ namespace x4host {
 using nlohmann::json;
 
 namespace {
+
+std::string cluster_file(const x4::EntityStore& store, const std::string& cluster) {
+    const auto m = store.index().macros.resolve(cluster);
+    return m && m->exists ? m->path : std::string();
+}
 
 const char* type_name(x4::FieldType t) {
     switch (t) {
@@ -348,7 +354,7 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
             out.push_back(f);
         }
         auto d = store.read(kind, id, lang);
-        for (const std::string& path : {kind.file, d ? d->macro_path : std::string(), d ? d->component_path : std::string(), d ? d->shot_path : std::string()})
+        for (const std::string& path : {kind.file, d ? d->macro_path : std::string(), d ? d->component_path : std::string(), d ? d->shot_path : std::string(), kind.id == "cluster" ? cluster_file(store, id) : std::string()})
             if (!path.empty() && !seen.contains(path))
                 if (auto lines = store.patch_lines(kind, id, path); !lines.empty())
                     out.push_back({{"path", path}, {"mine", lines}, {"added", ""}, {"taken", json::array()}});
@@ -370,7 +376,9 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
             if (!f || f->readonly || (!only.empty() && !x4::reverts_with(*f, only)) || d->values[key] == v) continue;
             changes.push_back({key, v});
         }
-        return changes.empty() ? json::array() : write(store.edit(kind, id, changes, lang));
+        auto files = changes.empty() ? x4::EditedFiles{} : store.edit(kind, id, changes, lang);
+        if (kind.id == "cluster" && (only.empty() || only == "sky") && x4::sky_changed(store, id)) files = x4::set_sky(store, id, id, std::move(files));
+        return files.empty() ? json::array() : write(files);
     }
     throw x4::Error("unknown method " + method);
 }

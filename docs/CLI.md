@@ -117,12 +117,26 @@ and its lip sync (`.../lipsync/<id>.xpm`); the page is the voice (ANIMATIONS.md,
 | `map [--lang N]` | clusters with their grid position and their sectors: owner at the start, stations, sunlight, economy, security, resources ([MAP.md](MAP.md)) |
 | `map --links` | gates and superhighways: connection and sector names |
 | `map new-cluster <name> <column> <row> <like>` | a cluster of the `--project`'s own on a free cell, with one sector and the sky of the cluster `<like>`; `map new-sector <cluster> <name>` adds a sector |
+| `map sky <cluster> [<like>]` | the cluster whose sky it shows; with `<like>`: gives it the sky that one has in the game, or an own sky (`sky_own_...`); with itself a cluster of the game gets its own back |
 | `map gate <sector> <sector>`, `map no-gate <connection>` | join two sectors, take a connection out |
 | `map region <sector> <region>`, `map own-region` / `no-region <cluster> <connection>` | resource regions: place one, give one place its own definition, take one out |
 | `map remove <cluster or sector>` | take out what the project added, with its gates |
 | `map uses <cluster>` | what hangs on a cluster: game starts, scripts, stations, jobs, gates |
 | `map take-out <connection> [n]` | take a cluster of the game or of another mod off the map, by a patch of the project; `n`: which of that name, from 0 ([MAP.md](MAP.md)) |
 | `map put-back <connection>` | the cluster again, with its gates and stations |
+
+## Skies
+
+What is seen around a cluster ([SKIES.md](SKIES.md)). All but `list` and `show` need `--project`.
+
+| Command | |
+| --- | --- |
+| `sky list` | every sky and the clusters that show it, the project's own first |
+| `sky show <sky or cluster>` | its parts and lights as JSON: the names the next commands use |
+| `sky copy <sky or cluster> <id> [<title>]` | a sky of the project's own: `sky_own_<id>` |
+| `sky edit <sky> <changes.json>` | `{"title", "places": {part: {"at", "turn", "scale"}}, "removed": [part], "looks": {part: {"hue", "saturation", "brightness", "color"}}, "pictures": {part: file}, "lights": {name: {"color", "intensity", "at"}}, "no_stars"}`, each only if it changes; metres, turns as x y z w. A sky of the game is changed by patches, for all clusters that show it |
+| `sky add <sky> <addition.json>` | `{"kind": "parts", "from": sky, "parts": [...]}`, or `"planet"`, `"picture"`, `"backdrop"`, `"model"` with `name`, `at`, `turn`, `radius` and the files `picture`, `glow`, `relief`, `model`; `atmosphere`: a colour |
+| `sky remove <sky>` | delete an own one that no cluster shows; takes back what the project changed of one of the game |
 
 ## Reports
 
@@ -286,7 +300,7 @@ your own mod out while authoring it).
 | `check <dir>` | apply the project on top of the game and the active extensions, report per file and every overlap with another extension |
 | `unpack <packed> <dir>` | the source form of a packed extension: every file of its `ext_` catalogs at its path, `subst_` files under `subst/`, loose files as they are; a later catalog wins as in the game. `pack` builds it again |
 | `pack <dir> <out> [--zip] [--for 8.00\|9.00]` | build `<out>/<id>/`: content.xml, ext_01 and subst_01 catalogs, loose UI files; `--zip`: one ZIP file of it to hand on; `--for`: collision shapes as that X4 reads them (formats/jcs.md) |
-| `shapes <dir> [--for 8.00\|9.00]` | for which X4 the collision shapes of a mod are, a project or an installed mod with catalogs, and the names of those for 8.00; for a folder of mods (the game's `extensions`) of each. `--for` writes a project's anew for that one; a packed mod is unpacked first |
+| `shapes <dir> [--for 8.00\|9.00]` | for which X4 the collision shapes of a mod are, a project or an installed mod with catalogs, and the names of those for 8.00; for a folder of mods (the game's `extensions`) of each. One that no part of the mod's components has the name of is marked as left over: the game never opens it. `--for` writes a project's anew for that one; a packed mod is unpacked first |
 | `install <built> --to <folder>` | copy a pack output into an extensions folder; replaces only a folder X4Kit installed |
 | `uninstall <id> --from <folder>` | remove an extension X4Kit installed there (pack's marker), nothing else |
 

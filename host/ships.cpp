@@ -59,12 +59,6 @@ std::string utf8(const std::filesystem::path& p) {
     return {s.begin(), s.end()};
 }
 
-json messages_json(const std::vector<x4::Message>& list) {
-    json out = json::array();
-    for (auto& m : list) out.push_back({{"text", m.text}, {"args", m.args}});
-    return out;
-}
-
 std::pair<std::uint64_t, std::int64_t> file_stamp(const std::filesystem::path& p) {
     std::error_code ec;
     const auto size = std::filesystem::file_size(p, ec);

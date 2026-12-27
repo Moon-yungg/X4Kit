@@ -225,7 +225,7 @@ Mesh xmf_mesh(const XmfFile& f) {
         const XmfBuffer* buf = nullptr;
         XmfElement el;
     };
-    Pick pos, nrm, uv, uv1, uv2, color[3];
+    Pick pos, nrm, uv, uv1, uv2, uv3, color[3];
     const XmfBuffer* ib = nullptr;
     for (auto& b : f.buffers) {
         if (b.is_index()) {
@@ -240,6 +240,7 @@ Mesh xmf_mesh(const XmfFile& f) {
             else if (e.usage == kTexcoord && e.usage_index == 0 && !uv.buf) uv = {&b, e};
             else if (e.usage == kTexcoord && e.usage_index == 1 && !uv1.buf) uv1 = {&b, e};
             else if (e.usage == kTexcoord && e.usage_index == 2 && !uv2.buf) uv2 = {&b, e};
+            else if (e.usage == kTexcoord && e.usage_index == 3 && !uv3.buf) uv3 = {&b, e};
         }
     }
     if (!pos.buf) throw Error("xmf: no position element");
@@ -265,6 +266,7 @@ Mesh xmf_mesh(const XmfFile& f) {
     fetch(uv, m.uvs, 2);
     fetch(uv1, m.uvs1, 2);
     fetch(uv2, m.uvs2, 2);
+    fetch(uv3, m.uvs3, 2);
     for (int c = 0; c < 3; ++c) {
         const Pick& p = color[c];
         if (!p.buf || p.buf->item_count < n || p.buf->data.size() < std::size_t(p.buf->item_count) * p.buf->item_size) continue;

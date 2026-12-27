@@ -14,6 +14,7 @@
 #include "mcp.h"
 #include "models.h"
 #include "settings.h"
+#include "sky.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -728,6 +729,10 @@ json Backend::handle(const std::string& method, const json& params) {
             if (!project) throw x4::Error("no project is open");
             return write_files(v, *project, files, true);
         }, method, params);
+    }
+    if (method.starts_with("sky.")) {
+        const auto store = entities(v, project ? project->id : std::string());
+        return handle_sky({*store, *v.game, *v.base, [this] { reload(false); }}, method, params);
     }
     if (method.starts_with("model.")) {
         // the 3D view's requests live in host/models.cpp

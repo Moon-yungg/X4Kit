@@ -1,6 +1,6 @@
 // What the map asks before it makes something: a new cluster or sector. The rest needs no words but a click.
 import { useState } from "react";
-import { EntityPicker } from "../entities/EntityPicker";
+import { SkyChooser } from "../sky/Skies";
 import { t } from "../i18n";
 import { Button, Dialog, NumberField, Slider, TextField, ValueButton } from "../ui";
 
@@ -43,7 +43,7 @@ export function NewPlaceDialog({ title, sky, onCreate, onClose }: {
   };
   if (picking)
     return (
-      <EntityPicker kind="cluster" current={like?.id} onCancel={() => setPicking(false)}
+      <SkyChooser current={like?.id} onCancel={() => setPicking(false)}
         onPick={(id, picked) => {
           setPicking(false);
           setLike({ id, name: picked });
@@ -55,8 +55,8 @@ export function NewPlaceDialog({ title, sky, onCreate, onClose }: {
       <div className="form-row"><span className="form-label">{t("Name")}</span><div className="form-control"><TextField value={name} onChange={setName} autoFocus ariaLabel={t("Name")} /></div></div>
       {sky && (
         <div className="form-row">
-          <span className="form-label" title={t("Planets, sun and nebula come from this cluster.")}>{t("Sky of")}</span>
-          <div className="form-control"><ValueButton aria-label={t("Sky of")} onClick={() => setPicking(true)}>{like?.name ?? ""}</ValueButton></div>
+          <span className="form-label" title={t("Planets, sun and nebula come from this cluster.")}>{t("Sky")}</span>
+          <div className="form-control"><ValueButton aria-label={t("Sky")} onClick={() => setPicking(true)}>{like?.name ?? ""}</ValueButton></div>
         </div>
       )}
       {value("sunlight", t("Sunlight"))}

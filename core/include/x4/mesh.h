@@ -27,6 +27,7 @@ struct Mesh {
     // goes, blue (alpha for the P2 shaders) where dirt goes, or a multimat's smoothness, metalness and layer; `finish`
     // (COLOR2) holds those three for p2_multimat (docs/formats/xmf.md, "Materials")
     std::vector<std::uint8_t> colors, masks, finish;
+    std::vector<float> uvs3;        // fourth texture coordinates (a sky's flames: the second mask)
     std::vector<float> uvs1, uvs2;  // second and third texture coordinates (light effects; the dirt laid over a hull)
     std::size_t vertex_count() const { return positions.size() / 3; }
 };

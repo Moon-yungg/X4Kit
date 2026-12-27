@@ -916,9 +916,9 @@ ShipFit fit_ship(const GltfFile& model, const ShipTemplate& like, const ShipImpo
                 fit.hull.positions.insert(fit.hull.positions.end(), {dot(w, R), dot(w, U), dot(w, F)});
                 if (p.normals.size() == p.positions.size()) {
                     const float nx = p.normals[v * 3], ny = p.normals[v * 3 + 1], nz = p.normals[v * 3 + 2];
-                    V3 nn = {cof[0] * nx + cof[3] * ny + cof[6] * nz, cof[1] * nx + cof[4] * ny + cof[7] * nz, cof[2] * nx + cof[5] * ny + cof[8] * nz};
+                    V3 nn = {cof[0] * nx + cof[1] * ny + cof[2] * nz, cof[3] * nx + cof[4] * ny + cof[5] * nz, cof[6] * nx + cof[7] * ny + cof[8] * nz};
                     const float l = length(nn);
-                    if (l > 1e-12f) nn = mul(nn, 1 / l);
+                    if (l > 1e-12f) nn = mul(nn, (flip ? -1 : 1) / l);
                     fit.hull.normals.insert(fit.hull.normals.end(), {dot(nn, R), dot(nn, U), dot(nn, F)});
                 }
                 if (p.uvs.size() == p.vertex_count() * 2) fit.hull.uvs.insert(fit.hull.uvs.end(), {p.uvs[v * 2], p.uvs[v * 2 + 1]});

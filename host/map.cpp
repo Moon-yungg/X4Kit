@@ -24,6 +24,11 @@ json handle_map(const x4::EntityStore& store, const x4::AssetIndex& index, const
                                             params.value("economy", 0.25), params.value("security", 0.5)}, lang));
     if (method == "map.addSector")
         return made(x4::add_sector(store, {text("cluster"), text("name"), params.value("sunlight", 1.0), params.value("economy", 0.25), params.value("security", 0.5)}, lang));
+    if (method == "map.sky") {
+        const auto like = x4::sky_of(store, text("cluster"));
+        return {{"like", like}, {"name", like.empty() ? "" : x4::sky_name(store, like, lang)}, {"changed", x4::sky_changed(store, text("cluster"))}};
+    }
+    if (method == "map.setSky") return write(x4::set_sky(store, text("cluster"), text("like")));
     if (method == "map.addGate") return made(x4::add_gate(store, text("from"), text("to")));
     if (method == "map.addRegion") return made(x4::add_region(store, text("sector"), text("region")));
     if (method == "map.ownRegion") return made(x4::own_region(store, text("cluster"), text("connection"), lang));

@@ -5,6 +5,8 @@
 #include <fstream>
 #include <functional>
 
+#include <nlohmann/json.hpp>
+
 #include "check.h"
 #include "x4/catalog.h"
 #include "x4/entity.h"
@@ -17,6 +19,14 @@
 #include "x4/project.h"
 #include "x4/report.h"
 #include "x4/ship.h"
+#include "x4/sky.h"
+#include "x4/sky_json.h"
+#include "x4/ani.h"
+#include "x4/image.h"
+#include "x4/material.h"
+#include "x4/texture.h"
+#include "x4/xmf.h"
+#include "../core/src/own_meshes.h"
 #include "x4/xml_diff.h"
 
 namespace {
@@ -60,7 +70,7 @@ struct World {
             "<defaults><dataset macro='Cluster_01_macro'><properties><identification name='{20201,1}(Cells)'/></properties></dataset>"
             "<dataset macro='Cluster_01_Sector001_macro'><properties><identification name='{20201,2}'/><area sunlight='1.5' economy='0.5' security='0.25'/></properties></dataset>"
             "<dataset macro='Cluster_02_Sector001_macro'><properties><identification name='{20101,1}'/><area sunlight='1'/></properties></dataset>"
-            "<dataset macro='Cluster_02_macro'><properties><area sunlight='3' security='0.75'/></properties></dataset><dataset macro='demo_Cluster_01_macro'/></defaults>");
+            "<dataset macro='Cluster_02_macro'><properties><area sunlight='3' security='0.75'/><sounds><music ref='m2'/></sounds><system><planets><planet part='p2'/></planets></system></properties></dataset><dataset macro='demo_Cluster_01_macro'/></defaults>");
         add("libraries/equipmentmods.xml", "<equipmentmods><weapon><damage ware='seta' quality='1' min='1.1' max='1.2'><bonus chance='1' max='1'><!-- one --><cooling min='0.7' max='0.8'/>"
             "<reload min='0.9' max='2' weight='3'/></bonus></damage></weapon></equipmentmods>");
         add("libraries/region_definitions.xml", "<regions><region name='rocks'><resources><resource ware='ice' yield='low'/></resources></region></regions>");
@@ -78,10 +88,10 @@ struct World {
             "<connection name='Broken' ref='destination' path='../nowhere'><macro path=''/></connection>"
             "</connections></macro></macros>");
         add("maps/xu_ep2_universe/clusters.xml",
-            "<macros><macro name='Cluster_01_macro' class='cluster'><connections>"
+            "<macros><macro name='Cluster_01_macro' class='cluster'><connections><connection ref='content'><macro><component connection='space' ref='sky_01'/></macro></connection>"
             "<connection name='S1_connection' ref='sectors'><macro ref='Cluster_01_Sector001_macro'/></connection>"
             "<connection name='R' ref='regions'><macro name='r'><properties><region ref='rocks'/></properties></macro></connection></connections></macro>"
-            "<macro name='Cluster_02_macro' class='cluster'><connections>"
+            "<macro name='Cluster_02_macro' class='cluster'><connections><connection ref='content'><macro><component connection='space' ref='sky_02'/></macro></connection>"
             "<connection name='S1_connection' ref='sectors'><macro ref='Cluster_02_Sector001_macro'/></connection></connections></macro></macros>");
         add("maps/xu_ep2_universe/sectors.xml",
             "<macros><macro name='Cluster_01_Sector001_macro' class='sector'><connections><connection name='z' ref='zones'>"
@@ -906,6 +916,198 @@ TEST(entity_texts_keep_lines_and_codes) {
     CHECK_EQ(raw, std::string(R"(Zeile eins \(alt\)\nZeile zwei \033#red#rot\033()1)"));  // ESC in octal, as in the game's files
 }
 
+TEST(sky_of_ones_own_is_copied_changed_and_removed) {
+    World w;
+    // a sky with a shell, a globe in its air, and a moon that hangs on the globe
+    std::vector<x4::CatalogInput> in;
+    auto add = [&](const std::string& path, std::string_view bytes) {
+        const auto src = "src/s" + std::to_string(in.size());
+        w.put(src, bytes);
+        in.push_back({path, w.root / src});
+    };
+    auto view = [](const std::vector<std::uint8_t>& b) { return std::string_view(reinterpret_cast<const char*>(b.data()), b.size()); };
+    const std::string at = "assets/environments/cluster/sky_01_data/";
+    std::string parts;
+    auto part = [&](const char* id, const char* name, const char* material, float half, const char* more, const char* offset) {
+        x4::Bounds box;
+        box.min = {-half, -half, -half}, box.max = {half, half, half};
+        auto m = x4::box_mesh(box);
+        m.normals.resize(m.positions.size(), 0.5f), m.uvs.resize(m.vertex_count() * 2, 0);
+        m.groups = {{"", 0, static_cast<std::uint32_t>(m.indices.size())}};
+        add(at + name + "-lod0.xmf", view(x4::hull_xmf(m, {material})));
+        add(at + name + "-collision.xmf", view(x4::collision_xmf(m)));
+        const auto size = std::to_string(half);
+        parts += "<connection name='" + std::string(id) + "' tags='part'" + more + "><offset><position " + offset + "/></offset><parts><part name='" + name + "'><lods><lod index='0'><materials><material id='1' ref='" +
+                 material + "'/></materials></lod></lods><size><max x='" + size + "' y='" + size + "' z='" + size + "'/><center x='0' y='0' z='0'/></size></part></parts></connection>";
+    };
+    part("C1", "shell", "p1.p1_env_bg", 1000, "", "x='0'");
+    part("C2", "globe", "sky.globe", 100, "", "x='500' y='0' z='0'");
+    part("C3", "air", "sky.air", 102, "", "x='500' y='0' z='0'");
+    part("C4", "moon", "sky.moon", 10, " parent='globe'", "x='0' y='200' z='0'");
+    part("C5", "dust", "sky.dust", 800, "", "x='0'");
+    add("assets/environments/cluster/sky_01.xml", "<components><component name='sky_01' class='celestialbody'><source geometry='assets\\environments\\cluster\\sky_01_data'/>"
+        "<layers><layer><lights><omni name='sun' r='255' g='255' b='255' intensity='1' lenseffect='sun_a'><offset><position x='1' y='2' z='3'/></offset></omni><star x='1'/><star x='2'/></lights></layer></layers>"
+        "<connections><connection name='space' tags='celestialbody'/>" + parts + "</connections></component></components>");
+    add("index/components.xml", "<index><entry name='sky_01' value='assets\\environments\\cluster\\sky_01'/></index>");
+    add("libraries/material_library.xml", "<materiallibrary><collection name='p1'><material name='p1_env_bg' shader='p1_simple_unlit.fx' blendmode='NONE'><properties/></material></collection><collection name='sky'>"
+        "<material name='globe' shader='p1_planet_gas.fx' blendmode='NONE'><properties/></material>"
+        "<material name='moon' shader='p1_planet_moon.fx' blendmode='NONE'><properties/></material>"
+        "<material name='air' shader='p1_planet_atmosphere_scattering.fx' blendmode='PLANET_ATMOSPHERE'><properties><property type='Float' name='fOuterRadius' value='102'/><property type='Float' name='fInnerRadius' value='100'/></properties></material>"
+        "<material name='dust' shader='p1_stars.fx' blendmode='ADDITIVE'><properties><property type='Color' name='color_emissive' r='100' g='100' b='100' a='255' value='(color 100 100 100)'/></properties></material>"
+        "</collection></materiallibrary>");
+    auto spin = x4::ani_track("globe", "loop", 10);
+    add("assets/environments/cluster/sky_01_data.ani", view(x4::write_ani({spin})));
+    x4::write_catalog(w.root / "02.cat", in);
+    w.reload();
+
+    auto put = [&](const x4::SkyFiles& f) { x4::write_sky(*w.base, w.root / "mod", f), w.reload(); };
+    auto read = [&](const char* id) { return x4::read_sky(w.store(), x4::MaterialLibrary::load(*w.game), id); };
+    auto find = [](const x4::Sky& s, std::string_view id) {
+        for (auto& p : s.parts)
+            if (p.id == id) return p;
+        throw x4::Error("no part " + std::string(id));
+    };
+    auto near = [](float a, float b) { return std::abs(a - b) < 0.05f; };
+
+    CHECK_THROWS(x4::copy_sky(w.store(), "sky_01", "No good", ""));
+    // the game's own by a patch: a move brings no files, a look the meshes with a material of the mod's, and taking it back leaves nothing
+    {
+        const auto before = x4::read_index_file(*w.game, "assets/environments/cluster/sky_01.xml");
+        x4::SkyChanges g;
+        g.places["C2"] = {{{0, 0, 300}, {0, 0, 0, 1}}, 1};
+        put(x4::edit_sky(w.store(), x4::MaterialLibrary::load(*w.game), "sky_01", g));
+        CHECK(near(find(read("sky_01"), "C4").place.pos[2], 300) && !std::filesystem::exists(w.root / "mod/assets/environments/cluster/sky_own__sky_01_data"));
+        auto listed = x4::list_skies(w.store());
+        CHECK(std::any_of(listed.begin(), listed.end(), [](auto& x) { return x.id == "sky_01" && x.changed && !x.own; }));
+        g = {};
+        g.looks["C2"].hue = 90, g.removed = {"C5"}, g.no_stars = true;
+        put(x4::edit_sky(w.store(), x4::MaterialLibrary::load(*w.game), "sky_01", g));
+        const auto now = read("sky_01");
+        CHECK(near(*find(now, "C2").look.hue, 90) && near(find(now, "C2").place.pos[2], 300) && now.stars == 0 && now.parts.size() == 4 && !now.own);
+        CHECK_EQ(find(now, "C2").materials[0], std::string("sky_own__sky_01.c2"));
+        CHECK(std::filesystem::exists(w.root / "mod/assets/environments/cluster/sky_own__sky_01_data/globe-lod0.xmf"));
+        CHECK_THROWS(x4::edit_sky(w.store(), x4::MaterialLibrary::load(*w.game), "sky_01", [] { x4::SkyChanges x; x.removed = {"nothing"}; return x; }()));
+        put(x4::remove_sky(w.store(), "sky_01"));
+        CHECK(!std::filesystem::exists(w.root / "mod/assets") && !std::filesystem::exists(w.root / "mod/libraries/material_library.xml") && !std::filesystem::exists(w.root / "mod/.x4kit/skies"));
+        CHECK_EQ(x4::to_string(*x4::read_index_file(*w.game, "assets/environments/cluster/sky_01.xml")), x4::to_string(*before));
+    }
+    put(x4::copy_sky(w.store(), "Cluster_01_macro", "mine", "Mine"));
+    CHECK_THROWS(x4::copy_sky(w.store(), "sky_01", "mine", ""));
+    auto s = read("sky_own_mine");
+    CHECK(s.own && s.title == "Mine" && s.like == "Cluster_01_macro" && s.stars == 2);
+    CHECK_EQ(s.parts.size(), std::size_t(5));
+    CHECK(find(s, "C1").kind == x4::SkyKind::Background && find(s, "C2").kind == x4::SkyKind::Planet && find(s, "C3").kind == x4::SkyKind::Atmosphere);
+    CHECK(find(s, "C3").group == "C2" && find(s, "C4").group == "C2" && find(s, "C4").parent == "C2");
+    CHECK(near(find(s, "C4").place.pos[0], 500) && near(find(s, "C4").place.pos[1], 200));
+
+    // the globe moves, and the moon with it; the air twice as large needs a material of its own
+    x4::SkyChanges c;
+    c.places["C2"] = {{{0, 0, 300}, {0, 0, 0, 1}}, 1};
+    c.places["C3"] = {{{0, 0, 300}, {0, 0, 0, 1}}, 2};
+    c.looks["C2"].hue = 90;
+    c.looks["C3"].color = std::array<int, 3>{255, 170, 90};
+    c.looks["C5"].hue = 60;
+    c.lights["sun"] = {"sun", true, {255, 0, 0}, 3, {7, 8, 9}, "sun_b"};
+    c.no_stars = true;
+    put(x4::edit_sky(w.store(), x4::MaterialLibrary::load(*w.game), "sky_own_mine", c));
+    s = read("sky_own_mine");
+    CHECK(near(find(s, "C4").place.pos[1], 200) && near(find(s, "C4").place.pos[2], 300) && near(find(s, "C4").place.pos[0], 0));
+    CHECK(near(find(s, "C3").radius, 204) && s.stars == 0 && s.lights[0] == c.lights["sun"]);
+    CHECK_EQ(find(s, "C3").materials[0], std::string("sky_own_mine.c3"));
+    const auto lib = x4::MaterialLibrary::load(*w.game);
+    CHECK(near(lib.find("sky_own_mine.c3")->value("fouterradius", 0), 204) && near(lib.find("sky_own_mine.c3")->value("finnerradius", 0), 200));
+    CHECK(near(*find(s, "C2").look.hue, 90));
+    // full red would switch the air's colour off, and the shader of star clouds has no colours of its own
+    CHECK(find(s, "C3").look.color == (std::array<int, 3>{254, 170, 90}));
+    const auto* dust = lib.find("sky_own_mine.c5");
+    CHECK(dust && dust->shader.starts_with("p1_complex_unlit") && near(dust->value("base_hue_shift", 0), 60) && dust->value("camera_fade_range_far_end", 0) > 1e9f);
+    CHECK(near(*find(s, "C5").look.hue, 60) && find(s, "C5").look.color == (std::array<int, 3>{255, 255, 255}));
+    auto mesh = [&](const char* file) { return x4::read_xmf(w.game->read(*w.game->find("extensions/my_mod/assets/environments/cluster/" + std::string(file))->base)); };
+    const auto air = mesh("sky_own_mine_data/air-lod0.xmf");
+    CHECK(near(x4::bounds(x4::xmf_mesh(air)).max[0], 204));
+    CHECK_EQ(air.materials[0].name, std::string("sky_own_mine.c3"));
+
+    // own things: a globe with a picture, and one taken over
+    x4::SkyAddition a;
+    a.kind = x4::SkyAddition::Kind::Planet, a.name = "Neu", a.radius = 50, a.picture = {'P', '6', '\n'};
+    CHECK_THROWS(x4::add_to_sky(w.store(), lib, "sky_own_mine", a));  // no picture
+    const std::array<int, 3> blue{10, 20, 30}, dark{10, 11, 12};
+    a.picture = x4::write_png({2, 1, {255, 0, 0, 255, 0, 0, 255, 255}}), a.atmosphere = blue;
+    put(x4::add_to_sky(w.store(), lib, "sky_own_mine", a));
+    x4::SkyAddition more;
+    more.from = "sky_01", more.parts = {"C4"};
+    put(x4::add_to_sky(w.store(), x4::MaterialLibrary::load(*w.game), "sky_own_mine", more));
+    s = read("sky_own_mine");
+    CHECK_EQ(s.parts.size(), std::size_t(8));
+    CHECK(near(find(s, "C4_2").place.pos[0], 500) && find(s, "C4_2").parent.empty() && find(s, "C4_2").name == "moon_2");
+    CHECK(find(s, "x4kit_atmosphere_neu_air").group == "x4kit_planet_neu" && find(s, "x4kit_atmosphere_neu_air").look.color == blue);
+
+    // a copy of the own one stands on its own feet: with the pictures
+    put(x4::copy_sky(w.store(), "sky_own_mine", "other", "Other"));
+    put(x4::remove_sky(w.store(), "sky_own_mine"));
+    CHECK(!w.store().index().components.resolve("sky_own_mine") && !std::filesystem::exists(w.root / "mod/assets/textures/sky_own_mine") &&
+          !std::filesystem::exists(w.root / "mod/assets/environments/cluster/sky_own_mine_data") && !std::filesystem::exists(w.root / "mod/.x4kit/skies/sky_own_mine.json"));
+    const auto after = x4::MaterialLibrary::load(*w.game);
+    const auto* painted = after.find("sky_own_other.x4kit_planet_neu");
+    CHECK(painted && !painted->map("diffuse_map").empty());
+    CHECK(!after.find("sky_own_mine.c3"));
+
+    // own shapes have their front where their normals point: clockwise, or the game would draw their far side
+    x4::SkyAddition flat = a, all = a;
+    flat.kind = x4::SkyAddition::Kind::Picture, flat.name = "Bild", all.kind = x4::SkyAddition::Kind::Backdrop, all.name = "Rundum";
+    put(x4::add_to_sky(w.store(), x4::MaterialLibrary::load(*w.game), "sky_own_other", flat));
+    put(x4::add_to_sky(w.store(), x4::MaterialLibrary::load(*w.game), "sky_own_other", all));
+    for (const char* file : {"neu", "neu_air", "bild", "rundum"}) {
+        const auto m = x4::xmf_mesh(mesh(("sky_own_other_data/" + std::string(file) + "-lod0.xmf").c_str()));
+        std::size_t wrong = 0;
+        for (std::size_t i = 0; i + 2 < m.indices.size(); i += 3) {
+            const float *p = &m.positions[m.indices[i] * 3], *q = &m.positions[m.indices[i + 1] * 3], *r = &m.positions[m.indices[i + 2] * 3], *n = &m.normals[m.indices[i + 2] * 3];
+            float along = 0;
+            for (int k = 0; k < 3; ++k) {
+                const int u = (k + 1) % 3, v = (k + 2) % 3;
+                along += ((q[u] - p[u]) * (r[v] - p[v]) - (q[v] - p[v]) * (r[u] - p[u])) * n[k];
+            }
+            wrong += along >= 0;
+        }
+        CHECK(!m.indices.empty());
+        CHECK_EQ(wrong, std::size_t(0));
+    }
+
+    // clusters of the mod show it, and lose the planets it loses
+    auto made = x4::add_cluster(w.store(), {"Neuland", 0, 2 * x4::kClusterHeight, "sky_own_other", 1}, 49);
+    w.save(made.files);
+    CHECK_EQ(x4::sky_of(w.store(), made.id), std::string("sky_own_other"));
+    w.save(x4::set_sky(w.store(), made.id, "Cluster_02_macro"));
+    w.save(x4::set_sky(w.store(), made.id, "sky_own_other"));
+    CHECK(read("sky_own_other").clusters.size() == 1 && read("sky_own_other").clusters[0] == made.id);
+    CHECK_THROWS(x4::remove_sky(w.store(), "sky_own_other"));
+    x4::SkyChanges gone;
+    gone.removed = {"C2"};
+    put(x4::edit_sky(w.store(), x4::MaterialLibrary::load(*w.game), "sky_own_other", gone));
+    s = read("sky_own_other");
+    CHECK_EQ(s.parts.size(), std::size_t(7));  // (the moon on it went too)
+    CHECK(!std::filesystem::exists(w.root / "mod/assets/environments/cluster/sky_own_other_data/globe-lod0.xmf"));
+    // on a cluster of the game: the sky it gave up is still there to choose, under its name
+    w.save(x4::set_sky(w.store(), "Cluster_01_macro", "sky_own_other"));
+    CHECK_EQ(x4::sky_of(w.store(), "Cluster_01_macro"), std::string("sky_own_other"));
+    CHECK(read("sky_01").clusters.empty() && read("sky_01").of == std::vector<std::string>{"Cluster_01_macro"});
+    CHECK_THROWS(x4::remove_sky(w.store(), "sky_own_other"));
+    w.save(x4::set_sky(w.store(), "Cluster_01_macro", "Cluster_01_macro"));
+    CHECK_EQ(read("sky_01").clusters.size(), std::size_t(1));
+    w.save(x4::remove_place(w.store(), made.id));
+    put(x4::remove_sky(w.store(), "sky_own_other"));
+    std::size_t files = 0;
+    for (auto& e : std::filesystem::recursive_directory_iterator(w.root / "mod")) files += e.is_regular_file() && e.path().filename() != "content.xml";
+    CHECK_EQ(files, std::size_t(0));
+
+    // the page's words
+    const auto j = nlohmann::json::parse(R"({"title":"T","places":{"C2":{"at":[1,2,3],"turn":[0,0,0,2]}},"looks":{"C2":{"color":"#0a0B0c"}},"lights":{"sun":{"intensity":5}}})");
+    const auto parsed = x4::sky_changes(j, read("sky_01"));
+    CHECK(parsed.places.at("C2").place.rot[3] == 1 && parsed.looks.at("C2").color == dark && parsed.lights.at("sun").intensity == 5 && parsed.lights.at("sun").lens == "sun_a");
+    for (auto* bad : {R"({"places":{"C2":{"at":[1,2]}}})", R"({"places":{"C2":{"turn":[0,0,0,0]}}})", R"({"looks":{"C2":{"color":"red"}}})", R"({"lights":{"none":{}}})"})
+        CHECK_THROWS(x4::sky_changes(nlohmann::json::parse(bad), read("sky_01")));
+}
+
 TEST(map_new_cluster_with_gate_and_back) {
     World w;
     auto read = [&] {
@@ -924,6 +1126,49 @@ TEST(map_new_cluster_with_gate_and_back) {
     CHECK_THROWS(x4::add_cluster(w.store(), want, 49));  // the cell is taken
     want.x = 1000;
     CHECK_THROWS(x4::add_cluster(w.store(), want, 49));  // off the grid
+
+    // another sky later on, and only for the mod's own
+    CHECK_EQ(x4::sky_of(w.store(), made.id), std::string("Cluster_01_macro"));
+    w.save(x4::set_sky(w.store(), made.id, "Cluster_02_macro"));
+    CHECK_EQ(x4::sky_of(w.store(), made.id), std::string("Cluster_02_macro"));
+    auto of_sky = [&](const char* what) {
+        auto s = w.store();
+        return s.document("libraries/mapdefaults.xml")->select_nodes(("/defaults/dataset[@macro='" + made.id + "']/properties/" + what).c_str()).size();
+    };
+    CHECK(of_sky("system/planets/planet[@part='p2']") == 1 && of_sky("sounds/music[@ref='m2']") == 1 && of_sky("identification/@name") == 1);
+    // a cluster of the game, too: told as its sky, and its own comes back to the letter
+    {
+        const auto files = [&] {
+            std::size_t n = 0;
+            for (auto& e : std::filesystem::recursive_directory_iterator(w.root / "mod")) n += e.is_regular_file();
+            return n;
+        };
+        const auto before = files();
+        const auto told = [&] {
+            std::vector<x4::ProjectChange> out;
+            for (auto& c : w.store().project_changes(49))
+                if (c.kind == "cluster" && c.field == "sky") out.push_back(c);
+            return out;
+        };
+        CHECK(told().empty() && !x4::sky_changed(w.store(), "Cluster_01_macro"));
+        CHECK_EQ(x4::sky_of(w.store(), "Cluster_02_macro"), std::string("Cluster_02_macro"));
+        w.save(x4::set_sky(w.store(), "Cluster_01_macro", "Cluster_02_macro"));
+        CHECK_EQ(x4::sky_of(w.store(), "Cluster_01_macro"), std::string("Cluster_02_macro"));
+        CHECK(told().size() == 1 && told()[0].id == "Cluster_01_macro" && x4::sky_changed(w.store(), "Cluster_01_macro"));
+        CHECK_EQ(w.store().document("libraries/mapdefaults.xml")->select_nodes("/defaults/dataset[@macro='Cluster_01_macro']/properties/system/planets/planet[@part='p2']").size(), std::size_t(0));
+        CHECK_EQ(w.store().document("libraries/mapdefaults.xml")->select_nodes("/defaults/dataset[@macro='Cluster_01_macro']/properties/sounds").size(), std::size_t(0));  // (its planets and music stay)
+        for (auto& c : w.store().project_changes(49)) CHECK(!c.kind.empty() || c.path.ends_with("galaxy.xml"));  // (the new cluster's)
+        w.save(x4::set_sky(w.store(), "Cluster_02_macro", "Cluster_01_macro"));
+        CHECK_EQ(told().size(), std::size_t(2));
+        w.save(x4::set_sky(w.store(), "Cluster_02_macro", "Cluster_02_macro"));
+        w.save(x4::set_sky(w.store(), "Cluster_01_macro", "Cluster_01_macro"));
+        CHECK(told().empty() && !x4::sky_changed(w.store(), "Cluster_02_macro"));
+        CHECK_EQ(files(), before);  // (no patch of clusters.xml is left)
+        CHECK_THROWS(x4::set_sky(w.store(), "Cluster_01_macro", "Cluster_99_macro"));
+    }
+    w.save(x4::set_sky(w.store(), made.id, "Cluster_01_macro"));
+    CHECK(of_sky("system") == 0 && of_sky("sounds") == 0);
+    CHECK_EQ(read().clusters[2].name, std::string("Neuland"));
 
     const auto sector = m.clusters[2].sectors[0].macro;
     auto gate = x4::add_gate(w.store(), sector, "Cluster_01_Sector001_macro");

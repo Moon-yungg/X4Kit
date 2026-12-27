@@ -225,6 +225,9 @@ into its own ship; and not tried, that the game takes changed angles and limits 
 and its 39 scenarios, 40 tutorials (11 of them unfinished), the station designer, the 2 templates of the custom editor and
 24 tests.
 
+- **Lower case.** The game looks for the sector, zone and macros of a start exactly as they are written, among names it keeps in lower case
+  (**in game** and **code**, 9.00, the macro lookup before "Cannot find XML file component macro": "Player sector 'Cluster_..._macro' not found in gamestart", then back to the menu). The base game and
+  the DLCs have no capital there; `jobs.xml`, `god.xml` and scripts may. Saving a start writes them all in lower case (`EntityKind::lower_macros`).
 - **Place.** `location/@zone` wins over `@sector` (gamestarts.xsd). The form shows the sector either way and writes a
   sector. The position keeps its numbers; "To the middle" sets them to 0. Starts on a map of their own keep their place.
 - **At a station.** "Begin docked at a station" picks one of the stations of `god.xml` that every new game has and writes

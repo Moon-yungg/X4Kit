@@ -155,6 +155,20 @@ TEST(gamestart_edits_make_small_patches_and_leave_nothing_behind) {
     CHECK(!w.patched());
 }
 
+TEST(gamestart_names_places_in_lower_case) {
+    // the game looks for them as they are written, among names it keeps in lower case: else it goes back to the menu
+    World w;
+    w.save(w.store().edit(start(), "fight", {{"sector", val("Cluster_77_Sector001_macro")}}, 44));
+    CHECK_EQ(w.store().read(start(), "fight", 44)->values.at("sector").text, std::string("cluster_77_sector001_macro"));
+    // one written so before is put right along with any other change
+    std::string text = "<diff><add sel=\"/gamestarts\"><gamestart id='own'><location sector='Cluster_1_macro'/><player macro='Hero_macro' name='N'><ship macro='Ship_A_macro'/></player></gamestart></add></diff>";
+    w.put("mod/libraries/gamestarts.xml", text);
+    w.reload();
+    w.save(w.store().edit(start(), "own", {{"money", val("5")}}, 44));
+    const auto v = w.store().read(start(), "own", 44)->values;
+    CHECK(v.at("sector").text == "cluster_1_macro" && v.at("character").text == "hero_macro" && v.at("ship").text == "ship_a_macro" && v.at("player_name").text == "N");
+}
+
 TEST(gamestart_new_elements_take_the_schemas_place) {
     World w;
     w.save(w.store().edit(start(), "station", {{"ship", val("ship_a_macro")}, {"x", val("5")}, {"crew_marines", val("3")},

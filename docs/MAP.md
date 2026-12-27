@@ -63,6 +63,15 @@ pattern is Egosoft's own: `ego_dlc_mini_01` adds exactly one cluster. A new clus
 - the scenery: the `content` component of that cluster. **No two clusters of the game share one**, so this is the part
   most worth a look in the game.
 
+Own skies: [SKIES.md](SKIES.md).
+
+"Change the sky" (map and cluster page; `set_sky`, host `map.sky` / `map.setSky`, CLI `map sky`) swaps that component later on, with the planets of
+the cluster's defaults, and its picture and music unless they were changed since. Planets a sector named as its own and that are gone are taken out.
+All sectors of a cluster share one sky.
+A cluster of the game gets only another component (one replaced `ref` in `clusters.xml`) and picture: its `<system>` and its sectors' `<worlds>` stay, as terraforming, stories and
+the workforce count on them (a part that is not drawn is only logged: SKIES.md). "Original" (`entity.revert` with the field `sky`) brings its own back. A cluster always lends
+the sky it has *without* the mod, so that what was given up can be chosen again. Not tried in the running game.
+
 A gate is a zone with a gate object in both sectors and a `destination` connection. Measured over the game's 304 gates:
 158 km from the sector's middle (median), 247 of 294 on the side of the other cluster, 266 of 294 turned to the middle;
 new ones follow that and keep 40 km from other gates. No gate of the game joins two sectors of one cluster, so X4Kit

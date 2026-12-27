@@ -10,8 +10,9 @@ Physics 5.0.0** (MIT, pinned in `scripts/setup_deps.py`), whose files are 8.00's
   imported ship with 8.00's files, X4 9.00's dump stands in Jolt's `Shape::sRestoreFromBinaryState` with a shape type out of
   range, read from the wrong place. The same mod with nothing but these files in 9.00's layout loads: **seen in the game**.
 - Over all of 9.00, **offline**: 22 568 hulls and 20 297 meshes built from the collision meshes are the game's bytes, and each
-  file of the game goes to 8.00's layout and back unchanged. 12 files are still in 8.00's layout (11 of the Timelines start menu
-  scene, one light cone of a Xenon corvette): left over by Egosoft, whether the game ever reads them is not known.
+  file of the game goes to 8.00's layout and back unchanged. A few files are still in 8.00's layout, among them 20 of the Timelines DLC (start menu,
+  one room, two landmarks): **data**: no `<part>` of the components with that geometry has their name, so the game never asks for them. They say
+  nothing about old shapes being safe. `shapes` marks such leftovers of any mod (`ModShapes::unused`).
 
 What follows was counted in 8.00.
 

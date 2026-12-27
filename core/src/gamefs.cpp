@@ -654,6 +654,11 @@ std::optional<FileRef> GameFs::own_file(std::string_view path) const {
 std::vector<FileRef> GameFs::lost_patches(const VirtualFile& vf, const std::function<bool()>& named) const {
     std::vector<FileRef> out;
     if (vf.base || !vf.path.ends_with(".xml")) return out;
+    // (a DLC's libraries/jobs.xml is merged into the game's, as every extension's own is, and never opened by the long name: whatever
+    // another one puts there is lost, patch or whole file)
+    if (vf.path.starts_with("extensions/"))
+        if (const auto slash = vf.path.find('/', 11); slash != std::string::npos)
+            if (const auto merged = find(vf.path.substr(slash + 1)); merged && merged->base && !named()) return vf.patches;
     for (auto& p : vf.patches) {
         std::string why;
         const auto doc = patch_document(p, why);
@@ -665,9 +670,6 @@ std::vector<FileRef> GameFs::lost_patches(const VirtualFile& vf, const std::func
     std::string why;
     const auto doc = patch_document(*own, why);
     if (!doc || is_diff_document(*doc)) return out;
-    // (a DLC's libraries/jobs.xml is merged into the game's and never opened by its long name)
-    const auto merged = find(own->path);
-    if (merged && merged->base && !named()) return out;
     return {};
 }
 
