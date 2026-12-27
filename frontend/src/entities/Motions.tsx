@@ -61,7 +61,7 @@ export function Motions({ scene, error, value, game, onChange }: { scene: ModelS
   const seconds = (id: string, key: "there" | "back", v: number, label: string) => (
     <label title={label}>
       <span className="form-note">{label}</span>
-      <NumberField value={v} min={0.1} max={60} digits={2} step={0.5} ariaLabel={`${motionLabel(id) ?? id}: ${label}`} onCommit={(to) => onChange(withSeconds(value, id, key, to))} />
+      <NumberField value={v} min={0.1} max={3600} digits={2} step={0.5} ariaLabel={`${motionLabel(id) ?? id}: ${label}`} onCommit={(to) => onChange(withSeconds(value, id, key, to))} />
       <span className="form-unit">{t("s")}</span>
     </label>
   );

@@ -106,7 +106,7 @@ ProjectPatch project_patch(const GameFs& base, const std::filesystem::path& proj
     const auto dest = in_folder(project, safe_relative(path));
     std::error_code ec;
     const bool there = std::filesystem::is_regular_file(dest, ec);
-    auto merged = base.merge_xml(path).doc;
+    auto merged = read_index_file(base, path);
     auto full = make_diff(*merged, edited, options);
     if (!there) {
         if (!full.ops) return {};
@@ -773,7 +773,7 @@ pugi::xml_node EntityStore::find_row(const pugi::xml_document& doc, const Entity
     return {};
 }
 
-bool EntityStore::exists(const std::string& path) const { return game_->find(normalize_path(path)) != nullptr; }
+bool EntityStore::exists(const std::string& path) const { return game_->find(normalize_path(path)) || game_->own_file(path); }
 
 std::string EntityStore::project_dir() const {
     for (auto& e : game_->extensions())
@@ -1097,6 +1097,35 @@ std::string EntityStore::name_of(const EntityKind& kind, const pugi::xml_node& r
     return name.empty() ? std::string(row.attribute(kind.id_attribute.c_str()).value()) : name;
 }
 
+// A number or one of several words as the game takes it: files of mods have "0.75 ", and jobs.xml "class.ship_m" beside "ship_m"
+static std::string as_read(const Field& f, std::string raw) {
+    if (f.type != FieldType::Number && f.type != FieldType::Integer && f.type != FieldType::Choice) return raw;
+    const auto from = raw.find_first_not_of(" \t\r\n");
+    if (from == std::string::npos) return {};
+    raw = raw.substr(from, raw.find_last_not_of(" \t\r\n") - from + 1);
+    const auto known = [&](std::string_view v) { return std::any_of(f.choices.begin(), f.choices.end(), [&](auto& c) { return c.value == v; }); };
+    constexpr std::string_view kClass = "class.";
+    return raw.starts_with(kClass) && !known(raw) && known(std::string_view(raw).substr(kClass.size())) ? raw.substr(kClass.size()) : raw;
+}
+
+std::vector<FieldChoice> EntityStore::choices(const Field& f, int lang) const {
+    auto out = f.choices;
+    const auto bar = f.found_in.find('|');
+    if (bar == std::string::npos) return out;
+    const auto path = f.found_in.substr(0, bar);
+    if (!game_->find(path)) return out;
+    const auto doc = document(path);
+    std::map<std::string, std::string> found;  // value -> its name; empty where two places name it otherwise
+    for (auto& n : doc->select_nodes(f.found_in.substr(bar + 1).c_str())) {
+        const std::string value = as_read(f, n.attribute().value());
+        if (value.empty() || std::any_of(out.begin(), out.end(), [&](auto& c) { return c.value == value; })) continue;
+        const std::string name = readable(n.parent().attribute("name").value(), lang);
+        if (auto [it, fresh] = found.emplace(value, name); !fresh && it->second != name) it->second.clear();
+    }
+    for (auto& [value, name] : found) out.push_back({value, name.empty() ? value : name});
+    return out;
+}
+
 EntityValue EntityStore::value_of(const Field& f, const pugi::xml_node& element, int lang) const {
     EntityValue v;
     if (!element) return v;
@@ -1112,7 +1141,7 @@ EntityValue EntityStore::value_of(const Field& f, const pugi::xml_node& element,
     }
     auto raw = get_path(element, f.path);
     v.present = raw.has_value();
-    v.text = raw.value_or("");
+    v.text = as_read(f, raw.value_or(""));
     if (f.type == FieldType::Name && !v.text.empty()) {
         v.display = readable(v.text, lang);
         if (auto whole = readable(v.text, lang, true); whole != v.display) v.source = whole;
@@ -1590,7 +1619,7 @@ static void set_rows(pugi::xml_node element, const Field& f, const EntityValue& 
             auto unchanged = [&](std::size_t i, auto& r) {
                 return key_of(old[i]) == key && std::all_of(f.columns.begin(), f.columns.end(), [&](auto& c) {
                     auto cell = r.find(c.key);
-                    return c.type == FieldType::Rows || cell == r.end() || get_path(old[i], c.path).value_or("") == cell->second.text;
+                    return c.type == FieldType::Rows || cell == r.end() || as_read(c, get_path(old[i], c.path).value_or("")) == cell->second.text;
                 });
             };
             std::size_t pick = old.size();
@@ -1618,7 +1647,7 @@ static void set_rows(pugi::xml_node element, const Field& f, const EntityValue& 
                     set_path(target, c.path, name(get_path(target, c.path).value_or(""), cell->second.text));
             } else {
                 // (what stands there already is never refused: a list is sent whole, with rows nobody touched)
-                if (get_path(target, c.path).value_or("") == cell->second.text) continue;
+                if (as_read(c, get_path(target, c.path).value_or("")) == cell->second.text) continue;
                 check_value(c, cell->second);
                 set_path(target, c.path, cell->second.text);
             }
@@ -2580,7 +2609,7 @@ void set_fixed_rows(pugi::xml_node element, const pugi::xml_node& base, const Fi
                 const std::string& text = to->second.text;
                 if (c.type != FieldType::Number && !plain(text, " ")) throw Error(f.key + ": " + key + ": bad " + c.key);
                 check_value(c, to->second);
-                if (get_path(target, c.path).value_or("") == text) continue;
+                if (as_read(c, get_path(target, c.path).value_or("")) == text) continue;
                 if (!text.empty()) make_way(target, c, kind);
                 set_path(target, c.path, text);
             }
@@ -2591,10 +2620,10 @@ void set_fixed_rows(pugi::xml_node element, const pugi::xml_node& base, const Fi
             auto to = row.find(c.key);
             if (c.readonly || &c == &f.columns[0] || to == row.end()) continue;
             const std::string text = to->second.text;
-            const std::string now = get_path(target, c.path).value_or("");
+            const std::string now = as_read(c, get_path(target, c.path).value_or(""));
             const auto steps = parse_steps(c.path);
             const bool angles = steps.back().angles;
-            const bool as_game = game && get_path(game, c.path).value_or("") == text;
+            const bool as_game = game && as_read(c, get_path(game, c.path).value_or("")) == text;
             if (now == text && !as_game) continue;
             if (!as_game) check_value(c, to->second);  // (the game's own value is never refused)
             if (!angles) {

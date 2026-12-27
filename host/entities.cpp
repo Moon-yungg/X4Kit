@@ -36,7 +36,7 @@ const char* type_name(x4::FieldType t) {
     }
 }
 
-json field_json(const x4::Field& f, int game) {
+json field_json(const x4::Field& f, int game, const x4::EntityStore& store, int lang) {
     json j = {{"key", f.key}, {"label", f.label}, {"type", type_name(f.type)}};
     if (!f.unit.empty()) j["unit"] = f.unit;
     if (!f.ref.empty()) j["ref"] = f.ref;
@@ -62,21 +62,21 @@ json field_json(const x4::Field& f, int game) {
     if (std::isfinite(f.max)) j["max"] = f.max;
     // where the value is, for the "game field" line of the tooltip
     j["path"] = f.path.substr(0, f.path.find('#'));
-    for (auto& c : f.choices) {
+    for (auto& c : store.choices(f, lang)) {
         j["choices"].push_back({{"value", c.value}, {"label", c.label}});
         if (!c.group.empty()) j["choices"].back()["group"] = c.group;
     }
-    for (auto& c : f.columns) j["columns"].push_back(field_json(c, game));
+    for (auto& c : f.columns) j["columns"].push_back(field_json(c, game, store, lang));
     return j;
 }
 
-json kind_json(const x4::EntityKind& k, int game) {
+json kind_json(const x4::EntityKind& k, int game, const x4::EntityStore& store, int lang) {
     json sections = json::array();
     for (auto& s : k.sections) {
         if (game && s.since > game) continue;
         json fields = json::array();
         for (auto& f : s.fields)
-            if (!game || f.since <= game) fields.push_back(field_json(f, game));
+            if (!game || f.since <= game) fields.push_back(field_json(f, game, store, lang));
         sections.push_back({{"id", s.id}, {"label", s.label}, {"widget", s.widget}, {"fields", fields}});
     }
     json j = {{"id", k.id}, {"label", k.label}, {"plural", k.plural}, {"area", k.area}, {"glyph", k.glyph},
@@ -195,7 +195,7 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
         // what this version of the game has; 0: unknown, everything
         const int game = std::atoi(store.game().game_version().c_str());
         for (auto& k : x4::entity_kinds())
-            if (!game || (k.since <= game && (!k.until || game <= k.until))) out.push_back(kind_json(k, game));
+            if (!game || (k.since <= game && (!k.until || game <= k.until))) out.push_back(kind_json(k, game, store, lang));
         return out;
     }
     if (method == "entity.jobShips") {

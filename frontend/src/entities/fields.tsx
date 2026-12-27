@@ -123,7 +123,8 @@ export function RefInput({ field, value, onChange }: { field: Field; value: Valu
   );
 }
 
-function EntityChip({ kind, id, onRemove }: { kind: string; id: string; onRemove: () => void }) {
+function EntityChip({ kind, id: written, onRemove }: { kind: string; id: string; onRemove: () => void }) {
+  const id = kind === "faction" ? written.replace(/^faction\./, "") : written;  // (jobs.xml has both)
   const name = useSummary(kind, id)?.name ?? id;
   return (
     <span className="chip chip-entity">

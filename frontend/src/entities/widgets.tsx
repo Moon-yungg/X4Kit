@@ -1,6 +1,6 @@
 // The special editors of a section: prices, recipes, who sells it, how factions stand to each other. Each gets the
 // section's fields with their values and hands back whole new values; EntityDocument keeps drafts and undo.
-import { Fragment, useRef, useState, type ComponentType } from "react";
+import { Fragment, useId, useRef, useState, type ComponentType } from "react";
 import { request } from "../bridge";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
@@ -382,7 +382,7 @@ function RowsGrid({ field, group, rows, onChange }: { field: Field; group?: stri
                         {(n === 0 && !lists) || c.type === "name"
                           ? c.type === "ref" && c.ref && v.text
                             ? <RowEntity kind={c.ref} value={v} />
-                            : <span title={c.choices && v.text}>{t(c.choices?.find((x) => x.value === v.text)?.label ?? "") || v.display || v.text || "\u2013"}</span>
+                            : <span className="rows-text" title={c.choices ? v.text : v.display}>{t(c.choices?.find((x) => x.value === v.text)?.label ?? "") || v.display || v.text || "\u2013"}</span>
                           : <FieldControl field={c} value={v} onChange={(x) => onChange(rows.map((y, k) => (k === i ? { ...y, [c.key]: x } : y)))} />}
                         {(n > 0 || v.text) && unitOf(c) && <span className="form-unit">{unitOf(c)}</span>}
                         {c.share && <span className="rows-share" title={t("Its share of all entries of this list")}>{shareText(weight(r, c.key), rows.reduce((sum, x) => sum + weight(x, c.key), 0))}</span>}
@@ -401,7 +401,7 @@ function RowsGrid({ field, group, rows, onChange }: { field: Field; group?: stri
         : left.length ? <Button variant="quiet" icon={Glyph.Add} onClick={() => setPicking(true)}>{t("Add")}</Button>
         : first?.type === "integer" ? <div className="rows-add"><AddWord label={t(first.label)} onAdd={(word) => add(textValue(word))}
           fits={(word) => /^\d+$/.test(word) && Number(word) >= (first.min ?? 0) && Number(word) <= (first.max ?? Infinity) && !taken.has(String(Number(word)))} /></div>
-        : first?.type === "text" ? <div className="rows-add"><AddWord label={t(first.label)} onAdd={(word) => add(textValue(word))} /></div>
+        : first?.type === "text" ? <div className="rows-add"><AddWord label={t(first.label)} offered={first.choices?.filter((c) => c.value)} onAdd={(word) => add(textValue(word))} /></div>
         : !rows.length && <p className="form-note rows-note">{t("The game has nothing set here.")}</p>}
       {picking && left.length > 0 && (
         <Picker title={t("Choose: %1", t(first.label))} placeholder={t("Search by name")} entries={left.map((c) => ({ key: c.value, label: t(c.label), hint: c.value }))}
@@ -422,8 +422,9 @@ function RowsGrid({ field, group, rows, onChange }: { field: Field; group?: stri
   );
 }
 
-function AddWord({ label, onAdd, fits = Boolean }: { label: string; onAdd: (word: string) => void; fits?: (word: string) => boolean }) {
+function AddWord({ label, onAdd, fits = Boolean, offered }: { label: string; onAdd: (word: string) => void; fits?: (word: string) => boolean; offered?: Field["choices"] }) {
   const [text, setText] = useState("");
+  const list = useId();
   const word = text.trim();
   const add = () => {
     if (!fits(word)) return;
@@ -432,7 +433,8 @@ function AddWord({ label, onAdd, fits = Boolean }: { label: string; onAdd: (word
   };
   return (
     <>
-      <input className="chip-input" value={text} placeholder={label} aria-label={label} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && add()} />
+      <input className="chip-input" value={text} placeholder={label} aria-label={label} list={offered?.length ? list : undefined} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && add()} />
+      {!!offered?.length && <datalist id={list}>{offered.map((c) => <option key={c.value} value={c.value}>{t(c.label)}</option>)}</datalist>}
       <Button variant="quiet" icon={Glyph.Add} disabled={!fits(word)} onClick={add}>{t("Add")}</Button>
     </>
   );

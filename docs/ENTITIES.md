@@ -21,8 +21,8 @@ X4Kit finds the files behind it and writes the patches.
 | `startstation` | `libraries/god.xml` | owner, place, position, design and number of the stations a new game starts with |
 | `job` | `libraries/jobs.xml`, jobs with a `<ship>` | number of ships, which ship, where, task and its settings, escorts |
 | `sector`, `cluster` | `libraries/mapdefaults.xml` | names, sunlight, economy, security, rules; planets ([MAP.md](MAP.md)) |
-| `region` | `libraries/region_definitions.xml`, those with resources; until 8.00 | wares and yields, density, radius |
-| `asteroidfield` | `libraries/region_definitions.xml`, those with asteroids or nebulae; since 9.00 | density, radius |
+| `region` | `libraries/region_definitions.xml`, those with resources; until 8.00 | wares and yields, density, size by shape |
+| `asteroidfield` | `libraries/region_definitions.xml`, those with asteroids or nebulae; since 9.00 | density, size by shape |
 | `resourceyield`, `gatherspeed`, `resourcesize` | `libraries/regionyields.xml`, since 9.00 (`regionyield` until 8.00) | what a yield, a mining speed and a size of a sector's resource areas mean |
 | `clusterposition` | `maps/xu_ep2_universe/galaxy.xml` | where a cluster lies; edited by dragging it on the map |
 | `faction`, `race` | `libraries/factions.xml`, `libraries/races.xml` | names, relations, licences |

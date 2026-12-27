@@ -41,7 +41,24 @@ std::vector<FieldChoice> words(std::initializer_list<const char*> all) {
     return out;
 }
 
-// the ways to build something the game knows; a mod may name others, which are shown as they are
+std::vector<FieldChoice> licences(std::initializer_list<const char*> first) {
+    static const std::vector<FieldChoice> all = {
+        {"generaluseship", L("General use ships")}, {"militaryship", L("Military ships")}, {"capitalship", L("Capital ships")},
+        {"generaluseequipment", L("General use equipment")}, {"militaryequipment", L("Military equipment")}, {"capitalequipment", L("Capital ship equipment")},
+        {"station_gen_basic", L("Basic products")}, {"station_gen_intermediate", L("Intermediate products")}, {"station_gen_advanced", L("Advanced products")},
+        {"station_equip_sm", L("Equipment and ships, S and M")}, {"station_equip_lxl", L("Equipment and ships, L and XL")},
+        {"station_illegal", L("Illegal wares")}, {"station_venture", L("Ventures")},
+        {"ceremonyfriend", L("Friend of the faction")}, {"ceremonyally", L("Ally of the faction")},
+        {"police", L("Police")}, {"shipsalecontract", L("Ship sale contract")}, {"subgroupfriend", L("Member of the secret service")},
+        {"tradesubscription", L("Trade offer subscription")}};
+    std::vector<FieldChoice> out{{"", L("not set")}};
+    const auto is_first = [&](const FieldChoice& c) { return std::any_of(first.begin(), first.end(), [&](std::string_view f) { return c.value.starts_with(f); }); };
+    std::copy_if(all.begin(), all.end(), std::back_inserter(out), is_first);
+    std::remove_copy_if(all.begin(), all.end(), std::back_inserter(out), is_first);
+    return out;
+}
+
+// the ways to build something the game knows; a mod may name others (Field::found_in)
 static std::vector<FieldChoice> methods() {
     return {{"default", L("Standard")}, {"closedloop", L("Closed loop")}, {"terran", L("Terran")}, {"teladi", L("Teladi")}, {"boron", L("Boron")}, {"paranid", L("Paranid")},
             {"split", L("Split")}, {"xenon", L("Xenon")}, {"recycling", L("Recycling")}, {"processing", L("Processing")}};
@@ -51,7 +68,7 @@ Section ware_recipes_section() {
     Section s{"recipes", L("Production"), "recipes", {}};
     Field f{.key = "production", .label = L("Recipes"), .type = FieldType::Rows, .path = "production"};
     f.columns = {
-        {.key = "method", .label = L("Method"), .type = FieldType::Choice, .path = "@method", .choices = methods()},
+        {.key = "method", .label = L("Method"), .type = FieldType::Choice, .path = "@method", .choices = methods(), .found_in = kMethodsIn},
         {.key = "name", .label = L("Name"), .type = FieldType::Name, .path = "@name"},
         {.key = "time", .label = L("Cycle time"), .type = FieldType::Number, .path = "@time", .unit = L("s"), .fallback = "10", .min = 0},
         {.key = "amount", .label = L("Output"), .type = FieldType::Integer, .path = "@amount", .fallback = "1", .min = 0},
@@ -102,8 +119,7 @@ void add_economy_kinds(std::vector<EntityKind>& kinds) {
              .help = L("The police of these factions confiscate it and fine whoever carries it.")},
             {.key = "restriction", .label = L("Licence to buy it"), .type = FieldType::Choice, .path = "restriction/@licence",
              .help = L("Its owners sell it only to who holds this licence of theirs. Not set: to anyone they trade with."),
-             .choices = {{"", L("not set")}, {"generaluseequipment", L("General use equipment")}, {"militaryequipment", L("Military equipment")},
-                         {"capitalequipment", L("Capital ship equipment")}}},
+             .choices = licences({"generaluseequipment", "militaryequipment", "capitalequipment"}), .found_in = kLicencesIn},
         }},
         ware_price_section(),
         ware_recipes_section(),

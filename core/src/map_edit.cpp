@@ -1182,6 +1182,16 @@ double reach_of(Editor& e, const Template& t) {
             out = std::min(out, std::hypot(position_of(c).x - middle.x, position_of(c).z - middle.z) / 2 * 0.98);
     return out;
 }
+// A region has one <boundary>, or <boundaries> with several: the first gives the shape, those with invert="true" cut holes into it
+// (the Boron sectors' belts). `shape_of`: whichever of the two it has, as a whole
+pugi::xml_node shape_of(const pugi::xml_node& region) { return region.child("boundary") ? region.child("boundary") : region.child("boundaries"); }
+pugi::xml_node boundary_of(const pugi::xml_node& region) {
+    const auto shape = shape_of(region);
+    if (std::string_view(shape.name()) != "boundaries") return shape;
+    const auto solid = shape.find_child([](const pugi::xml_node& b) { return std::string_view(b.name()) == "boundary" && !b.attribute("invert").as_bool(); });
+    return solid ? solid : shape.child("boundary");
+}
+
 double extent(const pugi::xml_node& boundary) {
     const auto s = boundary.child("size");
     return std::max({s.attribute("r").as_double(), s.attribute("x").as_double(), s.attribute("z").as_double()});
@@ -1262,10 +1272,10 @@ void fill_field(Editor& e, const EntityStore& store, pugi::xml_node connection, 
     const auto saved = store.document(kRegionsFile), before = store.document(kRegionsFile, false);
     const auto from = definition(edited != e.files.end() && edited->second ? edited->second->document_element() : saved->document_element(), ref.value());
     if (!from) throw Error("no region " + std::string(ref.value()));
-    const double old = from.child("boundary").child("size").attribute("r").as_double(), radius = p.radius > 0 ? p.radius : old;
+    const double old = boundary_of(from).child("size").attribute("r").as_double(), radius = p.radius > 0 ? p.radius : old;
     const bool resized = std::abs(radius - old) >= 1;
     const Turn turn(connection);
-    const auto old_way = way_of(from.child("boundary"), turn), way = p.way.value_or(old_way);
+    const auto old_way = way_of(boundary_of(from), turn), way = p.way.value_or(old_way);
     const bool bent = !alike(old_way, way);
     if (bent && (way.size() == 1 || way.size() > kMostPoints)) throw Error("a belt has 2 to " + std::to_string(kMostPoints) + " points");
     for (std::size_t i = 0; bent && i < way.size(); ++i) {
@@ -1276,7 +1286,7 @@ void fill_field(Editor& e, const EntityStore& store, pugi::xml_node connection, 
         if (i && length({w.x - way[i - 1].x, w.y - way[i - 1].y, w.z - way[i - 1].z}) < 100)
             throw MessageError({L("Two points of the belt lie on each other. Move or delete one."), {}});
     }
-    if (resized && !has_radius(from.child("boundary")) && way.empty()) throw Error("this field has no radius");
+    if (resized && !has_radius(boundary_of(from)) && way.empty()) throw Error("this field has no radius");
     if (resized && (!std::isfinite(radius) || radius < kSmallestField || radius > std::max(kLargestField, old)))
         throw MessageError({L("A field can be %1 to %2 km across."), {number(2 * kSmallestField / 1000), number(2 * kLargestField / 1000)}});
     if (want == now.in(ref.value()) && !resized && !bent) return;
@@ -1292,15 +1302,22 @@ void fill_field(Editor& e, const EntityStore& store, pugi::xml_node connection, 
     const auto original = first_ref.empty() ? pugi::xml_node() : definition(before->document_element(), first_ref);
     std::set<std::string> held;
     for (auto part : original.child("fields").children()) held.merge(now.of(part));
-    const auto first_boundary = original.child("boundary");
+    const auto first_boundary = boundary_of(original);
     const bool as_it_was = original && alike(way_of(first_boundary, turn), way);
     if (as_it_was && held == want && std::abs(first_boundary.child("size").attribute("r").as_double() - radius) < 1) {
         if (!same(first_ref, ref.value())) return void(ref.set_value(first_ref.c_str()));
         auto def = definition(e.root(kRegionsFile), first_ref);
         def.insert_copy_after(original.child("fields"), def.child("fields"));
         def.remove_child("fields");
-        def.insert_copy_after(first_boundary, def.child("boundary"));
-        def.remove_child("boundary");
+        const auto shape = shape_of(def);
+        def.insert_copy_after(shape_of(original), shape);
+        def.remove_child(shape);
+        // (bending gave it a falloff where it had none)
+        if (!original.child("falloff")) def.remove_child("falloff");
+        else if (!xml_equal(original.child("falloff"), def.child("falloff"))) {
+            def.remove_child("falloff");
+            def.insert_copy_after(original.child("falloff"), shape_of(def));
+        }
         return;
     }
 
@@ -1373,15 +1390,16 @@ void fill_field(Editor& e, const EntityStore& store, pugi::xml_node connection, 
         if (!found) throw Error("no field of the game holds " + w);
         if (const auto fog = fog_of(source.child("fields"), w); fog && !parts.child("volumetricfog")) take(fog);
     }
-    auto boundary = def.child("boundary");
+    auto boundary = boundary_of(def);
     if (bent && as_it_was) {
-        def.insert_copy_before(first_boundary, boundary);
-        def.remove_child(boundary);
-        boundary = def.child("boundary");
+        const auto shape = shape_of(def);
+        def.insert_copy_before(shape_of(original), shape);
+        def.remove_child(shape);
+        boundary = boundary_of(def);
     } else if (bent) {
         std::vector<pugi::xml_node> there_now;
         for (auto s : boundary.children("splineposition")) there_now.push_back(s);
-        auto fresh = def.insert_child_before("boundary", boundary);
+        auto fresh = boundary.parent().insert_child_before("boundary", boundary);
         fresh.append_attribute("class").set_value(way.empty() ? "cylinder" : "splinetube");
         auto size = fresh.append_child("size");
         size.append_attribute("r").set_value(number(radius).c_str());
@@ -1398,10 +1416,10 @@ void fill_field(Editor& e, const EntityStore& store, pugi::xml_node connection, 
             for (auto [key, value, digits] : {std::tuple{"x", local.x, 1}, {"y", local.y, 1}, {"z", local.z, 1}, {"tx", local.tx / far, 6}, {"ty", local.ty / far, 6}, {"tz", local.tz / far, 6}, {"inlength", local.before, 1}, {"outlength", local.after, 1}})
                 s.append_attribute(key).set_value(std::format("{:.{}f}", value + 0.0, digits).c_str());
         }
-        def.remove_child(boundary);
+        boundary.parent().remove_child(boundary);
         boundary = fresh;
         // a belt thins out along and across; a ball only has the one
-        auto falloff = def.child("falloff") ? def.child("falloff") : def.insert_child_after("falloff", boundary);
+        auto falloff = def.child("falloff") ? def.child("falloff") : def.insert_child_after("falloff", shape_of(def));
         for (auto [name, steps] : {std::pair{"radial", "0 1 0.5 0.9 0.9 0.4 1 0"}, {"lateral", "0 0 0.1 1 0.9 1 1 0"}}) {
             if (falloff.child(name)) continue;
             auto list = falloff.prepend_child(name);
@@ -1476,7 +1494,7 @@ SectorPlan sector_plan(const EntityStore& store, std::string_view sector, int la
     std::shared_ptr<const pugi::xml_document> regions;
     if (store.exists(kRegionsFile)) {
         regions = store.document(kRegionsFile);
-        for (auto r : regions->document_element().children("region")) boundaries.emplace(lower(r.attribute("name").value()), r.child("boundary"));
+        for (auto r : regions->document_element().children("region")) boundaries.emplace(lower(r.attribute("name").value()), boundary_of(r));
     }
     auto wares = [&](const std::string& region) {
         auto& w = fields.in(region);
@@ -1508,7 +1526,7 @@ SectorPlan sector_plan(const EntityStore& store, std::string_view sector, int la
             const auto p = position_of(b->second);
             f.was_x = p.x - middle.x, f.was_y = height_of(b->second), f.was_z = p.z - middle.z;
             f.moved = apart({f.x, f.z}, f.y, {f.was_x, f.was_z}, f.was_y);
-            const auto shape = named(regions_first->document_element(), "region", "name", region_of(b->second)).child("boundary");
+            const auto shape = boundary_of(named(regions_first->document_element(), "region", "name", region_of(b->second)));
             f.was_way = way_of(shape, Turn(b->second)), f.was_radius = extent(shape);
             f.bent = shape && (!alike(f.was_way, f.way) || std::abs(f.was_radius - f.radius) >= 1);
         }

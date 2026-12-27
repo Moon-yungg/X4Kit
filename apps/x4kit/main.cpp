@@ -100,6 +100,7 @@ macros (index/macros.xml + index/components.xml merged: name -> file; docs/forma
 
 entities (wares, ships, factions ... as forms, docs/ENTITIES.md; --lang N names them, default English 44)
   entity --coverage [kind] [--all]   attributes of the game's rows (and macros) that no form field reaches, by rows
+  entity --audit [kind] [--sample N]   every field against the values the game itself has there and its schemas; saves N entities as they are
   entity --kinds                     the kinds and the fields each has: key, name, type with its limits, place in the file, what it does
   entity <kind> [--find <text>]      every entity of a kind: id, name, group; * changed, + added by the project
   entity <kind> --table [<field>,...] [--sort [-]<field>]
@@ -2238,6 +2239,10 @@ int cmd_pad(const Args& a) {
 }
 
 int cmd_entity(const Args& a) {
+    if (a.has("audit")) {
+        const ProjectStore opened;
+        return cmd_audit({a.pos, a.opt, g_fs_options.extension_folders, {}}, *opened.store, *opened.with);
+    }
     if (a.has("kinds")) {
         const std::function<void(const std::vector<x4::Field>&, std::string)> print = [&](const std::vector<x4::Field>& fields, const std::string& before) {
             for (auto& f : fields) {
@@ -2829,7 +2834,7 @@ int main(int argc, char** argv) {
             else if (s == "--user") g_fs_options.user_folder = x4::utf8_path(value());
             else if (s == "--no-user") g_no_user = true;
             else if (s == "--no-workshop") g_no_workshop = true;
-            else if (s == "--id" || s == "--name" || s == "--author" || s == "--description" || s == "--to" ||
+            else if (s == "--id" || s == "--sample" || s == "--name" || s == "--author" || s == "--description" || s == "--to" ||
                      s == "--from" || s == "--for")
                 a.opt[s.substr(2)] = value();
             else if (s == "--ext-dir") g_fs_options.extension_dirs.push_back(x4::utf8_path(value()));

@@ -33,6 +33,10 @@ Section ware_recipes_section();
 Section ware_owners_section();
 // tags the game knows, as a field's suggestions; they stand in the file as they are, so nothing is translated
 std::vector<FieldChoice> words(std::initializer_list<const char*> all);
+// every licence of the game, `first` on top, and where a mod's own are found (Field::found_in)
+std::vector<FieldChoice> licences(std::initializer_list<const char*> first);
+inline constexpr const char* kLicencesIn = "libraries/factions.xml|/factions/faction/licences/licence/@type";
+inline constexpr const char* kMethodsIn = "libraries/wares.xml|/wares/ware/production/@method";
 std::vector<FieldChoice> sector_tags();  // the tags of the game's sectors, which jobs ask for (universe.cpp)
 bool ware_is(const pugi::xml_node& ware, std::initializer_list<const char*> transports);
 

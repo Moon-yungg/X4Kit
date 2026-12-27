@@ -681,6 +681,8 @@ MergeResult GameFs::merge_xml(std::string_view path, NonDiffMode mode, bool over
 
 std::unique_ptr<pugi::xml_document> GameFs::merge_for_edit(std::string_view path) const {
     const auto vf = find(path);
+    // (a mod's index may name a file in the mod's own folder that stands there for one of the game: index_file_exists)
+    if ((!vf || !vf->base) && own_file(path)) return std::move(merge_own(path).doc);
     if (!vf || !vf->base) throw Error(std::string(path) + ": no such file (or only patches for it)");
     auto ours = [&](const FileRef& f) { return projects_.contains(normalize_path(f.owner)); };
     auto patches = vf->patches;
@@ -691,10 +693,11 @@ std::unique_ptr<pugi::xml_document> GameFs::merge_for_edit(std::string_view path
 
 std::unique_ptr<pugi::xml_document> GameFs::merge_without(std::string_view path, const std::function<bool(const std::string& owner)>& left_out) const {
     const auto vf = find(path);
-    if (!vf || !vf->base) throw Error(std::string(path) + ": no such file (or only patches for it)");
-    auto patches = vf->patches;
+    const auto own = !vf || !vf->base ? own_file(path) : vf->base;
+    if (!own) throw Error(std::string(path) + ": no such file (or only patches for it)");
+    auto patches = vf ? vf->patches : std::vector<FileRef>();
     std::erase_if(patches, [&](auto& p) { return left_out(p.owner); });
-    return std::move(merge_over(*vf->base, vf->path, patches, NonDiffMode::Append, false).doc);
+    return std::move(merge_over(*own, normalize_path(path), patches, NonDiffMode::Append, false).doc);
 }
 
 MergeResult GameFs::merge_own(std::string_view path, NonDiffMode mode, bool overlaps) const {

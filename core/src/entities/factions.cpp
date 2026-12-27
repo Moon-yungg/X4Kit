@@ -55,7 +55,8 @@ void add_faction_kinds(std::vector<EntityKind>& kinds) {
             {.key = "build_method", .label = L("Way of building"), .type = FieldType::Choice, .path = "buildrules/@method",
              .help = L("Which recipes its shipyards and stations build by. Usual: those of its race."),
              .choices = {{"", L("Usual")}, {"default", L("Standard")}, {"closedloop", L("Closed loop")}, {"recycling", L("Recycling")}, {"boron", L("Boron")},
-                         {"paranid", L("Paranid")}, {"split", L("Split")}, {"teladi", L("Teladi")}, {"terran", L("Terran")}, {"xenon", L("Xenon")}}},
+                         {"paranid", L("Paranid")}, {"split", L("Split")}, {"teladi", L("Teladi")}, {"terran", L("Terran")}, {"xenon", L("Xenon")}},
+             .found_in = kMethodsIn},
         }},
         {"look", L("Symbol and colour"), "factionlook", {
             {.key = "icon", .label = L("Symbol"), .type = FieldType::Ref, .path = "icon/@active", .ref = "factionicon"},
@@ -74,7 +75,8 @@ void add_faction_kinds(std::vector<EntityKind>& kinds) {
         }},
         {"licences", L("Licences"), "licences", {
             {.key = "licences", .label = L("Licences"), .type = FieldType::Rows, .path = "licences/licence",
-             .columns = {{.key = "type", .label = L("Licence"), .path = "@type"},
+             // (a word of its own is fine, too: `choices` only names and offers the known ones)
+             .columns = {{.key = "type", .label = L("Licence"), .path = "@type", .choices = licences({}), .found_in = kLicencesIn},
                          {.key = "name", .label = L("Name"), .type = FieldType::Name, .path = "@name"},
                          {.key = "minrelation", .label = L("Needed relation"), .type = FieldType::Number, .path = "@minrelation", .min = -1, .max = 1, .standing = true},
                          {.key = "price", .label = L("Price"), .type = FieldType::Integer, .path = "@price", .unit = L("Cr"), .min = 0},
@@ -82,11 +84,7 @@ void add_faction_kinds(std::vector<EntityKind>& kinds) {
                          {.key = "description", .label = L("Description"), .type = FieldType::Name, .path = "@description",
                           .help = L("What players read about the licence.")},
                          {.key = "precursor", .label = L("Needs before it"), .type = FieldType::Choice, .path = "@precursor", .help = L("The licence one must have to get this one."),
-                          .choices = {{"", L("not set")}, {"ceremonyfriend", L("Friend of the faction")}, {"ceremonyally", L("Ally of the faction")},
-                                      {"generaluseship", L("General use ships")}, {"militaryship", L("Military ships")}, {"capitalship", L("Capital ships")},
-                                      {"generaluseequipment", L("General use equipment")}, {"militaryequipment", L("Military equipment")},
-                                      {"capitalequipment", L("Capital ship equipment")}, {"station_gen_basic", L("Basic products")},
-                                      {"station_gen_intermediate", L("Intermediate products")}, {"station_gen_advanced", L("Advanced products")}}}}},
+                          .choices = licences({"ceremony"}), .found_in = kLicencesIn}}},
         }},
     };
     faction.compare = {"shortname", "prefixname", "race", "police"};

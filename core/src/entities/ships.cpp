@@ -143,10 +143,9 @@ Field tags() {
             .help = L("What it counts as and who may have it, e.g. noplayerblueprint: the player gets no blueprint.")};
 }
 
-Field licence(std::vector<FieldChoice> known) {
-    known.insert(known.begin(), {"", L("not set")});
+Field licence(std::initializer_list<const char*> first) {
     return {.key = "licence", .label = L("Licence"), .type = FieldType::Choice, .path = "restriction/@licence",
-            .help = L("The licence the player needs to buy it."), .choices = std::move(known)};
+            .help = L("The licence the player needs to buy it."), .choices = licences(first), .found_in = kLicencesIn};
 }
 
 // (transport and volume stay out: every ship and every piece of equipment has the same, and `transport` is what makes a
@@ -156,8 +155,7 @@ std::vector<Field> equipment_fields() {
         macro_name("shortname", L("Short name"), "shortname", L("Shown where there is little room.")),
         {.key = "maker", .label = L("Built by"), .type = FieldType::Ref, .path = "properties/identification/@makerrace", .part = 1, .ref = "race", .optional = true},
         whole("mk", L("Mark (Mk)"), "identification/@mk"),
-        licence({{"generaluseequipment", L("General use equipment")}, {"militaryequipment", L("Military equipment")},
-                 {"capitalequipment", L("Capital ship equipment")}}),
+        licence({"generaluseequipment", "militaryequipment", "capitalequipment"}),
         tags(),
         {.key = "threshold", .label = L("Use threshold"), .type = FieldType::Number, .path = "use/@threshold",
          .help = L("Ships and stations the game equips itself get it only from this quality of equipment on. 0 %: always possible."),
@@ -222,7 +220,7 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
             macro_name("basename", L("Model name"), "basename", L("The name without the variant.")),
             macro_name("variation", L("Variant"), "variation"),
             macro_name("shortvariation", L("Variant, short"), "shortvariation"),
-            licence({{"generaluseship", L("General use ships")}, {"militaryship", L("Military ships")}, {"capitalship", L("Capital ships")}}),
+            licence({"generaluseship", "militaryship", "capitalship"}),
             tags(),
         }),
         {"stats", L("Hull and crew"), "stats", {
@@ -322,8 +320,8 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
              .fixed_rows = [](const pugi::xml_node& m) { return static_cast<bool>(m.attribute("name")); },
              .columns = {{.key = "name", .label = L("Part"), .path = "@name", .readonly = true},
                          {.key = "loop", .label = L("Always moving"), .type = FieldType::Bool, .path = "@loop", .readonly = true},
-                         {.key = "there", .label = L("Seconds there"), .type = FieldType::Number, .path = "@there", .unit = L("s"), .min = 0.1, .max = 60},
-                         {.key = "back", .label = L("Seconds back"), .type = FieldType::Number, .path = "@back", .unit = L("s"), .min = 0.1, .max = 60},
+                         {.key = "there", .label = L("Seconds there"), .type = FieldType::Number, .path = "@there", .unit = L("s"), .min = 0.1, .max = 3600},
+                         {.key = "back", .label = L("Seconds back"), .type = FieldType::Number, .path = "@back", .unit = L("s"), .min = 0.1, .max = 3600},
                          {.key = "x", .label = L("To the right"), .type = FieldType::Number, .path = "@x", .unit = L("m"), .min = -10000, .max = 10000},
                          {.key = "y", .label = L("Height"), .type = FieldType::Number, .path = "@y", .unit = L("m"), .min = -10000, .max = 10000},
                          {.key = "z", .label = L("To the front"), .type = FieldType::Number, .path = "@z", .unit = L("m"), .min = -10000, .max = 10000},
@@ -372,7 +370,7 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
             or_else(shot("shot_surface", L("Factor against equipment"), "damage/multiplier/@surfaceelement", "", L("Multiplies the damage to turrets, engines and shield generators. Empty: 1.")), "1"),
             or_else(shot("shot_mining", L("Factor for mining"), "damage/multiplier/@mining", "", L("Multiplies the damage to asteroids. Empty: 1.")), "1"),
             or_else(shot("shot_travel", L("Factor against the travel drive"), "damage/multiplier/@traveldrive", "", L("Multiplies the effect on a target that flies with its travel drive. Empty: 1.")), "1"),
-            or_else(shot("shot_rate", L("Rate of fire"), "reload/@rate", L("per second")), "1"),
+            or_else(shot("shot_rate", L("Rate of fire"), "reload/@rate", L("/s")), "1"),
             shot("shot_time", L("Time between shots"), "reload/@time", L("s")),
             whole_shot("shot_clip", L("Shots until it reloads"), "ammunition/@value"),
             shot("shot_clip_reload", L("Reloads for"), "ammunition/@reload", L("s")),

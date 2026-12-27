@@ -181,6 +181,7 @@ export function App() {
   const missing = game.notice?.missingProject, failed = game.notice?.failedProject;
   useUpdateLook(useSettings());
   useStartChecks();
+  const loaded = useGeneration();
   useEffect(() => {
     if (missing) toast(t("The mod you had open last time is not there any more: %1", missing), { severity: "warning", duration: 0 });
   }, [missing]);
@@ -189,7 +190,7 @@ export function App() {
   }, [failed]);
   useEffect(() => {
     if (game.state === "ready") void loadKinds().catch(fail);
-  }, [game.state, game.version]);
+  }, [game.state, game.version, loaded]);  // (a mod that is opened brings its own licences and recipes)
   return (
     <div className="shell">
       <header className="shell-title">

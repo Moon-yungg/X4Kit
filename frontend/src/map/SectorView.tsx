@@ -269,7 +269,7 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
       {label(f, p)}
     </g>
   );
-  const across = (f: { way: unknown[]; radius: number }) => t(f.way.length > 1 ? "%1 km thick" : "%1 km across", formatDecimal((2 * f.radius) / 1000, 1));
+  const across = (f: { way: unknown[]; radius: number }) => t(f.way.length > 1 ? "%1 km thick" : "%1 km across", formatDecimal(Math.round(f.radius / 50) / 10, undefined, undefined, true));
   const thick = current?.field && current.field.way.length > 1 ? t("Thickness") : t("Diameter");
   // the shape a field of the game has without the mod, or has as long as a change is not saved
   const saved = current?.field && !current.field.own ? [...plan.fields, ...plan.gone].find((f) => `field:${f.id}` === current.key) : undefined;
@@ -410,7 +410,7 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
             <div key={i.key} className="plan-gone"><span>{fieldName(i.field!)}</span>{editable && <IconButton icon={Glyph.Undo} label={t("Put back")} onClick={() => { change(bringBack(changes, i)); setSelected(i.key); }} />}</div>
           ))}
         </>}
-        {plan.loose > 0 && !current && <p className="map-note">{t("For %1 more stations the game finds a place itself.", plan.loose)}</p>}
+        {plan.loose > 0 && !current && <p className="map-note">{t("Stations the game finds a place for: %1", plan.loose)}</p>}
         {spotsChanged && <p className="map-note">{t("Look at moved gates and stations in a new game: a saved game may keep the old places.")}</p>}
         {plan.automatic && fieldsChanged && <p className="map-note">{t("Once saved, the fields stay where you put them, also when you change the resources.")}</p>}
         {editable && plan.canPlace && plan.fields.some((f) => f.own) && !current && (

@@ -20,7 +20,7 @@ namespace {
 
 using V3 = std::array<float, 3>;
 constexpr float kDegrees = 180 / std::numbers::pi_v<float>;
-constexpr float kShortest = 0.1f, kLongest = 60;
+constexpr float kShortest = 0.1f, kLongest = 3600;  // (a Xenon mothership takes 333 s)
 
 // what the element says; `text` itself decides whether a row is still the game's
 std::string number(float v, int digits) {

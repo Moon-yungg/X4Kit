@@ -74,6 +74,9 @@ struct Field {
     std::string help;   // catalog key: one sentence for the tooltip
     std::string fallback;  // what the game takes when the value is not there, where that is known ("true")
     std::vector<FieldChoice> choices;
+    // Choice: where every other value in use stands, "libraries/factions.xml|//licence/@type": a mod adds its own
+    // (EntityStore::choices)
+    std::string found_in;
     double min = -std::numeric_limits<double>::infinity();
     double max = std::numeric_limits<double>::infinity();
     bool readonly = false;
@@ -296,6 +299,7 @@ public:
                 std::function<std::shared_ptr<const TextDb>(int lang)> texts);
 
     std::vector<EntitySummary> list(const EntityKind& kind, int lang) const;
+    std::vector<FieldChoice> choices(const Field& f, int lang) const;  // the field's own, then those of Field::found_in
     std::vector<EntitySummary> removed(const EntityKind& kind, int lang) const;  // the game's that the project took out (put_back)
     std::optional<EntityData> read(const EntityKind& kind, std::string_view id, int lang) const;
     // the other entities of the kind that fire the same projectile: a change of it (part 3) is theirs, too. Empty for a

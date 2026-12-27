@@ -3,6 +3,19 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.23]
+
+- **Every page checked against the game:** each field against all values the game, its DLCs and a large mod have in it, and one or two pages of every kind by eye. What did not fit is fixed:
+  - Licences: all 19 of the game are in the lists with their names (six were missing), and those of your mods, too. The faction page suggests them.
+  - Recipes: ways of building that a mod brought can be chosen, also for a faction.
+  - Asteroid fields and nebulae show the height of a cylinder and the sides of a box, not only a radius, and those with holes cut into them show their size at all.
+  - Belts of the Boron sectors are drawn in the view from above and can be bent. They were a dot without size, and changing one broke its shape.
+  - The licences of a faction are readable again on narrow windows: the price was squeezed to a few pixels.
+  - Movements of a ship's parts may take up to an hour: the game has some longer than the minute X4Kit allowed.
+  - Values mods write a little differently, such as "0.75 " or "class.ship_m", are read as the game reads them.
+  - Modules of a mod that stand in its own folder for one of the game's open again.
+- **`entity --audit`** repeats that check, for the game and for your mod.
+
 ## [0.9.22]
 
 - **Fields say what is in them:** click a field in the view of a sector from above and tick its resources, only ore for example, and set its size. That works for the game's own fields too, and changes only this

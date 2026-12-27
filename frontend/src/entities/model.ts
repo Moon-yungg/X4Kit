@@ -100,7 +100,7 @@ export const textValue = (text: string, display?: string): Value => ({ text, ...
 let kinds: Kind[] = [];
 const kindListeners = new Set<() => void>();
 export async function loadKinds(): Promise<void> {
-  const next = await request<Kind[]>("entity.kinds");  // (another version of the game has other fields)
+  const next = await request<Kind[]>("entity.kinds", { lang: gameLanguage() });  // (another version of the game has other fields, a mod its own licences)
   if (JSON.stringify(next) === JSON.stringify(kinds)) return;
   kinds = next;
   kindListeners.forEach((l) => l());

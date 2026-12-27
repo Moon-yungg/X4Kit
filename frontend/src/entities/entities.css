@@ -52,7 +52,7 @@
 .form-row { display: flex; align-items: flex-start; gap: var(--space-12); padding: 3px 0 3px var(--space-8); border-left: 2px solid transparent; }
 .form-row-changed { border-left-color: var(--accent); }
 .form-row-dirty { border-left-color: var(--warning); }
-.form-label { width: 132px; flex: none; min-height: 26px; padding-top: 4px; color: var(--text-dim); }
+.form-label { width: 132px; flex: none; min-height: 26px; padding-top: 4px; color: var(--text-dim); overflow-wrap: break-word; hyphens: auto; }
 .form-label-help, .rows-grid th[title] { cursor: help; }
 .form-help { margin-left: 5px; font-size: var(--font-11); color: var(--text-disabled); opacity: 0; }
 .form-row:hover .form-help { opacity: 1; }
@@ -118,7 +118,7 @@
   .entity-sections > [data-alone] .form-row { max-width: calc(50% - var(--space-8) - var(--space-12)); }
 }
 .recipe-ware { display: flex; align-items: flex-start; gap: var(--space-8); }
-.recipe-ware > :last-child { min-width: 0; text-align: left; overflow-wrap: anywhere; }
+.recipe-ware > :last-child { min-width: 0; text-align: left; overflow-wrap: anywhere; hyphens: auto; }
 .empty-part { color: var(--text-dim); padding: var(--space-4) var(--space-8); }
 
 .relations { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(430px, 100%), 1fr)); column-gap: var(--space-24); }
@@ -136,6 +136,8 @@
 .rows-remove { width: 1px; }
 .rows-note { margin: 0; padding: 0 var(--space-12) var(--space-4); }
 .rows-grid { width: 100%; border-collapse: collapse; }
+.rows-cell .ui-input { min-width: 84px; }  /* a long text beside it must not squeeze a number to nothing */
+.rows-cell > .rows-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .rows-grid-lists { table-layout: fixed; }
 .rows-grid-lists .rows-remove { width: 40px; }
 .rows-grid th { text-align: left; color: var(--text-dim); padding: var(--space-4) var(--space-8); }

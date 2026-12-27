@@ -511,4 +511,8 @@ TEST(patches_without_a_base_are_told_from_new_files) {
     const auto m = fs->merge_own("extensions/a_mod/" + ship);
     CHECK_EQ(std::string(m.doc->select_node("//macro/@size").attribute().value()), std::string("s"));
     CHECK_THROWS(fs->merge_own("extensions/a_mod/none.xml"));
+    // (a page opens such a file, too)
+    CHECK_EQ(std::string(fs->merge_for_edit("extensions/a_mod/" + ship)->select_node("//macro/@name").attribute().value()), std::string("m"));
+    CHECK(fs->merge_without("extensions/a_mod/" + ship, [](auto&) { return true; })->select_node("//macro/@size").attribute().empty());
+    CHECK_THROWS(fs->merge_for_edit("extensions/a_mod/none.xml"));
 }

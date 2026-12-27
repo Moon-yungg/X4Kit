@@ -191,7 +191,18 @@ void add_universe_kinds(std::vector<EntityKind>& kinds) {
         }},
         {"shape", L("Extent"), "", {
             {.key = "density", .label = L("Density"), .type = FieldType::Number, .path = "@density", .fallback = "1", .min = 0},
-            {.key = "radius", .label = L("Radius"), .type = FieldType::Number, .path = "boundary/size/@r", .unit = L("m"), .min = 0},
+            {.key = "radius", .label = L("Radius"), .type = FieldType::Number, .path = "boundary/size/@r", .unit = L("m"), .min = 0, .if_there = true},
+            // (a cylinder has a height, a box three sides and no radius)
+            {.key = "height", .label = L("Height"), .type = FieldType::Number, .path = "boundary/size/@linear", .unit = L("m"), .min = 0, .if_there = true},
+            {.key = "box_x", .label = L("East to west"), .type = FieldType::Number, .path = "boundary/size/@x", .unit = L("m"), .min = 0, .if_there = true},
+            {.key = "box_y", .label = L("Height"), .type = FieldType::Number, .path = "boundary/size/@y", .unit = L("m"), .min = 0, .if_there = true},
+            {.key = "box_z", .label = L("North to south"), .type = FieldType::Number, .path = "boundary/size/@z", .unit = L("m"), .min = 0, .if_there = true},
+            // (the same where holes are cut into it: the first of several shapes is the field itself)
+            {.key = "shape_radius", .label = L("Radius"), .type = FieldType::Number, .path = "boundaries/boundary/size/@r", .unit = L("m"), .min = 0, .if_there = true},
+            {.key = "shape_height", .label = L("Height"), .type = FieldType::Number, .path = "boundaries/boundary/size/@linear", .unit = L("m"), .min = 0, .if_there = true},
+            {.key = "shape_box_x", .label = L("East to west"), .type = FieldType::Number, .path = "boundaries/boundary/size/@x", .unit = L("m"), .min = 0, .if_there = true},
+            {.key = "shape_box_y", .label = L("Height"), .type = FieldType::Number, .path = "boundaries/boundary/size/@y", .unit = L("m"), .min = 0, .if_there = true},
+            {.key = "shape_box_z", .label = L("North to south"), .type = FieldType::Number, .path = "boundaries/boundary/size/@z", .unit = L("m"), .min = 0, .if_there = true},
         }},
     };
     region.compare = {"density", "radius"};

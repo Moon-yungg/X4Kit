@@ -2,7 +2,7 @@
 
 /* what the view waits for: the shapes in the middle, their pictures in a corner */
 .model-wait { position: absolute; left: 50%; top: 50%; translate: -50% -50%; display: flex; align-items: center; gap: var(--space-8); padding: var(--space-4) var(--space-12); border-radius: var(--radius-field); background: color-mix(in srgb, var(--model-background) 86%, transparent); color: var(--model-text-dim); pointer-events: none; }
-.model-wait-corner { left: auto; top: auto; right: var(--space-8); bottom: var(--space-8); translate: none; font-size: var(--font-11); }
+.model-wait-corner { left: var(--space-8); top: var(--space-8); right: auto; bottom: auto; translate: none; font-size: var(--font-11); }
 /* a model with nothing to see: the line about it, and no empty box */
 .model-view-empty { height: auto; }
 .model-view-empty .model-canvas { display: none; }

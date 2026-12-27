@@ -924,6 +924,29 @@ TEST(resource_areas_of_a_sector) {
     there[0].way = std::vector<x4::WayPoint>{}, there[0].radius = 25000;
     w.save(x4::arrange_fields(w.store(), sector, there));
     CHECK(kinds() == 0 && clusters().size() == untouched && belt().way.empty());
+    // a belt with a hole cut into it (<boundaries>, as in the Boron sectors): seen, bent and put back; the hole stays
+    w.put("ext/f/maps/xu_ep2_universe/clusters.xml", "<diff><add sel=\"/macros/macro[@name='Cluster_01_macro']/connections\"><connection name='Tube' ref='regions'>"
+                                                     "<macro name='tube'><properties><region ref='tube'/></properties></macro></connection></add></diff>");
+    w.put("ext/f/libraries/region_definitions.xml", "<diff><add sel='/regions'><region name='tube' density='1'><boundaries><boundary class='sphere' invert='true'><size r='900'/></boundary>"
+                                                    "<boundary class='splinetube'><size r='7000'/><splineposition x='-9000' y='0' z='0' tx='1' ty='0' tz='0' inlength='0' outlength='500'/>"
+                                                    "<splineposition x='9000' y='0' z='0' tx='1' ty='0' tz='0' inlength='500' outlength='0'/></boundary></boundaries>"
+                                                    "<fields><nebula resources='hydrogen'/></fields></region></add></diff>");
+    w.reload();
+    const auto tube_untouched = clusters().size();
+    there = own();
+    CHECK(there.size() == 1 && plan().fields[0].radius == 7000 && plan().fields[0].way.size() == 2);
+    const auto as_was = there;
+    way = plan().fields[0].way;
+    way[1].z = 4000;
+    there[0].way = way, there[0].radius = 6000;
+    w.save(x4::arrange_fields(w.store(), sector, there));
+    CHECK(belt().bent && belt().radius == 6000 && std::abs(belt().way[1].z - 4000) < 0.1 && belt().was_radius == 7000);
+    const auto shapes = [&] { return w.store().document("libraries/region_definitions.xml")->select_nodes("//region[@name='tube']/boundaries/boundary").size(); };
+    CHECK(shapes() == 2 && w.store().document("libraries/region_definitions.xml")->select_nodes("//region[@name='tube']/boundary").empty());
+    there = as_was;
+    there[0].way = plan().fields[0].was_way, there[0].radius = 7000;
+    w.save(x4::arrange_fields(w.store(), sector, there));
+    CHECK(!belt().bent && clusters().size() == tube_untouched && shapes() == 2);
     // taken back: nothing is left of it
     w.save(w.store().edit(kind("sector"), sector, {{"resourceareas", {}}}, 49));
     CHECK(w.store().project_changes(49).empty());
@@ -2833,4 +2856,63 @@ TEST(entity_a_modification_comes_back_into_its_group) {
     w.save(w.store().put_back(mod, "cells"));
     CHECK(w.store().read(mod, "cells", 44).has_value());
     CHECK_EQ(mod_files(w), std::size_t(0));
+}
+
+// mods write "0.75 " and "class.ship_s": the game takes both, so the form shows the value and saves nothing for it
+TEST(entity_values_are_read_like_the_game_reads_them) {
+    World w;
+    w.put("src/jobs.xml", "<jobs><job id='odd' name='{20201,1}'><category faction='argon' tags='[military]' size=' class.ship_s '/>"
+                          "<quota galaxy=' 3 '/><ship><select faction='argon' tags='[military]' size='class.ship_s'/></ship></job></jobs>");
+    std::vector<x4::CatalogInput> in;
+    in.push_back({"libraries/jobs.xml", w.root / "src/jobs.xml"});
+    x4::write_catalog(w.root / "02.cat", in);
+    w.reload();
+    const auto& job = kind("job");
+    auto d = w.store().read(job, "odd", 44);
+    CHECK(d.has_value());
+    std::size_t sizes = 0;
+    std::vector<x4::EntityChange> same;
+    for (auto& s : job.sections)
+        for (auto& f : s.fields) {
+            const auto& v = d->values.at(f.key);
+            if (f.type == x4::FieldType::Choice && v.text == "ship_s") ++sizes;
+            if (f.type == x4::FieldType::Integer && !v.text.empty()) CHECK_EQ(v.text, std::string("3"));
+            if (f.type == x4::FieldType::Choice || f.type == x4::FieldType::Integer) same.push_back({f.key, v});
+        }
+    CHECK(sizes >= 1);
+    CHECK_EQ(w.save(w.store().edit(job, "odd", same, 44)), std::size_t(0));
+}
+
+// the list of a choice also offers what a mod brought, called as its own file calls it
+TEST(entity_choices_know_the_licences_of_a_mod) {
+    World w;
+    w.put("ext/other/content.xml", "<content id='other'/>");
+    w.put("ext/other/libraries/factions.xml", "<diff><add sel=\"/factions/faction[@id='antigone']/licences\"><licence type='smugglerpass' name='{20201,1}'/></add></diff>");
+    w.reload();
+    auto s = w.store();
+    for (auto& section : kind("ware").sections)
+        for (auto& f : section.fields)
+            if (f.key == "restriction") {
+                auto offered = s.choices(f, 44);
+                CHECK_EQ(offered.size(), f.choices.size() + 1);
+                CHECK_EQ(offered.back().value, std::string("smugglerpass"));
+                CHECK_EQ(offered.back().label, std::string("Energy Cells"));
+            }
+}
+
+// a field has the measures of its shape: a cylinder a height, a box three sides
+TEST(entity_region_shows_the_size_of_its_shape) {
+    World w;
+    w.put("src/r.xml", "<regions><region name='box'><boundary class='box'><size x='600' y='25' z='400'/></boundary><resources><resource ware='ice' yield='low'/></resources></region>"
+                       "<region name='disc'><boundary class='cylinder'><size r='100' linear='30'/></boundary><resources><resource ware='ice' yield='low'/></resources></region></regions>");
+    std::vector<x4::CatalogInput> in;
+    in.push_back({"libraries/region_definitions.xml", w.root / "src/r.xml"});
+    x4::write_catalog(w.root / "02.cat", in);
+    w.reload();
+    auto box = w.store().read(kind("region"), "box", 44), disc = w.store().read(kind("region"), "disc", 44);
+    CHECK_EQ(box->values.at("box_z").text, std::string("400"));
+    CHECK(!box->values.at("radius").present);
+    CHECK_EQ(disc->values.at("height").text, std::string("30"));
+    CHECK_EQ(w.save(w.store().edit(kind("region"), "disc", {{"height", val("50")}}, 44)), std::size_t(1));
+    CHECK_EQ(w.store().read(kind("region"), "disc", 44)->values.at("height").text, std::string("50"));
 }

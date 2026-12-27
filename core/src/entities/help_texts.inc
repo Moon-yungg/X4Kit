@@ -671,8 +671,11 @@
  L("How rich the region is in it. The steps are those of the resource amounts.")},
 {"region.density asteroidfield.density",
  L("How many rocks and other objects there are: about this many in 100 cubic kilometres, before each kind has its own factor. Empty: 1.")},
-{"region.radius asteroidfield.radius",
- L("How far it reaches from its middle, or from its path if it follows one. A field shaped like a box has none.")},
+{"region.radius asteroidfield.radius region.shape_radius asteroidfield.shape_radius",
+ L("How far it reaches from its middle, or from its path if it follows one.")},
+{"region.height region.box_x region.box_y region.box_z asteroidfield.height asteroidfield.box_x asteroidfield.box_y asteroidfield.box_z region.shape_height region.shape_box_x "
+ "region.shape_box_y region.shape_box_z asteroidfield.shape_height asteroidfield.shape_box_x asteroidfield.shape_box_y asteroidfield.shape_box_z",
+ L("How far it reaches in this direction from one side to the other.")},
 {"regionyield.yields",
  L("The steps in which a region can hold this resource, from poor to rich.")},
 {"regionyield.yields/name",
