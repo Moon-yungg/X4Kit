@@ -214,12 +214,19 @@ async function saveCharacter(doc: string, changes: Changes): Promise<void> {
 const savers = new Map<string, (doc: string, changes: Changes) => Promise<unknown>>();
 export const registerSaver = (kind: string, save: (doc: string, changes: Changes) => Promise<unknown>) => void savers.set(kind, save);
 
+// The rows a changed list was made from: the host writes only what differs, so that another form that shares them (a ship's
+// variants have one model) keeps what it saved since
+export const basesOf = (doc: string, changes: Changes) => {
+  const { base } = draftOf(doc), rows = Object.keys(changes).filter((k) => base[k]?.rows);
+  return rows.length ? { base: Object.fromEntries(rows.map((k) => [k, base[k]])) } : {};
+};
+
 async function send(doc: string, changes: Changes): Promise<unknown> {
   const own = savers.get(doc.split(":")[0]);
   const at = parseEntityDoc(doc), mission = parseMissionDoc(doc), script = parseScriptDoc(doc);
   if (own) return own(doc, changes);
   else if (script !== null) await saveScript(doc, script, changes);
-  else if (at || mission !== null) await request(at ? "entity.save" : "mission.save", { ...(at ?? { id: mission }), changes, lang: gameLanguage() });
+  else if (at || mission !== null) await request(at ? "entity.save" : "mission.save", { ...(at ? { ...at, ...basesOf(doc, changes) } : { id: mission }), changes, lang: gameLanguage() });
   else if (/^(my)?character:/.test(doc)) await saveCharacter(doc, changes);
   else throw new Error(t("Not saved: X4Kit cannot save \u201C%1\u201D.", doc));
 }
@@ -319,7 +326,7 @@ async function saveNow(docs: string[]): Promise<SaveResult> {
   // several entities go in one request: each file is written once and the game read again once
   const entities = due.filter((d) => parseEntityDoc(d));
   if (entities.length > 1)
-    await attempt(entities, (sent) => request("entity.saveMany", { items: [...sent].map(([doc, changes]) => ({ ...parseEntityDoc(doc)!, changes })), lang: gameLanguage() }));
+    await attempt(entities, (sent) => request("entity.saveMany", { items: [...sent].map(([doc, changes]) => ({ ...parseEntityDoc(doc)!, changes, ...basesOf(doc, changes) })), lang: gameLanguage() }));
   for (const doc of due) if (entities.length < 2 || !entities.includes(doc)) await attempt([doc], (sent) => send(doc, sent.get(doc)!));
   return result;
 }

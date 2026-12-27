@@ -10,7 +10,10 @@
 #include <numbers>
 #include <set>
 
+#include "x4/catalog.h"
+#include "x4/entity.h"
 #include "x4/error.h"
+#include "x4/gamefs.h"
 
 namespace x4 {
 namespace {
@@ -499,7 +502,45 @@ void place_own_motions(const OwnMotions& own, const GltfFile& model, const ShipI
     }
 }
 
-std::string movement_script(const std::string& ware, const std::string& macro, float travel_seconds, float boost_seconds) {
+namespace {
+constexpr std::string_view kFlies = "@player.ship.macro == macro.";
+std::string flies_one_of(const std::vector<std::string>& macros) {
+    std::string out;
+    for (auto& m : macros) out += (out.empty() ? "" : " or ") + std::string(kFlies) + m;
+    return out;
+}
+}  // namespace
+
+void join_movement(EditedFiles& files, const EntityStore& store, const std::string& like, const std::string& macro) {
+    const std::string scripts = "extensions/" + normalize_path(store.project_dir()) + "/md/x4kit_ship_own_";
+    for (auto it = store.game().files().lower_bound(scripts); it != store.game().files().end() && it->first.starts_with(scripts); ++it) {
+        const std::string path = it->first;
+        if (const auto f = files.find(path); f != files.end() && !f->second) continue;  // (it goes)
+        auto doc = std::make_unique<pugi::xml_document>();
+        doc->reset(files.contains(path) ? *files.at(path) : *store.document(path));
+        bool changed = false;
+        for (auto& found : doc->select_nodes("//check_value/@value")) {
+            auto value = found.attribute();
+            const std::string text = value.value();
+            if (!text.starts_with(kFlies)) continue;
+            std::vector<std::string> macros;
+            for (std::size_t at = 0; (at = text.find(kFlies, at)) != text.npos;) {
+                at += kFlies.size();
+                macros.push_back(text.substr(at, text.find(' ', at) - at));
+            }
+            if (flies_one_of(macros) != text) continue;  // (changed by hand)
+            auto named = [&](const std::string& name) { return std::find_if(macros.begin(), macros.end(), [&](auto& m) { return normalize_path(m) == normalize_path(name); }); };
+            if (like.empty() ? named(macro) == macros.end() || macros.size() == 1 : named(like) == macros.end() || named(macro) != macros.end()) continue;
+            if (like.empty()) macros.erase(named(macro));
+            else macros.push_back(macro);
+            value.set_value(flies_one_of(macros).c_str());
+            changed = true;
+        }
+        if (changed) files[path] = std::move(doc);
+    }
+}
+
+std::string movement_script(const std::string& ware, const std::vector<std::string>& macros, float travel_seconds, float boost_seconds) {
     std::string cues;
     // Looks twice a second whether the player's ship is one of these and flies so, plays the way out, waits until it is over, looks
     // for the end, plays the way back, waits again and starts anew. The waits are needed: the game drops a trigger that comes while
@@ -510,7 +551,7 @@ std::string movement_script(const std::string& ware, const std::string& macro, f
         auto play = [&](const char* trigger) { return "<trigger_animation object=\"$Ship\" group=\"'" + group + "'\" trigger=\"" + trigger + "\"/>\n"; };
         cues += "    <cue name=\"" + cue + "\" checkinterval=\"0.5s\" namespace=\"this\">\n"
                 "      <conditions>\n"
-                "        <check_value value=\"@player.ship.macro == macro." + macro + "\"/>\n"
+                "        <check_value value=\"" + flies_one_of(macros) + "\"/>\n"
                 "        <check_value value=\"@player.ship." + running + ".active\"/>\n"
                 "      </conditions>\n"
                 "      <actions>\n"

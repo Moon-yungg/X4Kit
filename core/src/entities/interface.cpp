@@ -56,6 +56,7 @@ const char* place_group(const pugi::xml_node& row) {
 void add_interface_kinds(std::vector<EntityKind>& kinds) {
     EntityKind place;
     place.id = "uiplace";
+    place.no_copy = true;
     place.label = L("Coloured place");
     place.plural = L("Coloured places");
     place.area = "interface";

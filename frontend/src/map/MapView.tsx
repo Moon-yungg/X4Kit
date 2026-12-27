@@ -20,7 +20,7 @@ import { untilReloaded, useWorking } from "../shell/reload";
 import { EntityPicker } from "../entities/EntityPicker";
 import { ClusterRemoval } from "./ClusterRemoval";
 import { SkyPicker } from "./SkyPicker";
-import { NewPlaceDialog } from "./MapDialogs";
+import { CopyPlaceDialog, NewPlaceDialog } from "./MapDialogs";
 import { Button, cx, ErrorState, SearchField, SelectField, Skeleton, IconButton, Toolbar, ToolbarSpacer, toast } from "../ui";
 import { limits, STEPS, stepColour, valueStep, yieldNames, yieldStep } from "./bands";
 import { hexagon, placeSectors, RADIUS, sameCell, snap, toGame, toMap, type Point } from "./hex";
@@ -89,6 +89,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
   const [tool, setTool] = useState<Tool>("");
   const moving = tool === "move";
   const [ghost, setGhost] = useState<Point | null>(null);  // the cell a new cluster would get
+  const [like, setLike] = useState<{ macro: string; name: string } | null>(null);  // the next new cluster is a copy of it
   const [creating, setCreating] = useState<{ at: Point } | { cluster: Cluster } | null>(null);
   const [regionFor, setRegionFor] = useState("");
   const [deleting, setDeleting] = useState<Cluster | null>(null);
@@ -271,7 +272,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
         <IconButton icon={Glyph.Redo} label={t("Redo")} disabled={!steps.redo} onClick={() => redo(kMap)} />
         {galaxy?.editable !== false && <>
           <Button variant={moving ? "primary" : "quiet"} aria-pressed={moving} onClick={() => setTool(moving ? "" : "move")}>{t("Move clusters")}</Button>
-          <Button variant={tool === "cluster" ? "primary" : "quiet"} icon={Glyph.Add} aria-pressed={tool === "cluster"} onClick={() => setTool(tool === "cluster" ? "" : "cluster")}>{t("New cluster")}</Button>
+          <Button variant={tool === "cluster" ? "primary" : "quiet"} icon={Glyph.Add} aria-pressed={tool === "cluster"} onClick={() => (setLike(null), setTool(tool === "cluster" ? "" : "cluster"))}>{t("New cluster")}</Button>
         </>}
         <ToolbarSpacer />
         {(galaxy?.galaxies.length ?? 0) > 0 && (
@@ -333,7 +334,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
           {tool !== "" && (
             <div className="map-hint">
               {moving ? t("Drag a cluster to a free place. Its gates stay connected.")
-                : tool === "cluster" ? t("Click a free place for the new cluster.")
+                : tool === "cluster" ? (like ? t("Click a free place for the new cluster like %1.", like.name) : t("Click a free place for the new cluster."))
                 : t("Click the sector the gate leads to.")}
             </div>
           )}
@@ -360,7 +361,12 @@ export function MapView({ onSave }: { onSave: () => void }) {
               onRegion={() => setRegionFor(current.sector.macro)}
               onNoRegion={(connection) => void change("map.removeRegion", { cluster: current.cluster.macro, connection }, t("The resources were taken out"))}
               onOwnRegion={(connection) => void change<{ id: string }>("map.ownRegion", { cluster: current.cluster.macro, connection }, t("These resources are this sector's own now")).then((r) => r && openDocument(entityDoc("region", r.id)))}
+              onFields={() => void change("map.addFields", { sector: current.sector.macro }, t("The fields are in the sector now"))}
               onSector={() => setCreating({ cluster: current.cluster })}
+              onCopy={(macro, name) => {
+                setLike({ macro, name });
+                setTool("cluster");
+              }}
               onDelete={() => setDeleting(current.cluster)}
               onSky={() => setSkyFor(current.cluster)}
               onRemove={(macro) => {
@@ -402,7 +408,18 @@ export function MapView({ onSave }: { onSave: () => void }) {
             </>
           )}
         </aside>
-        {creating && (
+        {creating && like && "at" in creating && (
+          <CopyPlaceDialog macro={like.macro} name={like.name} onClose={() => setCreating(null)}
+            onCreate={async (place) => {
+              const made = await change<{ sector: string }>("map.copyPlace", { ...place, macro: like.macro, ...toGame(creating.at) }, t("%1 is on the map", place.name));
+              if (!made) return;
+              setCreating(null);
+              setLike(null);
+              setTool("");
+              setSelected(made.sector);
+            }} />
+        )}
+        {creating && !(like && "at" in creating) && (
           <NewPlaceDialog
             title={"at" in creating ? t("New cluster") : t("New sector in %1", creating.cluster.name)}
             sky={"at" in creating ? nearest(creating.at) : undefined}

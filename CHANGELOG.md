@@ -3,6 +3,47 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.20]
+
+- **A place of the map as a template:** "Use sector as template" and "Use cluster as template" on the map make a new cluster from an existing one, at a free place you click. Sky, sunlight,
+  economy, security and resources come along, and if you tick them the stations and the jobs that belong there. The sectors of a cluster stay joined by their superhighways, and highways inside a
+  sector come along. Stations that are one of a kind or part of a story are not copied, and neither are gates: build one next. Not tried in the running game yet, so tell me how it goes.
+  Command line: `map template`, `map copy`.
+
+- **Resources in a new sector can be mined (X4 9.00):** resources you gave a sector stayed empty, because X4 only fills them where the sector also has an asteroid or gas field for them. X4Kit
+  now places the fitting fields when you save a sector's resources, and takes them out with the resources. For a sector you made before, the map and the checks of "My mod" tell you, and "Add the
+  missing fields" on the map puts it right. Try it with a new game first; whether a running save picks the fields up is not known.
+
+The whole kit was checked for changes that get lost, reach something else or leave something behind, by random sequences of changes, copies and resets on the game's data (`x4kit-soak`), and
+area by area.
+
+- **Other mods that load after yours:** their values no longer get into your mod when you save something in the same file, and your earlier changes there stay. If you change something such a
+  mod brings, your mod now loads after it; until now the change had no effect.
+- **Copies of copies** no longer share their places, pads or projectile with the copy they were made from. A copied ship keeps the hangar you gave the original, and nothing stays behind
+  when both are gone.
+- **Two variants of a ship open at once:** saving the second one no longer takes back the places you added in the first.
+- **Closing a comparison table or the research tree** without saving no longer drops the edits of pages that are still open.
+- **Saving while another mod opens** is refused instead of writing into that mod.
+- Resetting a value you added leaves no empty lines in the mod, and saving a value as it is no longer creates files.
+- Two changes in a patch you wrote by hand can be reset together, and your comments in it stay.
+- "Duplicate" is gone from clusters, sectors and coloured places: the copy was one of nothing. New ones are made on the map, also from an existing one.
+- **Map:** a cluster cannot come back to a cell where another one lies by now; a new cluster and its sector have names of their own; taking out a cluster stops when a station of the game was moved into it;
+  a cluster you put back no longer has a sky you deleted meanwhile; the picture of a sky you tried goes with it; a sky you moved and moved back leaves nothing in the mod.
+- **Unpacking** a mod whose later catalog deletes files no longer leaves empty files that stop it from being packed again. Packing into the mod's own folder is refused, and building for one X4 version
+  works with a write-protected `content.xml`.
+- Command line: removing a mod whose files are in use leaves it whole; nothing is written into packed mods; `entity ship <imported> --remove` takes its models and textures along; `motion list` works again.
+- **Imported models:** what copies still use is no longer removed, X4Kit names the copies instead; importing again brings copies up to date; ways in and out of a landing pad follow a pad imported
+  again; a copy moves its parts as the original does and keeps its cockpit.
+- **Texts:** a new description for a copy leaves the original's alone, and the other way round. A text that a menu, a panel or a Lua file of yours names stays when the last page with it goes.
+- **Missions, menus and panels:** a mission's briefing follows when you reword a step's task; removing a menu or panel leaves texts alone that something else still uses; one broken note no longer
+  makes the others disappear with the next save; saving a mission or script as it is writes nothing. "Texts of your mod" counts uses in the whole mod, not only in scripts.
+- A ship of the game that you renamed, took out and put back has its old name in space again, too.
+- **Equipment modifications:** "Reset to game" takes changed extra effects back, too. Until now they stayed changed. One for engines, shields or
+  ships that you took out comes back into its own group.
+- A copy of an imported ship, or of a copy, has a picture in the game's menus.
+- A new sector for a game start takes effect also when the start named a zone (command line and MCP).
+- "As in the game" at a landing pad resets both sides if you move them together. A word typed into a list of tags counts without Enter.
+
 ## [0.9.19]
 
 - **Copying a ship you changed first:** new or moved places and landing pads now belong to the copy, too. Until now it shared them with the original and lost them once you reset

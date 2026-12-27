@@ -51,10 +51,19 @@ text on the project's own page, in the edited language and in English. The page 
 project id modulo 90000, so two mods can meet on one page in rare cases. A text of the project's own that nothing names any more (the game's
 name is back, the entity is gone) is taken out with the same save.
 
+**The project's own view.** Entities, missions and scripts are edited on `GameFs::merge_for_edit`: every other mod's patches first, the project's last, and nobody else's on a
+file of its own. In the game's order (`merge_xml`, what "Game files" lists as steps, and `check`) a mod that loads later would show its values here, and the next save would write
+them into the project. Where a patch changes what a later mod brings, `write_project_files` lets the project load after that one (`content.xml`), unless it waits for the project itself.
+
+**Two forms, one list.** Variants of a ship share their model, so its places are the same list in two forms. A form sends the list with what it was made from (`EntityChange::base`);
+only the rows and cells that differ are written, and what another form saved meanwhile stays.
+
+Places of the map and coloured places of the interface have no copy (`EntityKind::no_copy`).
+
 Duplicating a ship, a module or a piece of equipment gives the copy a macro file of its own
 (`<mod>/<the original's folder>/<new id>_macro.xml`, named in `index/macros.xml`), so its values are its own. The model
-(component) stays shared, unless the project itself changed it (places, landing pads, or a gun's projectile): then the copy gets both as they
-are now in files of its own at once, or resetting the original would take the copy's places away, too. Its picture in the menus is the original's, by an entry in `icons.xml`. Removing the copy takes both out again; so do its name and its picture. The
+(component) stays shared, unless the project itself changed or made it (places, landing pads, or a gun's projectile; a copy of a copy): then the copy gets both as they
+are now in files of its own at once, likewise a hangar X4Kit made for the original, or resetting the original would take the copy's places away, too. Its picture in the menus is the original's, by an entry in `icons.xml`. Removing the copy takes both out again; so do its name and its picture. The
 mod's own files are written whole, not as patches.
 
 A ware's name stands in its macro as well: all 1181 wares of the game with a macro name both alike (the description

@@ -1,4 +1,5 @@
 #include <exception>
+#include <string_view>
 
 #include "check.h"
 
@@ -6,7 +7,7 @@ int main(int argc, char** argv) {
     std::string only = argc > 1 ? argv[1] : "";
     int ran = 0;
     for (auto& c : t::cases()) {
-        if (!only.empty() && only != c.name) continue;
+        if (std::string_view(c.name).find(only) == std::string_view::npos) continue;  // (a name or a part of it)
         ++ran;
         int before = t::failures();
         try {

@@ -45,9 +45,24 @@ void each_text(Menu& m, F&& f) {
     }
 }
 
-std::string once_key(std::string_view mod, std::string_view menu, std::string_view row) {
-    return "$x4kit_" + name_part(mod) + "_" + std::string(menu) + "_" + std::string(row);
+// What a button's cue and its "once" are named by: <menu>_<row>, as saved games know them. Where that is said twice (menu a, row
+// b_c; menu a_b, row c) the later one gets a number
+std::map<std::pair<std::string, std::string>, std::string> button_names(const std::vector<UiMenu>& menus) {
+    std::map<std::pair<std::string, std::string>, std::string> out;
+    std::set<std::string> plain, taken;
+    for (auto& m : menus)
+        for (auto& r : m.rows) plain.insert(m.id + "_" + r.id);
+    for (auto& m : menus)
+        for (auto& r : m.rows) {
+            if (r.type != "button" || r.action != "effects") continue;
+            std::string name = m.id + "_" + r.id;
+            for (int n = 2; taken.contains(name) || (n > 2 && plain.contains(name)); ++n) name = m.id + "_" + r.id + "_" + std::to_string(n);
+            taken.insert(name);
+            out[{m.id, r.id}] = name;
+        }
+    return out;
 }
+std::string once_key(std::string_view mod, const std::string& button) { return "$x4kit_" + name_part(mod) + "_" + button; }
 
 const UiGamePage* game_page(std::string_view id) {
     for (auto& p : ui_game_pages())
@@ -236,6 +251,7 @@ std::vector<Message> check_ui_menu(const UiMenu& m, const EntityStore& store, co
 std::string menu_event_name(std::string_view mod, std::string_view menu) { return "X4Kit_" + name_part(mod) + "_" + std::string(menu); }
 
 std::string menus_lua(std::string_view mod, const std::vector<UiMenu>& menus) {
+    const auto names = button_names(menus);
     std::string out = "local menus = {\n";
     for (auto& m : menus) {
         out += "\t{ name = " + lua_quoted(menu_event_name(mod, m.id)) + ", title = " + lua_text(m.title) + ", width = " + std::to_string(m.width) +
@@ -256,7 +272,7 @@ std::string menus_lua(std::string_view mod, const std::vector<UiMenu>& menus) {
                 else if (r.action == "menu") out += ", action = \"open\", menu = " + lua_quoted(menu_event_name(mod, r.target)) + ", param = { 0, 0 }";
                 else out += ", action = " + lua_quoted(r.action);
                 if (r.action == "effects" && r.cost > 0) out += ", cost = " + number(r.cost);
-                if (r.action == "effects" && r.once) out += ", once = " + lua_quoted(once_key(mod, m.id, r.id));
+                if (r.action == "effects" && r.once) out += ", once = " + lua_quoted(once_key(mod, names.at({m.id, r.id})));
             }
             out += " },\n";
         }
@@ -266,6 +282,7 @@ std::string menus_lua(std::string_view mod, const std::vector<UiMenu>& menus) {
 }
 
 std::string menus_script(std::string_view mod, const std::vector<UiMenu>& menus) {
+    const auto names = button_names(menus);
     pugi::xml_document doc;
     auto script = doc.append_child("mdscript");
     script.append_attribute("name") = ("X4Kit_Menus_" + name_part(mod)).c_str();
@@ -276,13 +293,13 @@ std::string menus_script(std::string_view mod, const std::vector<UiMenu>& menus)
         for (auto& r : m.rows) {
             if (r.type != "button" || r.action != "effects" || r.effects.empty()) continue;
             auto cue = cues.append_child("cue");
-            cue.append_attribute("name") = ("Menu_" + m.id + "_" + r.id).c_str();
+            cue.append_attribute("name") = ("Menu_" + names.at({m.id, r.id})).c_str();
             cue.append_attribute("instantiate") = "true";
             auto conditions = cue.append_child("conditions");
             auto event = conditions.append_child("event_ui_triggered");
             event.append_attribute("screen") = ("'" + menu_event_name(mod, m.id) + "'").c_str();
             event.append_attribute("control") = ("'" + r.id + "'").c_str();
-            const std::string done = "player.entity." + once_key(mod, m.id, r.id);
+            const std::string done = "player.entity." + once_key(mod, names.at({m.id, r.id}));
             // (the page greys such a button out, but two clicks may come before it does)
             if (r.once) conditions.append_child("check_value").append_attribute("value") = ("not " + done + "?").c_str();
             if (r.cost > 0) conditions.append_child("check_value").append_attribute("value") = ("player.money ge " + number(r.cost) + "Cr").c_str();
@@ -332,6 +349,9 @@ void write_menus(const EntityStore& store, const GameFs& base, const std::filesy
     for (auto* rel : {kLuaFile, kScriptFile})
         if (const auto disk = project / rel; std::filesystem::exists(disk) && !untouched(read_file(disk)))
             throw MessageError({L("%1 was changed by hand: X4Kit would overwrite that. Rename the file to keep it, then save again."), {rel}});
+    std::set<std::string> read;
+    for (auto& m : before) read.insert(m.id);
+    refuse_unread_notes(project, "menus", read);
     // (a mod unpacked from its build has the made files, not what they were made from: they would be lost)
     if (before.empty() && std::filesystem::exists(project / kLuaFile))
         throw MessageError({L("%1 has menus of this mod, but %2, from which they were made, is missing: X4Kit would lose them. Copy that folder from the mod's project, or remove the file."), {kLuaFile, ".x4kit/menus"}});
@@ -342,10 +362,9 @@ void write_menus(const EntityStore& store, const GameFs& base, const std::filesy
         if (const auto problems = Schema::load(base, "libraries/md.xsd")->validate(parsed->document_element(), 1); !problems.empty())
             throw Error("the menus' mission script would not load: " + problems[0].path + ": " + problems[0].message);
     }
-    const DocumentSource documents = [&](const std::string& path, bool with) { return store.document(path, with); };
     auto gone = texts_of(before);
     for (auto& t : texts_of(menus)) gone.erase(t);
-    drop_texts(texts, documents, project, gone);
+    drop_texts(texts, store, project, gone, "menus");
     FileSet set;  // everything takes effect together, or nothing does
     std::vector<std::filesystem::path> emptied;
     auto put = [&](const std::filesystem::path& rel, const std::string& text) {

@@ -45,7 +45,7 @@ area and is changed on the map.
 
 Sectors inside a cluster are drawn evenly around its centre: their real distances differ by orders of magnitude.
 
-`map.addCluster | addSector | addGate | addRegion | ownRegion | removeRegion` change it (`entity.remove` takes out a
+`map.addCluster | copyPlace | addSector | addGate | addRegion | ownRegion | removeRegion` change it (`entity.remove` takes out a
 `gate`, `sector` or `cluster`). `map.get {lang}` gives `{clusters:[{connection, macro, name, x, z, sectors:[{macro, name, x, z, sunlight, economy,
 security, owner, stations:[{id, owner, type}], resources:[{ware, yield, region}]}]}], links:[{from, to, highway}], factions:[{id, name,
 color}], notes[], clashes[]}`. `clashes`: clusters of mods on top of each other, marked on the map ([REPORTS.md](REPORTS.md)).
@@ -81,6 +81,34 @@ most, as in the game.
 Taking a cluster out takes its sectors, gates (both ends), index entries, defaults and the mod's own stations there; it
 is refused while a station of the game stands there. A connection of the game can be taken out (its gates stay, dead)
 and put back in "My mod". "Change it only here" gives one place of a resource region its own copy of the definition.
+
+### Resources need a field
+
+Since 9.00 a `resourcearea` says what and how much, but it is only filled where a region (`region_definitions.xml`, placed in the cluster, nearest to the sector) holds the same ware: an `asteroid`
+whose group in `regionobjectgroups.xml` has that `resource`, or a `nebula` with it in `resources`. Evidence: in the game all 262 pairs of sector and ware have such a region; X4.exe logs "Could not place
+resource area for resource '%s' ... are there no compatible regions?", "No overlap between %s resource area at %s and any compatible region" and "No yield density in overlap ...". A user's mod with
+five wares and no region had miners that never filled their hold.
+
+So saving a sector's resources places the game's own `p1_40km_*_field` for each ware that has none (`settle_fields`, `<mod>_field<n>` in the cluster's macro): 40 to 130 km from the middle, away from zones and
+other fields, inside `resourcebounds` where the sector has one (in its middle when it is smaller). They go with the last resource they hold. Scrap has no field that fits everywhere: that is only told.
+`resources_without_field` finds sectors without (map, checks of "My mod", CLI `map fields`). **Not tried in the running game.**
+
+### Using a place as a template
+
+"Use sector as template" and "Use cluster as template" on the map (`copy_place`, CLI `map template` / `map copy`, host `map.template` / `map.copyPlace`) make a new cluster on a free cell from a
+cluster with all its sectors, or from one sector.
+
+- Sectors, zones, the highways in a sector (`zonehighways.xml`) and the superhighways between them (`sechighways.xml`) are copied as they are, geometry included, into the mod's files. Every
+  macro of the game has its cluster in its name (`Zone001_Cluster_01_Sector002_macro`): the new cluster's takes its place in names, references and paths. A name without it gets the new one in front.
+- Gates (`ref="gates"` in a zone) are left out, their zone stays: the other end leads to the original. From a single sector the ends of superhighways are left out, too.
+- `mapdefaults.xml`: each dataset is copied but for name and description; the planet of a sector only where the new cluster has it. Untick "Sunlight, economy and security" and `area` and `access`
+  stay behind, "Resources" and `resourceareas`, `resourcebounds` and the regions placed in the cluster do.
+- Stations (`god.xml`) and jobs (`jobs.xml`) whose `location` names the place or one of its zones, only when asked for. A station stays where it is when its design is used by no other station of the
+  game, when it is the player's or a headquarters, belongs to one game start, or has `startactive="false"` (a script turns on the game's own, never a copy). The same goes for jobs. What a script does
+  to a station by its id, e.g. blueprints it sells, the copy does not get. Objects, `products` and `globalregion_<sector>` definitions are not copied.
+
+Removing such a sector takes its jobs, highways and the superhighways that ended in it. Checked offline over 18 clusters and sectors of the game and its DLCs: every reference and path resolves, the
+map reads without a note, and removing them leaves nothing. **Not tried in the running game.**
 
 ### Deleting a cluster
 

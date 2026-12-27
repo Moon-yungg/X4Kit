@@ -40,6 +40,7 @@ EntityKind place(const char* id, const char* label, const char* plural, const ch
     k.label = label;
     k.plural = plural;
     k.area = "universe";
+    k.no_copy = true;
     k.glyph = glyph;
     k.file = "libraries/mapdefaults.xml";
     k.rows = "/defaults/dataset";
@@ -288,6 +289,7 @@ void add_universe_kinds(std::vector<EntityKind>& kinds) {
     // the map moves these; no area: the navigator does not list them
     EntityKind at;
     at.id = "clusterposition";
+    at.no_copy = true;
     at.label = L("Position on the map");
     at.plural = L("Positions on the map");
     at.glyph = "Group";
@@ -307,6 +309,7 @@ void add_universe_kinds(std::vector<EntityKind>& kinds) {
     // gates: made and taken out on the map
     EntityKind gate;
     gate.id = "gate";
+    gate.no_copy = true;
     gate.label = L("Gate");
     gate.plural = L("Gates");
     gate.glyph = "Planet";

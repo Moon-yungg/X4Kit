@@ -533,7 +533,7 @@ int do_import(const CommandLine& a, const x4::GameFs& fs) {
     if (a.has("max-texture")) c.max_texture = static_cast<std::uint32_t>(std::clamp(std::atoi(option(a, "max-texture").c_str()), 4, 8192));
     const auto mod = x4::parse_extension(a.projects[0]).dir;
     const auto documents = documents_of(a, fs);
-    auto out = x4::place_character(documents, mod, c.place, x4::kEnglish, &r.actor);
+    auto out = x4::place_character(documents, mod, c.place, x4::kEnglish, &r.actor, a.projects[0]);
     x4::add_character_files(out, documents, mod, r, model, c);
     for (auto& f : x4::write_character(fs, a.projects[0], out, c)) std::cout << "wrote " << f << "\n";
     for (auto& n : out.notes) std::cout << "note: " << n.str() << "\n";
@@ -608,7 +608,7 @@ int do_look(const CommandLine& a, const x4::GameFs& fs) {  // set, reset, duplic
         c.place.random_name = !a.has("named");
         c.place.groups = values(a, "group");
         c.place.look = look;
-        const auto out = x4::place_character(documents, x4::parse_extension(a.projects[0]).dir, c.place, x4::kEnglish);
+        const auto out = x4::place_character(documents, x4::parse_extension(a.projects[0]).dir, c.place, x4::kEnglish, nullptr, a.projects[0]);
         for (auto& f : x4::write_character(fs, a.projects[0], out, c)) std::cout << "wrote " << f << "\n";
         std::cout << "new character " << x4::character_macro(c.place.id) << "\n";
         return 0;

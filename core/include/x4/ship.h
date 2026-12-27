@@ -273,8 +273,12 @@ ShipFit fit_ship(const GltfFile& model, const ShipTemplate& like, const ShipImpo
 // the room ships need at a bare pad's landing place and on their way to it and from it
 std::vector<ShellZone> pad_zones(const ShipFit& fit, const ShipTemplate& like);
 
-// The mission script that plays Travel and Boost parts of the ship `macro`, `seconds` one way (0: has none); empty without both
-std::string movement_script(const std::string& ware, const std::string& macro, float travel_seconds, float boost_seconds);
+// The mission script that plays Travel and Boost parts, `seconds` one way (0: has none); empty without both
+// `macros`: every ship on the model, copies included
+std::string movement_script(const std::string& ware, const std::vector<std::string>& macros, float travel_seconds, float boost_seconds);
+// A copy of a ship with such a script moves only when the script names it, too: `macro` beside `like` in the project's scripts;
+// `like` empty: `macro` out of them, for a copy that is removed. `files`: as EntityStore::duplicate and remove give them
+void join_movement(EditedFiles& files, const EntityStore& store, const std::string& like, const std::string& macro);
 inline constexpr const char* kMoveGroup = "x4kit_";  // + "travel", "boost", "script": the connection group a script names
 
 // where a point the model places itself (an empty node named like the connection, at `model` in the file's own space)

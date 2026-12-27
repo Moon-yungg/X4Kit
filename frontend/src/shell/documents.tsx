@@ -81,8 +81,8 @@ export async function saveAll(): Promise<boolean> {
 }
 
 let ask: ((doc: string) => void) | null = null;
-// what closing a tab would lose: a table's edits that no form of their own holds open
-const lost = (doc: string) => (parseTableDoc(doc) === null && doc !== kResearchTree ? draftsOf(doc) : draftsOf(doc).filter((d) => !dockApi()?.getPanel(d)));
+// what closing a tab would lose: of a page over many entities (a table) the edits that no form of their own holds open
+const lost = (doc: string) => draftsOf(doc).filter((d) => d === doc || !dockApi()?.getPanel(d));
 const isUnfinished = (doc: string) => unfinishedDocs().includes(doc);
 export async function requestClose(doc: string) {
   commitTyping();
@@ -97,7 +97,7 @@ export function CloseDialog() {
   if (!doc) return null;
   const form = isUnfinished(doc);  // an import: there is nothing yet that could be saved
   const close = () => {
-    lost(doc).concat(doc).forEach(discard);
+    lost(doc).concat(form ? doc : []).forEach(discard);
     closeDocument(doc);
     setDoc("");
   };
@@ -108,7 +108,7 @@ export function CloseDialog() {
           <Button disabled={saving} onClick={() => setDoc("")}>{t("Cancel")}</Button>
           <Button variant="danger" disabled={saving} onClick={close}>{t("Discard")}</Button>
           {/* (what fails says why; the page stays open with its edits) */}
-          {!form && <Button variant="primary" disabled={saving} onClick={() => void saveDocument(doc).then((ok) => (ok && !lost(doc).length && closeDocument(doc), setDoc("")))}>{t("Save")}</Button>}
+          {!form && <Button variant="primary" disabled={saving} onClick={() => void saveDocuments(lost(doc)).then((ok) => (ok && !lost(doc).length && closeDocument(doc), setDoc("")))}>{t("Save")}</Button>}
         </>
       }>
       <p>{form ? t("What you filled in here is not in your mod yet. Closed, it is lost.") : t("Without saving, your edits are lost.")}</p>

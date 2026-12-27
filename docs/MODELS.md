@@ -216,7 +216,9 @@ Whether the game takes such a floor, and whether people come, **only the running
 - `--keep-cockpit` ("Keep the template's cockpit"): an own S/M ship keeps seat, controls, screens and canopy of the template;
   it was and is without them otherwise.
 - Removing a bridge gives the ships that chose it the game's again (a ship of the mod's own: the template's); removing a
-  cockpit gives its ships back their component.
+  cockpit gives its ships back their component. A module, weapon or cockpit that a copy still uses stays: the removal names the copies.
+- Importing again keeps the template (SHIPS.md, "Importing again"); landing pads may change it: the copies made for ships' own ways in and out are built
+  anew on the new pad, and what it has no landing place for any more goes, with a word about it.
 
 ### A look around inside
 

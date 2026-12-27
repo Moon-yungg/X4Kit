@@ -172,6 +172,56 @@ TEST(install_and_uninstall_touch_only_their_own) {
     CHECK_THROWS(x4::uninstall_extension(t.path / "ext", "inst_mod"));
 }
 
+#ifdef _WIN32
+// a running game holds the catalogs: the mod stays whole and can be taken out later
+TEST(uninstall_takes_out_all_or_nothing) {
+    TempDir t;
+    put(t.path / "m" / "content.xml", "<content id='m'/>");
+    put(t.path / "m" / "md" / "x.xml", "<mdscript name='x'/>");
+    x4::install_extension(x4::pack_project(t.path / "m", t.path / "out").folder, t.path / "ext");
+    {
+        std::ifstream held(t.path / "ext" / "m" / "ext_01.dat", std::ios::binary);
+        CHECK_THROWS(x4::uninstall_extension(t.path / "ext", "m"));
+        for (auto name : {"content.xml", "ext_01.cat", ".x4kit-build"}) CHECK(std::filesystem::exists(t.path / "ext" / "m" / name));
+    }
+    x4::uninstall_extension(t.path / "ext", "m");
+    CHECK(std::filesystem::is_empty(t.path / "ext"));
+}
+#endif
+
+// an empty entry of a catalog takes a file away; it is no empty file
+TEST(unpack_leaves_out_what_the_mod_takes_away) {
+    TempDir t;
+    put(t.path / "p" / "content.xml", "<content id='p'/>");
+    put(t.path / "a.xml", "<a/>");
+    put(t.path / "empty", "");
+    x4::write_catalog(t.path / "p" / "ext_01.cat", {{"md/a.xml", t.path / "a.xml"}, {"md/b.xml", t.path / "a.xml"}});
+    x4::write_catalog(t.path / "p" / "ext_02.cat", {{"MD/A.xml", t.path / "empty"}});
+    x4::write_catalog(t.path / "p" / "subst_01.cat", {{"libraries/jobs.xml", t.path / "empty"}});
+    const auto r = x4::unpack_extension(t.path / "p", t.path / "work");
+    CHECK_EQ(r.ext + r.subst, std::size_t(1));
+    CHECK(!std::filesystem::exists(t.path / "work" / "md" / "a.xml"));
+    CHECK(!std::filesystem::exists(t.path / "work" / "subst"));
+    CHECK_EQ(r.notes.size(), std::size_t(1));
+    CHECK_EQ(x4::pack_project(t.path / "work", t.path / "out").ext, std::size_t(1));
+}
+
+TEST(pack_stays_out_of_the_project_and_takes_a_protected_one) {
+    TempDir t;
+    const auto m = t.path / "m";
+    put(m / "content.xml", "<content id='m'/>");
+    put(m / "assets" / "a-hull.jcs", "x");
+    CHECK_THROWS(x4::pack_project(m, m / "build"));
+    CHECK(!std::filesystem::exists(m / "build"));
+    CHECK_EQ(x4::pack_project(m, m / ".build").ext, std::size_t(1));  // (dot folders are no part of the mod)
+    x4::require_unpacked(m);
+    CHECK_THROWS(x4::require_unpacked(m / ".build" / "m"));
+    std::filesystem::permissions(m / "content.xml", std::filesystem::perms::owner_write, std::filesystem::perm_options::remove);
+    x4::pack_project(m, t.path / "out", 900);  // (writes the version into its copy of content.xml)
+    CHECK(x4::parse_extension(t.path / "out" / "m").dependencies.size() == 1);
+    std::filesystem::permissions(m / "content.xml", std::filesystem::perms::owner_write, std::filesystem::perm_options::add);
+}
+
 TEST(unpack_gives_the_project_pack_made) {
     auto root = std::filesystem::temp_directory_path() / "x4kit-unpack";
     std::filesystem::remove_all(root);

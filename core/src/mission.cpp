@@ -978,7 +978,7 @@ std::shared_ptr<const pugi::xml_document> MissionStore::document(const std::stri
         std::lock_guard lock(mutex_);
         if (auto it = documents_.find(key); it != documents_.end()) return it->second;
     }
-    std::shared_ptr<const pugi::xml_document> doc = std::move((key.second ? *game_ : *base_).merge_xml(key.first).doc);
+    std::shared_ptr<const pugi::xml_document> doc = (key.second ? *game_ : *base_).merge_for_edit(key.first);
     std::lock_guard lock(mutex_);
     return documents_.emplace(key, doc).first->second;
 }
@@ -1007,7 +1007,7 @@ const MissionScan& MissionStore::scan(const std::string& path) const {
     }
     MissionScan s;
     try {
-        auto doc = (own ? *game_ : *base_).merge_xml(path).doc;
+        auto doc = (own ? *game_ : *base_).merge_for_edit(path);
         auto root = doc->document_element();
         if (std::string_view(root.name()) == "mdscript") {
             s.script = root.attribute("name").value();
@@ -1164,7 +1164,7 @@ const std::set<TextKey>& MissionStore::changed_texts() const {
             const auto file = TextDb::path_for(l);
             if (!touched(file) || only_new_pages(file)) continue;
             TextDb now, before;  // (the documents are not kept: 20 MB each, for every language the mod speaks)
-            now.add(*game_->merge_xml(file).doc);
+            now.add(*game_->merge_for_edit(file));
             before.add(*base_->merge_xml(file).doc);
             for (auto& [k, raw] : now.texts())
                 if (auto old = before.raw(k); old && *old != raw) out.insert(k);
@@ -1431,7 +1431,7 @@ void MissionStore::restructure(EditedFiles& files, const std::string& path, cons
         auto library = [&](const char* file) { return game_->find(file) ? document(file) : nullptr; };
         auto wares = library("libraries/wares.xml"), factions = library("libraries/factions.xml"), places = library("libraries/mapdefaults.xml");
         Things things(wares.get(), factions.get(), places.get());
-        BlockMaker make{&things, [&](const std::string& t) { return write_project_text(files, source, project_, {}, escape_text(t), lang); }, {}};
+        BlockMaker make{&things, [&](const std::string& t) { return write_project_text(files, source, project_, {}, escape_text(t), lang, game_.get()); }, {}};
         if (block.needs_mission) {
             // the mission of the nearest cue around that names one, else the only one the script has
             auto named = [](const pugi::xml_node& within, const char* deep) {
@@ -1595,7 +1595,7 @@ EditedFiles MissionStore::create(const NewMission& mission, int lang) const {
     auto library = [&](const char* file) { return game_->find(file) ? document(file) : nullptr; };
     auto wares = library("libraries/wares.xml"), factions = library("libraries/factions.xml"), places = library("libraries/mapdefaults.xml");
     Things things(wares.get(), factions.get(), places.get());
-    BlockMaker make{&things, [&](const std::string& t) { return write_project_text(files, source, project_, {}, escape_text(t), lang); }, "Start"};
+    BlockMaker make{&things, [&](const std::string& t) { return write_project_text(files, source, project_, {}, escape_text(t), lang, game_.get()); }, "Start"};
     // the script's name must be the only one of its kind among all mods: it carries the project's
     std::string script = "X4K_";
     for (char c : project_ + "_" + mission.file) script += is_word(c) ? c : '_';
@@ -1647,6 +1647,43 @@ void MissionStore::change(EditedFiles& files, const std::string& path, const std
     for (auto& x : doc.select_nodes("//@*[contains(., '{')]"))
         if (std::string_view(x.attribute().name()) != "comment")
             for (auto& t : text_tokens(x.attribute().value())) ++uses["{" + std::to_string(t.key.page) + "," + std::to_string(t.key.id) + "}"];
+    std::optional<TextUses> elsewhere;  // the same in the mod's other files, menus and panels
+    std::optional<std::uint32_t> own_page;  // (asked at the first text: it needs the game's texts, 20 MB)
+    // In a mission made here the briefing names every step's $Task once more, and a pause shows it as its objective: they
+    // follow it, unless they say something else or are changed themselves
+    struct Follower {
+        pugi::xml_attribute task, copy;
+        std::string was;
+    };
+    std::vector<Follower> followers;
+    std::map<std::string, std::string> shown;  // key of a change -> the text its place names now
+    {
+        std::vector<pugi::xml_attribute> edited;
+        for (auto& c : changes)
+            if (auto p = parse_place(c.key))
+                if (auto a = find_place(cues, *p).attribute(p->attr.c_str())) {
+                    edited.push_back(a);
+                    const auto tokens = text_tokens(a.value());
+                    if (p->index < tokens.size()) shown[c.key] = "{" + std::to_string(tokens[p->index].key.page) + "," + std::to_string(tokens[p->index].key.id) + "}";
+                }
+        const auto start = own ? doc.document_element().child("cues").find_child_by_attribute("cue", "comment", "x4kit:mission") : pugi::xml_node();
+        if (start) {
+            auto steps = start.select_nodes(".//cue[starts-with(@comment, 'x4kit:step:')]");
+            steps.sort();  // (in this order relink_mission numbers them)
+            int number = 0;
+            for (auto& x : steps) {
+                ++number;
+                const auto task = x.node().select_node("actions/set_value[@name='$Task']/@exact").attribute();
+                auto add = [&](const pugi::xml_attribute& copy) {
+                    if (task && copy && std::string_view(copy.value()) == task.value() && std::none_of(edited.begin(), edited.end(), [&](auto& at) { return at == copy; }))
+                        followers.push_back({task, copy, task.value()});
+                };
+                for (auto& o : start.select_nodes(".//create_offer/briefing/objective"))
+                    if (o.node().attribute("step").as_int() == number) add(o.node().attribute("customaction"));
+                for (auto& o : x.node().select_nodes("actions/set_objective[@action='objective.wait']/@text")) add(o.attribute());
+            }
+        }
+    }
     std::map<std::string, std::string> written;  // new readable text -> its reference: one text for all places set alike
 
     // Of several numbers in one expression the last goes first: one set to 0 or 1 is no longer counted among them, and
@@ -1708,7 +1745,6 @@ void MissionStore::change(EditedFiles& files, const std::string& path, const std
         if (!now) throw Error(c.key + " is not in this script");
         if (c.was && *c.was != now->text) refuse("was changed in the meantime");
         auto attr = n.attribute(p->attr.c_str());
-        script_changed = true;
         std::string value(c.text);
         // one literal of the expression is exchanged, or the whole of it
         const std::string whole = attr.value();
@@ -1732,16 +1768,32 @@ void MissionStore::change(EditedFiles& files, const std::string& path, const std
                 if (as_reference.size() == 1 && as_reference[0].len == value.size()) next = value;
                 else {
                     if (trim(value).empty()) refuse("is empty");
+                    if (value == now->display) continue;
                     auto& known = written[value];
                     if (known.empty()) {
                         auto current = "{" + std::to_string(token.key.page) + "," + std::to_string(token.key.id) + "}";
-                        const auto same = std::count_if(changes.begin(), changes.end(), [&](auto& o) { return o.text == c.text; });
-                        if (uses[current] > same) current.clear();
-                        known = write_project_text(files, source, project_, current, escape_text(value), lang);
+                        bool shared = false;
+                        if (!own_page) own_page = project_text_page(source, project_);
+                        if (token.key.page == *own_page) {
+                            std::set<std::string> same;  // the places that name it and get the same words
+                            for (auto& o : changes)
+                                if (auto at = shown.find(o.key); o.text == c.text && at != shown.end() && at->second == current) same.insert(o.key);
+                            auto count = static_cast<int>(same.size());
+                            for (auto& f : followers)
+                                for (auto& key : same) {
+                                    const auto at = parse_place(key);
+                                    count += find_place(cues, *at).attribute(at->attr.c_str()) == f.task;
+                                }
+                            if (!elsewhere) elsewhere = project_text_uses(*game_, project_, {path});
+                            shared = uses[current] > count || elsewhere->contains(token.key);
+                        }
+                        known = change_project_text(files, source, *game_, project_, current, escape_text(value), lang, shared);
                     }
                     next = known;  // (as {page,id} also where the script wrote readtext: EntityStore::unused_texts looks for it)
                 }
+                if (raw.compare(token.pos, token.len, next) == 0) continue;
                 attr.set_value((raw.substr(0, token.pos) + next + raw.substr(token.pos + token.len)).c_str());
+                script_changed = true;
                 continue;
             }
             case MissionValueType::Number:
@@ -1784,8 +1836,13 @@ void MissionStore::change(EditedFiles& files, const std::string& path, const std
                 if (value.empty()) refuse("is empty");
                 check_expression(value);
         }
-        if (trim(std::string_view(whole).substr(from, length)) != value) attr.set_value((whole.substr(0, from) + value + whole.substr(from + length)).c_str());
+        if (trim(std::string_view(whole).substr(from, length)) != value) {
+            attr.set_value((whole.substr(0, from) + value + whole.substr(from + length)).c_str());
+            script_changed = true;
+        }
     }
+    for (auto& f : followers)
+        if (f.was != f.task.value()) f.copy.set_value(f.task.value());
     // (an own script is written whole: touched for nothing it would only be formatted anew)
     if (!script_changed && fresh) files.erase(path);
 }

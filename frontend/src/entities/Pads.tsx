@@ -7,7 +7,7 @@ import type { ModelScene } from "../modelScene";
 import { Button, Checkbox, cx, formatDecimal, IconButton, Picker, Select, Skeleton } from "../ui";
 import { FoldHead, useFold } from "./Fold";
 import { AngleFields, SpotFields } from "./Mounts";
-import { placed, type Point } from "./mountRows";
+import { partnerOf, placed, type Point } from "./mountRows";
 import { sameValue, textValue, type Row, type Value } from "./model";
 import { baysOf, canPoint, forAll, hasOwnWays, hasSize, isOwnPad, kNewHangar, keyParts, lookOf, movedTo, padAt, padsAt, padsFor, padSizes, pointAdded, pointRemoved, slotOf, spacesOf, waysOf, withPath, withPathOf, withWays, type Pad, type PadSize, type PointKey, type Ways } from "./padRows";
 import { useViewState } from "../services/viewState";
@@ -229,14 +229,16 @@ export function Pads({ state: p, scene, onAdd }: { state: PadState; scene: Model
                   {high > kRises && <span className="ui-glyph mount-oversized" aria-hidden>{glyph(Glyph.Warning)}</span>}
                   {pad && !pad.seen && <span className="form-note" data-unseen title={t("This pad has no shape of its own, in the game neither: it belongs into an opening of the hull. In the 3D view of the ship a frame shows where ships stand.")}>{t("Invisible")}</span>}
                   <span className="form-note">{pad ? (pad.own ? `${inside(pad)}, ${padTitle(pad)}` : inside(pad)) : r.macro?.text}</span>
-                  {isOwnPad(r) && <IconButton icon={Glyph.Delete} label={t("Remove this place")} onClick={(e) => {
+                  {isOwnPad(r) && <IconButton icon={Glyph.Delete} label={t("Remove this place")} disabled={!pads.length} onClick={(e) => {
                     e.stopPropagation();
                     p.put(rows.filter((x) => x !== r));
                     if (on) p.setSelected("");
                   }} />}
                   {changed(r) && !isOwnPad(r) && <IconButton icon={Glyph.Reset} label={t("As in the game")} onClick={(e) => {
                     e.stopPropagation();
-                    p.put(rows.map((x) => (x === r ? gameRow(r)! : x)));
+                    // (moved together, back together: the twin is the one it has in the game)
+                    const g = gameRow(r)!, other = both ? partnerOf(g, docks.game?.rows ?? []) : undefined, back = new Set([nameOf(r), other && nameOf(other)]);
+                    p.put(rows.map((x) => (back.has(nameOf(x)) ? gameRow(x) ?? x : x)));
                   }} />}
                 </div>
                 {high > kRises && (

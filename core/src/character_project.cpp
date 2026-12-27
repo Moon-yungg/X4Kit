@@ -85,7 +85,9 @@ void take_back(EditedFiles& files, const CharacterDocuments& documents, const st
         bool ours = false;
         for (auto x : properties.child("models").children("model")) ours |= lower(x.attribute("ref").value()) == ref;
         if (!ours) continue;
-        const auto original = find_macro_node(base, m.attribute("name").value()).child("properties");
+        const auto was = find_macro_node(base, m.attribute("name").value());
+        if (!was) continue;  // (a variant of the project's own: it chose that model itself)
+        const auto original = was.child("properties");
         for (auto part : kHeadParts) restore_child(properties, original, part);
         restore_child(properties, original, "models");
     }
@@ -96,6 +98,24 @@ void take_back(EditedFiles& files, const CharacterDocuments& documents, const st
             if (macro == s.attribute("macro").value()) g.remove_child(s);
             s = next;
         }
+}
+
+// a name's text out of the project's files `languages`: the character no longer has it
+void take_back_name(EditedFiles& files, const CharacterDocuments& documents, const std::string& reference, const std::vector<std::string>& languages) {
+    const auto name = parse_text_ref(reference);
+    if (!name) return;
+    const std::string page_id = std::to_string(name->page), text_id = std::to_string(name->id);
+    for (auto& path : languages) {
+        // a page of the game, or a text that was there without the mod, is not the character's
+        const auto game = document_or_empty(documents, path, false), now = document_or_empty(documents, path, true);
+        if (game->document_element().find_child_by_attribute("page", "id", page_id.c_str())) continue;
+        // (a language the text is not in stays as it is)
+        if (!now->document_element().find_child_by_attribute("page", "id", page_id.c_str()).find_child_by_attribute("t", "id", text_id.c_str())) continue;
+        auto root = editable_document(files, documents, path).document_element();
+        auto page = root.find_child_by_attribute("page", "id", page_id.c_str());
+        page.remove_child(page.find_child_by_attribute("t", "id", text_id.c_str()));
+        if (page && !page.child("t")) root.remove_child(page);
+    }
 }
 
 void take_back_materials(EditedFiles& files, const CharacterDocuments& documents, const std::string& id) {
@@ -158,6 +178,14 @@ std::string file_name(const std::filesystem::path& p) {
     return {s.begin(), s.end()};
 }
 
+std::vector<std::string> text_files(const std::filesystem::path& project) {
+    std::vector<std::string> out;
+    std::error_code ec;
+    for (auto& e : std::filesystem::directory_iterator(project / "t", ec))
+        if (const auto name = file_name(e.path()); name.ends_with(".xml")) out.push_back("t/" + name);
+    return out;
+}
+
 // the files an import of `id` makes, as they stand in the project
 std::vector<std::filesystem::path> own_files(const std::filesystem::path& project, const std::string& id) {
     std::vector<std::filesystem::path> out;
@@ -207,7 +235,7 @@ std::optional<ProjectCharacter> project_character(const std::filesystem::path& p
 }
 
 CharacterFiles place_character(const CharacterDocuments& documents, const std::string& mod, const CharacterPlacement& place,
-                               int lang, const XacActor* actor) {
+                               int lang, const XacActor* actor, const std::filesystem::path& project) {
     check_ids(mod, place.id);
     CharacterFiles out;
     const std::string macro = character_macro(place.id), ref = model_ref(mod, place.id);
@@ -301,6 +329,8 @@ CharacterFiles place_character(const CharacterDocuments& documents, const std::s
         identification.attribute("name") =
             write_project_text(out.documents, documents, mod, name, escape_text(place.title.empty() ? place.id : place.title), lang).c_str();
 
+    if (place.random_name) take_back_name(out.documents, documents, name, project.empty() ? std::vector<std::string>{TextDb::path_for(lang), TextDb::path_for(kEnglish)} : text_files(project));
+
     std::string other_animations;
     for (auto& wanted : place.replace) {
         auto node = find_macro_node(root, wanted);
@@ -322,7 +352,10 @@ CharacterFiles place_character(const CharacterDocuments& documents, const std::s
     }
     if (!other_animations.empty())
         out.notes.push_back({L("These NPCs move with other animations than the one your model was made for: %1"), {other_animations}});
-    root.append_copy(m);
+    // (before the project's variants of it, as the game's files have a base before what is based on it)
+    const auto variant = root.find_child([&](pugi::xml_node x) { return lower(x.attribute("ref").value()) == macro; });
+    if (variant) root.insert_copy_before(m, variant);
+    else root.append_copy(m);
 
     auto groups = out.documents[kGroups]->document_element();
     for (auto& wanted : place.groups) {
@@ -339,23 +372,21 @@ EditedFiles remove_character(const CharacterDocuments& documents, const std::str
     EditedFiles files;
     const auto macros = documents(kMacros, true);
     const auto own = find_macro_node(macros->document_element(), character_macro(id));
-    const auto name = parse_text_ref(own.child("properties").child("identification").attribute("name").value());
-    std::error_code ec;
-    if (name && !project.empty())
-        for (auto& e : std::filesystem::directory_iterator(project / "t", ec)) {
-            const std::string path = "t/" + file_name(e.path());
-            if (!path.ends_with(".xml")) continue;
-            const std::string page_id = std::to_string(name->page), text_id = std::to_string(name->id);
-            // a page of the game, or a text that was there without the mod, is not the character's
-            const auto game = document_or_empty(documents, path, false), now = document_or_empty(documents, path, true);
-            if (game->document_element().find_child_by_attribute("page", "id", page_id.c_str())) continue;
-            // (a language the text is not in stays as it is)
-            if (!now->document_element().find_child_by_attribute("page", "id", page_id.c_str()).find_child_by_attribute("t", "id", text_id.c_str())) continue;
-            auto root = editable_document(files, documents, path).document_element();
-            auto page = root.find_child_by_attribute("page", "id", page_id.c_str());
-            page.remove_child(page.find_child_by_attribute("t", "id", text_id.c_str()));
-            if (page && !page.child("t")) root.remove_child(page);
+    if (!project.empty()) {
+        // (the game's own that wear it get their looks back)
+        const auto game = documents(kMacros, false);
+        const std::string macro = character_macro(id), ref = lower(model_ref(mod, id));
+        std::string users;
+        for (auto m : macros->document_element().children("macro")) {
+            const std::string user = m.attribute("name").value();
+            if (lower(user) == macro || find_macro_node(game->document_element(), user)) continue;
+            bool uses = lower(m.attribute("ref").value()) == macro;
+            for (auto& x : m.select_nodes("properties/models//@ref")) uses |= lower(x.attribute().value()) == ref;
+            if (uses) users += (users.empty() ? "" : ", ") + user;
         }
+        if (!users.empty()) throw MessageError({L("The model is still in use: %1. Remove those first."), {users}});
+        take_back_name(files, documents, own.child("properties").child("identification").attribute("name").value(), text_files(project));
+    }
     take_back(files, documents, mod, id);
     take_back_materials(files, documents, id);
     return files;

@@ -254,3 +254,15 @@ it("knows forms that are not finished, and what the open mod holds", () => {
   expect(gone).toHaveBeenCalledOnce();
   expect(unfinishedDocs()).toEqual([]);
 });
+
+it("says of a changed list what it was made from", async () => {
+  const doc = entityDoc("ship", "ship_a"), other = entityDoc("ship", "ship_b");
+  const rows = (...names: string[]) => ({ text: "", rows: names.map((name) => ({ name: v(name) })) });
+  for (const d of [doc, other]) setField(d, "mounts", rows("a", "b"), rows("a")), setField(d, "hull", v("2"), v("1"));
+  await saveDrafts([doc, other]);
+  setField(doc, "mounts", rows("a", "c"), rows("a", "b"));
+  await saveDrafts([doc]);
+  const [many, one] = host.asked as unknown as { params: { items: { base: unknown }[]; base: unknown } }[];
+  expect(many.params.items.map((i) => i.base)).toEqual([{ mounts: rows("a") }, { mounts: rows("a") }]);
+  expect(one.params.base).toEqual({ mounts: rows("a", "b") });
+});

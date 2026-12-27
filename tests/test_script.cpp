@@ -496,3 +496,35 @@ TEST(script_schema_description) {
     CHECK(e->attributes[3].several && !e->attributes[3].expression && e->attributes[3].choices.size() == 2 && e->attributes[3].choices[1].value == "units");
     CHECK(!s.describe({"mdscript", "nothing"}) && !s.describe({}) && !s.describe({"x"}));
 }
+
+TEST(script_texts_named_elsewhere_and_beside_another_page) {
+    World w;
+    auto [key, files] = w.store().add_text("One", x4::kEnglish);
+    w.save(files);
+    const auto ref = "{" + std::to_string(key.page) + "," + std::to_string(key.id) + "}";
+    w.put("mod/.x4kit/menus/shop.json", "{\"title\": \"" + ref + "\"}");
+    w.put("mod/ui/mine.lua", "x = { " + std::to_string(key.page) + ", " + std::to_string(key.id) + " }");
+    w.open();
+    CHECK_EQ(w.store().texts().at(0).used, 2u);
+    CHECK(!error_of([&] { w.store().remove_text(key); }).empty());
+    std::filesystem::remove(w.root / "mod/ui/mine.lua");
+    w.open();
+    CHECK(!error_of([&] { w.store().remove_text(key); }).empty());
+    // a page the author adds by hand hides nothing; a number another language has is not free
+    w.put("mod/t/0001-l044.xml", "<diff><add sel='/language'><page id='5000' title='mine'><t id='1'>Hand</t></page><page id='" + std::to_string(key.page) +
+                                     "' title='mod'><t id='1'>One</t></page></add></diff>");
+    w.put("mod/t/0001-l049.xml", "<language id='49'><page id='" + std::to_string(key.page) + "'><t id='7'>Sieben</t></page></language>");
+    w.open();
+    CHECK_EQ(w.store().texts().at(0).key.page, key.page);
+    CHECK_EQ(w.store().add_text("Two", x4::kEnglish).first.id, 8u);
+    CHECK_EQ(w.store().add_text("Two", x4::kEnglish).first.page, key.page);
+}
+
+TEST(script_saved_unchanged_writes_nothing) {
+    World w;
+    w.put("mod/md/mine.xml", "<mdscript name='Mine'>\n   <cues>\n\n <cue name='A'/></cues></mdscript>");
+    w.open();
+    const std::string id = "extensions/mod/md/mine.xml";
+    const auto source = w.store().source(id);
+    CHECK(w.store().edit(id, source.text, source.version, false).empty());
+}

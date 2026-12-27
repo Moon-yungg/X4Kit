@@ -2,8 +2,10 @@
 // Changes to the galaxy that are more than a value: clusters, sectors and gates of the project's own, and which resource
 // regions a sector holds. Each gives edited documents for write_project_files. How Egosoft's DLCs do it, and what the
 // generated parts copy from them: docs/MAP.md "Adding to the map"
+#include <map>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "x4/entity.h"
 
@@ -25,9 +27,35 @@ struct NewSector {
 struct MapEdit {
     EditedFiles files;
     std::string id;            // what was made: a cluster's or sector's macro, a gate's or region's connection
+    std::string sector;        // of a cluster or sector: the (first) sector's macro
 };
 
 MapEdit add_cluster(const EntityStore& store, const NewCluster& what, int lang);
+
+// A new cluster made from one of the map, or from a single sector of it: the sectors with their zones and highways under names of their own.
+// Gates never come along, as the other end of each leads to the original. docs/MAP.md "Using a place as a template"
+struct CopyPlace {
+    std::string name;          // of the cluster; several sectors get "<name> I", "<name> II" ...
+    double x = 0, z = 0;
+    std::string like;          // the sky, as NewCluster::like; empty: the original's
+    bool conditions = true;    // sunlight, economy, security, tags, the licence to build
+    bool resources = true;     // resource areas and regions
+    bool stations = false;     // those that stand there at the start, but for one-offs
+    bool jobs = false;         // NPC ships sent to exactly this place
+};
+struct PlaceTemplate {
+    struct Named {
+        std::string id, name;
+    };
+    std::string cluster, name, sky, sky_name;
+    int sectors = 0, regions = 0, areas = 0;
+    std::vector<Named> stations, once, jobs;  // once: stations that stay, being one of a kind, a game start's or a story's
+};
+PlaceTemplate place_template(const EntityStore& store, std::string_view macro, int lang);
+MapEdit copy_place(const EntityStore& store, std::string_view macro, const CopyPlace& what, int lang);
+// Throws when another cluster lies on the grid's cell at x, z. `connections`: of the galaxy's macro, as edited so far; `but`: the name of
+// the connection that is to lie there. After several moves in one edit: ask once all are done, as two may change places
+void check_free_cell(const pugi::xml_node& connections, double x, double z, std::string_view but = {});
 // the cluster whose sky it has in the game (macro; itself, where the project did not change that; empty: none has it), or an own sky
 std::string sky_of(const EntityStore& store, std::string_view cluster);
 // whether the project gave a cluster of the game (or of another mod) another sky than it has there
@@ -43,6 +71,12 @@ MapEdit add_sector(const EntityStore& store, const NewSector& what, int lang);
 MapEdit add_gate(const EntityStore& store, std::string_view from, std::string_view to);
 // a resource region (libraries/region_definitions.xml) at a sector's centre
 MapEdit add_region(const EntityStore& store, std::string_view sector, std::string_view region);
+// Since 9.00: a sector's resource areas are only filled where a region of the sector holds the same ware (an asteroid or gas field); without
+// one the game says "Could not place resource area" and ships find nothing to mine. docs/MAP.md "Resources need a field"
+// The project's sectors with wares that have none: sector macro -> wares, lower case both
+std::map<std::string, std::vector<std::string>> resources_without_field(const EntityStore& store);
+// Places what is missing for a sector and takes out what it placed for wares that are gone. `start`: files edited already, for one write
+EditedFiles settle_fields(const EntityStore& store, std::string_view sector, EditedFiles start = {});
 // gives one place of a region a definition of its own, so that changing it leaves the other places alone
 MapEdit own_region(const EntityStore& store, std::string_view cluster, std::string_view connection, int lang);
 EditedFiles remove_region(const EntityStore& store, std::string_view cluster, std::string_view connection);

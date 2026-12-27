@@ -133,6 +133,8 @@ settings (not "Draco compression"). Shape keys come along by name (below); anima
    import of the id did is taken back: replaced macros get the game's own parts again. `.x4kit/characters/<id>.json` in the
    project remembers the model's file and every choice, for reading it again; packing leaves dot folders out.
 
+An NPC whose model variants of the project wear, or that some are based on, is not removed: they are named. Importing it again leaves them their looks.
+
 Materials count as the game's own only when Egosoft made them: a name another mod defines is copied, not referred to.
 `character remove <id>` (and "Remove from mod") takes out the files, the patches, the notes and the text of the name.
 

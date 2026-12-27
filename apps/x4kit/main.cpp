@@ -40,6 +40,7 @@
 #include "x4/project.h"
 #include "x4/report.h"
 #include "x4/script.h"
+#include "x4/ship.h"
 #include "x4/sky.h"
 #include "x4/sky_json.h"
 #include "x4/ship_motion.h"
@@ -186,11 +187,16 @@ sky (what is seen around a cluster: planets, nebulae, stars, suns; docs/SKIES.md
 map (the galaxy: clusters, sectors, gates; docs/MAP.md)
   map [--links] [--lang N]           clusters with grid position and their sectors: owner at the start, sunlight,
                                      economy, security, resources; --links: gates and superhighways
+  map template <cluster | sector>    what a copy of it would take along, and which stations are one of a kind and stay
+  map copy <cluster | sector> <name> <column> <row> [--like <cluster>] [--no-conditions] [--no-resources] [--stations] [--jobs]
+                                     a new cluster from it, sectors with zones and highways, but without gates
   map new-cluster <name> <column> <row> <like cluster>     a cluster of the --project's own with one sector; the sky
                                      comes from another cluster; new-sector <cluster> <name> adds to a cluster
   map sky <cluster> [<like>]         the cluster an own one has its sky from; or gives it another: a cluster's, or an own sky
   map gate <sector> <sector>         a pair of gates; no-gate <connection> takes one out (--links names them)
   map region <sector> <region>       a resource region there; own-region | no-region <cluster> <connection>
+  map fields [<sector>]              sectors of the --project whose resources have no asteroid or gas field (since 9.00 nothing can
+                                     be mined there); with a sector: places what is missing
   map remove <cluster | sector>      take out what the --project added, with its gates
   map uses <cluster>                 what hangs on a cluster: game starts, scripts, stations, jobs, gates
   map take-out <connection> [n]      take a cluster of the game or of another mod off the map, by a patch of the --project
@@ -705,6 +711,7 @@ int cmd_new(const Args& a) {
 int cmd_author(const Args& a) {
     if (a.pos.size() < 4) throw x4::Error("usage: author <project dir> <path> <edited.xml> [--short] [--append-new]");
     auto dir = x4::utf8_path(a.pos[1]);
+    x4::require_unpacked(dir);
     auto ext = x4::parse_extension(dir);
     // the base is the game without this project, wherever else it is installed or opened
     g_fs_options.exclude_ids.push_back(ext.id);
@@ -2032,11 +2039,10 @@ struct ProjectStore {
         store = std::make_unique<x4::EntityStore>(with, without, std::make_shared<x4::AssetIndex>(x4::AssetIndex::load(*with)), project,
                                                   texts);
     }
-    int write(const x4::EditedFiles& files) const {
-        const auto left_over = store->unused_texts(files);
-        for (auto* set : {&files, &left_over})
-            for (auto& w : x4::write_project_files(*without, g_fs_options.extension_folders.at(0), *set))
-                std::cout << w.path << "\t" << w.ops << " ops\n";
+    int write(x4::EditedFiles files) const {
+        // texts nothing names any more go in the same commit (those of a file edited here are made from that edit)
+        for (auto& [path, doc] : store->unused_texts(files)) files[path] = std::move(doc);
+        for (auto& w : x4::write_project_files(*without, g_fs_options.extension_folders.at(0), files)) std::cout << w.path << "\t" << w.ops << " ops\n";
         return 0;
     }
 };
@@ -2365,9 +2371,14 @@ int cmd_entity(const Args& a) {
     }
     if (whole) {
         if (a.pos.size() != 3) throw x4::Error("usage: entity <kind> <id> --duplicate <new id> [--name N] | --remove");
-        auto files = a.has("remove") ? store.remove(*kind, a.pos[2])
-                                     : store.duplicate(*kind, a.pos[2], a.get("duplicate"), a.get("name"), lang);
-        return opened.write(files);
+        if (a.has("remove"))  // an imported one goes with its meshes, textures and note, as in the editor
+            for (auto& s : x4::project_models(projects[0]))
+                if (x4::to_string(s.kind) == kind->id && s.ware == a.pos[2]) {
+                    x4::remove_ship(store, *opened.without, projects[0], s.id, s.kind);
+                    std::cout << "removed " << s.id << "\n";
+                    return 0;
+                }
+        return opened.write(a.has("remove") ? store.remove(*kind, a.pos[2]) : store.duplicate(*kind, a.pos[2], a.get("duplicate"), a.get("name"), lang));
     }
     if (save) {
         std::vector<x4::EntityChange> edits;
@@ -2416,12 +2427,24 @@ int map_edit(const Args& a, int lang) {
         if (ec != std::errc() || p != s.data() + s.size()) throw x4::Error("'" + s + "' is not a number");
         return v;
     };
-    auto made = [&](const x4::MapEdit& e) {
+    auto made = [&](x4::MapEdit e) {
         std::cout << e.id << "\n";
-        return opened.write(e.files);
+        return opened.write(std::move(e.files));
     };
     if (what == "new-cluster")
         return made(x4::add_cluster(store, {arg(2), number(arg(3)) * x4::kClusterWidth, number(arg(4)) * x4::kClusterHeight, arg(5)}, lang));
+    if (what == "template") {
+        const auto t = x4::place_template(store, arg(2), lang);
+        std::cout << t.name << "\t" << t.cluster << "\nsectors\t" << t.sectors << "\nsky\t" << t.sky << "\t" << t.sky_name << "\nregions\t" << t.regions << "\nresource areas\t" << t.areas << "\n";
+        auto list = [](const char* label, const std::vector<x4::PlaceTemplate::Named>& all) {
+            for (auto& x : all) std::cout << label << "\t" << x.id << "\t" << x.name << "\n";
+        };
+        list("station", t.stations), list("one of a kind", t.once), list("job", t.jobs);
+        return 0;
+    }
+    if (what == "copy")
+        return made(x4::copy_place(store, arg(2), {arg(3), number(arg(4)) * x4::kClusterWidth, number(arg(5)) * x4::kClusterHeight, a.get("like"), !a.has("no-conditions"),
+                                                   !a.has("no-resources"), a.has("stations"), a.has("jobs")}, lang));
     if (what == "sky") {
         if (a.pos.size() < 4) return std::cout << x4::sky_of(store, arg(2)) << "\n", 0;
         return opened.write(x4::set_sky(store, arg(2), arg(3)));
@@ -2429,6 +2452,15 @@ int map_edit(const Args& a, int lang) {
     if (what == "new-sector") return made(x4::add_sector(store, {arg(2), arg(3)}, lang));
     if (what == "gate") return made(x4::add_gate(store, arg(2), arg(3)));
     if (what == "region") return made(x4::add_region(store, arg(2), arg(3)));
+    if (what == "fields") {
+        if (a.pos.size() > 2) return opened.write(x4::settle_fields(store, arg(2)));
+        for (auto& [sector, wares] : x4::resources_without_field(store)) {
+            std::cout << sector;
+            for (auto& w : wares) std::cout << "\t" << w;
+            std::cout << "\n";
+        }
+        return 0;
+    }
     if (what == "own-region") return made(x4::own_region(store, arg(2), arg(3), lang));
     if (what == "no-region") return opened.write(x4::remove_region(store, arg(2), arg(3)));
     if (what == "no-gate") return opened.write(x4::remove_gate(store, arg(2)));
@@ -2452,8 +2484,8 @@ int map_edit(const Args& a, int lang) {
             for (auto* s : {&c.a, &c.b})
                 if (x4::normalize_path(s->connection) == x4::normalize_path(arg(2)) && s->nth == nth) owner = s->owner;
         if (owner.empty() && nth) throw x4::Error("map take-out: " + arg(2) + " is not there twice (report clashes lists them)");
-        const auto out = x4::take_out_cluster(store, arg(2), nth);
-        const int r = opened.write(out.files);
+        auto out = x4::take_out_cluster(store, arg(2), nth);
+        const int r = opened.write(std::move(out.files));
         for (auto& other : out.after)
             if (other != store.project() && other != owner && x4::load_after(g_fs_options.extension_folders[0], other)) std::cout << "content.xml\tloads after " << other << "\n";
         if (!owner.empty() && owner != store.project() && x4::load_after(g_fs_options.extension_folders[0], owner)) std::cout << "content.xml\tloads after " << owner << "\n";
@@ -2655,6 +2687,32 @@ int cmd_texture(const Args& a) {
     return 0;
 }
 
+// "motion" is two things: the characters' animations by these words, else a ship's movements
+bool is_animation_command(const Args& a) {
+    static const std::set<std::string> words = {"list", "show", "export", "import", "remove", "check"};
+    return a.pos.size() > 1 && words.contains(a.pos[1]);
+}
+
+// whether this command line changes the --project. Here in one place: the commands write in ways of their own
+bool changes_project(const Args& a) {
+    const std::string& c = a.pos[0];
+    const std::string what = a.pos.size() > 1 ? a.pos[1] : "";
+    const std::size_t n = a.pos.size();
+    auto one_of = [&](std::initializer_list<std::string_view> words) { return std::find(words.begin(), words.end(), what) != words.end(); };
+    if (c == "entity") return n > 3 || a.has("duplicate") || a.has("remove");
+    if (c == "pad") return n > 2 || a.has("reset");
+    if (c == "motion") return is_animation_command(a) ? one_of({"import", "remove"}) && !a.has("dry-run") : n > 2 && !a.has("check");
+    if (c == "mission") return n > 2 || a.has("revert");
+    if (c == "script") return !a.has("check") && !a.has("references") && !a.has("describe") && !a.has("texts") && (n > 2 || a.has("revert") || a.has("from"));
+    if (c == "map") return what == "sky" ? n > 3 : what == "fields" ? n > 2 : one_of({"new-cluster", "copy", "new-sector", "gate", "no-gate", "region", "own-region", "no-region", "remove", "take-out", "put-back"});
+    if (c == "sky") return one_of({"copy", "edit", "add", "remove"});
+    if (c == "ui") return (what == "colour" && n > 3) || (what == "picture" && (n > 3 || a.has("reset"))) || (one_of({"menu", "panel", "hud"}) && (a.has("from") || a.has("remove")));
+    if (c == "voice") return a.has("remove");
+    if (c == "ship") return one_of({"import", "remove"}) && !a.has("dry-run");
+    if (c == "character") return one_of({"import", "remove", "set", "reset", "duplicate"}) && !a.has("dry-run");
+    return false;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -2743,6 +2801,8 @@ int main(int argc, char** argv) {
     }
     try {
         const std::string& c = a.pos[0];
+        if (changes_project(a))
+            for (auto& p : g_fs_options.extension_folders) x4::require_unpacked(p);
         if (c == "info") return cmd_info(a);
         if (c == "ext") return cmd_ext(a);
         if (c == "ls") return cmd_ls(a);
@@ -2766,7 +2826,7 @@ int main(int argc, char** argv) {
         if (c == "uninstall") return cmd_uninstall(a);
         if (c == "text") return cmd_text(a);
         if (c == "entity") return cmd_entity(a);
-        if (c == "motion") return cmd_motion(a);
+        if (c == "motion" && !is_animation_command(a)) return cmd_motion(a);
         if (c == "pad") return cmd_pad(a);
         if (c == "mission") return cmd_mission({a.pos, a.opt, {}, {}}, g_fs_options);
         if (c == "script") return cmd_script({a.pos, a.opt, {}, {}}, g_fs_options);

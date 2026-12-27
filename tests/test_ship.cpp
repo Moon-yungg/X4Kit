@@ -14,10 +14,15 @@
 #include "../core/src/weapon_parts.h"
 #include "check.h"
 #include "x4/ani.h"
+#include "x4/catalog.h"
 #include "x4/collision.h"
+#include "x4/entity.h"
 #include "x4/error.h"
+#include "x4/gamefs.h"
 #include "x4/gltf.h"
+#include "x4/index.h"
 #include "x4/inflate.h"
+#include "x4/model.h"
 #include "x4/scene.h"
 #include "x4/ship.h"
 #include "x4/texture.h"
@@ -104,6 +109,71 @@ x4::ShipTemplate box_template() {
     t.points.push_back(c);
     return t;
 }
+
+// a game with one ship and one landing pad, and a mod
+struct Yard : Folder {
+    std::shared_ptr<const x4::GameFs> game, base;
+    Yard() {
+        put("version.dat", std::string("900"));
+        std::vector<x4::CatalogInput> in;
+        auto add = [&](const char* path, const std::string& text) {
+            const auto src = "src/" + std::to_string(in.size());
+            put(src, text);
+            in.push_back({path, root / src});
+        };
+        add("libraries/wares.xml", "<wares><ware id='ship_test_s_box' name='{20101,1}' transport='ship'><component ref='ship_test_s_box_macro'/></ware></wares>");
+        add("libraries/material_library.xml", "<materiallibrary/>");
+        add("libraries/icons.xml", "<icons/>");
+        add("t/0001-l044.xml", "<language id='44'><page id='20101'><t id='1'>Box</t></page></language>");
+        add("index/macros.xml", "<index><entry name='ship_test_s_box_macro' value='assets\\units\\size_s\\macros\\ship_test_s_box_macro'/><entry name='area_macro' value='assets\\macros\\area_macro'/>"
+                                "<entry name='bay_macro' value='assets\\macros\\bay_macro'/><entry name='big_macro' value='assets\\macros\\big_macro'/><entry name='large_macro' value='assets\\macros\\large_macro'/></index>");
+        add("index/components.xml", "<index><entry name='ship_test_s_box' value='assets\\units\\size_s\\ship_test_s_box'/><entry name='area' value='assets\\dock\\area'/><entry name='bay' value='assets\\bay'/></index>");
+        add("assets/units/size_s/macros/ship_test_s_box_macro.xml", "<macros><macro name='ship_test_s_box_macro' class='ship_s'><component ref='ship_test_s_box'/><properties><identification name='{20101,1}'/><hull max='1'/></properties></macro></macros>");
+        add("assets/units/size_s/ship_test_s_box.xml", "<components><component name='ship_test_s_box' class='ship_s'><source geometry='assets\\units\\size_s\\ship_test_s_box_data'/><connections>"
+                                                       "<connection name='space' tags='ship '/><connection name='con_hull' tags='part '><parts><part name='part_main'/></parts></connection>"
+                                                       "<connection name='con_engine_01' tags='engine small '/><connection name='con_cockpit' tags='cockpit '/></connections></component></components>");
+        const auto area = [](const char* name, const char* bay) {
+            return std::string("<macros><macro name='") + name + "' class='dockarea'><component ref='area'/><connections><connection ref='b1'><macro ref='" + bay + "' connection='x'/></connection></connections></macro></macros>";
+        };
+        const auto bay = [](const char* name, const char* size) {
+            return std::string("<macros><macro name='") + name + "' class='dockingbay'><component ref='bay'/><properties><dock external='1'/><docksize tags='" + size + "'/></properties></macro></macros>";
+        };
+        add("assets/macros/area_macro.xml", area("area_macro", "bay_macro"));
+        add("assets/macros/large_macro.xml", area("large_macro", "big_macro"));
+        add("assets/macros/bay_macro.xml", bay("bay_macro", "dock_s"));
+        add("assets/macros/big_macro.xml", bay("big_macro", "dock_m"));
+        add("assets/dock/area.xml", "<components><component name='area' class='dockarea'><source geometry='assets\\area_data'/><connections><connection name='root' tags='part component '><parts><part name='part_main'/></parts></connection>"
+                                    "<connection name='b1' tags='dockingbay' parent='part_main'/></connections></component></components>");
+        add("assets/bay.xml", "<components><component name='bay' class='dockingbay'><source geometry='assets\\bay_data'/><connections><connection name='x' tags='component '/><connection name='floor' tags='part '><parts><part name='part_floor'/></parts></connection>"
+                              "<connection name='stand' tags='dockpos ' parent='part_floor'/><connection name='in' tags='todock '><offset><position x='0' y='30' z='0'/></offset></connection>"
+                              "<connection name='out' tags='launchpos '><offset><position x='0' y='20' z='0'/></offset></connection></connections></component></components>");
+        x4::write_catalog(root / "01.cat", in);
+        put("mod/content.xml", std::string("<content id='my_mod'/>"));
+        reload();
+    }
+    void reload() {
+        x4::GameFsOptions o;
+        o.game = root;
+        base = x4::GameFs::open(o);
+        o.extension_folders = {root / "mod"};
+        game = x4::GameFs::open(o);
+    }
+    x4::EntityStore store() const {
+        return {game, base, std::make_shared<const x4::AssetIndex>(x4::AssetIndex::load(*game)), "my_mod", [g = game](int l) { return std::make_shared<const x4::TextDb>(x4::TextDb::load(*g, l)); }};
+    }
+    void save(const x4::EditedFiles& files) {
+        x4::write_project_files(*base, root / "mod", files);
+        reload();
+    }
+    void import(const x4::GltfFile& model, const x4::ShipTemplate& like, const x4::ShipImportOptions& o) {
+        const auto files = x4::import_ship(store(), *game, "my_mod", model, like, o);
+        x4::ProjectShip notes;
+        notes.id = o.id, notes.ware = files.ware, notes.like = like.ware, notes.options = o;
+        x4::write_ship(*base, root / "mod", files, notes);
+        reload();
+    }
+    std::shared_ptr<const pugi::xml_document> component(const char* name) const { return store().document(store().index().components.resolve(name)->path); }
+};
 
 }  // namespace
 
@@ -578,8 +648,127 @@ TEST(ship_moves_in_the_component) {
     }
     CHECK_EQ(i, std::size_t(4));
 
-    CHECK(x4::movement_script("w", "w_macro", 0, 0).empty());
-    const auto script = x4::movement_script("w", "w_macro", 2, 0);
+    CHECK(x4::movement_script("w", {"w_macro"}, 0, 0).empty());
+    const auto script = x4::movement_script("w", {"w_macro", "copy_macro"}, 2, 0);
     x4::parse_xml(std::string_view(script), "script");
     CHECK(script.find("x4kit_travel") != script.npos && script.find("x4kit_boost") == script.npos && script.find("2.10s") != script.npos);
+    CHECK(script.find("@player.ship.macro == macro.w_macro or @player.ship.macro == macro.copy_macro") != script.npos);
+}
+
+TEST(ship_import_and_its_copies) {
+    Yard y;
+    const auto& ship = *x4::find_entity_kind("ship");
+    auto like = box_template();
+    like.component_file = "assets/units/size_s/ship_test_s_box.xml", like.folder = "assets/units/size_s";
+    x4::ShipImportOptions o;
+    o.id = "kes", o.like = like.ware, o.name = "Kes";
+    auto model = box_scene();
+    model.materials[0].base_color = {1, 0, 0, 1};
+    y.import(model, like, o);
+    y.save(y.store().duplicate(ship, "ship_own_s_kes", "ship_copy", "Copy", 44));
+    // the copy has a component of its own on the import's meshes, as after a change of its places
+    {
+        const auto store = y.store();
+        const auto at = store.index().macros.resolve("ship_copy_macro")->path;
+        x4::EditedFiles files;
+        auto copy = [&](const std::string& from, const std::string& to) -> pugi::xml_document& {
+            files[to] = std::make_unique<pugi::xml_document>();
+            files[to]->reset(*store.document(from));
+            return *files[to];
+        };
+        const std::string own = "extensions/my_mod/assets/units/size_s/ship_copy.xml";
+        copy(at, at).select_node("//component/@ref").attribute().set_value("ship_copy");
+        copy("extensions/my_mod/assets/units/size_s/ship_own_s_kes.xml", own).select_node("//component/@name").attribute().set_value("ship_copy");
+        auto entry = copy("index/components.xml", "index/components.xml").document_element().append_child("entry");
+        entry.append_attribute("name") = "ship_copy", entry.append_attribute("value") = "extensions\\my_mod\\assets\\units\\size_s\\ship_copy";
+        y.save(files);
+    }
+    auto refused = [&](auto&& f, const char* says) {
+        try {
+            f();
+        } catch (const x4::Error& e) {
+            return std::string(e.what()).find(says) != std::string::npos;
+        }
+        return false;
+    };
+    CHECK(refused([&] { x4::remove_ship(y.store(), *y.base, y.root / "mod", "kes"); }, "ship_copy_macro"));
+
+    // another model: the copy's part wears what that one brings
+    model.materials[0].name = "other";
+    model.meshes[0].primitives[0].positions[1] = -2;
+    y.import(model, like, o);
+    const auto now = y.component("ship_own_s_kes"), copied = y.component("ship_copy");
+    for (auto q : {"//part/lods//material/@ref", "//part/size/max/@y", "//part/size_raw/center/@y"}) {
+        CHECK(!!now->select_node(q));
+        CHECK_EQ(std::string(copied->select_node(q).attribute().value()), std::string(now->select_node(q).attribute().value()));
+    }
+    CHECK_EQ(std::string(copied->select_node("//part/lods//material/@ref").attribute().value()), std::string("ship_own_s_kes.other"));
+
+    // another template under the same id, and the name of what is there without an import
+    auto another = like;
+    another.ware = "ship_test_s_other";
+    CHECK(refused([&] { y.import(model, another, o); }, "ship_test_s_box"));
+    y.save(y.store().duplicate(ship, "ship_own_s_kes", "ship_own_s_zz", "ZZ", 44));
+    o.id = "zz";
+    CHECK(refused([&] { y.import(model, like, o); }, "ship_own_s_zz"));
+
+    y.save(y.store().remove(ship, "ship_own_s_zz"));
+    y.save(y.store().remove(ship, "ship_copy"));
+    x4::remove_ship(y.store(), *y.base, y.root / "mod", "kes");
+}
+
+TEST(movement_script_names_the_copies) {
+    Yard y;
+    const std::string path = "extensions/my_mod/md/x4kit_ship_own_s_kes.xml";
+    y.put("mod/md/x4kit_ship_own_s_kes.xml", x4::movement_script("ship_own_s_kes", {"ship_own_s_kes_macro"}, 2, 1));
+    y.reload();
+    auto named = [&](const x4::EditedFiles& files) {
+        std::string out;
+        for (auto& v : files.at(path)->select_nodes("//check_value[contains(@value, 'ship.macro')]/@value")) out += std::string(v.attribute().value()) + "|";
+        return out;
+    };
+    x4::EditedFiles files;
+    x4::join_movement(files, y.store(), "ship_test_s_box_macro", "copy_macro");
+    CHECK(files.empty());
+    x4::join_movement(files, y.store(), "ship_own_s_kes_macro", "copy_macro");
+    const std::string both = "@player.ship.macro == macro.ship_own_s_kes_macro or @player.ship.macro == macro.copy_macro|";
+    CHECK_EQ(named(files), both + both);
+    x4::join_movement(files, y.store(), "", "copy_macro");
+    CHECK_EQ(named(files), std::string("@player.ship.macro == macro.ship_own_s_kes_macro|@player.ship.macro == macro.ship_own_s_kes_macro|"));
+}
+
+TEST(pad_imported_again_keeps_its_ways) {
+    Yard y;
+    x4::ShipImportOptions o;
+    o.id = "gap", o.name = "Gap", o.invisible = true;
+    auto import = [&](const char* like) {
+        o.like = like;
+        y.import({}, x4::read_ship_template(*y.game, x4::AssetIndex::load(*y.game), like, x4::OwnKind::Pad), o);
+    };
+    auto copies = [&] {
+        std::size_t n = 0;
+        for (auto& f : std::filesystem::recursive_directory_iterator(y.root / "mod")) n += f.path().filename().string().find("_x4kit_") != std::string::npos;
+        return n;
+    };
+    const std::string pad = "pad_own_s_gap_macro";
+    import("area_macro");
+    x4::EntityStore::PadPoints ways;
+    ways.line = "0 60 100";
+    y.save(y.store().edit_pad(pad, ways));
+    CHECK_EQ(copies(), std::size_t(2));  // of the bay: component and macro
+    import("area_macro");
+    CHECK_EQ(y.store().pad_points(pad).line, std::string("0 60 100"));
+    CHECK(y.store().pad_points(pad).leave.empty());
+    CHECK_EQ(copies(), std::size_t(2));
+    // for larger ships: the copy is of that size, too
+    o.size = "m";
+    import("large_macro");
+    CHECK_EQ(y.store().pad_points(pad).line, std::string("0 60 100"));
+    CHECK_EQ(x4::load_pad(*y.game, x4::AssetIndex::load(*y.game), pad).bays.at(0).size, std::string("dock_m"));
+    const auto bay = y.store().document("extensions/my_mod/assets/structures/dock/macros/pad_own_s_gap_bay_x4kit_pad_own_s_gap_macro.xml");
+    CHECK_EQ(std::string(bay->select_node("//docksize/@tags").attribute().value()), std::string("dock_m"));
+    x4::remove_ship(y.store(), *y.base, y.root / "mod", "gap", x4::OwnKind::Pad);
+    CHECK_EQ(copies(), std::size_t(0));
+    y.reload();
+    CHECK(!y.game->find("index/macros.xml")->patches.size());
 }

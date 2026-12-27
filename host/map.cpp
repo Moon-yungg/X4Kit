@@ -18,12 +18,25 @@ json handle_map(const x4::EntityStore& store, const x4::AssetIndex& index, const
                 const json& params) {
     const int lang = params.value("lang", x4::kEnglish);
     auto text = [&](const char* key) { return params.value(key, std::string()); };
-    auto made = [&](x4::MapEdit e) { return json{{"files", write(e.files)}, {"id", e.id}}; };
+    auto made = [&](x4::MapEdit e) { return json{{"files", write(e.files)}, {"id", e.id}, {"sector", e.sector}}; };
     if (method == "map.addCluster")
         return made(x4::add_cluster(store, {text("name"), params.value("x", 0.0), params.value("z", 0.0), text("like"), params.value("sunlight", 1.0),
                                             params.value("economy", 0.25), params.value("security", 0.5)}, lang));
     if (method == "map.addSector")
         return made(x4::add_sector(store, {text("cluster"), text("name"), params.value("sunlight", 1.0), params.value("economy", 0.25), params.value("security", 0.5)}, lang));
+    if (method == "map.template") {
+        const auto t = x4::place_template(store, text("macro"), lang);
+        auto named = [](const std::vector<x4::PlaceTemplate::Named>& list) {
+            json out = json::array();
+            for (auto& x : list) out.push_back({{"id", x.id}, {"name", x.name}});
+            return out;
+        };
+        return {{"cluster", t.cluster}, {"name", t.name}, {"sky", {{"id", t.sky}, {"name", t.sky_name}}}, {"sectors", t.sectors}, {"regions", t.regions}, {"areas", t.areas},
+                {"stations", named(t.stations)}, {"once", named(t.once)}, {"jobs", named(t.jobs)}};
+    }
+    if (method == "map.copyPlace")
+        return made(x4::copy_place(store, text("macro"), {text("name"), params.value("x", 0.0), params.value("z", 0.0), text("like"), params.value("conditions", true),
+                                                          params.value("resources", true), params.value("stations", false), params.value("jobs", false)}, lang));
     if (method == "map.sky") {
         const auto like = x4::sky_of(store, text("cluster"));
         return {{"like", like}, {"name", like.empty() ? "" : x4::sky_name(store, like, lang)}, {"changed", x4::sky_changed(store, text("cluster"))}};
@@ -31,6 +44,7 @@ json handle_map(const x4::EntityStore& store, const x4::AssetIndex& index, const
     if (method == "map.setSky") return write(x4::set_sky(store, text("cluster"), text("like")));
     if (method == "map.addGate") return made(x4::add_gate(store, text("from"), text("to")));
     if (method == "map.addRegion") return made(x4::add_region(store, text("sector"), text("region")));
+    if (method == "map.addFields") return write(x4::settle_fields(store, text("sector")));
     if (method == "map.ownRegion") return made(x4::own_region(store, text("cluster"), text("connection"), lang));
     if (method == "map.removeRegion") return write(x4::remove_region(store, text("cluster"), text("connection")));
     if (method == "map.clusterUses") {
@@ -90,6 +104,7 @@ json handle_map(const x4::EntityStore& store, const x4::AssetIndex& index, const
     auto map = x4::load_map(index, open,
                             [&](std::string_view raw) { return store.readable(raw, lang); }, galaxy);
     json clusters = json::array(), links = json::array(), factions = json::array();
+    const auto bare = x4::resources_without_field(store);
     for (auto& c : map.clusters) {
         json sectors = json::array();
         for (auto& s : c.sectors) {
@@ -99,7 +114,7 @@ json handle_map(const x4::EntityStore& store, const x4::AssetIndex& index, const
             for (auto& p : s.stations) stations.push_back({{"id", p.id}, {"owner", p.owner}, {"type", p.type}});
             sectors.push_back({{"own", own(s.macro)}, {"macro", s.macro}, {"name", s.name}, {"x", s.x}, {"z", s.z}, {"sunlight", s.sunlight},
                                {"economy", s.economy}, {"security", s.security}, {"owner", s.owner}, {"stations", stations},
-                               {"resources", resources}});
+                               {"resources", resources}, {"noField", bare.contains(x4::normalize_path(s.macro))}});
         }
         clusters.push_back({{"own", own(c.macro)}, {"connection", c.connection}, {"macro", c.macro}, {"name", c.name}, {"x", c.x}, {"z", c.z}, {"sectors", sectors}});
     }

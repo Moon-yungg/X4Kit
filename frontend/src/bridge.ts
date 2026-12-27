@@ -63,12 +63,17 @@ webview?.addEventListener("message", (e) => {
 
 export const inHost = webview !== undefined;
 
+// The folder of the mod the page shows. It goes along with every request: one that writes is refused when the host has another
+// mod open by then (opening one takes seconds, and the page can still be saved from)
+let mod = "";
+export const setRequestMod = (folder: string) => void (mod = folder);
+
 export function request<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
   if (!webview) return Promise.reject(new Error("not running in X4Kit.exe"));
   const id = nextId++;
   return new Promise<T>((resolve, reject) => {
     pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
-    webview.postMessage({ type: "request", id, method, params });
+    webview.postMessage({ type: "request", id, method, params, ...(mod ? { mod } : {}) });
   });
 }
 

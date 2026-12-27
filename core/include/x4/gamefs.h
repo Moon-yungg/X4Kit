@@ -182,6 +182,11 @@ public:
     // the document the game sees at `path`: its base with every extension's patch applied in load order
     // `overlaps`: trace every op and report where extensions change the same parts (slower: a path per op)
     MergeResult merge_xml(std::string_view path, NonDiffMode mode = NonDiffMode::Append, bool overlaps = false) const;
+    // The file to edit the open project from: its patch comes last, whatever the game's order, and nobody else's patch is on a file of
+    // its own. In the game's order the changes of a mod that loads later would read as the project's, and saving would write them into it
+    std::unique_ptr<pugi::xml_document> merge_for_edit(std::string_view path) const;
+    // ... and as it is without the patches of some extensions
+    std::unique_ptr<pugi::xml_document> merge_without(std::string_view path, const std::function<bool(const std::string& owner)>& left_out) const;
 
     // `extensions/<folder>/<rest>`: that extension's file at <rest>, a path of the base game or of another extension, by the
     // long name its index may give it (docs/formats/extensions.md, "Virtual paths")

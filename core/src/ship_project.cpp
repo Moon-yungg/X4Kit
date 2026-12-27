@@ -562,6 +562,292 @@ void write_rooms(EditedFiles& files, const DocumentSource& documents, const std:
     }
 }
 
+// what else of the project stands on the files of an import: a duplicate has the same component, or, once its places were changed,
+// one of its own with the import's meshes and materials
+struct ModelUse {
+    std::string name;             // its macro, or the component when no macro has it
+    bool macro = false, direct = false;  // direct: by the import's own component
+    std::string path, component;  // of a component of its own
+    bool mesh = false, hull = false, floor = false;  // which of the import's things it names
+};
+std::vector<ModelUse> model_uses(const EntityStore& store, const std::string& folder, const std::string& ware) {
+    const std::string own = "extensions/" + normalize_path(store.project_dir()) + "/", geometry = normalize_path(own + data_folder(folder, ware));
+    const std::set<std::string> mine = {own + folder + "/" + ware + ".xml", own + hull_file(folder, ware), own + floor_file(folder, ware), own + floor_macro_file(folder, ware)};
+    std::vector<ModelUse> parts, out;
+    std::vector<std::shared_ptr<const pugi::xml_document>> macros;
+    for (auto& [path, vf] : store.game().files()) {
+        if (!path.ends_with(".xml") || path.find("assets/") == path.npos || mine.contains(path)) continue;
+        const bool changed = std::any_of(vf.patches.begin(), vf.patches.end(), [&](auto& p) { return p.owner == store.project(); });
+        if (!store.own_file(path) && !(changed && path.find("/macros/") != path.npos)) continue;
+        std::shared_ptr<const pugi::xml_document> doc;
+        try {
+            doc = store.document(path);
+        } catch (const Error&) {  // (one that does not read names nothing)
+            continue;
+        }
+        if (doc->document_element().child("macro")) macros.push_back(doc);
+        for (auto c : doc->document_element().children("component")) {
+            ModelUse u;
+            u.name = u.component = c.attribute("name").value(), u.path = path;
+            u.mesh = normalize_path(c.child("source").attribute("geometry").value()) == geometry;
+            for (auto& x : c.select_nodes(".//part/@ref")) u.hull |= std::string_view(x.attribute().value()).starts_with(ware + "_hull.");
+            for (auto& x : c.select_nodes(".//material/@ref")) u.mesh |= std::string_view(x.attribute().value()).starts_with(ware + ".");
+            if (u.mesh || u.hull) parts.push_back(std::move(u));
+        }
+    }
+    std::set<std::string> named;
+    for (auto& doc : macros)
+        for (auto m : doc->document_element().children("macro")) {
+            const std::string name = m.attribute("name").value(), component = normalize_path(m.child("component").attribute("ref").value());
+            if (normalize_path(name) == ware + "_macro") continue;
+            ModelUse u;
+            u.direct = component == ware;
+            for (auto& p : parts)
+                if (normalize_path(p.component) == component) u = p, named.insert(p.component);
+            u.name = name, u.macro = true;
+            for (auto c : m.child("connections").children("connection")) u.floor |= normalize_path(c.child("macro").attribute("ref").value()) == ware + "_floor_macro";
+            if (u.direct || u.floor || !u.component.empty()) out.push_back(std::move(u));
+        }
+    for (auto& p : parts)
+        if (!named.contains(p.component)) out.push_back(std::move(p));
+    std::sort(out.begin(), out.end(), [](auto& a, auto& b) { return a.name < b.name; });
+    return out;
+}
+std::string names_of(const std::vector<ModelUse>& uses) {
+    std::string out;
+    for (auto& u : uses) out += (out.empty() ? "" : ", ") + u.name;
+    return out;
+}
+
+// the parts of a component that have meshes of their own, by name
+std::map<std::string, pugi::xml_node> parts_with_meshes(const pugi::xml_node& component) {
+    std::map<std::string, pugi::xml_node> out;
+    for (auto c : component.child("connections").children("connection"))
+        for (auto p : c.child("parts").children("part"))
+            if (!p.attribute("ref")) out[p.attribute("name").value()] = p;
+    return out;
+}
+
+// Copies with components of their own follow a new model: the meshes lie in the import's folder, so sizes, levels of detail and
+// materials have to be those of now. One whose parts are others now cannot
+void follow_model(EditedFiles& files, const DocumentSource& documents, const std::vector<ModelUse>& uses, const pugi::xml_node& component, const std::string& hull_part, bool hull_goes, bool floor_goes) {
+    const auto now = parts_with_meshes(component);
+    std::vector<ModelUse> left;
+    std::set<std::string> done;
+    for (auto& u : uses) {
+        if ((hull_goes && u.hull) || (floor_goes && u.floor)) {
+            left.push_back(u);
+            continue;
+        }
+        if (!u.mesh || !done.insert(u.component).second) continue;
+        const auto had = documents(u.path, true);
+        const auto were = parts_with_meshes(find_component(*had, u.component));
+        if (were.size() != now.size() || !std::equal(were.begin(), were.end(), now.begin(), [](auto& a, auto& b) { return a.first == b.first; })) {
+            left.push_back(u);
+            continue;
+        }
+        for (auto& [name, part] : parts_with_meshes(find_component(editable_document(files, documents, u.path), u.component))) {
+            const auto from = now.at(name);
+            auto to = part;
+            for (auto tag : {"lods", "size", "size_raw"}) {
+                to.remove_child(tag);
+                if (auto x = from.child(tag)) to.append_copy(x);
+            }
+            if (name == hull_part) continue;
+            auto at = to.parent().parent();  // (a moving part's mesh is seen from its place)
+            at.remove_child("offset");
+            if (auto x = from.parent().parent().child("offset")) at.prepend_copy(x);
+        }
+    }
+    if (!left.empty()) throw MessageError({L("The new model has other parts than the one before, and these copies need those: %1. Remove them first, or import the model under another id."), {names_of(left)}});
+}
+
+// Ways of their own to a landing pad lie in copies of its bays and its component (kPadCopy, x4/model.h), for one ship or for all.
+// After another import they are made anew from the pad as it is now; the ways stay where they are, seen from the pad.
+// `macro`: the pad's new one, still without them. false: a place with such ways is gone
+bool renew_ways(EditedFiles& files, const EntityStore& store, const DocumentSource& documents, const std::string& own, pugi::xml_node macro, const pugi::xml_node& component) {
+    const std::string pad = macro.attribute("name").value();
+    std::vector<std::string> pads;  // the pad itself last: the ships' copies are made from it as it is without ways
+    for (auto& e : store.index().macros.entries())
+        if (!e.wildcard && e.exists && e.name.find(kPadCopy) != e.name.npos && pad_original(e.name) == pad && std::find(pads.begin(), pads.end(), e.name) == pads.end()) pads.push_back(e.name);
+    if (const auto was = store.index().macros.resolve(pad); was && was->exists) pads.push_back(pad);
+    auto stem = [](std::string name) {
+        name = normalize_path(name);
+        return name.ends_with("_macro") ? name.substr(0, name.size() - 6) : name;
+    };
+    // a macro or component as this import leaves it
+    std::vector<std::shared_ptr<const pugi::xml_document>> kept;
+    auto find_now = [&](const std::string& name, bool is_macro) {
+        const auto in = [&](const pugi::xml_document& doc) { return is_macro ? macro_in(doc, name) : find_component(doc, name); };
+        for (auto& [path, doc] : files)
+            if (doc && path.starts_with(own))
+                if (auto n = in(*doc)) return n;
+        const auto at = (is_macro ? store.index().macros : store.index().components).resolve(name);
+        if (!at || !at->exists) return pugi::xml_node();
+        kept.push_back(store.document(at->path));
+        return in(*kept.back());
+    };
+    auto joint_of = [](const pugi::xml_node& c) {
+        for (auto x : c.child("connections").children("connection"))
+            if (tags_of_connection(x).contains("component")) return place_of_connection(c, x);
+        return Transform{};
+    };
+    auto tagged = [](const pugi::xml_node& c, const char* tag) {
+        return c.child("connections").find_child([&](pugi::xml_node x) { return tags_of_connection(x).contains(tag); });
+    };
+    auto same = [](const V3& a, const V3& b) { return std::abs(a[0] - b[0]) < 0.005f && std::abs(a[1] - b[1]) < 0.005f && std::abs(a[2] - b[2]) < 0.005f; };
+    auto read = [](const pugi::xml_node& p) { return V3{p.attribute("x").as_float(), p.attribute("y").as_float(), p.attribute("z").as_float()}; };
+    auto put = [](pugi::xml_node p, const V3& v) {
+        const char* axes[] = {"x", "y", "z"};
+        for (std::size_t k = 0; k < 3; ++k) {
+            auto a = p.attribute(axes[k]);
+            if (!a) a = p.append_attribute(axes[k]);
+            a.set_value(std::format("{}", std::round(v[k] * 1000) / 1000 + 0.0f).c_str());
+        }
+    };
+    struct File {
+        const char* list;
+        std::string path;
+    };
+    std::map<std::string, File> before, made;  // copies by name
+    auto note_old = [&](const std::string& name, bool is_macro) {
+        const auto at = (is_macro ? store.index().macros : store.index().components).resolve(name);
+        if (at && at->exists && store.own_file(at->path)) before[name] = {is_macro ? kMacros : kComponents, at->path};
+    };
+    auto write = [&](const char* list, const std::string& name, XmlDoc doc) {
+        const std::string path = own + "assets/structures/dock/" + (list == kMacros ? "macros/" : "") + name + ".xml";
+        files[path] = std::move(doc);
+        index_entry(editable_document(files, documents, list).document_element(), name, path);
+        made[name] = {list, path};
+    };
+    const Transform joint = joint_of(component);
+    pugi::xml_document plain;
+    const auto from = plain.append_copy(macro);
+    std::vector<pugi::xml_node> places;  // of the pad now, in order
+    for (auto c : from.child("connections").children("connection"))
+        if (auto bay = find_now(c.child("macro").attribute("ref").value(), true); bay && std::string_view(bay.attribute("class").value()) == "dockingbay") places.push_back(c);
+    bool all = true;
+    for (auto& name : pads) {
+        const auto was_doc = store.document(store.index().macros.resolve(name)->path);
+        const auto was = macro_in(*was_doc, name);
+        const auto known = load_pad(store.game(), store.index(), name);
+        const std::string area = was.child("component").attribute("ref").value();
+        const bool paths = area.find(kPadCopy) != area.npos;
+        XmlDoc doc;
+        pugi::xml_node to = macro;
+        if (name != pad) {
+            doc = std::make_unique<pugi::xml_document>();
+            to = doc->append_child("macros").append_copy(from);
+            to.attribute("name").set_value(name.c_str());
+            note_old(name, true);
+        }
+        std::map<std::string, std::string> now_at;  // the connection of a landing place then -> now
+        for (std::size_t i = 0; i < known.bays.size(); ++i) {
+            const auto& b = known.bays[i];
+            auto place = std::find_if(places.begin(), places.end(), [&](auto& c) { return b.ref == c.attribute("ref").value(); });
+            if (place == places.end() && i < places.size()) place = places.begin() + static_cast<std::ptrdiff_t>(i);
+            const std::string copy = was.child("connections").find_child_by_attribute("connection", "ref", b.ref.c_str()).child("macro").attribute("ref").value();
+            if (place != places.end()) now_at[b.ref] = place->attribute("ref").value();
+            if (copy.find(kPadCopy) == copy.npos) continue;
+            note_old(copy, true);
+            const auto copy_at = store.index().macros.resolve(copy);
+            if (!copy_at || !copy_at->exists) continue;
+            const auto copy_doc = store.document(copy_at->path);
+            const std::string model = macro_in(*copy_doc, copy).child("component").attribute("ref").value();
+            const auto model_at = store.index().components.resolve(model);
+            if (!model_at || !model_at->exists) continue;
+            note_old(model, false);
+            if (place == places.end()) {
+                all = false;
+                continue;
+            }
+            const auto model_doc = store.document(model_at->path);
+            const auto old = find_component(*model_doc, model);
+            const std::string bay = place->child("macro").attribute("ref").value();
+            const auto bay_macro = find_now(bay, true);
+            const auto bay_component = find_now(bay_macro.child("component").attribute("ref").value(), false);
+            const auto stands = component.child("connections").find_child_by_attribute("connection", "name", place->attribute("ref").value());
+            if (!bay_component || !stands) {
+                all = false;
+                continue;
+            }
+            const Transform to_bay = (joint.inverse() * place_of_connection(component, stands) * joint_of(bay_component).inverse()).inverse();
+            auto new_doc = std::make_unique<pugi::xml_document>();
+            auto fresh = new_doc->append_child("components").append_copy(bay_component);
+            bool differs = false;
+            std::string key;
+            for (auto [tag, game] : {std::pair("todock", b.from), std::pair("launchpos", b.leave)}) {
+                const V3 at = b.frame.apply(read(tagged(old, tag).child("offset").child("position")));
+                auto point = tagged(fresh, tag);
+                if (!point) continue;
+                if (!same(at, game)) {  // (else the pad's own, wherever that is now)
+                    auto offset = point.child("offset") ? point.child("offset") : point.prepend_child("offset");
+                    put(offset.child("position") ? offset.child("position") : offset.prepend_child("position"), to_bay.apply(at));
+                    differs = true;
+                }
+            }
+            if (!differs) continue;
+            // (two places that shared a copy may have to part when the pad's template is another)
+            std::string end = stem(copy.substr(copy.find(kPadCopy)));
+            auto differs_from = [&](const std::string& other) {
+                const auto x = find_now(other, false);
+                for (auto tag : {"todock", "launchpos"})
+                    if (!same(read(tagged(x, tag).child("offset").child("position")), read(tagged(fresh, tag).child("offset").child("position")))) return true;
+                return false;
+            };
+            const std::string own_model = stem(bay_component.attribute("name").value());
+            for (int n = 2; made.contains(own_model + end) && differs_from(own_model + end); ++n) end = stem(copy.substr(copy.find(kPadCopy))) + "_other" + std::to_string(n);
+            if (!made.contains(own_model + end)) {
+                fresh.attribute("name").set_value((own_model + end).c_str());
+                auto macro_doc = std::make_unique<pugi::xml_document>();
+                auto m = macro_doc->append_child("macros").append_copy(bay_macro);
+                m.attribute("name").set_value((stem(bay) + end + "_macro").c_str());
+                m.child("component").attribute("ref").set_value((own_model + end).c_str());
+                write(kComponents, own_model + end, std::move(new_doc));
+                write(kMacros, stem(bay) + end + "_macro", std::move(macro_doc));
+            }
+            to.child("connections").find_child_by_attribute("connection", "ref", place->attribute("ref").value()).child("macro").attribute("ref").set_value((stem(bay) + end + "_macro").c_str());
+        }
+        if (const auto area_at = store.index().components.resolve(area); paths && area_at && area_at->exists) {
+            note_old(area, false);
+            const auto area_doc = store.document(area_at->path);
+            const auto old = find_component(*area_doc, area);
+            auto new_doc = std::make_unique<pugi::xml_document>();
+            auto fresh = new_doc->append_child("components").append_copy(component);
+            fresh.attribute("name").set_value(area.c_str());
+            std::set<pugi::xml_node> gone, taken;
+            for (auto& way : dock_paths(fresh))
+                for (auto& w : way)
+                    if (gone.insert(w).second) w.parent().remove_child(w);
+            auto layers = fresh.child("layers");
+            if (!layers) layers = fresh.child("connections") ? fresh.insert_child_before("layers", fresh.child("connections")) : fresh.append_child("layers");
+            auto layer = layers.child("layer") ? layers.child("layer") : layers.append_child("layer");
+            auto list = layer.child("waypoints") ? layer.child("waypoints") : layer.prepend_child("waypoints");
+            for (auto& way : dock_paths(old))
+                for (auto& w : way)
+                    if (taken.insert(w).second) {
+                        auto point = list.append_copy(w);
+                        put(point, joint.apply(known.joint.inverse().apply(read(w))));
+                    }
+            for (auto& [then, now] : now_at)  // (ships take the path of their place's group)
+                if (const auto group = old.child("connections").find_child_by_attribute("connection", "name", then.c_str()).attribute("group"))
+                    if (auto c = fresh.child("connections").find_child_by_attribute("connection", "name", now.c_str())) {
+                        c.remove_attribute("group");
+                        c.append_attribute("group").set_value(group.value());
+                    }
+            write(kComponents, area, std::move(new_doc));
+            to.child("component").attribute("ref").set_value(area.c_str());
+        }
+        if (doc) write(kMacros, name, std::move(doc));
+    }
+    for (auto& [name, file] : before) {
+        const auto now = made.find(name);
+        if (now == made.end()) index_entry(editable_document(files, documents, file.list).document_element(), name, "");
+        if (now == made.end() || now->second.path != file.path) files[file.path] = nullptr;
+    }
+    return all;
+}
+
 }  // namespace
 
 std::map<std::string, std::string> own_cockpits(const std::filesystem::path& project) {
@@ -764,9 +1050,23 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
     const std::string floor = out.component + "_floor", floor_macro = floor + "_macro";
     pugi::xml_node own_macro;
 
+    // what an earlier import of this id left
+    std::optional<ProjectShip> earlier;
+    for (auto& s : project_ships(store.project_folder(), like.kind))
+        if (s.id == o.id) earlier = std::move(s);
+    // Another template or size would leave half of the old one behind (its ware, the macro's values), and ships would name it. A pad
+    // is made anew whole and keeps its ware; a bridge or room is, too, where it hangs by the same connection
+    if (earlier && !pad) {
+        const bool other = small ? earlier->component != like.component : !earlier->like.empty() && normalize_path(earlier->like) != normalize_path(like.ware);
+        const auto hangs = [&](const std::string& macro) { return bridge_connection(store.game(), store.index(), macro); };
+        if (earlier->ware != out.ware || (other && (!cockpit || small || hangs(out.macro) != hangs(like.macro))))
+            throw MessageError({L("%1 was made from the template %2. For another one import the model under another id, or remove the import first."), {o.id, earlier->like}});
+    }
+
     // the ware and its macro: a copy of the template's (the entity store gives it its own macro, index entry, name and
     // picture); a second import keeps them and replaces the rest
     const bool again = !cockpit && static_cast<bool>(store.read(*kind, out.ware, 44));
+    if (again && !earlier) throw MessageError({L("There is a %1 already: choose another id."), {out.ware}});  // (a copy that got this name by hand)
     std::string name = o.name;
     if (cockpit && !small) {  // (no ware has it: a macro and its index entry alone)
         const auto from = store.index().macros.resolve(like.macro);
@@ -782,7 +1082,7 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
         auto ident = properties.child("identification") ? properties.child("identification") : properties.prepend_child("identification");
         if (!ident.attribute("name")) ident.append_attribute("name");
         // (all bridges of the game are called alike: the lists need a name to tell this one by)
-        ident.attribute("name").set_value(write_project_text(out.documents, documents, mod, named, escape_text(name.empty() ? o.id : name), 44).c_str());
+        ident.attribute("name").set_value(write_project_text(out.documents, documents, mod, named, escape_text(name.empty() ? o.id : name), 44, &store.game()).c_str());
         out.documents[path] = std::move(doc);
         index_entry(editable_document(out.documents, documents, kMacros).document_element(), out.macro, path);
         if (like.cls == "room") write_rooms(out.documents, documents, like.macro, out.macro, o.factions);
@@ -792,12 +1092,15 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
         const auto made_from = own_cockpits(store.project_folder());
         std::set<std::string> wanted(o.ships.begin(), o.ships.end());
         if (wanted.empty()) wanted.insert(like.macro);
-        std::set<std::string> found;
+        std::set<std::string> found, had;  // had: those the earlier import named
+        if (earlier) had.insert(earlier->options.ships.begin(), earlier->options.ships.end());
+        if (had.empty()) had.insert(like.macro);
         each_ship(store, {"s", "m"}, [&](auto& ship, auto& path, auto macro) {
             const std::string has = macro.child("component").attribute("ref").value();
             const auto was = made_from.find(has);
             const std::string game = was == made_from.end() ? has : was->second;
-            const bool gets = wanted.contains(ship) && game == like.component;
+            // (a copy of a ship with it was never asked for by name: it keeps it, too)
+            const bool gets = game == like.component && (wanted.contains(ship) || (earlier && has == out.component && !had.contains(ship)));
             if (gets) found.insert(ship);
             if (gets ? has == out.component : has != out.component) return;  // (one that had it and is no longer named gets the game's back)
             macro_in(editable_document(out.documents, documents, path), ship).child("component").attribute("ref").set_value((gets ? out.component : game).c_str());
@@ -830,7 +1133,7 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
             auto ident = macro.child("properties").child("identification");
             const std::string now = ware.attribute("description").value();
             const std::string like_description = wares.document_element().find_child_by_attribute("ware", "id", like.ware.c_str()).attribute("description").value();
-            const std::string ref = write_project_text(out.documents, documents, mod, again && now != like_description ? now : "", escape_text(o.description), 44);
+            const std::string ref = write_project_text(out.documents, documents, mod, again && now != like_description ? now : "", escape_text(o.description), 44, &store.game());
             if (!ware.attribute("description")) ware.append_attribute("description");
             ware.attribute("description").set_value(ref.c_str());
             if (!ident.attribute("description")) ident.append_attribute("description");
@@ -1045,6 +1348,7 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
             out.files.push_back({data + ".ani", write_ani(tracks)});
         }
     }
+    const auto uses = earlier && !pad ? model_uses(store, like.folder, out.ware) : std::vector<ModelUse>();
     if (like.kind == OwnKind::Ship) {
         // what no trigger of the game plays, a mission script does; one of an earlier import goes when it is no longer needed
         float travel = 0, boost = 0;
@@ -1052,7 +1356,10 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
             if (p.when == MoveWhen::Travel) travel = std::max(travel, p.seconds);
             if (p.when == MoveWhen::Boost) boost = std::max(boost, p.seconds);
         }
-        const std::string path = own + script_file(out.ware), text = movement_script(out.ware, out.macro, travel, boost);
+        std::vector<std::string> on_it = {out.macro};
+        for (auto& u : uses)
+            if (u.macro) on_it.push_back(u.name);
+        const std::string path = own + script_file(out.ware), text = movement_script(out.ware, on_it, travel, boost);
         if (!text.empty()) {
             auto doc = std::make_unique<pugi::xml_document>();
             doc->load_buffer(text.data(), text.size(), pugi::parse_default | pugi::parse_comments | pugi::parse_declaration);
@@ -1094,6 +1401,20 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
             for (auto& p : {at, macro_at})
                 if (store.exists(p)) out.documents[p] = nullptr;
         }
+        if (earlier) {
+            // the ships with it hang it by the template's connection, which another one may call otherwise
+            const std::string was = dockarea_joint(store.game(), store.index(), out.macro);
+            const std::string joint = comp.child("connections").find_child([](pugi::xml_node c) { return tags_of_connection(c).contains("component"); }).attribute("name").value();
+            if (!was.empty() && !joint.empty() && was != joint)
+                each_ship(store, {}, [&](auto& ship, auto& path, auto macro) {
+                    for (auto c : macro.child("connections").children("connection"))
+                        if (pad_original(c.child("macro").attribute("ref").value()) == out.macro)
+                            macro_in(editable_document(out.documents, documents, path), ship).child("connections").find_child_by_attribute("connection", "ref", c.attribute("ref").value())
+                                .child("macro").attribute("connection").set_value(joint.c_str());
+                });
+            if (!renew_ways(out.documents, store, documents, own, macro_in(*out.documents[own + macro_file(like.folder, out.ware)], out.macro), comp))
+                out.notes.push_back({L("The pad has fewer landing places than before: the ways you gave ships to the others are gone."), {}});
+        }
     }
     if (like.around && like.kind == OwnKind::Module) {  // the room of an own floor, or what an earlier import left of one
         hang_floor(comp, own_macro, floors ? floor : "");
@@ -1122,6 +1443,7 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
     } else if (store.exists(hull_path)) {
         out.documents[hull_path] = nullptr;
     }
+    follow_model(out.documents, documents, uses, comp, hull_part, !has_hull, !floors);
     step();
     return out;
 }
@@ -1166,6 +1488,11 @@ void remove_ship(const EntityStore& store, const GameFs& base, const std::filesy
     const auto* kind = find_entity_kind(to_string(of));
     const DocumentSource documents = [&](const std::string& path, bool with) { return store.document(path, with); };
     EditedFiles files;
+    if (of != OwnKind::Pad) {  // copies would be left without their model
+        auto uses = model_uses(store, folder, ware);
+        if (of == OwnKind::Cockpit) std::erase_if(uses, [](auto& u) { return u.direct; });  // (those get the game's back below)
+        if (!uses.empty()) throw MessageError({L("The model is still in use: %1. Remove those first."), {names_of(uses)}});
+    }
     if (kind && store.read(*kind, ware, 44)) files = store.remove(*kind, ware);
     const std::string own = "extensions/" + normalize_path(store.project_dir()) + "/";
     if (of == OwnKind::Pad) {
@@ -1178,6 +1505,7 @@ void remove_ship(const EntityStore& store, const GameFs& base, const std::filesy
                 }
         });
         if (!on.empty()) throw MessageError({L("This landing pad is still on these ships: %1. Take it off there first."), {on}});
+        if (!load_pad(store.game(), store.index(), ware + "_macro").macro.empty()) files = store.edit_pad(ware + "_macro", {});  // (the copies that hold its ways)
         auto macros = editable_document(files, documents, kMacros).document_element();
         for (const auto& [name, file] : {std::pair(ware + "_macro", macro_file(folder, ware)), {ware + "_bay_macro", bay_macro_file(folder, ware)}}) {
             index_entry(macros, name, "");

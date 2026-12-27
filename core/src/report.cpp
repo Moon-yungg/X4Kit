@@ -11,6 +11,7 @@
 #include "x4/error.h"
 #include "x4/icons.h"
 #include "x4/map.h"
+#include "x4/map_edit.h"
 
 namespace x4 {
 
@@ -624,6 +625,7 @@ std::vector<Finding> find_gaps(const EntityStore& store, int lang, const Scripts
     const auto changes = store.project_changes(lang);
     find_left_behind(store, lang, scripts, changes, out);
     HungEntries hung(store);
+    const auto bare = resources_without_field(store);
     for (auto& change : changes) {
         auto kind = find_entity_kind(change.kind);
         if (!kind || kind->lookup || change.action == "removed" || !seen.emplace(change.kind, change.id).second) continue;
@@ -694,6 +696,9 @@ std::vector<Finding> find_gaps(const EntityStore& store, int lang, const Scripts
             if (auto tags = d->values.find("tags"); tags != d->values.end() && added && (" " + tags->second.text + " ").find(" noplayerblueprint ") != std::string::npos)
                 tell(false, {L("Players cannot get a blueprint of it."), {}}, L("Tags"));
         }
+        if (kind->id == "sector")
+            if (auto it = bare.find(normalize_path(change.id)); it != bare.end())
+                tell(true, {L("Ships find nothing to mine here: the sector has no asteroid or gas field for its resources. \u201cAdd the missing fields\u201d on the map puts that right."), {}}, L("Resources"));
         if (kind->id == "ship") try {
             if (store.turrets_without_officer(*kind, change.id))
                 tell(true, {L("Its turrets never fire: ships of this size have no defence officer to give them targets. Move one of its turrets a little and save: X4Kit then adds the officer."), {}}, L("Places for equipment"));

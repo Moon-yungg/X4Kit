@@ -79,6 +79,10 @@ bool is_packed_extension(const std::filesystem::path& folder) {
     return !list_catalogs(folder, "ext_").empty() || !list_catalogs(folder, "subst_").empty();
 }
 
+void require_unpacked(const std::filesystem::path& project) {
+    if (is_packed_extension(project)) throw MessageError({L("This mod is packed, so X4Kit only reads it. Unpack it once to change it."), {}});
+}
+
 static std::string read_bytes(const std::filesystem::path& p) {
     std::ifstream f(p, std::ios::binary);
     if (!f) throw Error("cannot open " + p.string());
@@ -98,12 +102,18 @@ UnpackResult unpack_extension(const std::filesystem::path& packed, const std::fi
     };
     std::vector<Catalog> catalogs;
     std::map<std::string, Source> ext, subst;
+    std::map<std::string, std::string> taken_out;  // files of the game a subst_ catalog removes
     for (auto [prefix, into] : {std::pair{"ext_", &ext}, std::pair{"subst_", &subst}})
         for (auto& cat : list_catalogs(packed, prefix)) catalogs.push_back(Catalog::open(cat));
     std::size_t at = 0;
     for (auto [prefix, into] : {std::pair{"ext_", &ext}, std::pair{"subst_", &subst}})
         for (std::size_t n = list_catalogs(packed, prefix).size(); n > 0; --n, ++at)
-            for (auto& e : catalogs[at].entries()) (*into)[e.key] = {&catalogs[at], &e};
+            for (auto& e : catalogs[at].entries()) {
+                // (an empty entry takes the file away, as in GameFs; an empty file in its place would be one that is there)
+                if (e.size == 0) into->erase(e.key);
+                else (*into)[e.key] = {&catalogs[at], &e};
+                if (into == &subst) e.size == 0 ? void(taken_out[e.key] = e.path) : void(taken_out.erase(e.key));
+            }
     std::uint64_t total = 0, done = 0;
     for (auto* group : {&ext, &subst})
         for (auto& [key, s] : *group) total += s.entry->size;
@@ -123,6 +133,7 @@ UnpackResult unpack_extension(const std::filesystem::path& packed, const std::fi
                     std::to_string(room.available / 1'000'000) + " MB free");
 
     UnpackResult r;
+    for (auto& [key, path] : taken_out) r.notes.push_back(path + ": the mod takes this file out of the game, which its source form cannot say; it stays in the game");
     std::filesystem::create_directories(out);
     write_file(out / "content.xml", read_bytes(packed / "content.xml"));
     // the published folder name: the mod's own paths (index entries, materials) say extensions/<it>/
@@ -434,6 +445,16 @@ std::size_t convert_shapes(const std::filesystem::path& project, int game_versio
     return n;
 }
 
+// whether a folder in the project would be packed with it: not one that is, or lies in, a dot folder (.build)
+static bool is_part_of(const std::filesystem::path& folder, const std::filesystem::path& project) {
+    if (!is_inside(folder, project)) return false;
+    std::error_code ec;
+    auto at = std::filesystem::weakly_canonical(std::filesystem::absolute(folder, ec), ec);
+    for (; at.has_relative_path() && is_inside(at, project) && !std::filesystem::equivalent(at, project, ec); at = at.parent_path())
+        if (at.filename().native().starts_with(std::filesystem::path::value_type('.'))) return false;
+    return true;
+}
+
 PackResult pack_project(const std::filesystem::path& project, const std::filesystem::path& out, int game_version) {
     auto ext = parse_extension(project);
     auto files = scan_project(project);
@@ -450,10 +471,11 @@ PackResult pack_project(const std::filesystem::path& project, const std::filesys
     PackResult r;
     r.folder = out / folder_for(ext);
     if (is_inside(project, r.folder)) throw_same_folder(r.folder);
+    if (is_part_of(r.folder, project)) throw MessageError({L("Choose a folder outside the mod: its next build would hold this one, too."), {}});
     if (std::filesystem::exists(r.folder) && !std::filesystem::exists(r.folder / kMarker))
         throw Error(r.folder.string() + " exists and was not made by x4kit pack; not replacing it");
     const Building made(r.folder);
-    std::filesystem::copy_file(project / "content.xml", made.at / "content.xml");
+    write_file(made.at / "content.xml", read_bytes(project / "content.xml"));  // (a copy would be write-protected when the project's is)
     // the name it is published under goes with it: an install of a renamed build still lands there
     write_file(made.at / ".x4kit-folder", ext.dir + "\n");
     const auto texts = made.at / ".x4kit-texts";
@@ -546,7 +568,10 @@ void uninstall_extension(const std::filesystem::path& extensions_dir, const std:
     if (!std::filesystem::exists(dest / "content.xml")) throw Error(dest.string() + " is not an installed extension");
     if (!std::filesystem::exists(dest / kMarker))
         throw Error(dest.string() + " was not installed by x4kit; not removing it");
-    std::filesystem::remove_all(dest);
+    // moved aside as a whole first: with a file of it in use (the game runs) nothing is gone, not half of it
+    const Building nothing(dest);
+    replace_folder(nothing.at, dest);
+    std::filesystem::remove(dest);
 }
 
 }  // namespace x4

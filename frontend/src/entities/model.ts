@@ -49,6 +49,7 @@ export interface Kind {
   area: string;
   glyph: keyof typeof Glyph;
   macro: boolean;
+  noCopy?: boolean;  // stands for something made elsewhere (a place on the map): no second one from here
   lookup?: boolean;  // only to name and pick references: no page of its own
   sections: Section[];
   compare?: string[];  // the table's columns to begin with (columns.ts)

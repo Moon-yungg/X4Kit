@@ -68,7 +68,7 @@ export function ScriptTexts() {
                     <div key={r.key} role="option" aria-selected={r.key === chosen} data-text={r.key} className={cx("script-choice", r.key === chosen && "script-choice-active")}
                       style={{ transform: `translateY(${v.start}px)`, height: v.size }} onClick={() => setChosen(r.key)}>
                       <span>{wordingOf(r)}</span>
-                      <span className="script-choice-help">{r.key} {r.used ? t("used %1 times in scripts", r.used) : t("in no script")}</span>
+                      <span className="script-choice-help">{r.key} {r.used ? t("used %1 times in your mod", r.used) : t("not used in your mod")}</span>
                     </div>
                   );
                 })}
@@ -82,7 +82,7 @@ export function ScriptTexts() {
               <div className="script-cue-head">
                 <h2 className="entity-id">{row.key}</h2>
                 <IconButton icon={Glyph.Copy} label={t("Copy the number for a script")} onClick={() => void navigator.clipboard?.writeText(row.key)} />
-                <IconButton icon={Glyph.Delete} label={row.used ? t("A script still names it") : t("Remove from mod")} disabled={busy || row.used > 0} onClick={() => void askRemoval(wordingOf(row)).then((yes) => void (yes && run(() => request("script.removeText", { key: row.key }), t("%1 was removed from your mod", wordingOf(row)))))} />
+                <IconButton icon={Glyph.Delete} label={row.used ? t("Your mod still uses it") : t("Remove from mod")} disabled={busy || row.used > 0} onClick={() => void askRemoval(wordingOf(row)).then((yes) => void (yes && run(() => request("script.removeText", { key: row.key }), t("%1 was removed from your mod", wordingOf(row)))))} />
               </div>
               {order.map((l) => (
                 <div key={l} className="form-row">

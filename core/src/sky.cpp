@@ -23,6 +23,7 @@
 #include "x4/icons.h"
 #include "x4/image.h"
 #include "x4/index.h"
+#include "x4/map_edit.h"
 #include "x4/material.h"
 #include "x4/model.h"
 #include "x4/ship.h"
@@ -58,6 +59,39 @@ void set_attribute(pugi::xml_node n, const char* name, const std::string& value)
     (a ? a : n.append_attribute(name)).set_value(value.c_str());
 }
 std::string number(float v) { return std::format("{}", v); }
+
+// `game`: the same element without the project, or none; `missing`: what no attribute means. A number that stays or goes back to the
+// game's is written as the game does ("-313192512.0"), else the patch would say what changes nothing
+void put_number(pugi::xml_node n, const char* name, float v, const pugi::xml_node& game, float missing) {
+    const auto was = game.attribute(name), now = n.attribute(name);
+    if (was && was.as_float() == v) set_attribute(n, name, was.value());
+    else if (game && !was && v == missing) n.remove_attribute(name);
+    else if (now.as_float(missing) != v) set_attribute(n, name, number(v));
+}
+float reach(const Transform& t) { return std::max({std::abs(t.pos[0]), std::abs(t.pos[1]), std::abs(t.pos[2])}); }
+// (a place comes back out of the page's sums: the last digits of a float are no move. `slack`: what the sums themselves lose)
+bool same_place(const Transform& a, const Transform& b, float slack) {
+    float off = 0, along = 0;
+    for (std::size_t i = 0; i < 3; ++i) off = std::max(off, std::abs(a.pos[i] - b.pos[i]));
+    for (std::size_t i = 0; i < 4; ++i) along += a.rot[i] * b.rot[i];
+    float turn = 0;  // (a rotation and its opposite are one)
+    for (std::size_t i = 0; i < 4; ++i) turn = std::max(turn, std::abs(a.rot[i] - (along < 0 ? -b.rot[i] : b.rot[i])));
+    return off <= reach(a) * 2.5e-7f + slack && turn <= 1e-6f;
+}
+void move_connection(pugi::xml_node c, const Transform& place, const pugi::xml_node& game, float slack) {
+    if (game && same_place(read_offset(game), place, slack)) {
+        c.remove_child("offset");
+        if (const auto was = game.child("offset")) {
+            pugi::xml_node behind;  // (where the game has it)
+            for (auto n = was.next_sibling(); n && !behind; n = n.next_sibling())
+                if (n.type() == pugi::node_element) behind = c.child(n.name());
+            if (behind) c.insert_copy_before(was, behind);
+            else c.append_copy(was);
+        }
+    } else if (!same_place(read_offset(c), place, slack)) {
+        place_connection(c, place);
+    }
+}
 
 pugi::xml_node connection_of(const pugi::xml_node& component, std::string_view id) {
     for (auto c : component.child("connections").children("connection"))
@@ -550,7 +584,11 @@ public:
         if (!foreign || own_now_ || before_ == geometry()) put(data_folder(out.key) + ".ani", write_ani(tracks_));
         for (auto& [path, bytes] : out.files) out.gone.erase(path);
         // (what the game tells of its own planets stays, and with it terraforming and stories: it copes with one that is not to be seen)
-        if (foreign) return std::move(out);
+        if (foreign) {
+            // back to what the game has: no patch is left, so no note of one
+            if (!out.changes.empty() && xml_equal(out.documents.at(out.changes)->document_element(), documents_(out.changes, false)->document_element())) out.changes.clear();
+            return std::move(out);
+        }
         std::set<std::string> parts;
         for (auto p : component.select_nodes("connections/connection/parts/part")) parts.insert(lower(p.node().attribute("name").value()));
         for (auto& [path, doc] : planets_gone(store_, out.id, parts)) out.documents[path] = std::move(doc);
@@ -785,7 +823,7 @@ SkyFiles copy_sky(const EntityStore& store, std::string_view like, std::string_v
     w.out.title = title.empty() ? std::string(id) : std::string(title);
     for (auto& s : list_skies(store))
         if (same(s.id, from)) w.out.like = s.own ? s.like : !s.of.empty() ? s.of[0] : s.clusters.empty() ? "" : s.clusters[0];
-    if (!shown.empty() && !lower(shown).starts_with(kOwnSky)) w.out.like = std::string(like);
+    if (!game_sky(store, like).empty()) w.out.like = std::string(like);  // (not a cluster of the project, which may go: the game's that lent it the sky)
     return w.done();
 }
 
@@ -922,10 +960,13 @@ SkyFiles edit_sky(const EntityStore& store, const MaterialLibrary& materials, st
         order.emplace_back(depth, part);
     }
     std::sort(order.begin(), order.end());
+    std::shared_ptr<const pugi::xml_document> held;
+    pugi::xml_node in_game;  // the sky without the project
+    if (!w.out.changes.empty()) held = store.document(w.out.changes, false), in_game = find_component(*held, w.out.id);
     for (auto& [depth, part] : order) {
         auto c = need(part);
-        const auto outer = place_of_connection(w.component, c) * read_offset(c).inverse();
-        place_connection(c, outer.inverse() * changes.places.at(part).place);
+        const auto outer = c.attribute("parent") ? place_of_connection(w.component, c) * read_offset(c).inverse() : Transform();
+        move_connection(c, outer.inverse() * changes.places.at(part).place, connection_of(in_game, part), reach(outer) * 5e-7f);
     }
     // light
     for (auto layer : w.component.child("layers").children("layer")) {
@@ -935,15 +976,22 @@ SkyFiles edit_sky(const EntityStore& store, const MaterialLibrary& materials, st
             if (it == changes.lights.end() || (std::string_view(n.name()) != "omni" && std::string_view(n.name()) != "ambient")) continue;
             const auto& l = it->second;
             check_place({l.at, {0, 0, 0, 1}});
+            pugi::xml_node was;
+            for (auto x : in_game.child("layers").children("layer"))
+                if (!was) was = x.child("lights").find_child_by_attribute(n.name(), "name", n.attribute("name").value());
             const char* channel[] = {"r", "g", "b"};
-            for (std::size_t i = 0; i < 3; ++i) set_attribute(n, channel[i], std::to_string(std::clamp(l.color[i], 0, 255)));
+            for (std::size_t i = 0; i < 3; ++i) put_number(n, channel[i], static_cast<float>(std::clamp(l.color[i], 0, 255)), was, 255);
             if (!std::isfinite(l.intensity) || l.intensity < 0) throw Error("a light's intensity out of range");
-            set_attribute(n, "intensity", number(l.intensity));
+            put_number(n, "intensity", l.intensity, was, 1);
             if (l.sun && !l.lens.empty()) set_attribute(n, "lenseffect", l.lens);
+            if (l.at == std::array<float, 3>{} && (!n.child("offset") || (was && !was.child("offset")))) {
+                n.remove_child("offset");
+                continue;
+            }
             auto offset = n.child("offset") ? n.child("offset") : n.append_child("offset");
             auto at = offset.child("position") ? offset.child("position") : offset.append_child("position");
             const char* axis[] = {"x", "y", "z"};
-            for (std::size_t i = 0; i < 3; ++i) set_attribute(at, axis[i], number(l.at[i]));
+            for (std::size_t i = 0; i < 3; ++i) put_number(at, axis[i], l.at[i], was.child("offset").child("position"), 0);
         }
         if (changes.no_stars)
             while (lights.remove_child("star")) {}
@@ -1104,6 +1152,11 @@ SkyFiles remove_sky(const EntityStore& store, std::string_view id) {
     for (auto& folder : {data_folder(w.out.key) + "/", data_folder(w.out.key) + ".ani", texture_folder(w.out.key) + "/"})
         for (auto it = store.game().files().lower_bound(root + folder); it != store.game().files().end() && it->first.starts_with(root + folder); ++it) w.out.gone.insert(it->first.substr(root.size()));
     w.out.title.clear();  // (no note either)
+    // a cluster that is off the map keeps its patch: it gets the game's sky again, else it would come back with one that is gone
+    if (!w.foreign)
+        for (auto c : store.document(kGalaxyFile, false)->document_element().find_child_by_attribute("macro", "class", "galaxy").child("connections").children("connection"))
+            if (const std::string cluster = c.child("macro").attribute("ref").value(); std::string_view(c.attribute("ref").value()) == "clusters" && same(sky_component(store, cluster), id))
+                w.out.documents = set_sky(store, cluster, cluster, std::move(w.out.documents));
     return std::move(w.out);
 }
 

@@ -1,10 +1,10 @@
 #include "ui_files.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
-#include <sstream>
 
 #include "x4/catalog.h"
 #include "x4/error.h"
@@ -30,11 +30,16 @@ std::string name_part(std::string_view s) {
 
 std::string number(double v) {
     if (v == std::floor(v) && std::abs(v) < 1e15) return std::to_string(static_cast<long long>(v));
-    std::ostringstream s;
-    s.imbue(std::locale::classic());
-    s.precision(6);
-    s << v;
-    return s.str();
+    // six digits that count, two behind the point at least, never an exponent: "1.2e+06Cr" is no number to a script
+    if (!std::isfinite(v) || v == 0) return "0";
+    char out[400];
+    const int digits = std::clamp(6 - (static_cast<int>(std::floor(std::log10(std::abs(v)))) + 1), 2, 20);
+    std::string s(out, std::to_chars(out, out + sizeof out, v, std::chars_format::fixed, digits).ptr);
+    if (s.find('.') != s.npos) {
+        while (s.back() == '0') s.pop_back();
+        if (s.back() == '.') s.pop_back();
+    }
+    return s == "-0" ? "0" : s;
 }
 
 std::string read_file(const std::filesystem::path& p) {
@@ -112,16 +117,19 @@ std::string addon_file(const std::filesystem::path& project, std::string_view mo
 }
 
 // texts no menu names any more leave the mod's page, in every language
-void drop_texts(EditedFiles& files, const DocumentSource& documents, const std::filesystem::path& project, const std::set<std::string>& gone) {
+void drop_texts(EditedFiles& files, const EntityStore& store, const std::filesystem::path& project, const std::set<std::string>& gone, const std::string& kind) {
     std::error_code ec;
     if (gone.empty()) return;
+    const DocumentSource documents = [&](const std::string& path, bool with) { return store.document(path, with); };
+    const auto ours = project_text_page(documents, store.project());
+    const auto uses = project_text_uses(store.game(), store.project(), {kind});
     for (auto& e : std::filesystem::directory_iterator(project / "t", ec)) {
         if (e.path().extension() != ".xml") continue;
         const std::string path = "t/" + normalize_path(e.path().filename().string());
         const auto now = document_or_empty(documents, path, true), game = document_or_empty(documents, path, false);
         for (auto& ref : gone) {
             const auto key = parse_text_ref(ref);
-            if (!key) continue;
+            if (!key || key->page != ours || uses.contains(*key)) continue;
             const auto page = std::to_string(key->page), id = std::to_string(key->id);
             auto text_in = [&](const pugi::xml_document& d) {
                 return d.document_element().find_child_by_attribute("page", "id", page.c_str()).find_child_by_attribute("t", "id", id.c_str());
@@ -131,6 +139,17 @@ void drop_texts(EditedFiles& files, const DocumentSource& documents, const std::
             auto p = t.parent();
             p.remove_child(t);
             if (!p.first_child()) p.parent().remove_child(p);
+        }
+    }
+}
+
+void refuse_unread_notes(const std::filesystem::path& project, const std::string& kind, const std::set<std::string>& read) {
+    std::error_code ec;
+    for (auto& e : std::filesystem::directory_iterator(project / ".x4kit" / kind, ec)) {
+        if (e.path().extension() != ".json") continue;
+        if (std::none_of(read.begin(), read.end(), [&](auto& id) { return e.path().stem() == utf8_path(id); })) {
+            const auto name = e.path().filename().u8string();
+            throw MessageError({L("The file %1 cannot be read."), {".x4kit/" + kind + "/" + std::string(name.begin(), name.end())}});
         }
     }
 }

@@ -133,6 +133,8 @@ struct EntityKind {
     std::function<std::string(const pugi::xml_node&)> icon_of;
     // only there for references to name and pick (wares of one sort, pictures): no page, no changes of its own
     bool lookup = false;
+    // its rows stand for something made elsewhere (a place on the map, a place of the interface): a second one would be of nothing
+    bool no_copy = false;
     int since = 0, until = 0;  // the game versions that have it: not offered in others
     // children of an element in the schema's order, by element name: where X4Kit puts one that is missing
     std::map<std::string, std::vector<std::string>> order;
@@ -215,6 +217,9 @@ struct EntityTable {
 struct EntityChange {
     std::string key;
     EntityValue value;  // Name: `text` holds the new readable text, not a reference
+    // Field::fixed_rows: the rows as they were when the form began to change them. Only what differs from these is written: another
+    // form of the same model (its other variants share the rows) may have been saved meanwhile
+    std::optional<EntityValue> base = {};
 };
 struct EntityEdit {
     const EntityKind* kind = nullptr;
@@ -389,7 +394,7 @@ private:
     std::shared_ptr<const UsesIndex> uses_index() const;
     std::shared_ptr<const pugi::xml_document> motions(const pugi::xml_node& component, bool with_project, std::string* path = nullptr) const;
     const GameFs* motion_files(const std::string& path) const;  // whose .ani counts as the original; null: nobody has one
-    void edit_motions(EditedFiles& files, const Field& f, const EntityValue& value, const std::string& macro_file, const std::string& macro_name, const EntityKind& kind) const;
+    void edit_motions(EditedFiles& files, const Field& f, const EntityValue& value, const std::string& macro_file, const std::string& macro_name, const EntityKind& kind, const EntityValue* from = nullptr) const;
     void edit_into(EditedFiles& files, const EntityKind& kind, std::string_view id, const std::vector<EntityChange>& changes, int lang) const;
     bool same_without_project(const std::string& path) const;
     pugi::xml_node find_row(const pugi::xml_document& doc, const EntityKind& kind, std::string_view id) const;
@@ -398,7 +403,7 @@ private:
     std::string macro_path(const EntityKind& kind, const pugi::xml_node& row, std::string* macro) const;
     std::string component_path(const pugi::xml_node& macro) const;
     std::string shot_path(const pugi::xml_node& macro, std::string* shot) const;
-    pugi::xml_node shot_to_edit(EditedFiles& files, const std::string& macro_file, const std::string& macro) const;
+    pugi::xml_node shot_to_edit(EditedFiles& files, const std::string& macro_file, const std::string& macro, bool own_one = false) const;
     struct Hangar {
         std::string name, path;
         std::shared_ptr<const pugi::xml_document> doc;  // keeps `macro`
@@ -412,7 +417,9 @@ private:
     void drop_pad(EditedFiles& files, const std::string& pad, const std::string& ship) const;  // a copy (kPadCopy) no other ship has
     // the approach of one pad; returns the macro that hangs on the ship then
     std::string point_pad(EditedFiles& files, const std::string& pad, const PadPoints& points, bool whole, const std::string& ship, const std::set<std::string>& taken) const;
-    void edit_pads(EditedFiles& files, const Field& f, const EntityValue& value, const std::string& macro_file, const std::string& macro_name, const EntityKind& kind) const;
+    void edit_pads(EditedFiles& files, const Field& f, const EntityValue& value, const std::string& macro_file, const std::string& macro_name, const EntityKind& kind, const EntityValue* from = nullptr) const;
+    // whether another macro of the project hangs something on this place of the same component
+    bool place_in_use(const EditedFiles& files, std::string_view component, std::string_view place) const;
     // calls `each` with every ship macro the project writes, as `files` have it; false from it ends the walk
     void own_macros(const EditedFiles* files, const std::function<bool(const pugi::xml_node&)>& each) const;
     bool small_ship_has_pad(const EditedFiles* files) const;  // one X4Kit gave it
@@ -426,7 +433,8 @@ private:
     std::string icon_of(const EntityKind& kind, const pugi::xml_node& row) const;
     EntityValue value_of(const Field& f, const pugi::xml_node& element, int lang) const;
     std::string name_of(const EntityKind& kind, const pugi::xml_node& row, int lang) const;
-    std::string set_name(EditedFiles& files, const std::string& current, const std::string& text, int lang) const;
+    // `whose`: the elements the name is of: one that others name, too, gets a text of its own
+    std::string set_name(EditedFiles& files, const std::string& current, const std::string& text, int lang, const std::vector<pugi::xml_node>& whose = {}) const;
 
     std::shared_ptr<const GameFs> game_, base_;
     bool same_others_ = false;  // both views load the other extensions alike

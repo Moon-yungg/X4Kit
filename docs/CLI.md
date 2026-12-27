@@ -120,6 +120,9 @@ and its lip sync (`.../lipsync/<id>.xpm`); the page is the voice (ANIMATIONS.md,
 | `map sky <cluster> [<like>]` | the cluster whose sky it shows; with `<like>`: gives it the sky that one has in the game, or an own sky (`sky_own_...`); with itself a cluster of the game gets its own back |
 | `map gate <sector> <sector>`, `map no-gate <connection>` | join two sectors, take a connection out |
 | `map region <sector> <region>`, `map own-region` / `no-region <cluster> <connection>` | resource regions: place one, give one place its own definition, take one out |
+| `map template <cluster or sector>` | what would come along if it were used as a template |
+| `map copy <cluster or sector> <name> <column> <row> [--like <cluster>] [--no-conditions] [--no-resources] [--stations] [--jobs]` | a new cluster after an existing one (docs/MAP.md) |
+| `map fields [<sector>]` | the project's sectors whose resources have no asteroid or gas field (nothing can be mined there since 9.00); with a sector: places what is missing |
 | `map remove <cluster or sector>` | take out what the project added, with its gates |
 | `map uses <cluster>` | what hangs on a cluster: game starts, scripts, stations, jobs, gates |
 | `map take-out <connection> [n]` | take a cluster of the game or of another mod off the map, by a patch of the project; `n`: which of that name, from 0 ([MAP.md](MAP.md)) |

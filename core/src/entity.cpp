@@ -180,6 +180,12 @@ ProjectPatch project_patch(const GameFs& base, const std::filesystem::path& proj
         std::vector<pugi::xml_node> ops;
         for (auto op : mine->document_element().children())
             if (op.type() == pugi::node_element && touches(op.attribute("sel").value())) ops.push_back(op);
+        // (where they stand, before one goes: an operation ends where the next one begins)
+        std::map<pugi::xml_node, std::pair<std::size_t, std::size_t>> lines, spans;
+        for (auto op : ops) {
+            if (auto s = patch_op_span(text, op, true)) lines.emplace(op, *s);
+            if (auto s = patch_op_span(text, op, false)) spans.emplace(op, *s);
+        }
         std::size_t best = delta.ops;
         for (auto it = ops.rbegin(); it != ops.rend() && ops.size() <= 64; ++it) {
             pugi::xml_document trial;
@@ -195,9 +201,10 @@ ProjectPatch project_patch(const GameFs& base, const std::filesystem::path& proj
             auto rest = make_diff(*doc, edited, options);
             if (rest.ops >= best) continue;
             best = rest.ops;
-            auto [f, g] = span(*it, true);
+            if (!lines.contains(*it) || !spans.contains(*it)) throw keep_out();
+            const auto [f, g] = lines.at(*it);
             cuts.push_back({f, g, {}});
-            if (auto s = patch_op_span(text, *it, false)) taken.emplace_back(text.substr(s->first, s->second - s->first));
+            taken.emplace_back(text.substr(spans.at(*it).first, spans.at(*it).second - spans.at(*it).first));
             mine->document_element().remove_child(*it);
             now = std::move(doc);
             delta = std::move(rest);
@@ -205,21 +212,28 @@ ProjectPatch project_patch(const GameFs& base, const std::filesystem::path& proj
         }
     }
 
-    // a value the mod replaces already takes the new one in place; everything else goes at the end
+    // a value the mod replaces already takes the new one in place; everything else goes at the end. Where a later operation of the
+    // patch changes that place once more, everything goes there
+    const auto cuts_before = cuts;
+    const auto taken_before = taken;
+    for (const bool at_the_end : {false, true}) {
+    cuts = cuts_before, taken = taken_before, fresh.clear();
     std::string added;
     std::size_t in_place = 0;
     for (auto op : delta.diff->document_element().children()) {
         if (op.type() != pugi::node_element) continue;
         pugi::xml_node earlier;
-        if (std::string_view(op.name()) == "replace")
+        if (!at_the_end && std::string_view(op.name()) == "replace")
             for (auto e : mine->document_element().children("replace"))
                 if (std::string_view(e.attribute("sel").value()) == op.attribute("sel").value() && !e.attribute("if")) earlier = e;
         std::ostringstream one;
         if (earlier) {
             ++in_place;
+            pugi::xml_document with;
+            auto now_there = with.append_copy(op);
             for (auto a : earlier.attributes())  // (silent="1" is the author's)
-                if (!op.attribute(a.name())) op.append_copy(a);
-            op.print(one, "", pugi::format_raw | pugi::format_no_declaration, pugi::encoding_utf8);
+                if (!now_there.attribute(a.name())) now_there.append_copy(a);
+            now_there.print(one, "", pugi::format_raw | pugi::format_no_declaration, pugi::encoding_utf8);
             auto [f, g] = span(earlier, false);
             cuts.push_back({f, g, one.str()});
             taken.emplace_back(text.substr(f, g - f));
@@ -232,7 +246,8 @@ ProjectPatch project_patch(const GameFs& base, const std::filesystem::path& proj
             fresh += flat.str();
         }
     }
-    if (!count && !delta.ops) return {{}, 0, 0, false, {}, taken};  // (no operation is left: the file goes)
+    // (no operation is left: the file goes, but not what the author noted in it)
+    if (!count && !delta.ops && !mine->find_node([](auto n) { return n.type() == pugi::node_comment; })) return {{}, 0, 0, false, {}, taken};
     auto close = text.rfind("</diff>");
     if (close == std::string::npos) throw keep_out();
     if (text.find("\r\n") != std::string::npos)  // the lines end as the file's others do
@@ -250,11 +265,54 @@ ProjectPatch project_patch(const GameFs& base, const std::filesystem::path& proj
     auto check = clone(*merged);
     try {
         auto again = parse_xml(out, path);
-        if (apply_diff(*check, again->document_element()).errors() > misses || make_diff(*check, edited, options).ops) throw keep_out();
+        if (apply_diff(*check, again->document_element()).errors() <= misses && !make_diff(*check, edited, options).ops)
+            return {out, count + delta.ops - in_place, delta.ops, false, fresh, taken};
     } catch (const Error&) {
-        throw keep_out();
     }
-    return {out, count + delta.ops - in_place, delta.ops, false, fresh, taken};
+    if (!in_place) break;
+    }
+    throw keep_out();
+}
+
+// Mods this one has to load after so that its new patches find what they change: what a mod brings that comes later in the game's
+// order is not there yet when the project's turn comes. Not one that itself waits for the project
+static std::vector<std::string> brought_later(const GameFs& base, const std::filesystem::path& project, const std::vector<std::pair<std::string, ProjectPatch>>& patches) {
+    std::vector<std::string> out, warnings;
+    const auto mod = parse_extension(project);
+    auto all = base.load_order();
+    all.push_back(mod);
+    const auto order = load_order(all, warnings, nullptr, 0, {normalize_path(mod.id)});
+    const auto me = std::find_if(order.begin(), order.end(), [&](auto& e) { return normalize_path(e.id) == normalize_path(mod.id); });
+    std::set<std::string> waiting{normalize_path(mod.id)};
+    std::vector<std::string> later;
+    for (auto e = me; e != order.end() && ++e != order.end();) {
+        if (std::any_of(e->dependencies.begin(), e->dependencies.end(), [&](auto& d) { return waiting.contains(normalize_path(d.id)); })) waiting.insert(normalize_path(e->id));
+        else later.push_back(e->id);
+    }
+    if (later.empty()) return out;
+    for (auto& [path, p] : patches) {
+        const auto vf = p.text.empty() ? nullptr : base.find(path);
+        if (!vf || !vf->base) continue;
+        auto comes_later = [&](const std::string& id) { return std::find(later.begin(), later.end(), id) != later.end() && std::find(out.begin(), out.end(), id) == out.end(); };
+        if (std::none_of(vf->patches.begin(), vf->patches.end(), [&](auto& f) { return comes_later(f.owner); })) continue;
+        const auto mine = parse_xml(p.text, path);
+        const auto misses = [&](const std::function<bool(const std::string&)>& without) {
+            auto doc = base.merge_without(path, without);
+            return apply_diff(*doc, mine->document_element()).errors();
+        };
+        const auto best = misses([](auto&) { return false; });
+        for (auto left = misses(comes_later); left > best;) {
+            std::string which;
+            for (auto& f : vf->patches) {
+                if (!comes_later(f.owner)) continue;
+                const auto with = misses([&](auto& id) { return id != f.owner && comes_later(id); });
+                if (with < left) left = with, which = f.owner;
+            }
+            if (which.empty()) break;
+            out.push_back(which);
+        }
+    }
+    return out;
 }
 
 static std::string without_suffix(const std::string& path) { return path.substr(0, path.size() - 4); }
@@ -303,6 +361,7 @@ std::vector<WrittenPatch> write_project_files(const GameFs& base, const std::fil
         for (auto& e : failed)
             if (e) std::rethrow_exception(e);
     }
+    const auto after = brought_later(base, project, patches);
     std::vector<WrittenPatch> out;
     FileSet set;
     auto& put = more ? *more : set;
@@ -326,6 +385,7 @@ std::vector<WrittenPatch> write_project_files(const GameFs& base, const std::fil
         out.push_back({std::string(name.begin(), name.end()), bytes.empty() ? std::size_t(0) : 1});
     }
     put.commit();
+    for (auto& id : after) load_after(project, id);
     for (auto& [path, doc] : files)  // of the files at one path the game takes the one that comes last: after the extension's own
         if (path.ends_with(".ani") && path.starts_with("extensions/"))
             for (auto& e : base.load_order())
@@ -665,7 +725,7 @@ std::shared_ptr<const pugi::xml_document> EntityStore::document(const std::strin
     }
     if (!with_project && same_without_project(key.first)) return document(path);
     auto& fs = with_project ? *game_ : *base_;
-    std::shared_ptr<const pugi::xml_document> doc = key.first == kFilmLibrary ? film_library(fs) : fs.merge_xml(key.first).doc;
+    std::shared_ptr<const pugi::xml_document> doc = key.first == kFilmLibrary ? film_library(fs) : fs.merge_for_edit(key.first);
     std::lock_guard lock(mutex_);
     return documents_.emplace(key, doc).first->second;
 }
@@ -1579,9 +1639,17 @@ static pugi::xml_document& editable(EditedFiles& files, const EntityStore& store
     return *doc;
 }
 
-std::string EntityStore::set_name(EditedFiles& files, const std::string& current, const std::string& text, int lang) const {
+std::string EntityStore::set_name(EditedFiles& files, const std::string& current, const std::string& text, int lang, const std::vector<pugi::xml_node>& whose) const {
     const DocumentSource source = [this](const std::string& path, bool with_project) { return document(path, with_project); };
-    const auto ref = write_project_text(files, source, project_, current, escape_text(text), lang);
+    // a copy names the same description as what it was made from, until one of the two gets another
+    if (const auto key = parse_text_ref(current); key && !whose.empty() && key->page == project_text_page(source, project_)) {
+        TextUses here;
+        for (auto& n : whose) count_text_uses(n, here);
+        const auto all = project_text_uses(*game_, project_);
+        const auto n = all.find(*key);
+        return change_project_text(files, source, *game_, project_, current, escape_text(text), lang, n != all.end() && n->second > here[*key]);
+    }
+    const auto ref = write_project_text(files, source, project_, current, escape_text(text), lang, game_.get());
     // A new text of the mod in place of the game's (or another mod's): it keeps that one's wording in every other
     // language, so that changing the German name leaves the French one as it was. A text of the mod's own keeps its own.
     if (ref != current && texts_)
@@ -1694,18 +1762,21 @@ void restore(pugi::xml_node element, const pugi::xml_node& base, const Field& f,
     auto from = base, parent = element;
     for (auto& s : way_to(f)) from = child(from, s);
     const std::string tag = parse_steps(f.path).back().name;
-    if (from && from.child(tag.c_str())) make_way(element, f, kind);
+    auto ours = [&](const pugi::xml_node& n) { return n.type() == pugi::node_element && (tag == "*" || tag == n.name()); };  // ("*": an effect is an element of its own name)
+    if (from && from.find_child(ours)) make_way(element, f, kind);
     for (auto& s : way_to(f)) parent = child(parent, s);
     if (!parent) return;
-    while (parent.remove_child(tag.c_str())) {}
+    while (auto n = parent.find_child(ours)) parent.remove_child(n);
+    // (the only one of its name is the same element, changed or not: a new price must not send the recipes in front of it)
+    auto alone = [](const pugi::xml_node& in, const pugi::xml_node& n) { return in.child(n.name()) == n && !n.next_sibling(n.name()); };
     pugi::xml_node last;
     for (auto b : from.children()) {
-        if (tag == b.name()) {
+        if (ours(b)) {
             last = last ? parent.insert_copy_after(b, last) : parent.prepend_copy(b);
             continue;
         }
         for (auto c = last ? last.next_sibling() : parent.first_child(); c; c = c.next_sibling())
-            if (c.type() == b.type() && std::string_view(c.name()) == b.name() && xml_equal(c, b)) {
+            if (c.type() == b.type() && std::string_view(c.name()) == b.name() && (xml_equal(c, b) || (b.type() == pugi::node_element && alone(from, b) && alone(parent, c)))) {
                 last = c;
                 break;
             }
@@ -1756,12 +1827,12 @@ pugi::xml_node EntityStore::component_to_edit(EditedFiles& files, const std::str
 
 // The projectile to change for a gun's macro. A gun the project copied still fires the original's: it gets its own first.
 // A missile stays shared: it is a ware that a launcher is loaded with, not a part of it
-pugi::xml_node EntityStore::shot_to_edit(EditedFiles& files, const std::string& macro_file, const std::string& macro_name) const {
+pugi::xml_node EntityStore::shot_to_edit(EditedFiles& files, const std::string& macro_file, const std::string& macro_name, bool own_one) const {
     auto shown = macro_element(files.contains(macro_file) ? *files.at(macro_file) : *document(macro_file), macro_name);
     std::string shot;
     const auto path = shot_path(shown, &shot);
     if (path.empty()) throw Error(macro_name + " has no projectile");
-    if (own_file(macro_file) && !own_file(path)) {
+    if (own_file(macro_file) && (own_one || !own_file(path))) {
         const auto source = document(path);
         const auto from = macro_element(*source, shot);
         if (!from) throw Error("macro " + shot + " is not in " + path);
@@ -2190,12 +2261,22 @@ std::string EntityStore::point_pad(EditedFiles& files, const std::string& pad, c
 }
 
 namespace {
-void set_fixed_rows(pugi::xml_node element, const pugi::xml_node& base, const Field& f, const EntityValue& v, const EntityKind& kind);
+void set_fixed_rows(pugi::xml_node element, const pugi::xml_node& base, const Field& f, const EntityValue& v, const EntityKind& kind, const EntityValue* from = nullptr);
 }
 
 // A pad stands in two files: the place in the component, which all ships of that hull share, and in the ship's macro what
 // lies there. So the places are named by the ship, and another ship that got them with a copy of the macro keeps its own
-void EntityStore::edit_pads(EditedFiles& files, const Field& f, const EntityValue& value, const std::string& macro_file, const std::string& macro_name, const EntityKind& kind) const {
+bool EntityStore::place_in_use(const EditedFiles& files, std::string_view component, std::string_view place) const {
+    bool used = false;
+    own_macros(&files, [&](const pugi::xml_node& m) {
+        if (lower_ascii(m.child("component").attribute("ref").value()) != lower_ascii(component)) return true;
+        for (auto c : m.child("connections").children("connection")) used |= lower_ascii(c.attribute("ref").value()) == lower_ascii(place);
+        return !used;
+    });
+    return used;
+}
+
+void EntityStore::edit_pads(EditedFiles& files, const Field& f, const EntityValue& value, const std::string& macro_file, const std::string& macro_name, const EntityKind& kind, const EntityValue* from) const {
     auto component = component_to_edit(files, macro_file, macro_name);
     auto shown = macro_element(editable(files, *this, macro_file), macro_name);
     const auto now = pads_of(shown, component);
@@ -2211,7 +2292,7 @@ void EntityStore::edit_pads(EditedFiles& files, const Field& f, const EntityValu
     pugi::xml_document next;
     next.reset(*now);
     auto pads = next.document_element();
-    set_fixed_rows(pads, game->document_element(), f, value, kind);
+    set_fixed_rows(pads, game->document_element(), f, value, kind, from);
     auto places = component.child("connections"), hung = shown.child("connections");
     if (!places) places = component.append_child("connections");
     if (!hung) hung = shown.append_child("connections");
@@ -2222,9 +2303,7 @@ void EntityStore::edit_pads(EditedFiles& files, const Field& f, const EntityValu
         const std::string name = pad.attribute("name").value();
         if (find(pads, "name", name)) continue;
         while (auto c = find(hung, "ref", name)) hung.remove_child(c);
-        bool shared = false;
-        own_macros(&files, [&](const pugi::xml_node& m) { return !(shared = static_cast<bool>(find(m.child("connections"), "ref", name))); });
-        if (!shared) places.remove_child(find(places, "name", name));
+        if (!place_in_use(files, component.attribute("name").value(), name)) places.remove_child(find(places, "name", name));
         drop_pad(files, pad.attribute("hung").value(), macro_name);
     }
     for (auto pad : pads.children()) {
@@ -2406,10 +2485,10 @@ void EntityStore::edit_hangar(EditedFiles& files, const Field& f, const EntityVa
             const std::string place = hung.attribute("ref").value();
             auto in_ship = macro_element(editable(files, *this, macro_file), macro_name).child("connections");
             in_ship.remove_child(in_ship.find_child_by_attribute("connection", "ref", place.c_str()));
-            bool shared = false;
-            own_macros(&files, [&](const pugi::xml_node& m) { return !(shared = static_cast<bool>(m.child("connections").find_child_by_attribute("connection", "ref", place.c_str()))); });
-            if (!shared) {
-                auto places = component_to_edit(files, macro_file, macro_name).child("connections");
+            // (a copy that still shares the model gets its own here, so it is asked first whose place this is)
+            auto component = component_to_edit(files, macro_file, macro_name);
+            if (!place_in_use(files, component.attribute("name").value(), place)) {
+                auto places = component.child("connections");
                 places.remove_child(places.find_child_by_attribute("connection", "name", place.c_str()));
             }
             drop_hangar(files, now, macro_name, true);
@@ -2439,18 +2518,24 @@ namespace {
 // Rows that are a choice of a longer list (Field::fixed_rows): found by their first column, only the columns a form may
 // change are written, and only where they differ; what is the game's again gets the game's own spelling
 // ... and those that are X4Kit's own (Field::own_rows): made, changed in every column, and gone when `v` has them no more
-void set_fixed_rows(pugi::xml_node element, const pugi::xml_node& base, const Field& f, const EntityValue& v, const EntityKind& kind) {
+// `from`: what `wanted` was made of. Only the cells that differ from it count, and only a row it had can be taken away: the rest
+// stays as it is by now, saved from another form perhaps (EntityChange::base)
+void set_fixed_rows(pugi::xml_node element, const pugi::xml_node& base, const Field& f, const EntityValue& wanted, const EntityKind& kind, const EntityValue* from) {
     auto own = [&](std::string_view key) { return !f.own_rows.empty() && key.starts_with(f.own_rows); };
     auto key_of = [&](const auto& row) {
         auto cell = row.find(f.columns[0].key);
         return cell == row.end() ? std::string() : cell->second.text;
     };
+    auto row_of = [&](const EntityValue& in, const std::string& key) {
+        const auto it = std::find_if(in.rows.begin(), in.rows.end(), [&](auto& r) { return key_of(r) == key; });
+        return it == in.rows.end() ? nullptr : &*it;
+    };
     if (!f.own_rows.empty()) {
         std::set<std::string> kept;
-        for (auto& row : v.rows)
+        for (auto& row : wanted.rows)
             if (const auto key = key_of(row); own(key) && !kept.insert(key).second) throw Error(f.key + ": " + key + " is there twice");
         for (auto n : repeated(element, f.path))
-            if (const auto key = get_path(n, f.columns[0].path).value_or(""); own(key) && !kept.contains(key)) n.parent().remove_child(n);
+            if (const auto key = get_path(n, f.columns[0].path).value_or(""); own(key) && !kept.contains(key) && (!from || row_of(*from, key))) n.parent().remove_child(n);
     }
     // (these go into names and word lists of the game's file)
     auto plain = [](std::string_view s, std::string_view more) {
@@ -2461,7 +2546,23 @@ void set_fixed_rows(pugi::xml_node element, const pugi::xml_node& base, const Fi
             if (f.fixed_rows(n) && get_path(n, f.columns[0].path).value_or("") == key) return n;
         return pugi::xml_node();
     };
-    for (auto& row : v.rows) {
+    EntityValue left;
+    for (auto& row : wanted.rows) {
+        const std::string key = key_of(row);
+        const auto was = from ? row_of(*from, key) : nullptr;
+        if (from && !was && own(key) && by_key(element, key)) throw MessageError({kExists, {key}});  // (two forms made one of the same name)
+        if (!was) {
+            left.rows.push_back(row);
+            continue;
+        }
+        auto changed = row;
+        std::erase_if(changed, [&](auto& cell) {
+            const auto it = was->find(cell.first);
+            return cell.first != f.columns[0].key && same_input(cell.second, it == was->end() ? EntityValue() : it->second);
+        });
+        if (changed.size() > 1 && (!own(key) || by_key(element, key))) left.rows.push_back(changed);  // (one of its own gone meanwhile stays gone)
+    }
+    for (auto& row : left.rows) {
         const std::string key = key_of(row);
         auto target = by_key(element, key);
         if (!target && own(key)) {
@@ -2504,11 +2605,11 @@ void set_fixed_rows(pugi::xml_node element, const pugi::xml_node& base, const Fi
             const std::string same = text.empty() ? "0 0 0" : angles_text(angles_rotation(text));
             const std::string was = game ? get_path(game, c.path).value_or("0 0 0") : "";
             if (game && same == (was.empty() ? "0 0 0" : was)) {
-                auto to_offset = target, from = game;
-                for (std::size_t i = 0; i + 1 < steps.size(); ++i) to_offset = child(to_offset, steps[i]), from = child(from, steps[i]);
+                auto to_offset = target, in_game = game;
+                for (std::size_t i = 0; i + 1 < steps.size(); ++i) to_offset = child(to_offset, steps[i]), in_game = child(in_game, steps[i]);
                 if (!to_offset) continue;
                 to_offset.remove_child("quaternion");
-                if (auto q = from.child("quaternion")) {
+                if (auto q = in_game.child("quaternion")) {
                     if (auto at = to_offset.child("position")) to_offset.insert_copy_after(q, at);
                     else to_offset.append_copy(q);
                 }
@@ -2586,9 +2687,45 @@ bool EntityStore::turrets_without_officer(const EntityKind& kind, std::string_vi
     return lacks_officer(find_component(*components, macro.child("component").attribute("ref").value()), macro.attribute("class").value());
 }
 
+// A cluster comes to lie on a free cell of the map only, also when it goes back to where the game has it. After all moves of an
+// edit: two may change places. One that stays where it is may be saved wherever that is (two mods can bring the same cell)
+static void check_cell(const EntityStore& store, const EditedFiles& files, const EntityKind& kind, std::string_view id) {
+    if (kind.id != "clusterposition") return;
+    const auto it = files.find(kind.file);
+    if (it == files.end() || !it->second) return;
+    auto row = [&](const pugi::xml_document& doc) {
+        const auto all = rows_of_kind(doc, kind);
+        const auto it = std::find_if(all.begin(), all.end(), [&](auto& r) { return id == r.attribute(kind.id_attribute.c_str()).value(); });
+        return it == all.end() ? pugi::xml_node() : *it;
+    };
+    const auto here = row(*it->second), there = row(*store.document(kind.file));
+    const auto now = here.child("offset").child("position"), before = there.child("offset").child("position");
+    const auto x = now.attribute("x").as_double(), z = now.attribute("z").as_double();
+    if (!here || (there && before.attribute("x").as_double() == x && before.attribute("z").as_double() == z)) return;
+    // back where it was without the project: who shares that cell with it then (two mods, one place) is no reason to refuse
+    const auto base = store.document(kind.file, false);
+    pugi::xml_document rest;
+    rest.append_copy(here.parent());
+    if (const auto home = row(*base).child("offset").child("position"); row(*base) && home.attribute("x").as_double() == x && home.attribute("z").as_double() == z)
+        for (auto c = rest.first_child().child("connection"); c;) {
+            const auto next = c.next_sibling("connection");
+            if (const auto same = base->select_node(("//connection[@name='" + std::string(c.attribute("name").value()) + "']").c_str()).node(); same && xml_equal(same.child("offset"), c.child("offset")))
+                rest.first_child().remove_child(c);
+            c = next;
+        }
+    check_free_cell(rest.first_child(), x, z, id);
+}
+// resources of a sector want an asteroid or gas field that holds them
+void check_fields(const EntityStore& store, EditedFiles& files, const EntityKind& kind, std::string_view id, const std::vector<EntityChange>& changes) {
+    if (kind.id != "sector" || std::none_of(changes.begin(), changes.end(), [](auto& c) { return c.key == "resourceareas" || c.key.starts_with("bounds_") || c.key.starts_with("centre_"); })) return;
+    files = settle_fields(store, id, std::move(files));
+}
+
 EditedFiles EntityStore::edit(const EntityKind& kind, std::string_view id, const std::vector<EntityChange>& changes, int lang) const {
     EditedFiles files;
     edit_into(files, kind, id, changes, lang);
+    check_cell(*this, files, kind, id);
+    check_fields(*this, files, kind, id, changes);
     return files;
 }
 
@@ -2602,11 +2739,12 @@ EditedFiles EntityStore::edit(const std::vector<EntityEdit>& edits, int lang) co
         if (auto m = dynamic_cast<const MessageError*>(&error)) throw MessageError(m->message, whose + (m->about.empty() ? "" : ": " + m->about));
         throw Error(whose + ": " + error.what());
     }
+    for (auto& e : edits) check_cell(*this, files, *e.kind, e.id), check_fields(*this, files, *e.kind, e.id, e.changes);
     return files;
 }
 
 // Into the tracks, and the times also into the frames of every component on that geometry: the ship's, and copies of it
-void EntityStore::edit_motions(EditedFiles& files, const Field& f, const EntityValue& value, const std::string& macro_file, const std::string& macro_name, const EntityKind& kind) const {
+void EntityStore::edit_motions(EditedFiles& files, const Field& f, const EntityValue& value, const std::string& macro_file, const std::string& macro_name, const EntityKind& kind, const EntityValue* from) const {
     const auto macro = macro_element(files.contains(macro_file) ? *files.at(macro_file) : *document(macro_file), macro_name);
     const std::string ref = macro.child("component").attribute("ref").value();
     const auto found = index_->components.resolve(ref);
@@ -2617,7 +2755,7 @@ void EntityStore::edit_motions(EditedFiles& files, const Field& f, const EntityV
     if (!now || !game) throw Error(macro_name + " has no movements");
     auto& doc = files[path];
     if (!doc) doc = std::make_unique<pugi::xml_document>(), doc->reset(*now);
-    set_fixed_rows(doc->document_element(), game->document_element(), f, value, kind);
+    set_fixed_rows(doc->document_element(), game->document_element(), f, value, kind, from);
     const std::string geometry = without_suffix(path);
     const bool own = motion_files(path) != base_.get();
     const auto tracks = component_tracks(own ? *game_ : *base_, geometry), moved = moved_tracks(tracks, *doc);  // (what it cannot do is said now, not while the files are written)
@@ -2673,12 +2811,31 @@ void EntityStore::edit_into(EditedFiles& files, const EntityKind& kind, std::str
     const auto base_row = find_row(*base_doc, kind, id);
     const MacroNames before = names_of(row);
     pugi::xml_node component, base_component;
-    std::shared_ptr<const pugi::xml_document> base_component_doc, base_shot_doc;
+    std::shared_ptr<const pugi::xml_document> base_component_doc, base_shot_doc, base_macro_doc;
+    pugi::xml_node base_macro;
+    if (!macro_file.empty() && base_->find(macro_file) && !own_file(macro_file))
+        base_macro_doc = document(macro_file, false), base_macro = macro_element(*base_macro_doc, macro_name);
+    auto base_of = [](const EntityChange& c) { return c.base ? &*c.base : nullptr; };
+    std::optional<EntityData> shown;  // as it stands before this edit
     pugi::xml_node shot, base_shot;
-    for (auto& change : changes) {
+    auto all = changes;
+    // a value that only refines another of the same sort (a start's zone, in its sector) would win over the new one: it goes
+    for (auto& change : changes)
+        if (const auto f = find_field(kind, change.key); f && f->type == FieldType::Ref && !same_input(change.value, value_of(*f, row, lang)))
+            for (auto& s : kind.sections)
+                for (auto& other : s.fields)
+                    if (other.goes_with == f->key && other.part == f->part && other.type == f->type && other.ref == f->ref && std::none_of(changes.begin(), changes.end(), [&](auto& c) { return c.key == other.key; }))
+                        all.push_back({other.key, {}, {}});
+    for (auto& change : all) {
         auto f = find_field(kind, change.key);
         if (!f) throw Error("unknown field " + change.key);
         if (f->readonly) throw Error(change.key + " cannot be changed");
+        // What is there already: a copy would get files of its own for nothing, and movements would be written anew
+        if (f->part >= 2) {
+            if (!shown) shown = read(kind, id, lang);
+            if (shown)
+                if (const auto now = shown->values.find(change.key); now != shown->values.end() && same_input(change.value, now->second)) continue;
+        }
         pugi::xml_node element = row;
         if (f->part == 1) {
             if (macro_file.empty()) throw Error(change.key + ": " + std::string(id) + " has no macro file");
@@ -2695,7 +2852,7 @@ void EntityStore::edit_into(EditedFiles& files, const EntityKind& kind, std::str
                 }
             }
             if (f->type == FieldType::Rows) {
-                set_fixed_rows(component, base_component, *f, change.value, kind);  // (the officer's place, a name of X4Kit's own, went with it)
+                set_fixed_rows(component, base_component, *f, change.value, kind, base_of(change));  // (the officer's place, a name of X4Kit's own, went with it)
                 const auto macro = macro_element(files.contains(macro_file) ? *files.at(macro_file) : *document(macro_file), macro_name);
                 if (!f->own_rows.empty() && lacks_officer(component, macro.attribute("class").value())) {
                     auto place = component.child("connections").append_child("connection");
@@ -2704,8 +2861,10 @@ void EntityStore::edit_into(EditedFiles& files, const EntityKind& kind, std::str
                     place.append_attribute("value").set_value("-1");
                 }
             } else {
-                if (base_component && same_input(change.value, value_of(*f, base_component, lang))) restore(component, base_component, *f, kind);
-                else {
+                if (base_component && same_input(change.value, value_of(*f, base_component, lang))) {
+                    restore(component, base_component, *f, kind);
+                    prune_way(component, base_component, *f);
+                } else {
                     check_value(*f, change.value);
                     if (!change.value.text.empty()) make_way(component, *f, kind);
                     set_path(component, f->path, change.value.text);
@@ -2715,12 +2874,12 @@ void EntityStore::edit_into(EditedFiles& files, const EntityKind& kind, std::str
         } else if (f->part == 4) {
             if (macro_file.empty()) throw Error(change.key + ": " + std::string(id) + " has no macro file");
             if (out_of_reach(*f, id)) throw Error(change.key + ": " + std::string(id) + " is imported, with movements of its own");
-            edit_motions(files, *f, change.value, macro_file, macro_name, kind);
+            edit_motions(files, *f, change.value, macro_file, macro_name, kind, base_of(change));
             continue;
         } else if (f->part == 6) {
             if (macro_file.empty()) throw Error(change.key + ": " + std::string(id) + " has no macro file");
             if (out_of_reach(*f, id)) throw Error(change.key + ": " + std::string(id) + " is imported: its docks are set there");
-            edit_pads(files, *f, change.value, macro_file, macro_name, kind);
+            edit_pads(files, *f, change.value, macro_file, macro_name, kind, base_of(change));
             settle_docking(files);
             component = {};  // (a copy's was perhaps made just now)
             continue;
@@ -2754,11 +2913,17 @@ void EntityStore::edit_into(EditedFiles& files, const EntityKind& kind, std::str
         } else {
             row_changed = true;
         }
-        auto name = [&](const std::string& current, const std::string& text) { return set_name(files, current, text, lang); };
-        const auto game_row = f->part == 0 ? base_row : pugi::xml_node();
+        auto name = [&](const std::string& current, const std::string& text) {
+            std::vector<pugi::xml_node> whose{row};
+            if (!macro_file.empty())
+                if (const auto m = macro_element(files.contains(macro_file) && files.at(macro_file) ? *files.at(macro_file) : *document(macro_file), macro_name)) whose.push_back(m);
+            return set_name(files, current, text, lang, whose);
+        };
+        const auto game_row = f->part == 0 ? base_row : base_macro;
         if (game_row && same_input(change.value, value_of(*f, game_row, lang))) {
             restore(element, game_row, *f, kind);
             prune_way(element, game_row, *f);
+            if (f->with_value && !change.value.text.empty()) f->with_value(element, change.value.text, *game_, *index_);
             continue;
         }
         if (f->with_value) f->with_value(element, change.value.text, *game_, *index_);
@@ -2777,9 +2942,26 @@ void EntityStore::edit_into(EditedFiles& files, const EntityKind& kind, std::str
             check_value(*f, change.value);
             set_path(element, f->path, change.value.text);
         }
-        if (f->part == 0 && cleared(*f, change.value)) prune_way(element, game_row, *f);
+        if (cleared(*f, change.value)) prune_way(element, game_row, *f);
     }
     if (component) settle_limits(component, changes, kind);
+    // an empty <connections> made for a place that went again goes, too, where neither the game nor the author has one
+    auto settle = [&](const std::string& path, auto&& of) {
+        const auto it = files.find(path);
+        if (it == files.end() || !it->second) return;
+        auto element = of(*it->second);
+        auto list = element.child("connections");
+        if (!list || list.first_child() || list.first_attribute()) return;
+        if (!own_file(path) && base_->find(path) && of(*document(path, false)).child("connections")) return;
+        if (const auto old = own_file(path) && exists(path) ? document(path) : nullptr; old && of(*old).child("connections") && !of(*old).child("connections").first_child()) return;
+        element.remove_child(list);
+    };
+    if (!macro_file.empty() && files.contains(macro_file) && files.at(macro_file)) {
+        const auto of_macro = [&](const pugi::xml_document& d) { return macro_element(d, macro_name); };
+        const std::string ref = of_macro(*files.at(macro_file)).child("component").attribute("ref").value();
+        settle(macro_file, of_macro);
+        if (const auto at = index_->components.resolve(ref)) settle(at->path, [&](const pugi::xml_document& d) { return find_component(d, ref); });
+    }
     if (kind.lower_macros && row_changed)
         for (auto& found : row.select_nodes(".//@macro | .//@sector | .//@zone | .//@galaxy")) {
             auto at = found.attribute();
@@ -2822,6 +3004,7 @@ EditedFiles EntityStore::duplicate(const EntityKind& kind, std::string_view from
                                    std::string_view name, int lang, const std::vector<std::string>& without) const {
     if (new_id.empty() || new_id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != std::string_view::npos)
         throw MessageError({L("An id has only letters, digits and _: %1"), {std::string(new_id)}});
+    if (kind.no_copy) throw Error("a " + kind.id + " is not copied" + (kind.area == "universe" ? ": new places are made on the map" : ""));
     EditedFiles files;
     auto& doc = editable(files, *this, kind.file);
     auto row = find_row(doc, kind, from);
@@ -2875,20 +3058,41 @@ EditedFiles EntityStore::duplicate(const EntityKind& kind, std::string_view from
     std::string value = path.substr(0, path.size() - 4);  // (index values are written with backslashes, without .xml)
     std::replace(value.begin(), value.end(), '/', '\\');
     entry.append_attribute("value").set_value(value.c_str());
-    // An original the project itself changed: the copy takes model and projectile as they are now, in files of its own. Shared, it
-    // would lose its places once the original's are taken back, while its loadouts still name them
+    // An original the project itself changed or made (a copy of a copy): this one takes model and projectile as they are now, in files
+    // of its own. Shared, it would lose its places once the original's are taken back, while its loadouts still name them
     auto ours = [&](const std::string& file) {
         const auto* vf = game_->find(file);
-        return vf && !own_file(file) && std::any_of(vf->patches.begin(), vf->patches.end(), [&](auto& p) { return p.owner == project_; });
+        return vf && (own_file(file) || std::any_of(vf->patches.begin(), vf->patches.end(), [&](auto& p) { return p.owner == project_; }));
     };
     if (has_component_fields(kind) && ours(component_path(element)) && !is_own_ware(element.child("component").attribute("ref").value())) component_to_edit(files, path, new_macro);
-    if (has_fields_in(kind, 3) && ours(shot_path(element, nullptr))) shot_to_edit(files, path, new_macro);
+    if (has_fields_in(kind, 3) && ours(shot_path(element, nullptr))) shot_to_edit(files, path, new_macro, true);
+    // likewise a hangar X4Kit made for the original: it goes by that one's name, and nothing would take it away with the copy
+    for (auto& s : kind.sections)
+        for (auto& f : s.fields) {
+            if (f.part != 5) continue;
+            const auto h = hangar_of(made, f.hangar, true);
+            if (!h.macro || !own_file(h.path) || lower_ascii(h.name) != own_hangar(macro, f.hangar)) continue;
+            const std::string hung = own_hangar(new_macro, f.hangar), file = h.path.substr(0, h.path.rfind('/') + 1) + hung;
+            if (index_->macros.resolve(hung)) continue;
+            auto hangar = std::make_unique<pugi::xml_document>();
+            hangar->append_child("macros").append_copy(h.macro).attribute("name").set_value(hung.c_str());
+            files[file + ".xml"] = std::move(hangar);
+            auto named = editable(files, *this, "index/macros.xml").document_element().append_child("entry");
+            named.append_attribute("name").set_value(hung.c_str());
+            std::string at = file;
+            std::replace(at.begin(), at.end(), '/', '\\');
+            named.append_attribute("value").set_value(at.c_str());
+            for (auto c : made.child("connections").children("connection"))
+                if (h.name == c.child("macro").attribute("ref").value()) c.child("macro").attribute("ref").set_value(hung.c_str());
+        }
+    if (kind.id == "ship") join_movement(files, *this, macro, new_macro);
     // menus show a macro by the picture of its name ("ship_*", "module_*", "upgrade_*"): the copy borrows the original's
     if (const auto prefix = picture_prefix(kind); !prefix.empty() && exists("libraries/icons.xml")) {
         auto icons = document("libraries/icons.xml");
         const auto pictures = IconIndex::build(*icons, [&](const std::string& p) { return exists(p); });
         const auto found = pictures.find(prefix + macro);
-        if (found.entry && lower_ascii(found.entry->name) == prefix + "*" && !found.file.empty()) {
+        // (its own entry too: an imported thing's, a copy's)
+        if (const auto named = found.entry ? lower_ascii(found.entry->name) : ""; (named == prefix + "*" || named == lower_ascii(prefix + macro)) && !found.file.empty()) {
             auto icon = editable(files, *this, "libraries/icons.xml").document_element().append_child("icon");
             icon.append_attribute("name").set_value((prefix + new_macro).c_str());
             std::string texture = found.file.substr(0, found.file.rfind('.')) + ".tga";  // (as the game's own entries write it)
@@ -2942,16 +3146,12 @@ EditedFiles EntityStore::unused_texts(const EditedFiles& files) const {
     }
     std::erase_if(gone, [&](auto& id) { return kept.contains(id); });
     if (gone.empty()) return out;
-    // still named by a file these edits do not touch, or by another text?
-    for (auto& [path, vf] : game_->files()) {
-        const bool mine = (vf.base && vf.base->owner == project_) ||
-                          std::any_of(vf.patches.begin(), vf.patches.end(), [&](auto& p) { return p.owner == project_; });
-        if (!mine || !vf.base || !path.ends_with(".xml") || files.contains(path)) continue;
-        if (vf.base->owner == project_) texts_named(*document(path), lead, kept);
-        else  // only the mod itself names its page: its patch says it, the merged file (sixteen languages) need not be read
-            for (auto& p : vf.patches)
-                if (p.owner == project_) texts_named(*parse_xml(game_->read(p), p.origin()), lead, kept);
-    }
+    // still named by a file these edits do not touch, by a script, a menu or a panel, or by another text?
+    std::set<std::string> touched;
+    for (auto& [path, doc] : files)
+        if (!path.starts_with("t/")) touched.insert(path);
+    for (auto& [key, n] : project_text_uses(*game_, project_, touched))
+        if (key.page == page) kept.insert(std::to_string(key.id));
     std::erase_if(gone, [&](auto& id) { return kept.contains(id); });
     if (gone.empty()) return out;
     for (auto& [path, vf] : game_->files()) {
@@ -2967,7 +3167,7 @@ EditedFiles EntityStore::unused_texts(const EditedFiles& files) const {
                 return std::any_of(gone.begin(), gone.end(), [&](auto& id) { return bool(patch->select_node(("//t[@id='" + id + "']").c_str())); });
             });
             if (!named) continue;  // (not said in this language)
-            doc = std::move(game_->merge_xml(path).doc);  // (not kept: 20 MB for each language)
+            doc = game_->merge_for_edit(path);  // (not kept: 20 MB for each language)
         }
         auto root = doc->document_element();
         auto p = root.find_child_by_attribute("page", "id", std::to_string(page).c_str());
@@ -3008,15 +3208,31 @@ EditedFiles EntityStore::put_back(const EntityKind& kind, std::string_view id) c
     if (find_row(doc, kind, id)) throw MessageError({kExists, {std::string(id)}});
     auto slash = kind.rows.rfind('/');
     auto parent = doc.select_node(kind.rows.substr(0, slash).c_str()).node();
+    if (kind.rows.find('*') < slash) {  // (modifications stand in groups: weapon, engine ... the first is not the one it came from)
+        std::vector<std::string> way;
+        for (auto n = old.parent(); n.parent().type() == pugi::node_element; n = n.parent()) way.push_back(n.name());
+        parent = doc.document_element();
+        for (auto name = way.rbegin(); name != way.rend(); ++name) parent = parent.child(name->c_str()) ? parent.child(name->c_str()) : parent.append_child(name->c_str());
+    }
     auto with_it = [&] {
+        // its name comes back in its macro, too: that one has kept a name of the mod's, which no field shows any more
+        std::string macro;
+        if (const auto path = macro_path(kind, old, &macro); !path.empty() && !own_file(path) && base_->find(path) && exists(path)) {
+            const auto name_in = [&](const pugi::xml_document& d) { return macro_element(d, macro).child("properties").child("identification"); };
+            const auto was_doc = document(path, false), now_doc = document(path);
+            const auto was = name_in(*was_doc), now = name_in(*now_doc);
+            for (const char* key : {"name", "description"})
+                if (auto a = now.attribute(key), b = was.attribute(key); a && b && std::string_view(a.value()) != b.value())
+                    name_in(editable(files, *this, path)).attribute(key).set_value(b.value());
+        }
         if (kind.id == "gate") put_back_gate_ends(*this, old, files);
-        if (kind.id == "clusterposition") put_back_with_cluster(*this, old, files);
+        if (kind.id == "clusterposition") check_cell(*this, files, kind, id), put_back_with_cluster(*this, old, files);
     };
     // at its old place: behind the nearest neighbour before it that is still there
     for (auto n = old.previous_sibling(); n; n = n.previous_sibling()) {
         if (n.type() != pugi::node_element) continue;
         if (auto here = find_row(doc, kind, n.attribute(kind.id_attribute.c_str()).value())) {
-            parent.insert_copy_after(old, here);
+            here.parent().insert_copy_after(old, here);
             with_it();
             return files;
         }
@@ -3066,6 +3282,7 @@ EditedFiles EntityStore::remove(const EntityKind& kind, std::string_view id) con
             }
         if (has_fields_in(kind, 6))
             for (auto c : element.child("connections").children("connection")) drop_pad(files, c.child("macro").attribute("ref").value(), macro);
+        if (kind.id == "ship") join_movement(files, *this, "", macro);
         for (auto& s : kind.sections)
             for (auto& f : s.fields)
                 if (f.part == 5)
@@ -3570,6 +3787,17 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
         if ((path == "index/macros.xml" || path == "index/components.xml" || path == "libraries/icons.xml") && only_own_entries(*document(path), *document(path, false))) continue;
         if (known && out.size() == before_file && names_only) continue;
         if (known && out.size() == before_file && sky_told) continue;
+        // (a patch without a single operation changes nothing: only an author's notes are left in it)
+        auto empty = [&](const FileRef& p) {
+            if (p.owner != project_) return true;
+            try {
+                const auto patch = parse_xml(game_->read(p), p.origin());
+                return is_diff_document(*patch) && !patch->document_element().find_child([](auto n) { return n.type() == pugi::node_element; });
+            } catch (const Error&) {
+                return false;
+            }
+        };
+        if (path.ends_with(".xml") && vf.base && vf.base->owner != project_ && std::all_of(vf.patches.begin(), vf.patches.end(), empty)) continue;
         if (!known || out.size() == before_file) {  // (also a row of a known file that no kind takes)
             ProjectChange c;
             c.path = path;

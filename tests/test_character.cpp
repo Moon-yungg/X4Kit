@@ -799,6 +799,26 @@ TEST(character_parts_by_evidence) {
     CHECK(x4::same_look(x4::character_look(*documents()(kMacros, true), "e_macro"), look));
     x4::write_project_files(*fs, f.root / "mod", x4::edit_character_look(documents(), "e_macro", nullptr));
     CHECK(f.list("mod") == std::vector<std::string>{"mod/content.xml"} || f.list("mod") == (std::vector<std::string>{"mod/content.xml", "mod/libraries"}));
+    // a variant of an imported one keeps the model when that is imported again, without its name now; the text goes, and it cannot be
+    // removed below the variant
+    {
+        x4::ProjectCharacter hero, twin;
+        hero.place = {.id = "hero", .title = "Hero", .like = "a_macro", .random_name = false};
+        auto write = [&](const x4::ProjectCharacter& c) { x4::write_character(*fs, f.root / "mod", x4::place_character(documents(), "mymod", c.place, x4::kEnglish), c); };
+        write(hero);
+        CHECK_EQ(documents()("t/0001-l044.xml", true)->select_nodes("//t").size(), std::size_t(1));
+        twin.place = {.id = "twin", .like = "character_hero_macro", .look = x4::character_look(*documents()(kMacros, true), "character_hero_macro")};
+        write(twin);
+        hero.place.random_name = true;
+        write(hero);
+        CHECK_EQ(documents()("t/0001-l044.xml", true)->select_nodes("//t").size(), std::size_t(0));
+        const auto now = documents()(kMacros, true);
+        CHECK(!!now->select_node("//macro[@name='character_twin_macro']/properties/models/model[contains(@ref, 'hero/hero')]"));
+        CHECK(!!now->select_node("//macro[@name='character_hero_macro']/following-sibling::macro[@name='character_twin_macro']"));
+        CHECK_THROWS(x4::remove_character(documents(), "mymod", "hero", f.root / "mod"));
+        for (const std::string id : {"twin", "hero"}) x4::delete_character(*fs, f.root / "mod", x4::remove_character(documents(), "mymod", id, f.root / "mod"), id);
+        CHECK(!documents()(kMacros, true)->select_node("//macro[starts-with(@name, 'character_')]"));
+    }
     x4::CharacterLook empty;
     CHECK_THROWS(x4::set_character_look(pugi::xml_node(), empty));
 }

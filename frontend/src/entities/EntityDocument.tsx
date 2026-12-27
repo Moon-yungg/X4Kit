@@ -107,14 +107,14 @@ function DuplicateDialog({ kind, entity, onClose }: { kind: string; entity: Enti
 // wrote it) and what saving adds or takes out
 type PatchFile = { path: string; diff?: string; mine?: string[]; added?: string; taken?: string[] };
 
-export function PatchDialog({ method = "entity.preview", kind, id, changes, onClose }: { method?: string; kind?: string; id: string; changes: Record<string, unknown>; onClose: () => void }) {
+export function PatchDialog({ method = "entity.preview", kind, id, changes, base, onClose }: { method?: string; kind?: string; id: string; changes: Record<string, unknown>; base?: Record<string, unknown>; onClose: () => void }) {
   const [files, setFiles] = useState<PatchFile[] | null>(null);
   useEffect(() => {
-    request<PatchFile[]>(method, { kind, id, changes, lang: gameLanguage() }).then(setFiles, (e: Error) => {
+    request<PatchFile[]>(method, { kind, id, changes, base, lang: gameLanguage() }).then(setFiles, (e: Error) => {
       fail(e);
       onClose();
     });
-  }, [method, kind, id, changes, onClose]);
+  }, [method, kind, id, changes, base, onClose]);
   const empty = files?.every((f) => !f.diff && !f.mine?.length && !f.added && !f.taken?.length);
   return (
     <Dialog title={t("What gets written")} size="wide" onClose={onClose} footer={<Button onClick={onClose}>{t("Close")}</Button>}>
@@ -257,7 +257,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
         <IconButton icon={Glyph.Redo} label={t("Redo")} disabled={!draft.future.length} onClick={() => redo(doc)} />
         {working && <ToolbarText><Spinner /> {t("X4Kit reads the game with the change")}</ToolbarText>}
         <ToolbarSpacer />
-        <Button icon={Glyph.Duplicate} variant="quiet" disabled={!project || dirty || working} onClick={() => setDialog("duplicate")}>{t("Duplicate")}</Button>
+        {!kind?.noCopy && <Button icon={Glyph.Duplicate} variant="quiet" disabled={!project || dirty || working} onClick={() => setDialog("duplicate")}>{t("Duplicate")}</Button>}
         {!added && changed && <Button icon={Glyph.Reset} variant="quiet" disabled={!project || dirty || working} onClick={() => void remove()}>{t("Reset to game")}</Button>}
         {(added || !fixedPlaces.has(kindId)) && (
           <Button icon={Glyph.Delete} variant="quiet" disabled={!project || dirty || working} onClick={() => void (added ? remove() : takeOut())}>{added ? t("Remove from mod") : t("Remove from the game")}</Button>
@@ -329,7 +329,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
         <ClusterRemoval cluster={id} name={plainText(name)} doc={doc} onClose={() => setDialog("")} onDone={() => (discard(doc), closeDocument(doc))} />
       )}
       {dialog === "duplicate" && <DuplicateDialog kind={kindId} entity={entity} onClose={() => setDialog("")} />}
-      {dialog === "patch" && <PatchDialog kind={kindId} id={id} changes={draft.changes} onClose={() => setDialog("")} />}
+      {dialog === "patch" && <PatchDialog kind={kindId} id={id} changes={draft.changes} base={draft.base} onClose={() => setDialog("")} />}
     </div>
   );
 }

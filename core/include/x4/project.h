@@ -85,6 +85,9 @@ UnpackResult unpack_extension(const std::filesystem::path& packed, const std::fi
                               const std::function<void(std::uint64_t, std::uint64_t)>& progress = {});
 // whether a folder holds a packed extension (its files in catalogs) rather than a project
 bool is_packed_extension(const std::filesystem::path& folder);
+// throws MessageError for a packed one. To be asked before anything is written into a mod: the game reads its catalogs first, so
+// that a loose patch beside them does nothing
+void require_unpacked(const std::filesystem::path& project);
 
 // Copies a folder built by pack_project into <extensions_dir>/<id>/ and returns the files written. An existing folder
 // there is replaced only when it carries pack's marker (an earlier install), never a folder made otherwise.

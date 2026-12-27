@@ -171,7 +171,7 @@ ScriptStore::Source ScriptStore::source(std::string_view id) const {
     if (!is_script(path)) throw Error(std::string(id) + " is no script of the game or the mod");
     // (AI scripts are read anew each time and not kept: thirty megabytes of documents, few of them ever edited)
     Source s;
-    s.text = is_ai(path) ? to_string(*game_->merge_xml(path).doc) : to_string(*missions_->document(path));
+    s.text = is_ai(path) ? to_string(*game_->merge_for_edit(path)) : to_string(*missions_->document(path));
     s.version = md5_hex(std::span(reinterpret_cast<const std::uint8_t*>(s.text.data()), s.text.size()));
     return s;
 }
@@ -326,7 +326,7 @@ std::shared_ptr<const ScriptScan> ScriptStore::scan(const std::string& path) con
     }
     auto s = std::make_shared<ScriptScan>();
     try {
-        const auto doc = (mine ? *game_ : *base_).merge_xml(path).doc;
+        const auto doc = (mine ? *game_ : *base_).merge_for_edit(path);
         const auto root = doc->document_element();
         s->name = root.attribute("name").value();
         collect(root, *s);
@@ -582,6 +582,7 @@ EditedFiles ScriptStore::edit(std::string_view id, std::string_view text, std::s
     if (project_.empty()) throw Error("no project is open");
     const auto now = source(path);
     if (now.version != version) throw MessageError({L("This script has changed since you opened it. Nothing was written."), {}});
+    if (text == now.text) return {};  // (an own script is written whole: saved for nothing it would only be formatted anew)
     ScriptProblem broken;
     auto doc = script::parse(text, broken);
     if (!doc) throw Error("line " + std::to_string(broken.at.line) + ": " + broken.message);
@@ -613,13 +614,8 @@ EditedFiles ScriptStore::revert(std::string_view id) const {
 // --- texts of one's own -----------------------------------------------------------------------------------------------
 
 std::uint32_t ScriptStore::own_page() const {
-    // the page write_project_text writes on: the first that only the project has
     if (project_.empty() || game_ == base_) return 0;
-    std::set<std::uint32_t> pages;
-    const auto file = TextDb::path_for(kEnglish);
-    for (auto p : missions_->document(file)->document_element().children("page")) pages.insert(p.attribute("id").as_uint());
-    for (auto p : missions_->document(file, false)->document_element().children("page")) pages.erase(p.attribute("id").as_uint());
-    return pages.empty() ? 0 : *pages.begin();
+    return project_text_page([this](const std::string& p, bool with_project) { return missions_->document(p, with_project); }, project_);
 }
 
 std::vector<ScriptText> ScriptStore::texts() const {
@@ -640,12 +636,9 @@ std::vector<ScriptText> ScriptStore::texts() const {
             row.wording[lang] = editable_text(resolve_text(*texts_(lang), direct_text(t), page, opt));
         }
     }
-    const auto all = index(true);
+    const auto uses = project_text_uses(*game_, project_);
     for (auto& [id, row] : rows) {
-        const auto key = "{" + std::to_string(page) + "," + std::to_string(id) + "}";
-        if (auto it = all->by_name.find(key); it != all->by_name.end())
-            for (auto* path : it->second)
-                for (auto& [cue, n] : all->scans.at(*path)->names.at(key)) row.used += n;
+        if (auto it = uses.find(row.key); it != uses.end()) row.used = it->second;
         out.push_back(std::move(row));
     }
     return out;
@@ -655,7 +648,7 @@ std::pair<TextKey, EditedFiles> ScriptStore::add_text(std::string_view text, int
     if (trim(text).empty()) throw Error("the text is empty");
     DocumentSource source = [this](const std::string& p, bool with_project) { return missions_->document(p, with_project); };
     EditedFiles files;
-    const auto ref = write_project_text(files, source, project_, {}, escape_text(text), lang);
+    const auto ref = write_project_text(files, source, project_, {}, escape_text(text), lang, game_.get());
     return {*parse_text_ref(ref), std::move(files)};
 }
 
@@ -672,9 +665,9 @@ EditedFiles ScriptStore::remove_text(TextKey key) const {
     if (!key.page || key.page != own_page()) throw Error("this is no text of the mod");
     const auto ref = "{" + std::to_string(key.page) + "," + std::to_string(key.id) + "}";
     if (index(true)->by_name.contains(ref)) throw Error("a script still names this text");
-    // (names of wares, sectors ... stand on the same page)
-    for (auto& [path, vf] : game_->files())
-        if (path.ends_with(".xml") && !path.starts_with("t/") && touched(path) && has(to_string(*missions_->document(path)), ref)) throw Error(path + " still names this text");
+    // (names of wares, sectors ... stand on the same page, and the words of menus and panels)
+    if (project_text_uses(*game_, project_, {"menus", "panels"}).contains(key)) throw Error("a file of the mod still names this text");
+    if (project_text_uses(*game_, project_).contains(key)) throw Error("a menu or a panel of the mod still names this text");
     EditedFiles files;
     for (int lang : TextDb::languages(*game_)) {
         const auto file = TextDb::path_for(lang);

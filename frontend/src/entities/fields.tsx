@@ -162,6 +162,11 @@ export function TagsInput({ value, onChange, label, bracketed, offered }: { valu
   const [adding, setAdding] = useState("");
   const tags = splitTags(value.text);
   const set = (list: string[]) => onChange(textValue(joinTags(list, bracketed)));
+  const add = () => {
+    const word = adding.trim().replace(/[\s,[\]]+/g, "_");
+    if (word && !tags.includes(word)) set([...tags, word]);
+    setAdding("");
+  };
   return (
     <div className="chips" role="group" aria-label={label}>
       {tags.map((tag) => (
@@ -179,12 +184,11 @@ export function TagsInput({ value, onChange, label, bracketed, offered }: { valu
         placeholder={t("Add tag")}
         aria-label={t("Add tag")}
         onChange={(e) => setAdding(e.target.value)}
+        onBlur={add}
         onKeyDown={(e) => {
-          const word = adding.trim().replace(/[\s,[\]]+/g, "_");
-          if (e.key === "Enter" && word) {
+          if (e.key === "Enter" && adding.trim()) {
             e.preventDefault();
-            if (!tags.includes(word)) set([...tags, word]);
-            setAdding("");
+            add();
           } else if (e.key === "Backspace" && !adding && tags.length) set(tags.slice(0, -1));
         }}
       />

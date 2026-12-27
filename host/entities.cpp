@@ -81,6 +81,7 @@ json kind_json(const x4::EntityKind& k, int game) {
     json j = {{"id", k.id}, {"label", k.label}, {"plural", k.plural}, {"area", k.area}, {"glyph", k.glyph},
               {"macro", !k.macro_ref.empty()}, {"compare", k.compare}, {"sections", sections}};
     if (k.lookup) j["lookup"] = true;
+    if (k.no_copy) j["noCopy"] = true;
     return j;
 }
 
@@ -121,6 +122,17 @@ x4::EntityValue value_from(const json& j, int depth = 0) {
         }
     v.present = !v.text.empty() || !v.rows.empty();
     return v;
+}
+
+// a form's changes; `base`: the lists among them as they were when it began (EntityChange::base)
+std::vector<x4::EntityChange> changes_from(const json& item) {
+    std::vector<x4::EntityChange> out;
+    const auto base = item.value("base", json::object());
+    for (auto& [key, v] : item.value("changes", json::object()).items()) {
+        out.push_back({key, value_from(v), {}});
+        if (base.is_object() && base.contains(key) && base[key].contains("rows")) out.back().base = value_from(base[key]);
+    }
+    return out;
 }
 
 json summary_json(const x4::EntitySummary& s) {
@@ -215,7 +227,7 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
         std::vector<x4::EntityEdit> edits;
         for (auto& item : params.value("items", json::array())) {
             x4::EntityEdit e{&kind_of(item), item.value("id", std::string()), {}};
-            for (auto& [key, v] : item.value("changes", json::object()).items()) e.changes.push_back({key, value_from(v)});
+            e.changes = changes_from(item);
             edits.push_back(std::move(e));
         }
         return edits.empty() ? json::array() : write(store.edit(edits, lang));
@@ -322,8 +334,7 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
         return {{"parts", std::move(parts)}, {"slots", std::move(slots)}};
     }
     if (method == "entity.save" || method == "entity.preview") {
-        std::vector<x4::EntityChange> changes;
-        for (auto& [key, v] : params.value("changes", json::object()).items()) changes.push_back({key, value_from(v)});
+        const auto changes = changes_from(params);
         auto files = changes.empty() ? x4::EditedFiles{} : store.edit(kind, id, changes, lang);
         if (method == "entity.save") return write(files);
         // per file: what the mod already changes of this entity, and what this save adds or takes out

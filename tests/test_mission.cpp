@@ -578,3 +578,55 @@ TEST(mission_several_numbers_of_one_condition_take_a_one) {
         CHECK_EQ(std::string(files.at(id)->select_node("//check_value/@value").attribute().value()), std::string("$P == 1 or $P == 1 or $P == 7"));
     }
 }
+
+TEST(mission_texts_named_elsewhere_stay) {
+    World w;
+    const char* a = "Offer:actions[1]/do_if[1]/show_notification[1]@text#0";
+    const char* b = "Offer:actions[1]/do_if[2]/show_notification[1]@text#0";
+    w.save(kId, {{a, "Same", {}}});
+    const auto ref = find(*w.store().read(kId, 44), a)->text;
+    w.put("mod/.x4kit/menus/shop.json", "{\"title\": \"" + ref + "\"}");
+    w.reload();
+    // b gets the same words, but names another text now: it is no place of this one
+    w.save(kId, {{a, "Other", {}}, {b, "Other", {}}});
+    auto d = *w.store().read(kId, 44);
+    CHECK(find(d, a)->text != ref);
+    CHECK(w.file("mod/t/0001-l044.xml").find(">Same<") != std::string::npos);
+    CHECK_EQ(find(d, a)->text, find(d, b)->text);
+    std::filesystem::remove(w.root / "mod/.x4kit/menus/shop.json");
+    w.reload();
+    const char* c = "Offer:actions[1]/do_if[3]/show_notification[1]@text#0";
+    w.save(kId, {{a, "New", {}}, {c, "New", {}}});
+    CHECK_EQ(find(*w.store().read(kId, 44), b)->display, std::string("Other"));
+}
+
+TEST(mission_briefing_follows_the_task) {
+    World w;
+    x4::MissionStore::NewMission m;
+    m.file = "Tour";
+    m.values = {{"name", "Tour"}, {"description", "D"}, {"difficulty", "level.easy"}, {"faction", "argon"}, {"relation", "any"},
+                {"minimum", "0"}, {"money", "5000"}, {"reputation", "0.01"}};
+    m.steps = {{"pause", {{"text", "Wait"}, {"time", "9"}}}, {"visit", {{"text", "Go"}, {"sector", "Cluster_01_Sector001_macro"}}}};
+    x4::write_project_files(*w.base, w.root / "mod", w.store().create(m, 44));
+    w.reload();
+    const char* id = "extensions/my_mod/md/tour.xml";
+    auto words = [&](const char* xpath) { return w.store().document(id)->select_node(xpath).attribute(); };
+    const char *task = "//set_value[@name='$Task']/@exact", *objective = "//briefing/objective/@customaction", *wait = "//set_objective[@action='objective.wait']/@text";
+    const std::string first = words(task).value();
+    w.save(id, {{"Step_1:actions[1]/set_value[1]@exact#0", "Wait now", {}}});
+    CHECK_EQ(std::string(words(task).value()), first);  // its own copies are no other use of the text
+    CHECK_EQ(find(*w.store().read(id, 44), "Step_1:actions[1]/set_value[1]@exact#0")->display, std::string("Wait now"));
+    w.save(id, {{"Step_2:actions[1]/set_value[1]@exact#0", "Go now", {}}});
+    CHECK_EQ(std::string(words("//cue[@name='Step_2']//set_value[@name='$Task']/@exact").value()), std::string(words("//briefing/objective[2]/@customaction").value()));
+    CHECK_EQ(find(*w.store().read(id, 44), "Step_2:actions[1]/set_value[1]@exact#0")->text, std::string(words("//briefing/objective[2]/@customaction").value()));
+    CHECK(w.file("mod/t/0001-l044.xml").find(">Go<") == std::string::npos);
+    // with a text of its own it takes them along
+    w.put("mod/.x4kit/menus/shop.json", "{\"title\": \"" + first + "\"}");
+    w.reload();
+    w.save(id, {{"Step_1:actions[1]/set_value[1]@exact#0", "Later", {}}});
+    CHECK(std::string(words(task).value()) != first);
+    CHECK_EQ(std::string(words(objective).value()), std::string(words(task).value()));
+    CHECK_EQ(std::string(words(wait).value()), std::string(words(task).value()));
+    // a script formatted by hand is not written for words it has already
+    CHECK(w.store().edit(id, std::vector<x4::MissionChange>{{"Step_1:actions[1]/set_value[1]@exact#0", "Later", {}}}, 44).empty());
+}

@@ -31,7 +31,7 @@ texts: the game reads it for every language the mod has no file for, and knows n
 
 `x4kit-cli pack my_mod out --zip` ("As ZIP" in My mod) writes the same build as `out/my_mod-1.05.zip` (`version="105"`) to hand on:
 the folder `my_mod/` to unpack into `extensions`, without X4Kit's own dot files. An existing file stays, the new one becomes
-`... (2).zip`; the folder must lie outside the mod. `core/src/zip.cpp` streams the files (deflate, UTF-8 names, no ZIP64: 4 GB at most).
+`... (2).zip`; the folder must lie outside the mod (so must the one of `pack`, but for a dot folder). `core/src/zip.cpp` streams the files (deflate, UTF-8 names, no ZIP64: 4 GB at most).
 
 `x4kit-cli new` makes the project depend on the installed game version and on every installed DLC as optional, so it
 loads after them (their content is what most patches change).
@@ -42,7 +42,8 @@ A mod as it is published keeps its files in catalogs (`ext_01.cat/.dat`, `subst_
 it, but does not write into it: a single file cannot be replaced inside a catalog, and a catalog's patches are the
 author's work. `x4kit-cli unpack <packed> <dir>` (in the editor: "Unpack to edit" in My mod) writes the source form:
 every file of the `ext_` catalogs at its path, a later catalog winning as in the game, `subst_` files under `subst/`,
-loose files as they are, each at its catalog time. `pack` builds the same catalogs again.
+loose files as they are, each at its catalog time. `pack` builds the same catalogs again. A file that a later `ext_` catalog deletes (0 bytes) is left out; what a `subst_`
+catalog deletes a project cannot say: it is left out and named. The command line refuses to write into a packed mod, too (`require_unpacked`).
 
 Saving keeps the author's patches (`project_patch`): of a patch that is there, the operations this edit needs are added
 at its end, the text before them untouched (comments, order, `if`); a `replace` of a value the patch already sets takes

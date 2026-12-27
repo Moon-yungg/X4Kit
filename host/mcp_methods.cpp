@@ -66,6 +66,8 @@ const std::vector<McpMethod>& mcp_methods() {
         {"map.clusterUses", "{cluster: macro or connection, lang}", "what hangs on a cluster: game starts, scripts, stations, jobs; pending: ask again for the scripts"},
         {"map.takeOutCluster", "{connection}", "deletes a cluster, also one of the game: read map.clusterUses to the user first, it can break missions and game starts", true},
         {"map.addCluster", "{name, x, z, like, sunlight, economy, security, lang}", "a new cluster with a sector", true},
+        {"map.template", "{macro: cluster or sector, lang}", "what a copy of it takes along: {cluster, name, sky, sectors, regions, areas, stations, jobs, once: stations that are one of a kind and stay}"},
+        {"map.copyPlace", "{macro, name, x, z, like?, conditions?, resources?, stations?, jobs?, lang}", "a new cluster made from a cluster or sector of the map, with its zones and highways but no gates; stations and jobs only when asked for", true},
         {"map.sky", "{cluster}", "{like, name, changed}: the cluster whose sky (planets, sun, nebula) it shows, or the own sky; changed: the mod gave a cluster of the game another one"},
         {"map.setSky", "{cluster, like}", "gives a cluster the sky another one has in the game, or an own sky (sky.list); with itself a cluster of the game gets its own back", true},
         {"sky.list", "{lang}", "the skies of all clusters and the mod's own: id, title, own, changed (the game's, patched by the mod), clusters that show it"},
@@ -78,6 +80,7 @@ const std::vector<McpMethod>& mcp_methods() {
         {"map.addSector", "{cluster, name, sunlight, economy, security, lang}", "a new sector in a cluster of the mod", true},
         {"map.addGate", "{from, to}", "a pair of gates between two sectors", true},
         {"map.addRegion", "{sector, region}", "a resource region into a sector", true},
+        {"map.addFields", "{sector}", "since 9.00: places the asteroid and gas fields a sector's resources need and has none of (saving the sector's resources does it by itself)", true},
         {"map.ownRegion", "{cluster, connection, lang}", "a region of the game as one's own, to be changed", true},
         {"map.removeRegion", "{cluster, connection}", "takes a region out", true},
 

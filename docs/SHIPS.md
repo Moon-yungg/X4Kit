@@ -122,7 +122,10 @@ x4kit-cli --project my_mod ship remove kestrel
    `ship_<macro>`. `.x4kit/ships/<id>.json` keeps the file and every choice for reading it again.
 10. **My mod** lists it once, as the ship. Its values (price, sellers, hull, speed, cargo) are edited in the ship's page as
     for every ship. Removing it (CLI, the page's "Remove from mod", My mod's take back) takes out ware, macro, component,
-    index entries, materials, pictures, texts, files and notes.
+    index entries, materials, pictures, texts, files and notes. While a copy of the ship still wears the model it is refused, with the copies named.
+11. **Importing again** keeps the template and brings copies up to date: one with a component of its own (its places were changed) gets the new levels of detail, sizes and
+    materials. Where the new model has other parts than the one before, that cannot be done, and the import is refused with the copies named. `x4::join_movement` lets a copy
+    move as the original does (the script names both macros) and takes its name out again with it.
 
 The ware id is `ship_own_<size>_<id>`: the ships area groups by the third word.
 

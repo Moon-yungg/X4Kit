@@ -453,10 +453,15 @@ std::shared_ptr<const x4::MissionStore> Backend::missions(const Views& v, const 
 json Backend::write_files(const Views& v, const x4::Extension& project, const x4::EditedFiles& files, bool keep_texts) {
     json out = json::array();
     // (asked before the files change; a text somebody made for scripts stays until they remove it)
-    const auto left_over = keep_texts ? x4::EditedFiles{} : entities(v, project.id)->unused_texts(files);
+    auto all = keep_texts ? x4::EditedFiles{} : entities(v, project.id)->unused_texts(files);
+    if (!all.empty())  // (in one go with the edit: all of it is written or nothing. It began from the edited texts where there are any)
+        for (auto& [path, doc] : files) {
+            if (all.contains(path)) continue;
+            auto& copy = all[path];
+            if (doc) copy = std::make_unique<pugi::xml_document>(), copy->reset(*doc);
+        }
     try {
-        for (auto* set : {&files, &left_over})
-            for (auto& w : x4::write_project_files(*v.base, project.folder, *set)) out.push_back({{"path", w.path}, {"ops", w.ops}});
+        for (auto& w : x4::write_project_files(*v.base, project.folder, all.empty() ? files : all)) out.push_back({{"path", w.path}, {"ops", w.ops}});
     } catch (...) {  // (some may be written: the view has to show what is there now)
         reload(false);
         throw;
@@ -517,14 +522,20 @@ void Backend::submit(const json& msg, std::function<void(json)> answer) {
     auto id = msg.value("id", json());
     auto method = msg.value("method", std::string());
     auto params = msg.value("params", json::object());
+    auto mod = msg.value("mod", std::string());  // the one the page shows (frontend/src/bridge.ts)
     std::lock_guard lock(mutex_);
     if (stopping_) return;
     const bool writes = takes_turns(method);
-    (writes ? writes_ : jobs_).emplace_back([this, writes, id, method, params, answer = std::move(answer)] {
+    (writes ? writes_ : jobs_).emplace_back([this, writes, id, method, params, mod, answer = std::move(answer)] {
         json reply;
         t_reloaded = 0;
         try {
-            if (writes && changes_mod(method)) look_for_changes();
+            if (writes && changes_mod(method)) {
+                look_for_changes();
+                std::lock_guard open(fs_mutex_);
+                if (!mod.empty() && mod != (project_ ? utf8(project_->folder) : std::string()))
+                    throw x4::MessageError({x4::L("Not saved: these edits were made in the mod in %1. Open it again to save them."), {mod}});
+            }
             auto result = handle(method, params);
             if (!keeps_markup(method)) without_markup(result);
             reply = {{"type", "response"}, {"id", id}, {"result", std::move(result)}};
@@ -607,8 +618,7 @@ json Backend::handle(const std::string& method, const json& params) {
     const auto& project = v.project;
     // A packed mod keeps its patches in catalogs: a loose patch beside them would hold all of the mod's changes a second
     // time. Until X4Kit edits packed mods (as an add-on or unpacked), it writes nothing into one.
-    if (project && changes_mod(method) && x4::is_packed_extension(project->folder))
-        throw x4::MessageError({x4::L("This mod is packed, so X4Kit only reads it. Unpack it once to change it."), {}});
+    if (project && changes_mod(method)) x4::require_unpacked(project->folder);
 
     const VoiceContext spoken{v.game, v.base, project, [this, game = v.game](int lang) {
                                   auto t = texts(game, lang);
@@ -910,7 +920,8 @@ json Backend::handle(const std::string& method, const json& params) {
                              {"messages", report_messages(s.report)}});
         json overlaps = json::array();
         for (auto& o : m.overlaps) overlaps.push_back(overlap_json(o));
-        return {{"text", x4::to_string(*m.doc)}, {"steps", steps}, {"overlaps", overlaps}};
+        // (the text can be edited: with the open mod's patch last. Steps and overlaps are the game's)
+        return {{"text", x4::to_string(*fs.merge_for_edit(params.value("path", "")))}, {"steps", steps}, {"overlaps", overlaps}};
     }
     if (method == "patch.preview" || method == "project.author") {
         // against the game without the project: the project's patch for a path is the whole difference to the edit
@@ -948,7 +959,7 @@ json Backend::handle(const std::string& method, const json& params) {
             std::error_code ec;
             const bool moved = known != std::filesystem::exists(dest, ec);
             if (moved) reload(false);
-            if (moved || (params.contains("was") && x4::to_string(*v.game->merge_xml(vpath).doc) != params["was"].get_ref<const std::string&>()))
+            if (moved || (params.contains("was") && x4::to_string(*v.game->merge_for_edit(vpath)) != params["was"].get_ref<const std::string&>()))
                 throw x4::MessageError({x4::L("%1 has changed since it was read. Nothing was written: look at it again."), {vpath}});
         }
         const auto p = x4::project_patch(*v.base, project->folder, vpath, *edited);

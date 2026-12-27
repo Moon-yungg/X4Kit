@@ -42,3 +42,8 @@ if(WIN32)
     target_link_libraries(x4kit-fuzz PRIVATE psapi)
 endif()
 add_test(NAME fuzz-smoke COMMAND x4kit-fuzz --synthetic --seconds 3)
+
+# random sequences of changes, copies, resets and removals against the installed game (tests/soak.cpp); not in ctest: it needs the game
+add_executable(x4kit-soak soak.cpp)
+target_link_libraries(x4kit-soak PRIVATE x4_core)
+target_compile_options(x4kit-soak PRIVATE ${X4K_WARNINGS})

@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 
+#include "../core/src/project_text.h"
 #include "check.h"
 #include "x4/catalog.h"
 #include "x4/error.h"
@@ -337,4 +338,66 @@ TEST(ui_the_hud_moves_by_the_games_own_script_and_comes_back) {
     g.put("mod/subst/ui/core/lua/monitors.lua", made);
     x4::save_ui_hud(*g.base, g.mod(), {});
     CHECK(!g.has("subst") && !g.has(".x4kit"));
+}
+
+// what names a text of the mod beside the menus: a script, a panel, Lua of the author's
+TEST(ui_a_text_something_else_names_stays) {
+    Game g;
+    g.save(shop());
+    auto m = x4::project_menus(g.mod()).at(0);
+    const auto title = *x4::parse_text_ref(m.title), text = *x4::parse_text_ref(m.rows[0].text), close = *x4::parse_text_ref(m.rows[2].text);
+    const auto ref = [](x4::TextKey k) { return "{" + std::to_string(k.page) + "," + std::to_string(k.id) + "}"; };
+    const auto page = std::to_string(title.page);
+    g.put("mod/md/mine.xml", "<mdscript name='Mine'><cues><cue name='A' comment='" + ref(close) + "'><actions><show_notification text='" + ref(title) + "'/></actions></cue></cues></mdscript>");
+    g.put("mod/ui/mine.lua", "local t = ReadText(" + page + ", " + std::to_string(text.id) + ")");
+    g.put("mod/t/0001-l049.xml", "<diff><add sel='/language'><page id='" + page + "'><t id='" + std::to_string(title.id) + "'>Schwarzmarkt</t></page></add></diff>");
+    g.reload();
+    auto uses = x4::project_text_uses(*g.game, "my_mod", {"menus"});
+    CHECK(uses[title] == 1u && uses[text] == 1u && !uses.contains(close));
+    CHECK_EQ(x4::project_text_uses(*g.game, "my_mod")[title], 2u);
+    CHECK(!x4::project_text_uses(*g.game, "my_mod", {"menus", "extensions/" + g.store().project_dir() + "/md/mine.xml"}).contains(title));
+    // other words in the menu: the script keeps its own, and the menu's new text its translation
+    m.title = "Shop";
+    g.save(m);
+    m = x4::project_menus(g.mod()).at(0);
+    CHECK(m.title != ref(title));
+    CHECK_EQ(g.store().readable(ref(title), 44), std::string("Black market"));
+    CHECK_EQ(g.store().readable(m.title, 44) + g.store().readable(m.title, 49), std::string("ShopSchwarzmarkt"));
+    x4::remove_ui_menu(g.store(), *g.base, g.mod(), "shop");
+    g.reload();
+    CHECK_EQ(g.store().readable(ref(title), 44), std::string("Black market"));
+    CHECK_EQ(g.store().readable(ref(text), 44, true), std::string("Welcome (again)"));
+    CHECK(!holds(g.file("t/0001-l044.xml"), "Close") && !holds(g.file("t/0001-l044.xml"), "Shop"));
+}
+
+TEST(ui_a_note_that_does_not_read_is_not_lost) {
+    Game g;
+    g.save(shop());
+    const auto lua = g.file("ui/x4kit_menus.lua");
+    g.put("mod/.x4kit/menus/shop.json", "{ broken");
+    auto second = shop();
+    second.id = "second";
+    CHECK_THROWS(g.save(second));
+    CHECK_EQ(g.file("ui/x4kit_menus.lua"), lua);
+    CHECK_EQ(g.file(".x4kit/menus/shop.json"), std::string("{ broken"));
+    g.put("mod/.x4kit/panels/one.json", "[]");
+    x4::UiPanel p;
+    p.id = "two", p.title = "Two", p.items = {{.id = "i1", .type = "text", .text = "x"}};
+    CHECK_THROWS(x4::save_ui_panel(g.store(), *g.base, g.mod(), p, 44));
+    CHECK(!g.has("ui/x4kit_panels.lua"));
+}
+
+TEST(ui_names_and_numbers_of_the_menus_script) {
+    auto button = [](const char* id) {
+        x4::UiMenuRow r{.id = id, .type = "button", .text = "B", .action = "effects", .cost = 1234567.5, .once = true};
+        r.effects = {{"credits", "", -0.05, ""}};
+        return r;
+    };
+    x4::UiMenu a{.id = "shop", .title = "A"}, b{.id = "shop_big", .title = "B"};
+    a.rows = {button("big_buy"), button("sell")}, b.rows = {button("buy")};
+    const auto md = x4::menus_script("m", {a, b}), lua = x4::menus_lua("m", {a, b});
+    CHECK(holds(md, "\"Menu_shop_big_buy\"") && holds(md, "\"Menu_shop_big_buy_2\"") && holds(md, "\"Menu_shop_sell\""));
+    CHECK(holds(lua, "\"$x4kit_m_shop_big_buy\"") && holds(lua, "\"$x4kit_m_shop_big_buy_2\""));
+    CHECK(holds(x4::menus_script("m", {b}), "\"Menu_shop_big_buy\""));
+    CHECK(holds(md, "\"-1234567.5Cr\"") && holds(md, "\"-0.05Cr\"") && holds(lua, "cost = 1234567.5,"));
 }

@@ -1,7 +1,7 @@
 // The game and the open mod as the host reports them ("game" events); `generation` counts finished loads, so views
 // know when to read again
 import { useSyncExternalStore } from "react";
-import { on, request } from "./bridge";
+import { on, request, setRequestMod } from "./bridge";
 import { gameLanguage, onLanguage } from "./i18n";
 import type { ProjectInfo } from "./project";
 
@@ -35,6 +35,7 @@ function set(next: GameState) {
   // a reload after saving keeps the last good data on screen instead of blanking every view
   game = next.state === "loading" && game.state === "ready" ? { ...game, project: next.project ?? game.project } : next;
   if (next.state === "ready") generation++;
+  setRequestMod(game.project?.folder ?? "");
   listeners.forEach((l) => l());
 }
 

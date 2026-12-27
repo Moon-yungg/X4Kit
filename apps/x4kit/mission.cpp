@@ -227,9 +227,13 @@ int cmd_mission(const CommandLine& a, const x4::GameFsOptions& options) {
         // texts of the project that nothing names any more go with the change (asked before the files change)
         x4::EntityStore entities(with, without, std::make_shared<x4::AssetIndex>(x4::AssetIndex::load(*with)), project,
                                  [&](int l) { return std::make_shared<x4::TextDb>(x4::TextDb::load(*with, l)); });
-        const auto left_over = entities.unused_texts(files);
-        for (auto* set : {&files, &left_over})
-            for (auto& w : x4::write_project_files(*without, projects[0], *set)) std::cout << w.path << "\t" << w.ops << " ops\n";
+        auto all = entities.unused_texts(files);
+        for (auto& [path, doc] : files) {  // (in one go; those texts began from the edited ones)
+            if (all.contains(path)) continue;
+            auto& copy = all[path];
+            if (doc) copy = std::make_unique<pugi::xml_document>(), copy->reset(*doc);
+        }
+        for (auto& w : x4::write_project_files(*without, projects[0], all)) std::cout << w.path << "\t" << w.ops << " ops\n";
         return 0;
     };
     auto pairs = [&](std::size_t from, std::size_t to) {

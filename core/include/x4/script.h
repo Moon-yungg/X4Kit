@@ -169,7 +169,7 @@ struct ScriptUses {
 struct ScriptText {  // a text of the project's own page
     TextKey key;
     std::map<int, std::string> wording;  // by language, readable
-    std::uint32_t used = 0;              // in scripts
+    std::uint32_t used = 0;              // in the mod: scripts, entities, menus, panels, Lua
 };
 
 // Reads and edits the scripts of one pair of game views. Thread-safe.
@@ -227,7 +227,7 @@ public:
     std::vector<ScriptText> texts() const;
     std::pair<TextKey, EditedFiles> add_text(std::string_view text, int lang) const;
     EditedFiles set_text(TextKey key, std::string_view text, int lang) const;
-    EditedFiles remove_text(TextKey key) const;  // Error while a script names it
+    EditedFiles remove_text(TextKey key) const;  // Error while something of the mod names it
 
     // what an expression's literal stands for; nullopt: nothing that has a name here
     std::optional<ScriptThing> thing(const std::string& key, int lang) const;

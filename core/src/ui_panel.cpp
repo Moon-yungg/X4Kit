@@ -249,15 +249,17 @@ void write_panels(const EntityStore& store, const GameFs& base, const std::files
     const std::string& mod = store.project();
     if (mod.empty()) throw Error("no project is open");
     not_by_hand(project, kPanelsFile);
+    std::set<std::string> ids;
+    for (auto& p : before) ids.insert(p.id);
+    refuse_unread_notes(project, "panels", ids);
     // (a mod unpacked from its build has the made file, not what it was made from: that would be lost)
     if (before.empty() && std::filesystem::exists(project / kPanelsFile))
         throw MessageError({L("%1 has panels of this mod, but %2, from which they were made, is missing: X4Kit would lose them. Copy that folder from the mod's project, or remove the file."), {kPanelsFile, ".x4kit/panels"}});
     const std::string addon = addon_file(project, mod, kPanelsFile, !panels.empty());
-    const DocumentSource documents = [&](const std::string& path, bool with) { return store.document(path, with); };
     std::set<std::string> gone;
     for (auto& p : before) each_text(p, [&](const std::string&, const std::string& s) { gone.insert(s); });
     for (auto& p : panels) each_text(p, [&](const std::string&, const std::string& s) { gone.erase(s); });
-    drop_texts(texts, documents, project, gone);
+    drop_texts(texts, store, project, gone, "panels");
     FileSet set;  // everything takes effect together, or nothing does
     if (panels.empty()) set.remove(project / kPanelsFile);
     else set.write(project / kPanelsFile, marked(panels_lua(mod, panels), "-- ", ""));

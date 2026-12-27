@@ -11,6 +11,7 @@ import type { Point } from "./hex";
 
 export interface Sector {
   own: boolean;  // the open mod added it
+  noField?: boolean;  // resources the mod gave it have no asteroid or gas field: nothing can be mined
   macro: string; name: string; x: number; z: number; sunlight: number; economy: number; security: number;
   owner: string; stations: { id: string; owner: string; type: string }[]; resources: { ware: string; yield: string; region: string; connection: string; speed: string; amount: number }[];
 }
@@ -33,7 +34,7 @@ export const showShare = (n: number) => `${showNumber(n * 100)} %`;
 const types: Record<string, string> = { factory: "Factory", tradingstation: "Trading station", defence: "Defence station", shipyard: "Shipyard", wharf: "Wharf", piratebase: "Pirate base" };
 const stationType = (type: string) => t(types[type] ?? "Station");
 
-export function SectorSide({ placed, galaxy, find, owner, wareName, yieldName, onShow, building, onGate, onNoGate, onRegion, onNoRegion, onOwnRegion, onSector, onRemove, onDelete, onSky }: {
+export function SectorSide({ placed, galaxy, find, owner, wareName, yieldName, onShow, building, onGate, onNoGate, onRegion, onNoRegion, onOwnRegion, onFields, onSector, onCopy, onRemove, onDelete, onSky }: {
   placed: Placed;
   galaxy: Galaxy;
   find: (macro: string) => Placed | undefined;
@@ -47,7 +48,9 @@ export function SectorSide({ placed, galaxy, find, owner, wareName, yieldName, o
   onRegion: () => void;
   onNoRegion: (connection: string) => void;
   onOwnRegion: (connection: string) => void;
+  onFields: () => void;  // the fields its resources need
   onSector: () => void;
+  onCopy: (macro: string, name: string) => void;  // a new cluster like this sector, or like its whole cluster
   onRemove: (macro: string) => void;
   onSky: () => void;  // another sky for the cluster
   onDelete: () => void;  // the whole cluster, which is not the mod's own
@@ -106,6 +109,10 @@ export function SectorSide({ placed, galaxy, find, owner, wareName, yieldName, o
           <span className="map-count" title={t("%1 areas", r.amount)}>{yieldName(r.yield)}{" \u00d7 "}{r.amount}</span>
         </div>
       ))}
+      {s.noField && <>
+        <p className="map-note map-warning">{t("Ships find nothing to mine here: the resources have no asteroid or gas field.")}</p>
+        <Button icon={Glyph.Add} className="map-add" data-fields onClick={onFields}>{t("Add the missing fields")}</Button>
+      </>}
       {galaxy.regions
         ? <Button variant="quiet" icon={Glyph.Add} className="map-add" onClick={onRegion}>{t("Add resources")}</Button>
         : <Button variant="quiet" icon={Glyph.Edit} className="map-add" onClick={() => open("sector", s.macro)}>{t("Change the resources")}</Button>}
@@ -128,6 +135,8 @@ export function SectorSide({ placed, galaxy, find, owner, wareName, yieldName, o
       <Button variant={building ? "primary" : "quiet"} icon={Glyph.Add} className="map-add" aria-pressed={building} onClick={onGate}>{t("Build a gate")}</Button>
       <div className="map-side-buttons">
         {placed.cluster.sectors.length < 3 && <Button icon={Glyph.Add} onClick={onSector}>{t("New sector here")}</Button>}
+        {galaxy.editable && <Button icon={Glyph.Duplicate} data-copy="sector" title={t("Makes a new cluster like this one, at a place you choose.")} onClick={() => onCopy(s.macro, s.name)}>{t("Use sector as template")}</Button>}
+        {galaxy.editable && placed.cluster.sectors.length > 1 && <Button icon={Glyph.Duplicate} data-copy="cluster" title={t("Makes a new cluster like this one, at a place you choose.")} onClick={() => onCopy(placed.cluster.macro, placed.cluster.name)}>{t("Use cluster as template")}</Button>}
         {galaxy.editable && <Button icon={Glyph.Planet} data-sky title={t("Planets, sun and nebula. All sectors of a cluster share them.")} onClick={onSky}>{t("Change the sky")}</Button>}
         {(placed.cluster.own || s.own) && (
           <Button icon={Glyph.Delete} onClick={() => onRemove(placed.cluster.own && placed.cluster.sectors.length === 1 ? placed.cluster.macro : s.own ? s.macro : placed.cluster.macro)}>{t("Remove from mod")}</Button>

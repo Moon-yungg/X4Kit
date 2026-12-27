@@ -241,14 +241,17 @@ struct CharacterFiles {
 };
 
 // the macro, the replaced macros and the groups as `place` says; an earlier placement of the same id is taken back
-// first. `mod`: the project's id. `nodes`: the actor's bones, to look for those the animations ask for (null: not looked)
+// first; other characters of the project that wear its model keep it. `mod`: the project's id. `actor`: its bones, to look for
+// those the animations ask for (null: not looked). `project`: its folder, to find a name given up in every language (else in
+// `lang` and English)
 CharacterFiles place_character(const CharacterDocuments& documents, const std::string& mod, const CharacterPlacement& place,
-                               int lang, const XacActor* actor = nullptr);
+                               int lang, const XacActor* actor = nullptr, const std::filesystem::path& project = {});
 // actor, textures and materials into `out`, whose documents come from place_character. `progress`: pictures done, of all
 void add_character_files(CharacterFiles& out, const CharacterDocuments& documents, const std::string& mod,
                          const CharacterImport& import, const GltfFile& model, const ProjectCharacter& character,
                          const std::function<void(std::size_t, std::size_t)>& progress = {});
-// the documents without the character; with `project` (its folder) also without the text of its name
+// the documents without the character; with `project` (its folder) also without the text of its name, and a MessageError
+// when others of the project still wear its model or are based on it
 EditedFiles remove_character(const CharacterDocuments& documents, const std::string& mod, const std::string& id,
                              const std::filesystem::path& project = {});
 
