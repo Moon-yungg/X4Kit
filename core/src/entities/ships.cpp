@@ -192,6 +192,13 @@ static void hang_bridge(pugi::xml_node ship, const std::string& bridge, const Ga
     set_path(ship, "connections/connection[macro='bridge_']/macro/@connection", by);
 }
 
+// Read in X4.exe 9.00 (docs/formats/docking.md): ships land on a pad of their size first and are moved on from there. At a
+// capacity of 0 the game does not count at all: no limit
+static Field hangar(const char* key, const char* label, const char* size) {
+    return {.key = key, .label = label, .type = FieldType::Integer, .path = "properties/dock/@capacity", .part = 5, .hangar = size,
+            .min = 0, .zero_no_limit = true, .if_there = true};
+}
+
 void add_ship_kinds(std::vector<EntityKind>& kinds) {
     auto ship = ware_with_macro("ship", L("Ship"), L("Ships"), "Ship");
     ship.accept = [](const pugi::xml_node& w) { return ware_is(w, {"ship"}); };
@@ -223,6 +230,8 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
             whole("people", L("Crew capacity"), "people/@capacity"),
             whole("missiles", L("Missile storage"), "storage/@missile"),
             whole("units", L("Drone storage"), "storage/@unit"),
+            hangar("hangar_s", L("Hangar: S ships"), "dock_s"),
+            hangar("hangar_m", L("Hangar: M ships"), "dock_m"),
             whole("countermeasures", L("Countermeasure storage"), "storage/@countermeasure"),
             whole("deployables", L("Deployable storage"), "storage/@deployable"),
             stat("gas", L("Gas gathering rate"), "gatherrate/@gas"),
@@ -289,6 +298,24 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
                          mount_place("x", L("To the right")), mount_place("y", L("Height")), mount_place("z", L("To the front")),
                          {.key = "turn", .label = L("Turn, pitch, roll"), .path = "offset/angles()", .unit = L("°"),
                           .help = L("Three numbers in degrees: sideways, up, about its own axis.")}}},
+        }},
+        {"pads", L("Landing pads"), "mounts", {
+            {.key = "pads", .label = L("Landing pads"), .type = FieldType::Rows, .path = "pad", .part = 6,
+             .help = L("Where ships land on this one: what lies there, its place, and turn, pitch and roll in degrees."),
+             .fixed_rows = [](const pugi::xml_node& p) { return static_cast<bool>(p.attribute("name")); }, .own_rows = "con_x4kitpad_",
+             .columns = {{.key = "name", .label = L("Place"), .path = "@name", .readonly = true},
+                         {.key = "macro", .label = L("Landing pad"), .path = "@macro", .readonly = true},
+                         mount_place("x", L("To the right")), mount_place("y", L("Height")), mount_place("z", L("To the front")),
+                         {.key = "turn", .label = L("Turn, pitch, roll"), .path = "offset/angles()", .unit = L("°"),
+                          .help = L("Three numbers in degrees: sideways, up, about its own axis.")},
+                         {.key = "line", .label = L("Approach point"), .path = "@line", .unit = L("m"),
+                          .help = L("Three numbers, seen from the pad: to the right, up, to the front. Ships line up here and then fly straight to the pad. Empty: as the pad has it.")},
+                         {.key = "leave", .label = L("Departure point"), .path = "@leave", .unit = L("m"),
+                          .help = L("Three numbers, seen from the pad: to the right, up, to the front. Ships that leave fly here first. Empty: as the pad has it.")},
+                         {.key = "path", .label = L("Flight path"), .path = "@path", .unit = L("m"),
+                          .help = L("Points ships fly along in this order when they land and leave, seen from the pad. Each has three numbers, with a comma between two points. At least two.")},
+                         {.key = "whole", .label = L("For all ships with this pad"), .type = FieldType::Bool, .path = "@whole",
+                          .help = L("On: every ship with this pad gets these points. Off: only this ship.")}}},
         }},
         {"motions", L("Movements"), "motions", {
             {.key = "motions", .label = L("Movements"), .type = FieldType::Rows, .path = "motion", .part = 4,

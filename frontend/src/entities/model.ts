@@ -28,6 +28,7 @@ export interface Field {
   optional?: boolean;  // a reference that may be emptied; false: a form that waits for it
   twins?: string[];  // fields that usually hold the same
   repeats?: boolean;  // rows: the same key may be added again
+  zeroNoLimit?: boolean;  // 0 is no limit, not none
   ifThere?: boolean;  // left out for an entity whose file has no place for it
   bracketed?: boolean;  // tags written "[a, b]"
   min?: number;

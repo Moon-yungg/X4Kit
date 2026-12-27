@@ -72,9 +72,9 @@ function ColourFields(p: WidgetProps) {
           <div className="form-slot" />
           {changed && (
             <div className="form-changed">
-              <span className="form-was">{t("In the game: %1", was)}</span>
+              <span className="form-was">{t("Original: %1", was)}</span>
               <span className="entity-swatch" style={{ width: 14, height: 14, background: was }} />
-              <IconButton icon={Glyph.Reset} label={t("Back to the game's value: %1", was)} onClick={() => p.onChanges(Object.fromEntries(keys.map((k) => [k, p.game(k)!])))} />
+              <IconButton icon={Glyph.Reset} label={t("Back to the original: %1", was)} onClick={() => p.onChanges(Object.fromEntries(keys.map((k) => [k, p.game(k)!])))} />
             </div>
           )}
         </div>
@@ -107,9 +107,9 @@ function FactionLook(p: WidgetProps) {
           <div className="form-slot" />
           {changed && (
             <div className="form-changed">
-              <span className="form-was">{t("In the game: %1", gameName)}</span>
+              <span className="form-was">{t("Original: %1", gameName)}</span>
               <span className="entity-swatch" style={{ width: 14, height: 14, background: ownColour(p.game) ?? was }} />
-              <IconButton icon={Glyph.Reset} label={t("Back to the game's value: %1", gameName)} onClick={() => p.onChanges(Object.fromEntries(["color", ...channels].map((k) => [k, p.game(k) ?? textValue("")])))} />
+              <IconButton icon={Glyph.Reset} label={t("Back to the original: %1", gameName)} onClick={() => p.onChanges(Object.fromEntries(["color", ...channels].map((k) => [k, p.game(k) ?? textValue("")])))} />
             </div>
           )}
         </div>
@@ -150,7 +150,7 @@ function PriceWidget(props: WidgetProps) {
         <div className="price-track">
           <span className="price-mark" style={{ left: `${at}%` }} />
           {gameAvg > 0 && gameAvg !== avg && max > min && gameAvg >= min && gameAvg <= max && (
-            <span className="price-mark price-mark-game" style={{ left: `${((gameAvg - min) / (max - min)) * 100}%` }} title={t("In the game: %1", showNumber(gameAvg))} />
+            <span className="price-mark price-mark-game" style={{ left: `${((gameAvg - min) / (max - min)) * 100}%` }} title={t("Original: %1", showNumber(gameAvg))} />
           )}
         </div>
         {!valid && <div className="form-warning">{t("The average price has to lie between the minimum and the maximum.")}</div>}

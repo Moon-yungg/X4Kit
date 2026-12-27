@@ -214,17 +214,25 @@ models (*.xmf geometry, *.xac characters; OBJ is right-handed, y up; docs/format
                                      a macro's connected macros (bridge, docks ...) and its equipment come along;
                                      --no-connected: the component alone; --loadout: which loadout equips it
                                      (default: the macro's own, else its first in libraries/loadouts.xml)
-        [--equip <slot>=<macro>] ... repeatable: this equipment in that slot instead (<slot>= leaves it empty)
+        [--equip <slot>=<macro>] ... repeatable: this equipment in that slot instead (<slot>= leaves it empty);
+                                     x4kit_ship=<ship macro>: that ship stands on the landing pad
         [--doors]                    what opens: doors, hatches, lockers; by itself or by hand
         [--moves]                    what the hull moves: landing gear, canopy, ramps, hatches
+  model --pads [--lang N]            the landing pads ships have, with the size of each bay (field "pads" of a ship)
+  pad <macro> [line=..] [leave=..] [path=..] | --reset
+                                     where ships come to a landing pad and leave it, for all ships that have it, in metres
+                                     from the pad: an entry "x y z" per landing place with ";" between them (empty: as the
+                                     pad has it), a path as "x y z, x y z, ..."; writes to --project
   model <ship> --slots [--lang N]    the ship's equipment slots, what the game puts there, and every engine, weapon,
                                      turret and shield that fits (* no ware sells it)
 
-own ships, modules, weapons, bridges, cockpits, rooms (docs/CLI.md has every option)
+own ships, modules, weapons, bridges, cockpits, rooms, landing pads (docs/CLI.md has every option)
   ship templates | points|walk <ware|macro> | export <ware|macro> -o out.glb | list | remove <id>
                                      walk [--point x,y,z]: where people can walk on a dock, in areas that hang together
   ship import <model> --project <dir> --as <id> --like <ware|macro> [--piece <object>=<part>]... [--dry-run]
-                                     --piece on a dock or yard: floor (to walk on) or hull
+                                     --piece on a dock or yard: floor (to walk on) or hull; on a landing pad --bare:
+                                     without the game's platform, or --invisible without a model at all;
+                                     --size s|m: which ships such a one is for
 
 characters (*.xac to and from glTF, the format of Blender and other 3D programs; docs/CHARACTERS.md)
   character <macro> | --find <text>  a character macro's component and models | macro names containing <text>
@@ -298,7 +306,8 @@ projects (an extension in source form: content.xml + files at their game paths, 
   pack <dir> <out> [--zip]           build <out>/<id>/ (content.xml, ext_01.cat/.dat, subst_01, loose ui/);
                                      --zip: as one ZIP file to hand on
                                      --for 8.00|9.00: collision shapes (.jcs) as that X4 reads them
-  shapes <dir> [--for 8.00|9.00]     for which X4 a mod's collision shapes are; --for: write them anew for that one
+  shapes <dir> [--for 8.00|9.00]     for which X4 a mod's collision shapes are, packed or not, with the names of the old ones;
+                                     a folder of mods: of each; --for: write a project's anew for that one
   install <built> --to <folder>      copy a pack output into an extensions folder (replaces only its own)
   uninstall <id> --from <folder>     remove an extension install put there
 
@@ -538,8 +547,28 @@ int cmd_diff(const Args& a) {
     return 0;
 }
 
+// the paths the game's indexes name, read when first asked for
+class IndexPaths {
+public:
+    explicit IndexPaths(const x4::GameFs& fs) : fs_(fs) {}
+    bool contains(const std::string& path) {
+        if (!paths_) {
+            paths_.emplace();
+            const auto ix = x4::AssetIndex::load(fs_);
+            for (auto kind : {x4::IndexKind::Macros, x4::IndexKind::Components})
+                for (auto& e : ix.table(kind).entries()) paths_->insert(e.path);
+        }
+        return paths_->contains(path);
+    }
+
+private:
+    const x4::GameFs& fs_;
+    std::optional<std::set<std::string>> paths_;
+};
+
 int cmd_verify(const Args& a) {
     auto& fs = game();
+    IndexPaths names(fs);
     bool roundtrip = a.has("roundtrip"), overlaps = a.has("overlaps");
     std::map<std::string, std::size_t> overlap_counts;  // "later <- earlier: kind"
     auto t0 = std::chrono::steady_clock::now();
@@ -548,14 +577,19 @@ int cmd_verify(const Args& a) {
     std::size_t merged = 0, failures = 0, rt_ok = 0, rt_fail = 0, rt_ops = 0, rt_pos = 0, rt_rel = 0;
     for (auto& [path, vf] : fs.files()) {
         if (vf.patches.empty() || !path.ends_with(".xml")) continue;
-        if (!vf.base) {
-            std::cerr << path << ": patches without a base file (";
-            for (auto& p : vf.patches) std::cerr << p.owner << " ";
-            std::cerr << ")\n";
-            continue;
+        std::optional<x4::FileRef> base = vf.base;
+        if (!base) {
+            if (const auto lost = fs.lost_patches(vf, [&] { return names.contains(path); }); !lost.empty()) {
+                std::cerr << path << ": patches without a base file (";
+                for (auto& p : lost) std::cerr << p.owner << " ";
+                std::cerr << ")\n";
+                continue;
+            }
+            base = fs.own_file(path);
+            if (!base) continue;  // an extension's new file
         }
         try {
-            auto m = fs.merge_xml(path, g_nondiff, overlaps);
+            auto m = vf.base ? fs.merge_xml(path, g_nondiff, overlaps) : fs.merge_own(path, g_nondiff, overlaps);
             for (auto& o : m.overlaps) {
                 ++overlap_counts[o.later + " <- " + o.earlier + ": " + x4::to_string(o.kind)];
                 if (a.has("list"))
@@ -580,9 +614,9 @@ int cmd_verify(const Args& a) {
                 if (s.ignored) std::cerr << s.file.origin() << ":" << path << ": not a <diff>, left out\n";
             }
             if (roundtrip) {
-                auto base = x4::parse_xml(fs.read(*vf.base), path);
+                auto original = x4::parse_xml(fs.read(*base), path);
                 try {
-                    auto d = x4::make_diff(*base, *m.doc);
+                    auto d = x4::make_diff(*original, *m.doc);
                     rt_ops += d.ops;
                     rt_pos += d.positional_steps;  // selectors another mod's insertion can shift
                     rt_rel += d.relative_steps;
@@ -682,6 +716,7 @@ int cmd_check(const Args& a) {
         g_fs_options.extension_folders.end())
         g_fs_options.extension_folders.push_back(dir);
     auto& fs = game();
+    IndexPaths names(fs);
     std::size_t patches = 0, applied = 0, errors = 0, own = 0, subst = 0, other = 0, overlaps = 0, contradictions = 0;
     for (auto& [path, vf] : fs.files()) {
         if (vf.base && vf.base->owner == ext.id) {
@@ -691,9 +726,16 @@ int cmd_check(const Args& a) {
         auto mine = std::find_if(vf.patches.begin(), vf.patches.end(), [&](auto& p) { return p.owner == ext.id; });
         if (mine == vf.patches.end()) continue;
         if (!vf.base) {
-            std::cerr << path << ": the project patches a file that does not exist\n";
-            ++errors;
-            continue;
+            const auto lost = fs.lost_patches(vf, [&] { return names.contains(path); });
+            if (std::any_of(lost.begin(), lost.end(), [&](auto& p) { return p.owner == ext.id; })) {
+                std::cerr << path << ": the project patches a file that does not exist\n";
+                ++errors;
+                continue;
+            }
+            if (!path.ends_with(".xml") || !fs.own_file(path)) {  // new, below another extension's path
+                ++own;
+                continue;
+            }
         }
         if (!path.ends_with(".xml")) {
             std::cerr << path << ": a non-XML file at a game path does not replace it; put it under subst/\n";
@@ -702,7 +744,7 @@ int cmd_check(const Args& a) {
         }
         ++patches;
         try {
-            auto m = fs.merge_xml(path, g_nondiff, true);
+            auto m = vf.base ? fs.merge_xml(path, g_nondiff, true) : fs.merge_own(path, g_nondiff, true);
             for (auto& o : m.overlaps) {
                 if (o.earlier != ext.id && o.later != ext.id) continue;
                 ++overlaps;
@@ -803,16 +845,44 @@ int cmd_pack(const Args& a) {
     return 0;
 }
 
-// a mod's collision shapes: for which X4 they are, and written anew for the other
+// a mod's collision shapes, or those of every mod in a folder: for which X4 they are, and a project's written anew for the other
 int cmd_shapes(const Args& a) {
-    if (a.pos.size() < 2) throw x4::Error("usage: shapes <project dir> [--for 8.00|9.00]");
-    const auto project = x4::utf8_path(a.pos[1]);
+    if (a.pos.size() < 2) throw x4::Error("usage: shapes <mod, or a folder of mods> [--for 8.00|9.00]");
+    const auto folder = x4::utf8_path(a.pos[1]);
     const auto version = a.get("for");
     if (a.has("for") && version != "8.00" && version != "9.00") throw x4::Error("--for takes 8.00 or 9.00");
-    if (a.has("for")) std::cout << x4::convert_shapes(project, version == "9.00" ? 900 : 800) << " collision shapes written for X4 " << version << "\n";
-    const auto now = x4::project_shapes(project, 900), old = x4::project_shapes(project, 800);
-    std::cout << now.count << " collision shapes: " << old.other.size() << " for X4 9.00, " << now.other.size() << " for 8.00, "
-              << now.count - now.other.size() - old.other.size() << " neither\n";
+    if (a.has("for")) {
+        if (x4::is_packed_extension(folder)) throw x4::Error("this mod is packed in catalogs: \"unpack\" it into a folder of its own first, then convert and \"pack\" that");
+        std::cout << x4::convert_shapes(folder, version == "9.00" ? 900 : 800) << " collision shapes written for X4 " << version << "\n";
+    }
+    std::vector<std::filesystem::path> mods{folder};
+    const bool several = !std::filesystem::exists(folder / "content.xml");
+    if (several) {
+        mods.clear();
+        std::error_code ec;
+        for (auto& e : std::filesystem::directory_iterator(folder, ec))
+            if (std::filesystem::exists(e.path() / "content.xml", ec)) mods.push_back(e.path());
+        std::sort(mods.begin(), mods.end());
+        if (mods.empty()) throw x4::Error(a.pos[1] + ": no mod (a folder with a content.xml), and none in it");
+    }
+    auto named = [](const std::filesystem::path& p) {
+        const auto u = p.filename().u8string();
+        return std::string(u.begin(), u.end());
+    };
+    std::size_t old = 0, with_old = 0;
+    for (auto& mod : mods) try {
+        const auto s = x4::mod_shapes(mod);
+        if (several && !s.count) continue;
+        std::cout << (several ? named(mod) + ": " : "") << s.count << " collision shapes: " << s.v9.size() << " for X4 9.00, " << s.v8.size() << " for 8.00, "
+                  << s.count - s.v9.size() - s.v8.size() << " neither\n";
+        for (auto& name : s.v8) std::cout << "  8.00  " << name << "\n";
+        old += s.v8.size(), with_old += !s.v8.empty();
+    } catch (const std::exception& e) {  // (one that cannot be read must not hide the others)
+        if (!several) throw;
+        std::cerr << named(mod) << ": " << e.what() << "\n";
+    }
+    if (several) std::cout << mods.size() << " mods, " << with_old << " of them with " << old << " shapes for 8.00\n";
+    if (old) std::cout << "X4 9.00 can crash on shapes for 8.00\n";
     return 0;
 }
 
@@ -1034,7 +1104,7 @@ void macro_check(const x4::GameFs& fs, const x4::AssetIndex& ix, bool deep) {
         for (auto& d : r.duplicates) {
             std::cout << "  duplicate " << d.key << (d.same_path ? "  (same file)" : "") << "\n";
             for (auto* e : d.entries)
-                std::cout << "      " << (e == d.entries.front() ? "wins " : "     ") << e->path << (e->exists ? "" : " [missing]")
+                std::cout << "      " << (e == d.entries.back() ? "wins " : "     ") << e->path << (e->exists ? "" : " [missing]")
                           << "  (" << owner_label(e->owner) << ")\n";
         }
         if (deep) {
@@ -1575,8 +1645,27 @@ int model_slots(const std::string& name, const std::string& loadout, int lang) {
     return 0;
 }
 
+// what ships can be given to land on: the value of `macro` in the field `pads`
+int landing_pads(int lang) {
+    auto& fs = game();
+    const auto pads = x4::load_pads(fs, x4::AssetIndex::load(fs));
+    auto db = x4::TextDb::load(fs, lang);
+    for (auto& p : pads) {
+        x4::MacroInfo info;
+        info.ident_name = p.name;
+        std::map<std::string, int> sizes;
+        for (auto& b : p.bays) ++sizes[b.size];
+        std::string has;
+        for (auto& [size, n] : sizes) has += std::format("{}{} x {}", has.empty() ? "" : ", ", n, size);
+        std::cout << std::format("{:<44} {:<24} {:>3} ships, {}{}\n", p.macro, has, p.ships, p.own ? "own: " + x4::resolve_text(db, p.title) : p.name.empty() ? p.ship : printable_text(x4::macro_display_name(info, db), false), p.seen ? "" : "  (nothing to see)");
+    }
+    std::cout << "\n" << pads.size() << " landing pads\n";
+    return 0;
+}
+
 int cmd_model(const Args& a) {
-    if (a.pos.size() < 2) throw x4::Error("usage: model <macro or component> [-o out.obj] [--lod N] [--collision] [--no-connected] [--loadout id|none] [--equip slot=macro] [--doors] [--moves] | --slots");
+    if (a.has("pads")) return landing_pads(number_opt(a, "lang", x4::kEnglish));
+    if (a.pos.size() < 2) throw x4::Error("usage: model <macro or component> [-o out.obj] [--lod N] [--collision] [--no-connected] [--loadout id|none] [--equip slot=macro] [--doors] [--moves] | --slots; model --pads");
     if (a.has("slots")) return model_slots(a.pos[1], a.get("loadout"), number_opt(a, "lang", x4::kEnglish));
     auto& fs = game();
     auto ix = x4::AssetIndex::load(fs);
@@ -1646,6 +1735,8 @@ int cmd_model(const Args& a) {
             if (p.vertices) ++n;
             if (!p.error.empty()) bad += "\n      " + p.name + " -- " + p.error;
         }
+        const auto same = static_cast<std::size_t>(std::ranges::count(m.attachments, at.slot, &x4::ModelAttachment::slot));  // (ships on a landing pad)
+        n /= same, tris /= same;
         std::cout << std::format("  {:<40} {} {}  {} of {} parts, {} t  pos ({:.2f}, {:.2f}, {:.2f})", at.slot,
                                  at.equipment ? "equipment" : "macro", at.macro, n, at.parts, tris, at.world.pos[0],
                                  at.world.pos[1], at.world.pos[2]);
@@ -2072,6 +2163,38 @@ int cmd_motion(const Args& a) {
     }
     if (!any) throw x4::Error("no movement " + a.pos[2]);
     return opened.write(store.edit(kind, a.pos[1], {{"motions", value}}, x4::kEnglish));
+}
+
+// where ships come to a landing pad and leave it, for all ships that have it
+int cmd_pad(const Args& a) {
+    if (a.pos.size() < 2) throw x4::Error("usage: pad <macro> [line=<x y z; ...>] [leave=<x y z; ...>] [path=<x y z, x y z, ...; ...>] | --reset");
+    const ProjectStore opened;
+    const auto& store = *opened.store;
+    auto points = store.pad_points(a.pos[1]);
+    if (a.has("reset")) return opened.write(store.edit_pad(a.pos[1], {}));
+    if (a.pos.size() == 2) {
+        const auto pad = x4::load_pad(*opened.with, store.index(), a.pos[1]);
+        auto shown = [](const std::array<float, 3>& p) { return std::format("{:.6g} {:.6g} {:.6g}", p[0] + 0.0f, p[1] + 0.0f, p[2] + 0.0f); };
+        std::cout << "place\tsize\tat\tline (approach)\tleave (departure)\tgroup\n";
+        for (std::size_t i = 0; i < pad.bays.size(); ++i) {
+            auto& b = pad.bays[i];
+            std::cout << i + 1 << "\t" << b.size << "\t" << shown(b.at) << "\t" << (b.points ? shown(b.from) + "\t" + shown(b.leave) : "none\tnone") << "\t" << b.group << "\n";
+        }
+        for (std::size_t i = 0; i < pad.groups.size(); ++i) {
+            std::cout << "path " << i + 1 << "\t" << pad.groups[i] << "\t";
+            for (std::size_t k = 0; i < pad.paths.size() && k < pad.paths[i].size(); ++k) std::cout << (k ? ", " : "") << shown(pad.paths[i][k]);
+            std::cout << "\n";
+        }
+        if (!points.empty()) std::cout << "changed: line=" << points.line << "\n         leave=" << points.leave << "\n         path=" << points.path << "\n";
+        return 0;
+    }
+    for (std::size_t i = 2; i < a.pos.size(); ++i) {
+        const auto eq = a.pos[i].find('=');
+        const std::string key = a.pos[i].substr(0, eq);
+        if (eq == std::string::npos || (key != "line" && key != "leave" && key != "path")) throw x4::Error("expected line=, leave= or path=, got " + a.pos[i]);
+        (key == "line" ? points.line : key == "leave" ? points.leave : points.path) = a.pos[i].substr(eq + 1);
+    }
+    return opened.write(store.edit_pad(a.pos[1], points));
 }
 
 int cmd_entity(const Args& a) {
@@ -2567,6 +2690,7 @@ int main(int argc, char** argv) {
         if (c == "text") return cmd_text(a);
         if (c == "entity") return cmd_entity(a);
         if (c == "motion") return cmd_motion(a);
+        if (c == "pad") return cmd_pad(a);
         if (c == "mission") return cmd_mission({a.pos, a.opt, {}, {}}, g_fs_options);
         if (c == "script") return cmd_script({a.pos, a.opt, {}, {}}, g_fs_options);
         if (c == "map") return cmd_map(a);

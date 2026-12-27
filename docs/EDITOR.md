@@ -391,6 +391,11 @@ for the chosen one, the way the next module joins; a weapon adds the shots of an
 for each piece of the model. "Change the import" imports them again with what the page shows, and a piece moved in the
 3D program is followed on reading again. MODELS.md.
 
+**Landing pads** (`ships/LandingPads.tsx`): a tab of the ships area with the pads of the ships and the mod's own, a page for each (`landingpad:<macro>`) in 3D with a
+ship of one's choice on it, and the import page as `newpad:` (kind `pad`). MODELS.md.
+A pad of the game or of another mod is edited there, too: a click on a ring in the view (`spotsIn`) or the list beside it (`WayFields`, shared with the ship's page) takes a landing
+place in hand, then its points and those of its flight path; the draft is the document's, saved with `pad.save` for all ships. Own pads have their points on the import page.
+
 **Docks, shipyards, bridges, cockpits and rooms**: docks and yards are templates of the module page; "Import a cockpit, bridge
 or room" (ships area, Start page, command, document `newcockpit:`) is the same page with kind `cockpit`, which is no entity
 kind: its row in My mod opens the import. For these templates `ship.template` also answers `around`, `shell` (parts with what
@@ -544,6 +549,9 @@ A connection that would make two researches wait for each other is refused.
 `shell/session.ts` keeps the open tabs, their arrangement and the active one in the page's local storage (`x4kit.tabs`) and
 brings them back once at the first start, when the same mod is open. Forms for something new and the camera pages are left
 out, since what was typed there is not kept.
+
+The mouse's side buttons go back and forward through the tabs in the order they were in front (`shell/tabHistory.ts`). A tab the user
+closed is left out; a preview that made way for the next one opens again.
 
 ## Building and running
 

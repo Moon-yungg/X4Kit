@@ -7,6 +7,7 @@
 #include <functional>
 #include <optional>
 
+#include "pad.h"
 #include "x4/entity.h"
 #include "x4/error.h"
 #include "x4/gamefs.h"
@@ -146,7 +147,8 @@ Bounds box_of(V3 lo, V3 hi) {
     return b;
 }
 
-// half of the largest ship of a size: width, height, length
+}  // namespace
+
 V3 ship_room(const std::set<std::string>& sizes) {
     if (sizes.contains("dock_xl")) return {500, 300, 900};
     if (sizes.contains("dock_l")) return {200, 150, 400};
@@ -154,7 +156,9 @@ V3 ship_room(const std::set<std::string>& sizes) {
     return {15, 8, 17};
 }
 
-}  // namespace
+bool zone_reached(const Mesh& hull, const ShellZone& zone) { return reaches_into(hull, zone); }
+std::set<std::string> tags_of_connection(const pugi::xml_node& c) { return words(c); }
+Transform place_of_connection(const pugi::xml_node& component, const pugi::xml_node& c) { return place_in(holders(component), c); }
 
 const char* to_string(ShellFate f) {
     static const char* n[] = {"keep", "solid", "drop"};
@@ -302,7 +306,7 @@ std::vector<ShellZone> shell_zones(const GameFs& fs, const AssetIndex& index, co
             return;
         }
     };
-    if (like.kind == OwnKind::Module) {
+    if (like.kind == OwnKind::Module || like.kind == OwnKind::Pad) {
         const auto m = find_macro(fs, index, macro);
         const auto doc = read_index_file(fs, m->match.path);
         std::map<std::string, std::string> held;  // the module's connection -> the macro on it
@@ -385,6 +389,7 @@ std::vector<ShellZone> shell_zones(const GameFs& fs, const AssetIndex& index, co
 }
 
 std::vector<Message> shell_checks(const ShipFit& fit, const ShipTemplate& like, const ShipImportOptions& o) {
+    if (bare_pad(like, o)) return pad_checks(fit, like);
     std::vector<Message> out;
     const float far = 4 * std::max({1.0f, like.bounds.max[0] - like.bounds.min[0], like.bounds.max[1] - like.bounds.min[1], like.bounds.max[2] - like.bounds.min[2],
                                     fit.bounds.max[0] - fit.bounds.min[0], fit.bounds.max[1] - fit.bounds.min[1], fit.bounds.max[2] - fit.bounds.min[2]});
@@ -501,8 +506,6 @@ pugi::xml_node hull_component(pugi::xml_node components, const std::string& name
     return part;
 }
 
-namespace {
-
 void add_hull(pugi::xml_node connections, const std::string& hull, const std::string& tags) {
     auto k = connections.insert_child_before("connection", connections.find_child_by_attribute("connection", "name", "space").next_sibling());
     if (!k) k = connections.append_child("connection");
@@ -513,6 +516,8 @@ void add_hull(pugi::xml_node connections, const std::string& hull, const std::st
     part.append_attribute("ref") = (hull + ".part_main").c_str();
     part.append_attribute("name") = "part_hull_x4kit";
 }
+
+namespace {
 
 // takes parts out; one that something staying hangs on stays unseen and untouchable
 void take_out(pugi::xml_node connections, std::set<std::string> gone) {
@@ -525,6 +530,8 @@ void take_out(pugi::xml_node connections, std::set<std::string> gone) {
         more = false;
         std::set<std::string> needed;
         for (auto c : connections.children("connection")) needed.insert(c.attribute("parent").value());
+        for (auto c : connections.children("connection"))  // (a ship's landing pad hangs on the ship by its skin's connection)
+            if (holds(c) && words(c).contains("component") && std::none_of(c.child("parts").begin(), c.child("parts").end(), [&](auto p) { return needed.contains(p.attribute("name").value()); })) c.remove_child("parts");
         for (auto c = connections.first_child(); c;) {
             const auto next = c.next_sibling();
             if (holds(c) && std::none_of(c.child("parts").begin(), c.child("parts").end(), [&](auto p) { return needed.contains(p.attribute("name").value()); }))
@@ -577,6 +584,17 @@ ShipImportOptions shell_options(const ShipFit& fit, const ShipTemplate& like, co
     return out;
 }
 
+void place_connection(pugi::xml_node n, const Transform& t) {
+    n.remove_child("offset");
+    auto o = n.prepend_child("offset");
+    auto pos = o.append_child("position");
+    pos.append_attribute("x") = t.pos[0], pos.append_attribute("y") = t.pos[1], pos.append_attribute("z") = t.pos[2];
+    if (t.rot != std::array<float, 4>{0, 0, 0, 1}) {
+        auto q = o.append_child("quaternion");
+        q.append_attribute("qx") = t.rot[0], q.append_attribute("qy") = t.rot[1], q.append_attribute("qz") = t.rot[2], q.append_attribute("qw") = t.rot[3];
+    }
+}
+
 void build_with_cockpit(pugi::xml_node comp, const ShipTemplate& like, const ShipFit& fit, const std::string& name, const std::string& hull) {
     comp.attribute("name").set_value(name.c_str());
     auto connections = comp.child("connections");
@@ -589,16 +607,6 @@ void build_with_cockpit(pugi::xml_node comp, const ShipTemplate& like, const Shi
             for (auto& q : like.points)
                 if (q.name == p.name) moved = sub(p.place.pos, q.place.pos);
     }
-    auto put = [](pugi::xml_node n, const Transform& t) {
-        n.remove_child("offset");
-        auto o = n.prepend_child("offset");
-        auto pos = o.append_child("position");
-        pos.append_attribute("x") = t.pos[0], pos.append_attribute("y") = t.pos[1], pos.append_attribute("z") = t.pos[2];
-        if (t.rot != std::array<float, 4>{0, 0, 0, 1}) {
-            auto q = o.append_child("quaternion");
-            q.append_attribute("qx") = t.rot[0], q.append_attribute("qy") = t.rot[1], q.append_attribute("qz") = t.rot[2], q.append_attribute("qw") = t.rot[3];
-        }
-    };
     std::set<std::string> gone;
     for (auto c : connections.children("connection"))
         for (auto p : c.child("parts").children("part"))
@@ -613,11 +621,11 @@ void build_with_cockpit(pugi::xml_node comp, const ShipTemplate& like, const Shi
             if (!ours || with_seat) continue;
             auto t = read_offset(c);
             t.pos = add(t.pos, moved);
-            put(c, t);
+            place_connection(c, t);
         } else if (!with_seat) {
             if (!parent.empty()) c.remove_attribute("parent");
             c.remove_child("animations");
-            if (auto it = placed.find(cname); it != placed.end()) put(c, it->second);
+            if (auto it = placed.find(cname); it != placed.end()) place_connection(c, it->second);
         }
     }
     for (bool more = true; more;) {  // (no point hangs on them any more: only the cockpit's own chain stays)
@@ -659,13 +667,13 @@ void build_with_cockpit(pugi::xml_node comp, const ShipTemplate& like, const Shi
             l = next;
         }
         for (auto e : layer.child("trailemitters").children("emitter"))
-            if (const auto it = placed.find(std::format("trail:{}", trail++)); it != placed.end()) put(e, Transform{it->second.pos, {0, 0, 0, 1}});
+            if (const auto it = placed.find(std::format("trail:{}", trail++)); it != placed.end()) place_connection(e, Transform{it->second.pos, {0, 0, 0, 1}});
     }
 }
 
 GltfFile shell_view(const GameFs& fs, const AssetIndex& index, const ShipTemplate& like) {
     ModelOptions with;
-    with.connected = like.kind == OwnKind::Module;
+    with.connected = like.kind == OwnKind::Module || like.kind == OwnKind::Pad;
     with.loadout = "none";
     const Model model = load_model(fs, index, like.macro, with);
     const auto effects = effect_materials(fs);

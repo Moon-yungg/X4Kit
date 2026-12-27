@@ -7,6 +7,7 @@
 #include <set>
 
 #include "own_motion.h"
+#include "pad.h"
 #include "shell.h"
 #include "weapon_parts.h"
 #include "x4/entity.h"
@@ -121,9 +122,11 @@ bool has_seat(const pugi::xml_node& component) {
 const std::set<std::string, std::less<>> kWeapons = {"weapon", "missilelauncher", "turret", "missileturret"};
 
 std::string weapon_size(const pugi::xml_node& component) {
+    // (a mod may leave "component" out: then any connection that is not one of its parts)
+    for (const bool tagged : {true, false})
     for (auto c : component.child("connections").children("connection")) {
         const std::string tags = c.attribute("tags").value();
-        if (!has_tag(tags, "component")) continue;
+        if (tagged ? !has_tag(tags, "component") : has_tag(tags, "part")) continue;
         for (auto [tag, size] : {std::pair{"extralarge", "xl"}, {"large", "l"}, {"medium", "m"}, {"small", "s"}})
             if (has_tag(tags, tag)) return size;
     }
@@ -253,7 +256,7 @@ Transform ship_point_from_model(std::array<float, 3> m, const ShipFit& fit, cons
 
 std::vector<std::string> place_named_points(const GltfFile& model, const ShipTemplate& like, ShipImportOptions& o) {
     std::vector<std::string> out;
-    if (like.around) return out;  // (what it is joined by stays where the template has it)
+    if (like.around && !bare_pad(like, o)) return out;  // (what it is joined by stays where the template has it)
     std::set<std::string> names;
     for (auto& p : like.points) names.insert(p.name);
     ShipFit fit;  // (only where the model lies counts, read when the first is found)
@@ -279,9 +282,13 @@ std::vector<std::string> place_named_points(const GltfFile& model, const ShipTem
     return out;
 }
 
-GltfFile export_ship(const GameFs& fs, const AssetIndex& index, std::string_view name, OwnKind kind, const std::map<std::string, std::string>& made_from) {
+GltfFile export_ship(const GameFs& fs, const AssetIndex& index, std::string_view name, OwnKind kind, const std::map<std::string, std::string>& made_from, bool whole) {
     const ShipTemplate t = read_ship_template(fs, index, name, kind, made_from);
-    const Model model = load_model(fs, index, made_from.empty() ? t.macro : t.component);
+    whole = whole && kind == OwnKind::Pad;
+    ModelOptions with;
+    with.connected = whole;
+    if (whole) with.loadout = "none";
+    const Model model = load_model(fs, index, made_from.empty() || kind == OwnKind::Pad ? t.macro : t.component, with);
     const auto effects = effect_materials(fs);
     const auto library = MaterialLibrary::load(fs);
     GltfFile g;
@@ -335,8 +342,8 @@ GltfFile export_ship(const GameFs& fs, const AssetIndex& index, std::string_view
     for (std::size_t i = 0; i < model.parts.size(); ++i) {
         const auto& p = model.parts[i];
         const Mesh& m = model.meshes[i];
-        if (t.around && !replaced.contains(p.name)) continue;
-        if (!p.slot.empty() || (kind != OwnKind::Weapon && !p.ref.empty()) || p.invisible || m.indices.empty() || is_effect(m, effects)) continue;
+        if (t.around && !whole && !replaced.contains(p.name)) continue;
+        if ((!p.slot.empty() && !whole) || (kind != OwnKind::Weapon && !p.ref.empty()) || p.invisible || m.indices.empty() || is_effect(m, effects)) continue;
         Transform placed = p.world;
         std::string part;
         if (const auto& w = jointed ? weapon_part(p.name) : WeaponPart{}; jointed && (kind == OwnKind::Weapon || w.role != WeaponPart::Role::Still)) {
@@ -385,7 +392,7 @@ GltfFile export_ship(const GameFs& fs, const AssetIndex& index, std::string_view
         g.nodes.push_back(std::move(node));
     }
     int below = -1;
-    if (t.around) {  // what stays, to build round: an import leaves it out
+    if (t.around && !whole) {  // what stays, to build round: an import leaves it out
         GltfNode root;
         root.name = kReferenceNode;
         below = static_cast<int>(g.nodes.size());
@@ -422,11 +429,11 @@ const char* to_string(ShipPointKind k) {
 }
 
 const char* to_string(OwnKind k) {
-    static const char* n[] = {"ship", "module", "weapon", "cockpit"};
+    static const char* n[] = {"ship", "module", "weapon", "cockpit", "pad"};
     return n[static_cast<int>(k)];
 }
 OwnKind parse_own_kind(std::string_view s) {
-    for (auto k : {OwnKind::Ship, OwnKind::Module, OwnKind::Weapon, OwnKind::Cockpit})
+    for (auto k : {OwnKind::Ship, OwnKind::Module, OwnKind::Weapon, OwnKind::Cockpit, OwnKind::Pad})
         if (s == to_string(k)) return k;
     throw Error("a model becomes a ship, a module, a weapon or a cockpit: " + std::string(s));
 }
@@ -530,6 +537,17 @@ static std::vector<ShipChoice> cockpit_templates(const GameFs& fs, const AssetIn
     return out;
 }
 
+// the pads the ships have; own ones of this or another mod are none
+static std::vector<ShipChoice> pad_templates(const GameFs& fs, const AssetIndex& index) {
+    std::vector<ShipChoice> out;
+    for (auto& p : load_pads(fs, index)) {
+        if (p.own) continue;
+        const bool m = std::any_of(p.bays.begin(), p.bays.end(), [](auto& b) { return has_tag(b.size, "dock_m"); });
+        out.push_back({p.macro, p.macro, m ? "m" : "s", p.name, "dockarea"});
+    }
+    return out;
+}
+
 std::string weapon_bullet(const GameFs& fs, const AssetIndex& index, std::string_view name, const ShipTemplate& like) {
     auto properties = [&](std::string macro, std::string* cls) {
         const auto wares = fs.merge_xml("libraries/wares.xml");
@@ -559,22 +577,24 @@ OwnKind own_kind_of(const GameFs& fs, const AssetIndex& index, std::string_view 
     const auto m = find_macro(fs, index, macro);
     if (!m || m->info.cls.starts_with("ship_")) return OwnKind::Ship;
     if (m->info.cls == "cockpit" || m->info.cls == "room") return OwnKind::Cockpit;
+    if (m->info.cls == "dockarea" && !wares.doc->document_element().find_child([&](pugi::xml_node w) { return lower(w.child("component").attribute("ref").value()) == lower(macro); })) return OwnKind::Pad;
     return kWeapons.contains(m->info.cls) || m->info.cls == "bomblauncher" || m->info.cls == "mine" ? OwnKind::Weapon : OwnKind::Module;
 }
 
 std::string own_ware_id(const ShipTemplate& like, std::string_view id) {
     if (like.kind == OwnKind::Cockpit) return (like.cls == "cockpit" ? "bridge_own_" : like.cls == "room" ? "room_own_" : "cockpit_own_") + like.size + "_" + std::string(id);
-    const char* what = like.kind == OwnKind::Ship ? "ship" : like.kind == OwnKind::Module ? "module" : like.cls.ends_with("turret") ? "turret" : "weapon";
+    const char* what = like.kind == OwnKind::Pad ? "pad" : like.kind == OwnKind::Ship ? "ship" : like.kind == OwnKind::Module ? "module" : like.cls.ends_with("turret") ? "turret" : "weapon";
     return std::string(what) + "_own_" + like.size + "_" + std::string(id);
 }
 bool is_own_ware(std::string_view ware) {
-    for (auto p : {"ship_own_", "module_own_", "weapon_own_", "turret_own_", "bridge_own_", "cockpit_own_", "room_own_"})
+    for (auto p : {"ship_own_", "module_own_", "weapon_own_", "turret_own_", "bridge_own_", "cockpit_own_", "room_own_", "pad_own_"})
         if (ware.starts_with(p)) return true;
     return false;
 }
 
 std::vector<ShipChoice> ship_templates(const GameFs& fs, const AssetIndex& index, OwnKind kind) {
     if (kind == OwnKind::Cockpit) return cockpit_templates(fs, index);
+    if (kind == OwnKind::Pad) return pad_templates(fs, index);
     if (kind != OwnKind::Ship) return other_templates(fs, index, kind);
     std::vector<ShipChoice> out;
     const auto wares = fs.merge_xml("libraries/wares.xml");
@@ -602,10 +622,11 @@ ShipTemplate read_ship_template(const GameFs& fs, const AssetIndex& index, std::
     const std::string macro = macro_of_ware(fs, name, &t.ware);
     std::string why;
     const auto m = find_macro(fs, index, macro, &why);
-    const bool ship = kind == OwnKind::Ship, module = kind == OwnKind::Module, weapon = kind == OwnKind::Weapon, inside = kind == OwnKind::Cockpit;
-    if (!m) throw MessageError({ship ? L("There is no ship %1.") : module ? L("There is no station module %1.") : weapon ? L("There is no weapon %1.") : L("There is no bridge, cockpit or room %1."), {std::string(name)}});
+    const bool ship = kind == OwnKind::Ship, module = kind == OwnKind::Module, weapon = kind == OwnKind::Weapon, inside = kind == OwnKind::Cockpit, pad = kind == OwnKind::Pad;
+    if (!m) throw MessageError({pad ? L("There is no landing pad %1.") : ship ? L("There is no ship %1.") : module ? L("There is no station module %1.") : weapon ? L("There is no weapon %1.") : L("There is no bridge, cockpit or room %1."), {std::string(name)}});
     t.macro = m->info.name;
     t.cls = m->info.cls;
+    if (pad && t.cls != "dockarea") throw MessageError({L("%1 is no landing pad."), {std::string(name)}});
     if (ship && !t.cls.starts_with("ship_")) throw MessageError({L("%1 is no ship."), {std::string(name)}});
     if (module && (!kModules.contains(t.cls) || for_ventures(t.macro))) {
         if (t.cls == "ventureplatform" || for_ventures(t.macro)) throw MessageError({L("%1 cannot be a template: it is made for the game's online ventures."), {std::string(name)}});
@@ -616,8 +637,8 @@ ShipTemplate read_ship_template(const GameFs& fs, const AssetIndex& index, std::
     if (inside && t.cls != "cockpit" && t.cls != "room" && !small) throw MessageError({L("%1 is no bridge, no room and no small ship with a cockpit."), {std::string(name)}});
     t.size = ship || (inside && small) ? t.cls.substr(5) : module ? kModules.find(t.cls)->second : t.cls == "room" ? "int" : inside ? (lower(t.macro).find("_xl_") != std::string::npos ? "xl" : "l") : "";
     t.component = m->info.component;
-    t.around = inside || (module && kAround.contains(t.cls));
-    if (inside && !small && t.ware.empty()) t.ware = t.macro;  // (what the notes and lists call it by)
+    t.around = inside || pad || (module && kAround.contains(t.cls));
+    if ((pad || (inside && !small)) && t.ware.empty()) t.ware = t.macro;  // (what the notes and lists call it by)
     if (!m->component || !m->component->exists) throw MessageError({ship ? L("The ship %1 has no model.") : L("%1 has no model."), {std::string(name)}});
     t.component_file = m->component->path;
     if (const auto it = made_from.find(t.component); it != made_from.end())
@@ -675,7 +696,26 @@ ShipTemplate read_ship_template(const GameFs& fs, const AssetIndex& index, std::
         append(t.hull, solid, weapon ? pose.at(p.name) * p.pivot : p.world);
     }
     t.bounds = bounds(t.hull);
-    if (t.bounds.empty) throw MessageError({ship ? L("The ship %1 has no hull to replace.") : L("%1 has no hull to replace."), {std::string(name)}});
+    if (pad) {
+        ModelOptions with;
+        with.connected = true, with.loadout = "none";
+        const Model all = load_model(fs, index, t.macro, with);
+        for (std::size_t i = 0; i < all.parts.size(); ++i) {
+            if (all.parts[i].invisible || is_effect(all.meshes[i], effects)) continue;
+            const Mesh& part = all.meshes[i];
+            t.whole_triangles += part.indices.size() / 3;
+            for (std::size_t v = 0; v < part.vertex_count(); ++v) {
+                const auto w = all.parts[i].world.apply({part.positions[v * 3], part.positions[v * 3 + 1], part.positions[v * 3 + 2]});
+                t.whole.add(w.data());
+            }
+        }
+        if (t.bounds.empty) t.bounds = t.whole;  // (many draw nothing but their platforms)
+        read_pad_bays(fs, index, comp, t);
+        if (t.bays.empty()) throw MessageError({L("%1 is no landing pad."), {std::string(name)}});
+        const bool m_size = std::any_of(t.bays.begin(), t.bays.end(), [](auto& b) { return b.sizes.contains("dock_m"); });
+        t.size = m_size ? "m" : "s";
+    }
+    if (t.bounds.empty && !pad) throw MessageError({ship ? L("The ship %1 has no hull to replace.") : L("%1 has no hull to replace."), {std::string(name)}});
 
     // the points: every connection with a place, placed through its parents
     std::map<std::string, Transform> part_world;
@@ -761,6 +801,13 @@ ShipFit fit_ship(const GltfFile& model, const ShipTemplate& like, const ShipImpo
         }
     };
     const V3 F = unit(o.forward), U = unit(o.up);
+    if (o.invisible && like.kind == OwnKind::Pad) {  // (no model: only where ships land)
+        ShipFit none;
+        settle_pad(none, like, o);
+        none.bounds = like.whole;
+        none.only_floors = true;
+        return none;
+    }
     if (std::abs(dot(F, U)) > 0.5f) throw MessageError({L("Front and top of the model cannot lie on one axis."), {}});
     // the ship's right in the file's right-handed space; game = (right, up, front) is a mirror, which is exactly the
     // change to the game's left-handed space, so the triangles keep their order (docs/SHIPS.md, "Axes")
@@ -925,12 +972,18 @@ ShipFit fit_ship(const GltfFile& model, const ShipTemplate& like, const ShipImpo
 
     // size and place
     Bounds b = bounds(fit.hull);
-    const float length_file = std::max(extent(b, like), 1e-6f), length_like = extent(like.bounds, like);
+    const bool bare = bare_pad(like, o);
+    const Bounds& lb = bare ? like.whole : like.bounds;
+    if (like.kind == OwnKind::Pad && lb.empty) fit.on_template = true;  // (built like a pad nobody sees: nothing to be as large as)
+    const float length_file = std::max(extent(b, like), 1e-6f), length_like = extent(lb, like);
     fit.scale = (o.fit && !fit.on_template ? length_like / length_file : 1.0f) * std::clamp(o.scale, 0.001f, 1000.0f);
     V3 move{};
     const V3 mid = {(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2};
-    const V3 like_mid = {(like.bounds.min[0] + like.bounds.max[0]) / 2, (like.bounds.min[1] + like.bounds.max[1]) / 2, (like.bounds.min[2] + like.bounds.max[2]) / 2};
+    const V3 like_mid = {(lb.min[0] + lb.max[0]) / 2, (lb.min[1] + lb.max[1]) / 2, (lb.min[2] + lb.max[2]) / 2};
     if (o.centre && !fit.on_template) move = sub(like_mid, mul(mid, fit.scale));
+    // (the ground of a pad's own platform where the template's lies: that is what is set down on a ship's hull)
+    if (o.centre && !fit.on_template && bare)
+        if (const auto ground = pad_ground(fit.hull, like, fit.scale, move)) move[1] += like.points[0].place.pos[1] - *ground;
     if (o.centre && like.cls.ends_with("turret")) {
         move[1] = like.bounds.min[1] - b.min[1] * fit.scale;  // (it stands on the hull)
         // a turret of several pieces stands with its foot, not with the middle of foot and barrel, where the template turns
@@ -957,8 +1010,8 @@ ShipFit fit_ship(const GltfFile& model, const ShipTemplate& like, const ShipImpo
 
     // the points: the template's share of its hull's box, those on the skin moved onto the new skin
     const Surface skin(fit.hull), like_skin(like.hull);
-    const Bounds& lb = like.bounds;
-    for (auto p : like.points) {
+    if (bare) settle_pad(fit, like, o);
+    for (auto p : bare ? std::vector<ShipPoint>() : like.points) {
         V3 q{};
         for (int k = 0; k < 3; ++k) {
             const auto K = static_cast<std::size_t>(k);
@@ -1025,11 +1078,11 @@ ShipFit fit_ship(const GltfFile& model, const ShipTemplate& like, const ShipImpo
     const double own = signed_volume(fit.hull), theirs = signed_volume(like.hull);
     // (a yard's skin is no closed body, so its volume says nothing: the model's own sign does, the game's bodies have a negative one)
     const double body = (fit.bounds.max[0] - fit.bounds.min[0]) * double(fit.bounds.max[1] - fit.bounds.min[1]) * (fit.bounds.max[2] - fit.bounds.min[2]);
-    if (like.around ? like.kind == OwnKind::Module && own > 0.02 * body : own * theirs < 0 && std::abs(own) > 1e-6 * std::abs(theirs)) fit.checks.push_back({L("The model is inside out: its faces look inwards. Flip the normals in your 3D program, or turn it round with front and top."), {}});
-    const std::size_t budget = std::max<std::size_t>(like.hull.indices.size() / 3 * 4, 20000);
+    if (like.around ? (like.kind == OwnKind::Module || like.kind == OwnKind::Pad) && own > 0.02 * body : own * theirs < 0 && std::abs(own) > 1e-6 * std::abs(theirs)) fit.checks.push_back({L("The model is inside out: its faces look inwards. Flip the normals in your 3D program, or turn it round with front and top."), {}});
+    const std::size_t theirs_count = std::max(like.hull.indices.size() / 3, like.whole_triangles), budget = std::max<std::size_t>(theirs_count * 4, 20000);
     if (fit.triangles > budget)
         fit.checks.push_back({L("Too many triangles for this size: %1, the template's hull has %2. The game may slow down when many are in sight."),
-                              {std::to_string(fit.triangles), std::to_string(like.hull.indices.size() / 3)}});
+                              {std::to_string(fit.triangles), std::to_string(theirs_count)}});
     bool uv = false;
     for (float x : fit.hull.uvs) uv |= x != 0;
     bool pictures = false;

@@ -230,7 +230,7 @@ export function Delta({ value, game }: { value: Value; game?: Value }) {
   if (a === null || b === null || a === b) return null;
   const percent = b === 0 ? null : ((a - b) / Math.abs(b)) * 100;
   return (
-    <span className={cx("delta", a > b ? "delta-up" : "delta-down")} title={t("In the game: %1", showNumber(b))}>
+    <span className={cx("delta", a > b ? "delta-up" : "delta-down")} title={t("Original: %1", showNumber(b))}>
       {percent === null ? showNumber(a - b) : `${percent > 0 ? "+" : ""}${Math.abs(percent) < 10 ? formatDecimal(percent, 1) : Math.round(percent)} %`}
     </span>
   );
@@ -270,9 +270,9 @@ export function FieldRow({ field, value, game, dirty, onChange, own = false }: {
         </div>
         {changed && !field.readonly && (
           <div className="form-changed">
-            <span className="form-was" title={was}>{t("In the game: %1", was)}</span>
-            {!field.percent && <Delta value={value} game={game} />}
-            <IconButton icon={Glyph.Reset} label={t("Back to the game's value: %1", was)} onClick={() => onChange(game!)} />
+            <span className="form-was" title={was}>{t("Original: %1", was)}</span>
+            {field.zeroNoLimit && number(value) === 0 ? <span className="delta delta-up">{t("no limit")}</span> : !field.percent && <Delta value={value} game={game} />}
+            <IconButton icon={Glyph.Reset} label={t("Back to the original: %1", was)} onClick={() => onChange(game!)} />
           </div>
         )}
         {why && <div className="ui-field-error" role="alert">{why}</div>}

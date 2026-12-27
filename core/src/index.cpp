@@ -183,36 +183,10 @@ IndexReport IndexTable::report() const {
     return r;
 }
 
-namespace {
-
-// an extension's own whole file for `extensions/<its folder>/<rest>` when the VFS has no file there: its file at the base
-// path <rest> (the last one it has, as its later catalogs win); nullopt otherwise
-std::optional<FileRef> own_file(const GameFs& fs, std::string_view path) {
-    std::string p = normalize_path(path);
-    if (!p.starts_with("extensions/")) return std::nullopt;
-    auto slash = p.find('/', 11);
-    if (slash == std::string::npos) return std::nullopt;
-    std::string id = p.substr(11, slash - 11);
-    auto vf = fs.find(p.substr(slash + 1));
-    if (!vf) return std::nullopt;
-    for (auto& e : fs.load_order())  // (files know their owner by its id, which need not be the folder's name: ws_<item>)
-        if (normalize_path(e.dir) == id) {
-            id = normalize_path(e.id);
-            break;
-        }
-    std::optional<FileRef> out;
-    if (vf->base && normalize_path(vf->base->owner) == id) out = *vf->base;
-    for (auto& f : vf->patches)
-        if (normalize_path(f.owner) == id) out = f;
-    return out;
-}
-
-}  // namespace
-
 bool index_file_exists(const GameFs& fs, std::string_view path) {
     auto vf = fs.find(path);
     if (vf && vf->base) return true;
-    return own_file(fs, path).has_value();
+    return fs.own_file(path).has_value();
 }
 
 XmlDoc read_index_file(const GameFs& fs, std::string_view path, std::string* origin) {
@@ -221,10 +195,10 @@ XmlDoc read_index_file(const GameFs& fs, std::string_view path, std::string* ori
         if (origin) *origin = vf->base->origin();
         return fs.merge_xml(path).doc;
     }
-    auto own = own_file(fs, path);
+    const auto own = fs.own_file(path);
     if (!own) throw Error(std::string(path) + ": no such file");
     if (origin) *origin = own->origin();
-    return parse_xml(fs.read(*own), own->origin() + ":" + own->path);
+    return fs.merge_own(path).doc;
 }
 
 AssetIndex AssetIndex::load(const GameFs& fs) {

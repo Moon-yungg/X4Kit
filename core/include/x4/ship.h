@@ -13,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -31,9 +32,9 @@ class AssetIndex;
 class EntityStore;
 
 // what of the game an own model becomes; the names are the entity kinds' ids. Cockpit: a big ship's bridge, a small
-// ship's cockpit or a room of a station; no ware sells them and no entity kind has them
-enum class OwnKind { Ship, Module, Weapon, Cockpit };
-const char* to_string(OwnKind k);  // "ship", "module", "weapon", "cockpit"
+// ship's cockpit or a room of a station; Pad: where ships land on another ship. No ware sells these two and no entity kind has them
+enum class OwnKind { Ship, Module, Weapon, Cockpit, Pad };
+const char* to_string(OwnKind k);  // "ship", "module", "weapon", "cockpit", "pad"
 OwnKind parse_own_kind(std::string_view s);  // throws Error
 
 // what a connection is for, as the import shows and moves it. Snap: where another module joins; Muzzle: where shots
@@ -115,6 +116,19 @@ struct ShipTemplate {
     std::vector<ShellZone> zones;
     std::vector<WalkPiece> walk;   // of a module: what people may walk on, its rooms and landing places with it (walk_pieces)
     WalkRules walk_rules;
+    // a landing pad: the landing places in it. With a single one `points` are where ships stand, come from and leave to
+    struct PadBay {
+        std::string connection, macro, macro_file, component, component_file;
+        Transform base;                           // the bay's component in the pad's
+        std::set<std::string> sizes;              // "dock_s", "dock_m"
+        std::string stand, dock, line, leave;     // the connections: middle of the ship, its front, approach, departure
+        std::map<std::string, Transform> places;  // of these four, in the pad
+        Transform turned;                         // what moves it from where the template has it (pad_template)
+        bool whole() const { return !dock.empty() && !line.empty() && !leave.empty(); }
+    };
+    std::vector<PadBay> bays;
+    Bounds whole;                  // of a pad: everything drawn, its bays included
+    std::size_t whole_triangles = 0;
     bool has_cockpit = false;      // a small ship with a pilot's seat in its own component (ShipImportOptions::cockpit)
 };
 // throws Error for a ware or macro that is none of `kind` with a model; MessageError for one whose parts an own model
@@ -192,6 +206,10 @@ struct ShipImportOptions {
     bool factions = true;
     std::map<std::string, ShellFate> shell;  // parts of an `around` template chosen by hand
     bool cockpit = false;  // a small ship: seat, cockpit and way in of the template stay, moved with the point "cockpit"
+    // a pad with one landing place: the game's platform goes as well and ships stand on the model, wherever `points` say
+    bool bare = false;
+    bool invisible = false;  // a pad without a model, for an opening of the ship's hull; bare as well
+    std::string size;        // of a bare one: "s" or "m", which ships land; empty: the template's smallest (pad_template)
     std::vector<std::string> ships;  // a small ship's cockpit: the ship macros that get it; empty: the template
 };
 
@@ -199,6 +217,11 @@ struct ShipImportOptions {
 // game's own docks have theirs (docs/MODELS.md, "Own floors"). By its name when nothing is chosen: "floor", "floor.001", "floor_deck"
 inline constexpr const char* kFloorPart = "floor";
 inline constexpr const char* kHullPart = "hull";
+
+// The sizes a bare pad can get from this template, and the template it is made from: of several landing places one for
+// `options.size` alone, set in the middle and facing ahead. Any other template comes back as it is. MessageError when it has none of that size
+std::set<std::string> pad_sizes(const ShipTemplate& like);
+ShipTemplate pad_template(ShipTemplate like, const ShipImportOptions& options);
 
 // the model in the game's space and place, with its points: what the editor previews and the import writes
 struct ShipFit {
@@ -247,6 +270,8 @@ inline constexpr const char* kReferenceNode = "x4kit_reference";
 // to the parts of the same name (also ".001" behind it, or below a node of that name); the others stand still, but
 // when no piece has such a name, the model tilts and turns as a whole (a turret's only turns). A ship's stay in the hull then
 ShipFit fit_ship(const GltfFile& model, const ShipTemplate& like, const ShipImportOptions& options);
+// the room ships need at a bare pad's landing place and on their way to it and from it
+std::vector<ShellZone> pad_zones(const ShipFit& fit, const ShipTemplate& like);
 
 // The mission script that plays Travel and Boost parts of the ship `macro`, `seconds` one way (0: has none); empty without both
 std::string movement_script(const std::string& ware, const std::string& macro, float travel_seconds, float boost_seconds);
@@ -311,9 +336,9 @@ bool is_own_ware(std::string_view ware);
 
 // a ship, module or weapon of the game as a model for other programs: the hull's parts with their base colour pictures (a
 // weapon's gathered to its WeaponParts, each at its own origin, ready to fire), and an empty node
-// for each point (named like its connection), so that a modeller sees where things go and an import places them exactly
+// for each point (named like its connection; `whole`: of a pad the platforms, too, for a bare one), so that a modeller sees where things go and an import places them exactly
 GltfFile export_ship(const GameFs& fs, const AssetIndex& index, std::string_view ware_or_macro, OwnKind kind = OwnKind::Ship,
-                     const std::map<std::string, std::string>& made_from = {});
+                     const std::map<std::string, std::string>& made_from = {}, bool whole = false);
 // the 3D view of an `around` template: its own parts as nodes "part:<name>", all else of its component and its docking
 // bays as "kept", in plain colours
 GltfFile shell_view(const GameFs& fs, const AssetIndex& index, const ShipTemplate& like);

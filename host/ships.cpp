@@ -116,6 +116,7 @@ x4::ShipImportOptions options_from(const json& j) {
     for (auto& [part, fate] : j.value("shell", json::object()).items()) o.shell[part] = x4::parse_shell_fate(fate.get<std::string>());
     o.cockpit = j.value("cockpit", false);
     o.ships = j.value("ships", o.ships);
+    o.bare = j.value("bare", false), o.invisible = j.value("invisible", false), o.size = j.value("size", std::string());
     return o;
 }
 
@@ -127,7 +128,7 @@ json options_json(const x4::ShipImportOptions& o) {
     json clips = json::object(), poses = json::object();
     for (auto& [name, c] : o.clips) clips[name] = {{"when", x4::to_string(c.when)}, {"reverse", c.reverse}};
     for (auto& [name, p] : o.poses) poses[name] = {{"when", x4::to_string(p.when)}, {"turn", p.turn}, {"shift", p.shift}, {"seconds", p.seconds}};
-    return {{"clips", clips}, {"poses", poses}, {"shell", shell}, {"cockpit", o.cockpit}, {"ships", o.ships}, {"id", o.id}, {"like", o.like}, {"forward", x4::to_string(o.forward)}, {"up", x4::to_string(o.up)}, {"fit", o.fit}, {"scale", o.scale},
+    return {{"clips", clips}, {"poses", poses}, {"shell", shell}, {"cockpit", o.cockpit}, {"bare", o.bare}, {"invisible", o.invisible}, {"size", o.size}, {"ships", o.ships}, {"id", o.id}, {"like", o.like}, {"forward", x4::to_string(o.forward)}, {"up", x4::to_string(o.up)}, {"fit", o.fit}, {"scale", o.scale},
             {"centre", o.centre}, {"offset", o.offset}, {"points", points}, {"name", o.name}, {"description", o.description},
             {"pieces", o.pieces}, {"bullet", o.bullet}, {"factions", o.factions}};
 }
@@ -153,6 +154,13 @@ json own_json(const x4::ShipFit& fit) {
     return {{"clips", clips}, {"own", own}};
 }
 
+json zones_json(const std::vector<x4::ShellZone>& zones) {
+    json out = json::array();
+    for (auto& z : zones)
+        out.push_back({{"kind", x4::to_string(z.kind)}, {"name", z.name}, {"position", z.place.pos}, {"rotation", z.place.rot}, {"bounds", bounds_json(z.box)}});
+    return out;
+}
+
 // of a template that keeps its working parts: what may be chosen, and how many always stay
 json shell_json(const x4::ShipTemplate& t) {
     json parts = json::array();
@@ -161,10 +169,7 @@ json shell_json(const x4::ShipTemplate& t) {
         if (p.what == x4::ShellPart::What::Works) ++works;
         else parts.push_back({{"name", p.name}, {"what", x4::to_string(p.what)}, {"fate", x4::to_string(p.fate)}, {"collides", p.collides}, {"triangles", p.triangles}});
     }
-    json zones = json::array();
-    for (auto& z : t.zones)
-        zones.push_back({{"kind", x4::to_string(z.kind)}, {"name", z.name}, {"position", z.place.pos}, {"rotation", z.place.rot}, {"bounds", bounds_json(z.box)}});
-    return {{"parts", parts}, {"works", works}, {"zones", zones}};
+    return {{"parts", parts}, {"works", works}, {"zones", zones_json(t.zones)}};
 }
 
 // the fitted hull as glTF for the 3D view, in glTF's space (the game's x mirrored, as x4::export_ship), with the model's
@@ -301,6 +306,7 @@ json Ships::handle(const ShipContext& ctx, const std::string& method, const json
         const std::string key = std::string(x4::to_string(kind)) + "|" + ware + (seat ? "|seat" : "");
         json out = {{"around", t->around}, {"hasCockpit", t->has_cockpit}, {"ware", t->ware}, {"parts", parts_json(t->parts)}, {"class", t->cls}, {"pointsStay", t->points_stay}, {"macro", t->macro}, {"size", t->size}, {"points", points_json(t->points)}, {"bounds", bounds_json(t->bounds)},
                     {"triangles", t->hull.indices.size() / 3}};
+        if (kind == x4::OwnKind::Pad) out["places"] = t->bays.size(), out["sizes"] = x4::pad_sizes(*t), out["skin"] = !t->hull.indices.empty();
         if (t->around || seat) out["shell"] = shell_json(*t);
         if (kind == x4::OwnKind::Cockpit && t->cls.starts_with("ship_")) {
             json ships = json::array();  // which may get the cockpit: those with the same hull
@@ -334,15 +340,20 @@ json Ships::handle(const ShipContext& ctx, const std::string& method, const json
         auto o = options_from(params.value("options", json::object()));
         json out = json::object();
         try {
-            const auto g = model(params.value("path", std::string()), o.allow_outside);
-            const auto t = like(ctx, o.like, kind);
+            const auto g = o.invisible ? std::make_shared<const x4::GltfFile>() : model(params.value("path", std::string()), o.allow_outside);
+            const auto t = std::make_shared<const x4::ShipTemplate>(x4::pad_template(*like(ctx, o.like, kind), o));
             // named empties and pieces (as `ship export` writes them) place their points exactly, unless moved by hand here
             const json placed = x4::place_named_points(*g, *t, o);
             const auto fit = x4::fit_ship(*g, *t, o);
             json pieces = json::array();
             for (auto& p : fit.pieces) pieces.push_back({{"name", p.name}, {"part", p.part}, {"triangles", p.triangles}});
             out["pieces"] = pieces;
-            out["onlyFloors"] = fit.only_floors;
+            out["onlyFloors"] = fit.only_floors && !o.invisible;
+            if (o.bare || o.invisible) {
+                const auto& to = t->bays.at(0).turned;
+                out["zones"] = zones_json(x4::pad_zones(fit, *t));
+                out["turned"] = {to.pos[0], to.pos[1], to.pos[2], to.rot[0], to.rot[1], to.rot[2], to.rot[3]};
+            }
             out["parts"] = parts_json(fit.parts);
             out.update(own_json(fit));
             out["points"] = points_json(fit.points);
@@ -352,6 +363,7 @@ json Ships::handle(const ShipContext& ctx, const std::string& method, const json
             out["triangles"] = fit.triangles;
             out["scale"] = fit.scale;
             out["bounds"] = bounds_json(fit.bounds);
+            if (o.invisible) return out;
             out["format"] = x4::to_string(x4::scene_format(x4::utf8_path(params.value("path", std::string())), {}));
             out["skeleton"] = x4::scene_has_skeleton(*g);
             const auto bytes = x4::write_glb(preview_glb(fit, *g));
@@ -366,7 +378,8 @@ json Ships::handle(const ShipContext& ctx, const std::string& method, const json
         if (!ctx.project) return out;
         for (auto& s : x4::project_ships(ctx.project->folder, kind)) {
             std::string state = "missing";
-            if (const auto [size, time] = file_stamp(x4::utf8_path(s.source)); size) state = size == s.source_size && time == s.source_time ? "same" : "changed";
+            if (s.options.invisible) state = "same";
+            else if (const auto [size, time] = file_stamp(x4::utf8_path(s.source)); size) state = size == s.source_size && time == s.source_time ? "same" : "changed";
             out.push_back({{"id", s.id}, {"ware", s.ware}, {"like", s.like}, {"source", s.source}, {"state", state}, {"triangles", s.triangles},
                            {"edited", x4::component_edited(ctx.project->folder, s)},
                            {"options", options_json(s.options)}});
@@ -375,7 +388,7 @@ json Ships::handle(const ShipContext& ctx, const std::string& method, const json
     }
     if (method == "ship.export") {  // a ship of the game as .glb for modellers, beside other files in a chosen folder
         const std::string ware = params.value("ware", std::string());
-        const auto g = x4::export_ship(*ctx.game, *ctx.index, ware, kind, made_from(ctx));
+        const auto g = x4::export_ship(*ctx.game, *ctx.index, ware, kind, made_from(ctx), params.value("whole", false));
         const auto bytes = x4::write_glb(g);
         const auto folder = x4::utf8_path(params.value("folder", std::string()));
         auto file = folder / x4::utf8_path(ware + ".glb");
@@ -406,18 +419,20 @@ json Ships::handle(const ShipContext& ctx, const std::string& method, const json
                         throw x4::MessageError({kind == x4::OwnKind::Ship ? x4::L("Your mod already has a ship with the id %1.")
                                                 : kind == x4::OwnKind::Module ? x4::L("Your mod already has a module with the id %1.")
                                                 : kind == x4::OwnKind::Weapon ? x4::L("Your mod already has a weapon with the id %1.")
+                                                : kind == x4::OwnKind::Pad ? x4::L("Your mod already has a landing pad with the id %1.")
                                                                               : x4::L("Your mod already has a cockpit with the id %1."), {o.id}});
             if (params.contains("picture")) o.picture = unbase64(params.at("picture").get<std::string>());
         } else {
             for (auto& s : x4::project_ships(project.folder, kind))
                 if (s.id == params.value("id", std::string())) o = s.options, source = s.source;
-            if (source.empty()) throw x4::Error("no such import");
+            if (source.empty() || o.invisible) throw x4::Error("no such import");
             if (const auto now = params.value("path", std::string()); !now.empty()) source = now;  // (what Blender wrote from it)
         }
         tell("read");
-        const auto stamp = file_stamp(x4::utf8_path(source));
-        const auto g = model(source, o.allow_outside);
-        const auto t = like(ctx, o.like, kind);
+        if (o.invisible) source.clear();
+        const auto stamp = o.invisible ? decltype(file_stamp(x4::utf8_path(source))){} : file_stamp(x4::utf8_path(source));
+        const auto g = o.invisible ? std::make_shared<const x4::GltfFile>() : model(source, o.allow_outside);
+        const auto t = std::make_shared<const x4::ShipTemplate>(x4::pad_template(*like(ctx, o.like, kind), o));
         const auto asked = o;
         x4::place_named_points(*g, *t, o);  // (as in the preview)
         tell("fit");

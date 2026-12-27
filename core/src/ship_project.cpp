@@ -17,6 +17,7 @@
 #include "shell.h"
 #include "weapon_parts.h"
 #include "x4/catalog.h"
+#include "pad.h"
 #include "x4/files.h"
 #include "x4/collision.h"
 #include "x4/entity.h"
@@ -25,6 +26,7 @@
 #include "x4/image.h"
 #include "x4/index.h"
 #include "x4/md5.h"
+#include "x4/model.h"
 #include "x4/ship.h"
 #include "x4/texture.h"
 #include "x4/xmf.h"
@@ -223,6 +225,9 @@ json to_json(const ProjectShip& s) {
     }
     if (o.cockpit) out["cockpit"] = true;
     if (!s.written.empty()) out["written"] = s.written;
+    if (o.bare) out["bare"] = true;
+    if (o.invisible) out["invisible"] = true;
+    if (!o.size.empty()) out["size"] = o.size;
     if (s.kind == OwnKind::Cockpit) out["component"] = s.component, out["ships"] = o.ships;
     return out;
 }
@@ -270,13 +275,14 @@ ProjectShip from_json(const json& j) {
     o.factions = j.value("factions", true);
     for (auto& [part, fate] : j.value("shell", json::object()).items()) o.shell[part] = parse_shell_fate(fate.get<std::string>());
     o.cockpit = j.value("cockpit", false);
+    o.bare = j.value("bare", false), o.invisible = j.value("invisible", false), o.size = j.value("size", std::string());
     o.ships = j.value("ships", o.ships);
     s.component = j.value("component", std::string());
     return s;
 }
 
 std::filesystem::path notes_folder(const std::filesystem::path& project, OwnKind kind) {
-    return project / ".x4kit" / (kind == OwnKind::Ship ? "ships" : kind == OwnKind::Module ? "modules" : kind == OwnKind::Weapon ? "weapons" : "cockpits");
+    return project / ".x4kit" / (kind == OwnKind::Ship ? "ships" : kind == OwnKind::Module ? "modules" : kind == OwnKind::Weapon ? "weapons" : kind == OwnKind::Pad ? "pads" : "cockpits");
 }
 
 std::string script_file(const std::string& ware) { return "md/x4kit_" + ware + ".xml"; }  // what plays a ship's own moving parts (own_motion.h)
@@ -287,6 +293,9 @@ std::string hull_file(const std::string& folder, const std::string& ware) { retu
 std::string floor_file(const std::string& folder, const std::string& ware) { return folder + "/" + ware + "_floor.xml"; }
 std::string floor_macro_file(const std::string& folder, const std::string& ware) { return folder + "/macros/" + ware + "_floor_macro.xml"; }
 std::string macro_file(const std::string& folder, const std::string& ware) { return folder + "/macros/" + ware + "_macro.xml"; }  // of a bridge or room
+// a bare pad's own bay (pad.h)
+std::string bay_file(const std::string& folder, const std::string& ware) { return folder + "/" + ware + "_bay.xml"; }
+std::string bay_macro_file(const std::string& folder, const std::string& ware) { return folder + "/macros/" + ware + "_bay_macro.xml"; }
 // a folder a note names: inside the project's assets and nowhere else, whoever wrote the note
 bool own_folder(std::string_view f) { return f.starts_with("assets/") && f.find("..") == f.npos && f.find_first_of("\\:") == f.npos && !f.ends_with("/"); }
 // the menus' picture of a thing: ships by an icon of their own, the others by the macro's name
@@ -512,10 +521,10 @@ pugi::xml_node macro_in(const pugi::xml_document& doc, std::string_view name) {
     return {};
 }
 
-// every ship macro of the given sizes with its file; a mod's own lie in folders named alike
+// every ship macro of the given sizes (none: of any, wherever a mod keeps it under units) with its file; a mod's own lie in folders named alike
 void each_ship(const EntityStore& store, std::initializer_list<const char*> sizes, const std::function<void(const std::string& name, const std::string& path, pugi::xml_node)>& f) {
     for (auto& e : store.index().macros.entries()) {
-        if (e.wildcard || !e.exists || std::none_of(sizes.begin(), sizes.end(), [&](auto s) { return e.path.find(std::string("/units/size_") + s + "/") != e.path.npos; })) continue;
+        if (e.wildcard || !e.exists || (sizes.size() == 0 && e.path.find("/units/") == e.path.npos) || (sizes.size() && std::none_of(sizes.begin(), sizes.end(), [&](auto s) { return e.path.find(std::string("/units/size_") + s + "/") != e.path.npos; }))) continue;
         const auto doc = store.document(e.path);
         if (auto m = macro_in(*doc, e.name); m && std::string_view(m.attribute("class").value()).starts_with("ship_")) f(e.name, e.path, m);
     }
@@ -571,7 +580,7 @@ bool component_edited(const std::filesystem::path& project, const ProjectShip& s
 
 std::vector<ProjectShip> project_models(const std::filesystem::path& project) {
     std::vector<ProjectShip> out;
-    for (auto k : {OwnKind::Ship, OwnKind::Module, OwnKind::Weapon, OwnKind::Cockpit})
+    for (auto k : {OwnKind::Ship, OwnKind::Module, OwnKind::Weapon, OwnKind::Cockpit, OwnKind::Pad})
         for (auto& s : project_ships(project, k)) out.push_back(std::move(s));
     return out;
 }
@@ -596,14 +605,16 @@ std::vector<ProjectShip> project_ships(const std::filesystem::path& project, Own
     return out;
 }
 
-ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::string& mod, const GltfFile& model, const ShipTemplate& like,
+ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::string& mod, const GltfFile& model, const ShipTemplate& given,
                       const ShipImportOptions& o, const std::function<void(std::size_t, std::size_t)>& progress) {
+    ShipTemplate like = pad_template(given, o);
     if (!simple_id(o.id)) throw MessageError({L("The id may only have a-z, 0-9 and _, and starts with a letter: %1"), {o.id}});
     if (mod.empty() || mod.find_first_of("/\\:") != mod.npos) throw Error("the mod's id cannot be part of a path: " + mod);
     if (like.ware.empty())
         throw MessageError({like.kind == OwnKind::Ship ? L("%1 is sold by no ware: choose a ship of the game as the template.") : L("%1 is sold by no ware: choose another template."), {like.macro}});
     const auto* kind = find_entity_kind(to_string(like.kind));
-    const bool cockpit = like.kind == OwnKind::Cockpit, small = cockpit && like.cls.starts_with("ship_");
+    const bool pad = like.kind == OwnKind::Pad, bare = bare_pad(like, o);
+    const bool cockpit = like.kind == OwnKind::Cockpit || pad, small = cockpit && like.cls.starts_with("ship_");
     const bool around = like.around || (o.cockpit && like.has_cockpit);  // the hull lies in a component of its own (shell.h)
     if (!kind && !cockpit) throw Error(std::string("no entity kind ") + to_string(like.kind));
     std::size_t done = 0;
@@ -614,6 +625,10 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
 
     ShipFiles out;
     out.ware = own_ware_id(like, o.id);
+    if (pad)  // (made for another size or like another one later on, it stays what the ships with it name)
+        for (auto& s : project_ships(store.project_folder(), OwnKind::Pad))
+            if (s.id == o.id) out.ware = s.ware, like.folder = s.folder;
+    if (pad && ("_" + o.id).find(kPadCopy) != std::string::npos) throw MessageError({L("The id may not hold x4kit: that is what X4Kit calls its copies of a pad."), {}});
     out.kind = like.kind;
     out.folder = like.folder;
     out.macro = out.ware + "_macro";
@@ -744,8 +759,11 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
         throw MessageError({L("The game already has materials called %1: choose another id."), {out.ware}});
     auto& lib = editable_document(out.documents, documents, kMaterials);
     while (auto c = lib.document_element().find_child_by_attribute("collection", "name", out.ware.c_str())) lib.document_element().remove_child(c);
-    auto collection = lib.document_element().append_child("collection");  // (at the end: no other mod's entry becomes an anchor)
-    collection.append_attribute("name") = out.ware.c_str();
+    pugi::xml_node collection;
+    if (!o.invisible) {
+        collection = lib.document_element().append_child("collection");  // (at the end: no other mod's entry becomes an anchor)
+        collection.append_attribute("name") = out.ware.c_str();
+    }
     const auto hull_material = library->document_element().select_node("collection[@name='generic']/material[@name='generic_p1_hulltexture']").node();
     std::vector<std::string> material_names;
     std::map<int, std::optional<Image>> decoded;
@@ -913,9 +931,10 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
             parts[p.name] = std::move(w);
         }
     } else {
-        const std::size_t pieces = like.kind == OwnKind::Module ? 24 : cockpit ? 16 : like.size == "s" ? 6 : like.size == "m" ? 10 : like.size == "l" ? 20 : 32;
+        const std::size_t pieces = like.kind == OwnKind::Module || pad ? 24 : cockpit ? 16 : like.size == "s" ? 6 : like.size == "m" ? 10 : like.size == "l" ? 20 : 32;
         step();
-        if (like.around && like.kind == OwnKind::Module) {
+        if (fit.hull.indices.empty()) {  // (a pad nobody sees)
+        } else if (like.around && like.kind == OwnKind::Module) {
             hull_materials.clear();
             if (const Mesh still = part_mesh(fit, WeaponPart{kHullPart}, material_names, hull_materials); !still.indices.empty()) {
                 hull_box = bounds(still);
@@ -981,7 +1000,8 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
         const float before = like.bounds.max[2] - like.bounds.min[2], after = fit.bounds.max[2] - fit.bounds.min[2];
         if (const auto tracks = build_weapon_animations(like, kept, comp, before > 0 ? after / before : 1.0f); !tracks.empty()) out.files.push_back({data + ".ani", write_ani(tracks)});
     } else if (around) {
-        if (like.around) build_shell(comp, like, shell_options(fit, like, o), out.component, fit.only_floors ? "" : hull);
+        if (bare) build_bare_pad(comp, like, out.component, fit.only_floors ? "" : hull);
+        else if (like.around) build_shell(comp, like, shell_options(fit, like, o), out.component, fit.only_floors ? "" : hull);
         else build_with_cockpit(comp, like, fit, out.component, hull);
     } else {
         build_component(comp, like, fit, out.component, own + data, hull_materials, lod_count, hull_box, hull_part, moving);
@@ -1026,6 +1046,33 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
     const std::string hull_path = own + hull_file(like.folder, out.component);
     const bool has_hull = around && !fit.only_floors;
     index_entry(index, hull, has_hull ? hull_path : "");
+    if (pad) {  // the bay of a bare one, or what an earlier import left of it
+        const std::string bay = out.component + "_bay", bay_macro = bay + "_macro", at = own + bay_file(like.folder, out.component), macro_at = own + bay_macro_file(like.folder, out.component);
+        index_entry(index, bay, bare ? at : "");
+        index_entry(editable_document(out.documents, documents, kMacros).document_element(), bay_macro, bare ? macro_at : "");
+        if (bare) {
+            const auto& b = like.bays[0];
+            auto bay_doc = std::make_unique<pugi::xml_document>(), macro_doc = std::make_unique<pugi::xml_document>();
+            auto copy = bay_doc->append_child("components").append_copy(find_component(*store.document(b.component_file), b.component));
+            Bounds plate;
+            plate.min = {-0.02f, -0.02f, -0.02f}, plate.max = {0.02f, 0.02f, 0.02f}, plate.empty = false;
+            const std::vector<std::string> of_the_game = {"generic.generic_p1_hulltexture"};
+            write_part("part_bay", box_mesh(plate), of_the_game, 1, false);
+            fill_part(build_bare_bay(copy, like, fit, bay, backslashes(own + data)), plate, of_the_game, 1);
+            build_bare_bay_macro(macro_doc->append_child("macros").append_copy(macro_in(*store.document(b.macro_file), b.macro)), bay_macro, bay, o.invisible);
+            out.documents[at] = std::move(bay_doc), out.documents[macro_at] = std::move(macro_doc);
+            auto held = macro_in(*out.documents[own + macro_file(like.folder, out.ware)], out.macro).child("connections");
+            for (auto c = held.first_child(); c;) {
+                const auto next = c.next_sibling();
+                if (b.connection == c.attribute("ref").value()) c.child("macro").attribute("ref").set_value(bay_macro.c_str());
+                else held.remove_child(c);
+                c = next;
+            }
+        } else {
+            for (auto& p : {at, macro_at})
+                if (store.exists(p)) out.documents[p] = nullptr;
+        }
+    }
     if (like.around && like.kind == OwnKind::Module) {  // the room of an own floor, or what an earlier import left of one
         hang_floor(comp, own_macro, floors ? floor : "");
         const std::string room = own + floor_file(like.folder, out.component), room_macro = own + floor_macro_file(like.folder, out.component);
@@ -1093,12 +1140,29 @@ void remove_ship(const EntityStore& store, const GameFs& base, const std::filesy
     for (auto& s : project_ships(project, of))
         if (s.id == id) ware = s.ware, folder = s.folder, component = s.component, like = s.like;
     if (ware.empty())
-        throw MessageError({of == OwnKind::Ship ? L("The mod has no imported ship %1.") : of == OwnKind::Module ? L("The mod has no imported module %1.") : of == OwnKind::Weapon ? L("The mod has no imported weapon %1.") : L("The mod has no imported cockpit %1."), {id}});
+        throw MessageError({of == OwnKind::Ship ? L("The mod has no imported ship %1.") : of == OwnKind::Module ? L("The mod has no imported module %1.") : of == OwnKind::Weapon ? L("The mod has no imported weapon %1.") : of == OwnKind::Pad ? L("The mod has no landing pad %1 of its own.") : L("The mod has no imported cockpit %1."), {id}});
     const auto* kind = find_entity_kind(to_string(of));
     const DocumentSource documents = [&](const std::string& path, bool with) { return store.document(path, with); };
     EditedFiles files;
     if (kind && store.read(*kind, ware, 44)) files = store.remove(*kind, ware);
     const std::string own = "extensions/" + normalize_path(store.project_dir()) + "/";
+    if (of == OwnKind::Pad) {
+        std::string on;
+        each_ship(store, {}, [&](auto& ship, auto&, auto macro) {
+            for (auto c : macro.child("connections").children("connection"))
+                if (pad_original(c.child("macro").attribute("ref").value()) == ware + "_macro") {
+                    on += (on.empty() ? "" : ", ") + ship;
+                    break;
+                }
+        });
+        if (!on.empty()) throw MessageError({L("This landing pad is still on these ships: %1. Take it off there first."), {on}});
+        auto macros = editable_document(files, documents, kMacros).document_element();
+        for (const auto& [name, file] : {std::pair(ware + "_macro", macro_file(folder, ware)), {ware + "_bay_macro", bay_macro_file(folder, ware)}}) {
+            index_entry(macros, name, "");
+            if (store.exists(own + file)) files[own + file] = nullptr;
+        }
+        if (store.exists(own + bay_file(folder, ware))) files[own + bay_file(folder, ware)] = nullptr;
+    }
     if (of == OwnKind::Cockpit && !component.empty()) {  // the ships that have it get the game's back
         each_ship(store, {"s", "m"}, [&](auto& ship, auto& path, auto macro) {
             if (ware == macro.child("component").attribute("ref").value())
@@ -1129,6 +1193,7 @@ void remove_ship(const EntityStore& store, const GameFs& base, const std::filesy
     auto index = editable_document(files, documents, kComponents).document_element();
     index_entry(index, ware, "");
     index_entry(index, ware + "_hull", "");
+    if (of == OwnKind::Pad) index_entry(index, ware + "_bay", "");
     if (of == OwnKind::Ship && store.exists(own + script_file(ware))) files[own + script_file(ware)] = nullptr;
     if (store.exists(own + hull_file(folder, ware))) files[own + hull_file(folder, ware)] = nullptr;
     if (store.exists(own + floor_macro_file(folder, ware))) {
@@ -1194,8 +1259,8 @@ std::vector<ProjectChange> with_ship_changes(const std::filesystem::path& projec
         const std::string root = "extensions/" + normalize_path(mod) + "/";
         for (const auto& p : {data_folder(s.folder, s.ware) + "/", data_folder(s.folder, s.ware) + ".ani", texture_folder(s.ware) + "/",
                               picture_file(s.kind, s.ware) + ".", script_file(s.ware), s.folder + "/" + s.ware + ".xml", hull_file(s.folder, s.ware),
-                              floor_file(s.folder, s.ware), floor_macro_file(s.folder, s.ware),
-                              s.kind == OwnKind::Cockpit ? macro_file(s.folder, s.ware) : s.folder + "/" + s.ware + ".xml"})
+                              floor_file(s.folder, s.ware), floor_macro_file(s.folder, s.ware), bay_file(s.folder, s.ware), bay_macro_file(s.folder, s.ware),
+                              s.kind == OwnKind::Cockpit || s.kind == OwnKind::Pad ? macro_file(s.folder, s.ware) : s.folder + "/" + s.ware + ".xml"})
             own.push_back(root + p);
     }
     const bool rooms = std::any_of(mine.begin(), mine.end(), [](auto& s) { return s.ware.starts_with("room_own_"); });
@@ -1215,7 +1280,7 @@ std::vector<ProjectChange> with_ship_changes(const std::filesystem::path& projec
         if (!c.kind.empty()) return false;
         if (c.path == kMacros && std::any_of(mine.begin(), mine.end(), [&](auto& s) { return c.target.find(s.ware + "_floor_macro") != std::string::npos; })) return true;
         if ((c.path == kMacros || c.path == kRoomGroups) &&
-            std::any_of(mine.begin(), mine.end(), [&](auto& s) { return s.kind == OwnKind::Cockpit && c.target.find(s.ware) != std::string::npos; }))
+            std::any_of(mine.begin(), mine.end(), [&](auto& s) { return (s.kind == OwnKind::Cockpit || s.kind == OwnKind::Pad) && c.target.find(s.ware) != std::string::npos; }))
             return true;
         if (std::any_of(own.begin(), own.end(), [&](auto& p) { return c.path.starts_with(p); })) return true;
         return only_ships && shared(c);
@@ -1224,9 +1289,9 @@ std::vector<ProjectChange> with_ship_changes(const std::filesystem::path& projec
         for (auto& c : changes)
             if (c.kind == to_string(s.kind) && c.id == s.ware && c.field.empty()) c.where = "imported";  // (the editor offers "read again")
     for (auto& s : mine)
-        if (s.kind == OwnKind::Cockpit) {  // (no entity kind lists it)
+        if (s.kind == OwnKind::Cockpit || s.kind == OwnKind::Pad) {  // (no entity kind lists it)
             ProjectChange c;
-            c.kind = "cockpit", c.id = s.ware, c.name = s.options.name.empty() ? s.id : s.options.name;
+            c.kind = to_string(s.kind), c.id = s.ware, c.name = s.options.name.empty() ? s.id : s.options.name;
             c.path = "extensions/" + normalize_path(mod) + "/" + s.folder + "/" + s.ware + ".xml", c.action = "added", c.where = "imported";
             changes.push_back(std::move(c));
         }

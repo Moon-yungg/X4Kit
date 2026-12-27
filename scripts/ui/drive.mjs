@@ -14,7 +14,7 @@
 //   ["press", selector, "Enter"]        a key press on an element (an offscreen window gets no focus, so leaving a
 //                                       field does not happen by itself: Enter commits it)
 //   ["text", "monaco"]                  prints that editor's text
-//   ["drag", selector, dx, dy]         press, move and release the page's mouse there (0, 0: a real click)
+//   ["drag", selector, dx, dy, ox?, oy?] press, move and release the page's mouse there, ox, oy beside its middle (0, 0: a real click)
 //   ["fly", selector, dx, dy, codes, ms]  the right button held in a 3D view: looks around by dx, dy, then keys held
 //   ["eval", "js expression"]           prints the JSON result
 //   ["text", selector]                  prints the element's innerText
@@ -160,8 +160,9 @@ try {
       console.log(`screenshot ${a[0]}: ok`);
     } else if (cmd === "drag") {
       // through the page's DevTools protocol: the user's own pointer stays where it is
-      const [x, y] = await evalPage(`(() => { const r = document.querySelector(${JSON.stringify(a[0])}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+      const [x, y] = await evalPage(`(() => { const r = document.querySelector(${JSON.stringify(a[0])}).getBoundingClientRect(); return [r.x + r.width / 2 + ${a[3] ?? 0}, r.y + r.height / 2 + ${a[4] ?? 0}]; })()`);
       const mouse = (type, px, py, buttons) => send("Input.dispatchMouseEvent", { type, x: px, y: py, button: "left", buttons, clickCount: 1 });
+      if (a[3] || a[4]) await mouse("mouseMoved", x, y, 0);  // (what lies there notices the pointer first)
       await mouse("mousePressed", x, y, 1);
       if (a[1] || a[2]) for (let i = 1; i <= 8; i++) await mouse("mouseMoved", x + (a[1] * i) / 8, y + (a[2] * i) / 8, 1);
       await mouse("mouseReleased", x + (a[1] ?? 0), y + (a[2] ?? 0), 0);

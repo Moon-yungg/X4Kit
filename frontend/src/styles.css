@@ -92,6 +92,9 @@ h2 { font-size: var(--size); color: var(--text-dim); margin: 12px 0 6px; }
   --model-mark: #ffc83d;
   --model-chosen: #4dc3ff;
   --model-range: #4dc3ff;
+  --model-arrival: #4dc3ff;
+  --model-departure: #7ddc6a;
+  --model-path: #c9a2ff;
   --model-range-blocked: #ff3b3b;
   --model-dust: #9aa3b5;
   --model-shot: #ffb057;

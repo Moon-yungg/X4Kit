@@ -42,7 +42,7 @@ struct IndexMatch {
 
 struct IndexDuplicate {
     std::string key;                    // the lower-cased name
-    std::vector<const IndexEntry*> entries;  // in index order; the first is the one lookups use
+    std::vector<const IndexEntry*> entries;  // in index order; the last is the one lookups use
     bool same_path = false;             // every entry points to the same file (normalized)
 };
 

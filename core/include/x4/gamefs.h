@@ -4,6 +4,7 @@
 // docs/formats/extensions.md (layering) and docs/formats/xml_diff.md (merge)
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -182,6 +183,16 @@ public:
     // `overlaps`: trace every op and report where extensions change the same parts (slower: a path per op)
     MergeResult merge_xml(std::string_view path, NonDiffMode mode = NonDiffMode::Append, bool overlaps = false) const;
 
+    // `extensions/<folder>/<rest>`: that extension's file at <rest>, a path of the base game or of another extension, by the
+    // long name its index may give it (docs/formats/extensions.md, "Virtual paths")
+    std::optional<FileRef> own_file(std::string_view path) const;
+    // the document at such a path, with the patches other extensions have for it; throws Error when there is none
+    MergeResult merge_own(std::string_view path, NonDiffMode mode = NonDiffMode::Append, bool overlaps = false) const;
+    // The patches at a path without a base that the game never opens. None of them are an extension's new files, whole XML
+    // or anything else, which it opens by their long name, and patches for such a file: `named` says whether an index names
+    // the path (asked only where that decides it)
+    std::vector<FileRef> lost_patches(const VirtualFile& vf, const std::function<bool()>& named) const;
+
     // an extension's file for a merge; null when the game cannot load it: it skips this one file and merges the others
     // (X4.exe 9.00, 123b6e0). `why` then says what is wrong
     XmlDoc patch_document(const FileRef& p, std::string& why) const;
@@ -211,6 +222,7 @@ private:
     // extension (XUP: extensions/xup_dlc_mini_01/extensions/ego_dlc_mini_01/assets/...). Models, textures and other
     // binary files only: whole XML files go by read_index_file. Not in files(): each is there once already
     std::map<std::string, VirtualFile> second_;
+    MergeResult merge_over(const FileRef& base, const std::string& at, const std::vector<FileRef>& patches, NonDiffMode mode, bool overlaps) const;
     void add_second(const Layer& l, const FileRef& own);
     std::size_t tombstones_ = 0;
     std::set<std::string> projects_;  // ids from extension_folders (normalized)

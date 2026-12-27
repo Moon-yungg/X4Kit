@@ -688,7 +688,7 @@ json Backend::handle(const std::string& method, const json& params) {
             for (auto& s : *named) scripts.push_back({{"id", s.use.script.id}, {"name", s.use.script.name}, {"nameKey", s.use.script.name_key}, {"breaks", s.breaks}});
         return {{"macroStays", all.macro_stays}, {"uses", std::move(uses)}, {"scripts", std::move(scripts)}, {"pending", !named}};
     }
-    if (method.starts_with("entity.")) {
+    if (method.starts_with("entity.") || method.starts_with("pad.")) {
         auto store = entities(v, project ? project->id : std::string());
         return handle_entity(*store, [&](const x4::EditedFiles& files) {
             if (!project) throw x4::Error("no project is open");

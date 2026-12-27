@@ -87,6 +87,7 @@ export class ShipStage {
   private byName = new Map<string, Mesh>();
   private selected = "";
   private beside = true;
+  private turned: number[] = [0, 0, 0, 0, 0, 0, 1];
   private stay = false;  // the points belong to the template and are not dragged
   onMove: ((name: string, position: [number, number, number]) => void) | null = null;
   onSelect: ((name: string) => void) | null = null;
@@ -156,23 +157,28 @@ export class ShipStage {
   };
 
   private place() {
-    if (!this.model) return;
-    const box = new Box3().setFromObject(this.model), size = box.getSize(new Vector3()), mid = box.getCenter(new Vector3());
-    if (this.template) {
-      this.template.position.set(0, 0, 0);
+    const subject = this.model ?? this.template;  // (a pad nobody sees has no model: the game's stands there as a shadow)
+    if (!subject) return;
+    if (this.template) {  // (first: it may be the subject itself)
+      this.template.position.set(-this.turned[0], this.turned[1], this.turned[2]);
+      this.template.quaternion.set(this.turned[3], -this.turned[4], -this.turned[5], this.turned[6]);
       this.template.updateMatrixWorld(true);
-      if (this.beside) {
+    }
+    const box = new Box3().setFromObject(subject), size = box.getSize(new Vector3()), mid = box.getCenter(new Vector3());
+    if (this.template) {
+      const beside = this.beside && !!this.model;
+      if (beside) {
         const tb = new Box3().setFromObject(this.template);
-        this.template.position.x = box.min.x - tb.max.x - Math.max(size.x, size.z) * 0.15;  // to the model's right, seen from the front
+        this.template.position.x += box.min.x - tb.max.x - Math.max(size.x, size.z) * 0.15;  // to the model's right, seen from the front
         this.template.updateMatrixWorld(true);
       }
       this.template.traverse((o) => {
         const mesh = o as Mesh;
         if (!mesh.isMesh) return;
         for (const m of [mesh.material].flat() as MeshStandardMaterial[]) {
-          m.transparent = !this.beside;
-          m.opacity = this.beside ? 1 : 0.25;
-          m.depthWrite = this.beside;
+          m.transparent = !beside;
+          m.opacity = beside ? 1 : 0.25;
+          m.depthWrite = beside;
           m.needsUpdate = true;
         }
       });
@@ -186,7 +192,7 @@ export class ShipStage {
     this.floor.position.set(mid.x, box.min.y, mid.z);
     this.scene.add(this.floor);
     if (!this.framed) {
-      const all = new Box3().setFromObject(this.model);
+      const all = new Box3().setFromObject(subject);
       if (this.template) all.union(new Box3().setFromObject(this.template));
       const s = all.getSize(new Vector3()), c = all.getCenter(new Vector3());
       all.getBoundingSphere(this.bounds);
@@ -196,7 +202,7 @@ export class ShipStage {
       this.camera.near = Math.max(0.05, away / 2000);
       this.camera.far = away * 20;
       this.camera.updateProjectionMatrix();
-      this.framed = true;
+      this.framed = !!this.model;  // (else again with the model)
     }
     this.orbit.update();
     this.draw();
@@ -269,16 +275,16 @@ export class ShipStage {
     model.updateMatrixWorld(true);
   }
 
-  async showModel(glb: string) {
-    const next = await this.latest("model", glb);
-    if (!next) return;
+  async showModel(glb: string | null) {
+    const next = glb ? await this.latest("model", glb) : (++this.asked.model, null);
+    if (glb && !next) return;
     if (this.model) {
       this.scene.remove(this.model);
       free(this.model);
     }
     this.model = next;
-    this.scene.add(next);
-    this.linkOwn(next);
+    if (next) this.scene.add(next), this.linkOwn(next);
+    else this.framed = false;
     this.place();
   }
   async showTemplate(glb: string | null) {
@@ -296,6 +302,13 @@ export class ShipStage {
       this.scene.add(this.template);
       this.framed = false;  // (a new template: both in sight again)
     }
+    this.place();
+  }
+  // a landing place taken out of a pad with several: the shadow of the pad stands so that this one fits (x, y, z and a quaternion, game space)
+  turnTemplate(to: number[] = [0, 0, 0, 0, 0, 0, 1]) {
+    if (to.join() === this.turned.join()) return;
+    this.turned = to;
+    this.framed = false;
     this.place();
   }
   setBeside(on: boolean) {

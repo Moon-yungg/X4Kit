@@ -13,8 +13,10 @@
 #include "x4/map.h"
 #include "x4/map_edit.h"
 #include "x4/mission.h"
+#include "x4/model.h"
 #include "x4/project.h"
 #include "x4/report.h"
+#include "x4/ship.h"
 #include "x4/xml_diff.h"
 
 namespace {
@@ -247,6 +249,358 @@ TEST(entity_ship_chooses_another_bridge) {
     CHECK_EQ(w.save(w.store().edit(kind("ship"), "ship_l", {{"bridge", val("bridge_arg_l_01_macro")}}, 44)), std::size_t(0));
     CHECK_THROWS(w.store().edit(kind("ship"), "ship_l", {{"bridge", val("storage_macro")}}, 44));
     CHECK_THROWS(w.store().edit(kind("ship"), "ship_a", {{"bridge", val("bridge_arg_l_01_macro")}}, 44));
+}
+
+// The macros of the hangars are shared: a ship's number is its own, and going back to the game's leaves nothing
+TEST(entity_ship_changes_its_hangar) {
+    World w;
+    std::vector<x4::CatalogInput> in;
+    auto add = [&](const char* path, const std::string& text) {
+        const auto src = "src/h" + std::to_string(in.size());
+        w.put(src, text);
+        in.push_back({path, w.root / src});
+    };
+    auto ship = [](const std::string& id) {
+        return "<macros><macro name='" + id + "_macro' class='ship_xl'><properties><hull max='1'/></properties><connections>"
+               "<connection ref='con_pad'><macro ref='pad_s_macro' connection='object'/></connection>"
+               "<connection ref='con_shipstorage01'><macro ref='shipstorage_gen_s_six_macro' connection='object'/></connection></connections></macro></macros>";
+    };
+    auto bay = [](const std::string& name, const std::string& dock) {
+        return "<macros><macro name='" + name + "' class='dockingbay'><component ref='generic_dockingbay'/><properties><dock " + dock +
+               "/><docksize tags='dock_s'/></properties></macro></macros>";
+    };
+    add("libraries/wares.xml", "<wares><ware id='ship_a' name='{20101,1}' transport='ship'><component ref='ship_a_macro'/></ware>"
+                               "<ware id='ship_l' name='{20101,1}' transport='ship'><component ref='ship_l_macro'/></ware>"
+                               "<ware id='ship_m' name='{20101,1}' transport='ship'><component ref='ship_m_macro'/></ware></wares>");
+    add("index/macros.xml", "<index><entry name='ship_a_macro' value='assets\\ship_a_macro'/><entry name='ship_l_macro' value='assets\\macros\\ship_l_macro'/>"
+                            "<entry name='ship_m_macro' value='assets\\macros\\ship_m_macro'/><entry name='pad_s_macro' value='assets\\macros\\pad_s_macro'/>"
+                            "<entry name='shipstorage_gen_s_six_macro' value='assets\\macros\\shipstorage_gen_s_six_macro'/></index>");
+    add("assets/macros/ship_l_macro.xml", ship("ship_l"));
+    add("assets/macros/ship_m_macro.xml", ship("ship_m"));
+    add("assets/macros/pad_s_macro.xml", bay("pad_s_macro", "external='1' capacity='1'"));
+    add("assets/macros/shipstorage_gen_s_six_macro.xml", bay("shipstorage_gen_s_six_macro", "capacity='6' storage='1'"));
+    x4::write_catalog(w.root / "02.cat", in);
+    w.reload();
+    auto room = [&](const char* id) { return w.store().read(kind("ship"), id, 44)->values["hangar_s"].text; };
+
+    CHECK_EQ(room("ship_l"), std::string("6"));  // not the pad's 1
+    CHECK(w.store().read(kind("ship"), "ship_l", 44)->values["hangar_m"].text.empty());
+    CHECK(room("ship_a").empty());
+    CHECK_THROWS(w.store().edit(kind("ship"), "ship_a", {{"hangar_s", val("4")}}, 44));
+    CHECK_THROWS(w.store().edit(kind("ship"), "ship_l", {{"hangar_s", val("-1")}}, 44));
+    CHECK_THROWS(w.store().edit(kind("ship"), "ship_l", {{"hangar_s", val("")}}, 44));
+
+    w.save(w.store().edit(kind("ship"), "ship_l", {{"hangar_s", val("20")}}, 44));
+    CHECK_EQ(room("ship_l"), std::string("20"));
+    CHECK_EQ(room("ship_m"), std::string("6"));
+    CHECK_EQ(w.store().read(kind("ship"), "ship_l", 44)->game_values["hangar_s"].text, std::string("6"));
+    CHECK(w.store().read(kind("ship"), "ship_l", 44)->summary.modified);
+    auto changes = w.store().project_changes(44);
+    CHECK_EQ(changes.size(), std::size_t(1));
+    CHECK_EQ(changes[0].field + " " + changes[0].before + " -> " + changes[0].after, std::string("hangar_s 6 -> 20"));
+    const auto own = w.root / "mod/assets/macros/shipstorage_ship_l_s_macro.xml";
+    CHECK(std::filesystem::exists(own));
+    w.save(w.store().edit(kind("ship"), "ship_l", {{"hangar_s", val("24")}}, 44));  // the same one again
+    CHECK_EQ(room("ship_l"), std::string("24"));
+
+    // a copy starts with that number and goes its own way
+    w.save(w.store().duplicate(kind("ship"), "ship_l", "ship_two", "Two", 44));
+    CHECK_EQ(room("ship_two"), std::string("24"));
+    w.save(w.store().edit(kind("ship"), "ship_two", {{"hangar_s", val("9")}}, 44));
+    CHECK_EQ(room("ship_two") + " " + room("ship_l"), std::string("9 24"));
+    CHECK_EQ(w.store().project_changes(44).size(), std::size_t(2));
+    w.save(w.store().remove(kind("ship"), "ship_two"));
+    CHECK(!std::filesystem::exists(w.root / "mod/assets/macros/shipstorage_ship_two_s_macro.xml"));
+    CHECK_EQ(room("ship_l"), std::string("24"));
+
+    w.save(w.store().edit(kind("ship"), "ship_l", {{"hangar_s", val("6")}}, 44));
+    CHECK_EQ(room("ship_l"), std::string("6"));
+    CHECK(!std::filesystem::exists(own));
+    CHECK(w.store().project_changes(44).empty());
+
+    // the ship's patch taken out by hand leaves the hangar behind: it is no reason to refuse the next change
+    w.save(w.store().edit(kind("ship"), "ship_l", {{"hangar_s", val("20")}}, 44));
+    std::filesystem::remove(w.root / "mod/assets/macros/ship_l_macro.xml");
+    w.reload();
+    CHECK_EQ(room("ship_l"), std::string("6"));
+    w.save(w.store().edit(kind("ship"), "ship_l", {{"hangar_s", val("30")}}, 44));
+    CHECK_EQ(room("ship_l"), std::string("30"));
+    w.save(w.store().edit(kind("ship"), "ship_l", {{"hangar_s", val("0")}}, 44));  // no limit
+    CHECK_EQ(room("ship_l"), std::string("0"));
+    std::filesystem::remove(own);  // and the index entry without its file likewise
+    std::filesystem::remove(w.root / "mod/assets/macros/ship_l_macro.xml");
+    w.reload();
+    w.save(w.store().edit(kind("ship"), "ship_l", {{"hangar_s", val("12")}}, 44));
+    CHECK_EQ(room("ship_l"), std::string("12"));
+}
+
+// A pad is a place in the shared component and a dock area in the ship's own macro; a ship without a hangar gets one
+TEST(entity_ship_gets_landing_pads) {
+    World w;
+    std::vector<x4::CatalogInput> in;
+    auto add = [&](const char* path, const std::string& text) {
+        const auto src = "src/p" + std::to_string(in.size());
+        w.put(src, text);
+        in.push_back({path, w.root / src});
+    };
+    auto ship = [](const std::string& id, const char* more = "") {
+        return "<macros><macro name='" + id + "_macro' class='ship_s'><component ref='hull'/><properties><hull max='1'/></properties><connections>" + more + "</connections></macro></macros>";
+    };
+    add("libraries/wares.xml", "<wares><ware id='ship_a' name='{20101,1}' transport='ship'><component ref='ship_a_macro'/></ware>"
+                               "<ware id='ship_b' name='{20101,1}' transport='ship'><component ref='ship_b_macro'/></ware></wares>");
+    add("index/macros.xml", "<index><entry name='ship_a_macro' value='assets\\units\\macros\\ship_a_macro'/><entry name='ship_b_macro' value='assets\\units\\macros\\ship_b_macro'/>"
+                            "<entry name='area_macro' value='assets\\macros\\area_macro'/><entry name='bay_macro' value='assets\\macros\\bay_macro'/><entry name='hall_macro' value='assets\\macros\\hall_macro'/></index>");
+    add("index/components.xml", "<index><entry name='hull' value='assets\\units\\hull'/><entry name='area' value='assets\\area'/><entry name='hall' value='assets\\hall'/><entry name='bay' value='assets\\bay'/></index>");
+    add("assets/bay.xml", "<components><component name='bay' class='dockingbay'><connections><connection name='x' tags='component'/><connection name='in' tags='todock '><offset><position x='0' y='30' z='0'/></offset></connection>"
+                          "<connection name='out' tags='launchpos '><offset><position x='0' y='20' z='0'/></offset></connection>"
+                          "<connection name='stand' tags='dockpos '><offset><position x='0' y='1' z='0'/></offset></connection></connections></component></components>");
+    add("assets/units/macros/ship_a_macro.xml", ship("ship_a"));
+    add("assets/units/macros/ship_b_macro.xml", ship("ship_b", "<connection ref='con_dock'><macro ref='area_macro' connection='root'/></connection>"));
+    add("assets/units/hull.xml", "<components><component name='hull' class='ship_s'><connections><connection name='con_dock' tags='dockarea'><offset><position x='1' y='2' z='3'/></offset></connection></connections></component></components>");
+    add("assets/area.xml", "<components><component name='area' class='dockarea'><connections><connection name='root' tags='part component'/>"
+                           "<connection name='b1' tags='dockingbay'><offset><position x='0' y='0' z='5'/></offset></connection></connections></component></components>");
+    add("assets/hall.xml", "<components><component name='hall' class='dockarea'><connections><connection name='root' tags='part component'/>"
+                           "<connection name='b1' tags='dockingbay'/><connection name='b2' tags='dockingbay' group='far'><offset><position x='0' y='0' z='-45'/></offset></connection></connections></component></components>");
+    add("assets/macros/hall_macro.xml", "<macros><macro name='hall_macro' class='dockarea'><component ref='hall'/><connections><connection ref='b1'><macro ref='bay_macro' connection='x'/></connection>"
+                                        "<connection ref='b2'><macro ref='bay_macro' connection='x'/></connection></connections></macro></macros>");
+    add("assets/macros/area_macro.xml", "<macros><macro name='area_macro' class='dockarea'><component ref='area'/><connections><connection ref='b1'><macro ref='bay_macro' connection='x'/></connection></connections></macro></macros>");
+    add("assets/macros/bay_macro.xml", "<macros><macro name='bay_macro' class='dockingbay'><component ref='bay'/><properties><dock capacity='1'/><docksize tags='dock_s'/></properties></macro></macros>");
+    const std::string orders = "if this.ship.isclass.[class.ship_s, class.ship_xs] then [class.station, class.ship_m, class.ship_l] else [class.station, class.ship_l]";
+    add("aiscripts/order.dock.xml", "<aiscript name='order.dock'><order id='DockAt'><params><param name='destination'><input_param name='class' value='" + orders + "'/></param></params></order></aiscript>");
+    x4::write_catalog(w.root / "02.cat", in);
+    w.reload();
+    auto pads = [&](const char* id) { return w.store().read(kind("ship"), id, 44)->values["pads"]; };
+    auto dock_at = [&] { return std::string(w.store().document("aiscripts/order.dock.xml")->select_node("//input_param/@value").attribute().value()); };
+    auto with = [&](const char* id, const char* name, const char* macro) {
+        auto v = pads(id);
+        v.rows.push_back({{"name", val(name)}, {"macro", val(macro)}, {"x", val("0")}, {"y", val("9")}, {"z", val("0")}, {"turn", val("0 0 0")}});
+        return v;
+    };
+
+    const auto list = x4::load_pads(*w.game, x4::AssetIndex::load(*w.game));
+    CHECK_EQ(list.size(), std::size_t(1));
+    CHECK_EQ(list[0].macro + " " + list[0].bays.at(0).size + " " + list[0].ship, std::string("area_macro dock_s ship_b_macro"));
+    CHECK_EQ(list[0].bays[0].at[2], 5.0f);
+    // a ship shown on it stands on its landing place, not in the middle of the pad
+    x4::ModelOptions landed;
+    landed.connected = true, landed.meshes = false;
+    landed.equip[std::string(x4::kLandedShip)] = "ship_a_macro";
+    const auto shown = x4::load_model(*w.game, x4::AssetIndex::load(*w.game), "area_macro", landed);
+    const auto on_it = std::ranges::find(shown.attachments, x4::kLandedShip, &x4::ModelAttachment::slot);
+    CHECK(on_it != shown.attachments.end() && on_it->world.pos == (std::array<float, 3>{0, 1, 5}));
+    const auto both = x4::load_model(*w.game, x4::AssetIndex::load(*w.game), "hall_macro", landed);  // and on each it fits
+    std::vector<float> at;
+    for (auto& a : both.attachments)
+        if (a.slot == x4::kLandedShip) at.push_back(a.world.pos[2]);
+    CHECK(at == (std::vector<float>{0, -45}));
+
+    CHECK(pads("ship_a").rows.empty());  // the place is in the hull, nothing hangs there
+    CHECK_EQ(pads("ship_b").rows.at(0)["y"].text, std::string("2"));
+    CHECK_THROWS(w.store().edit(kind("ship"), "ship_a", {{"pads", with("ship_a", "con_other", "area_macro")}}, 44));
+    CHECK_THROWS(w.store().edit(kind("ship"), "ship_a", {{"pads", with("ship_a", "con_x4kitpad_a_01", "bay_macro")}}, 44));
+    CHECK_THROWS(w.store().edit(kind("ship"), "ship_a", {{"pads", with("ship_a", "con_x4kitpad_a_01", "no_macro")}}, 44));
+
+    w.save(w.store().edit(kind("ship"), "ship_a", {{"pads", with("ship_a", "con_x4kitpad_a_01", "area_macro")}, {"hangar_s", val("10")}}, 44));
+    CHECK_EQ(pads("ship_a").rows.size(), std::size_t(1));
+    CHECK_EQ(pads("ship_a").rows[0]["macro"].text + pads("ship_a").rows[0]["y"].text, std::string("area_macro9"));
+    CHECK_EQ(pads("ship_b").rows.size(), std::size_t(1));  // (one hull, its own pads)
+    CHECK_EQ(w.store().read(kind("ship"), "ship_a", 44)->values["hangar_s"].text, std::string("10"));
+    CHECK(w.store().read(kind("ship"), "ship_b", 44)->values["hangar_s"].text.empty());
+    CHECK_EQ(dock_at(), std::string("if this.ship.isclass.[class.ship_s, class.ship_xs] then [class.station, class.ship_s, class.ship_m, class.ship_l] else [class.station, class.ship_l]"));
+    std::string told;
+    for (auto& c : w.store().project_changes(44)) told += c.id + "." + c.field + " ";
+    CHECK_EQ(told, std::string("ship_a.hangar_s ship_a.pads "));
+    const auto hung = w.store().document("assets/units/macros/ship_a_macro.xml");
+    CHECK_EQ(std::string(hung->select_node("//connection[@ref='con_x4kitpad_a_01']/macro/@connection").attribute().value()), std::string("root"));
+
+    // a pad of the game's moves and cannot go
+    auto moved = pads("ship_b");
+    moved.rows[0]["y"].text = "4";
+    w.save(w.store().edit(kind("ship"), "ship_b", {{"pads", moved}}, 44));
+    CHECK_EQ(pads("ship_b").rows.at(0)["y"].text, std::string("4"));
+
+    // another approach: a copy of the pad for this ship, or of its bay for all ships with it
+    CHECK_EQ(list[0].bays[0].from[1] + list[0].bays[0].leave[1], 50.0f);
+    auto pointed = [&](const char* id, const char* line, bool whole) {
+        auto v = pads(id);
+        v.rows.at(0)["line"] = val(line), v.rows[0]["whole"] = val(whole ? "1" : "");
+        w.save(w.store().edit(kind("ship"), id, {{"pads", v}}, 44));
+    };
+    auto hangs = [&](const char* id) { return std::string(w.store().document(std::string("assets/units/macros/") + id + "_macro.xml")->select_node("//connection[macro]/macro/@ref").attribute().value()); };
+    pointed("ship_a", "1 40 2", false);
+    CHECK_EQ(hangs("ship_a"), std::string("area_x4kit_ship_a_macro"));
+    CHECK_EQ(pads("ship_a").rows[0]["macro"].text + "|" + pads("ship_a").rows[0]["line"].text + "|" + pads("ship_a").rows[0]["leave"].text, std::string("area_macro|1 40 2|"));
+    CHECK(pads("ship_b").rows[0]["line"].text.empty());
+    CHECK_EQ(x4::load_pads(*w.game, x4::AssetIndex::load(*w.game)).size(), std::size_t(1));  // (the copy is none to choose)
+    pointed("ship_a", "1 45 2", false);
+    CHECK_EQ(hangs("ship_a") + pads("ship_a").rows[0]["line"].text, std::string("area_x4kit_ship_a_macro1 45 2"));
+    pointed("ship_a", "1 45 2", true);
+    CHECK_EQ(hangs("ship_a"), std::string("area_macro"));
+    CHECK(!x4::AssetIndex::load(*w.game).macros.resolve("area_x4kit_ship_a_macro"));
+    CHECK_EQ(pads("ship_b").rows[0]["line"].text + pads("ship_b").rows[0]["whole"].text, std::string("1 45 21"));
+    CHECK_THROWS(pointed("ship_a", "1 2", false));
+    CHECK_THROWS(pointed("ship_a", "1 2 99999", false));
+    pointed("ship_b", "0 30 0", true);  // the pad's own again
+    auto along = [&](const char* path) {
+        auto v = pads("ship_b");
+        v.rows.at(0)["path"] = val(path);
+        w.save(w.store().edit(kind("ship"), "ship_b", {{"pads", v}}, 44));
+        return pads("ship_b").rows[0]["path"].text + "|" + pads("ship_b").rows[0]["line"].text;
+    };
+    CHECK_EQ(along("0 60 -200, 0 40 -50,0 40 200"), std::string("0 60 -200, 0 40 -50, 0 40 200|"));
+    CHECK_EQ(hangs("ship_b"), std::string("area_x4kit_ship_b_macro"));
+    CHECK_EQ(along("0 60 -200, 0 40 200"), std::string("0 60 -200, 0 40 200|"));
+    const auto way_at = x4::AssetIndex::load(*w.game).components.resolve("area_x4kit_ship_b")->path;
+    const auto way = w.store().document(way_at);
+    CHECK_EQ(std::string(way->select_node("//connection[@tags='dockingbay']/@group").attribute().value()), std::string(way->select_node("//waypoint[@tags='dockpath end']/@group").attribute().value()));
+    CHECK_EQ(std::string(way->select_node("//waypoint[@tags='dockpath start']/links/link/@ref").attribute().value()), std::string("x4kit_path_02"));
+    CHECK_THROWS(along("0 60 -200"));
+    CHECK_EQ(along(""), std::string("|"));
+    CHECK_EQ(hangs("ship_b"), std::string("area_macro"));
+    CHECK(!w.game->find(way_at));
+    CHECK(pads("ship_a").rows[0]["line"].text.empty());
+    told.clear();
+    for (auto& c : w.store().project_changes(44)) told += c.id + "." + c.field + " ";
+    CHECK_EQ(told, std::string("ship_a.pads ship_b.pads ship_a.hangar_s "));
+
+    // a pad with several places: each its own points, those that are alike share a copy of the bay
+    w.save(w.store().edit_pad("area_macro", {"0 44 0", "", "0 60 -200, 0 40 200"}));
+    CHECK_EQ(pads("ship_b").rows[0]["line"].text + pads("ship_b").rows[0]["whole"].text + pads("ship_b").rows[0]["path"].text, std::string("0 44 010 60 -200, 0 40 200"));
+    const auto page = w.store().project_changes(44);
+    CHECK(std::ranges::any_of(page, [](auto& c) { return c.kind == "padpoints" && c.id == "area_macro"; }) && std::ranges::none_of(page, [](auto& c) { return c.kind.empty(); }));
+    w.save(w.store().edit_pad("area_macro", {}));
+    CHECK(pads("ship_b").rows[0]["line"].text.empty() && w.store().pad_points("area_macro").empty());
+    auto hall = [&](const char* line, const char* leave, const char* path) {
+        w.save(w.store().edit_pad("hall_macro", {line, leave, path}));
+        const auto p = w.store().pad_points("hall_macro");
+        return p.line + "|" + p.leave + "|" + p.path;
+    };
+    auto bays = [&] {
+        const auto doc = w.store().document("assets/macros/hall_macro.xml");
+        std::string out = doc->select_node("//component/@ref").attribute().value();
+        for (auto& c : doc->select_nodes("//connection/macro")) out += std::string(" ") + c.node().attribute("ref").value();
+        return out;
+    };
+    CHECK_EQ(hall("; 0 70 3", "", ""), std::string("; 0 70 3||"));
+    CHECK_EQ(bays(), std::string("hall bay_macro bay_x4kit_hall_macro"));
+    CHECK_EQ(hall("0 70 3; 0 70 3", "", ""), std::string("0 70 3; 0 70 3||"));
+    CHECK_EQ(bays(), std::string("hall bay_x4kit_hall_macro bay_x4kit_hall_macro"));
+    CHECK_EQ(hall("0 70 3; 0 30 0", "; 9 20 0", ""), std::string("0 70 3|; 9 20 0|"));  // (30 up is what it has)
+    CHECK_EQ(bays(), std::string("hall bay_x4kit_hall_macro bay_x4kit_hall_place2_macro"));
+    CHECK_EQ(hall("", "", "0 60 -200, 0 40 200"), std::string("||0 60 -200, 0 40 200"));
+    CHECK_EQ(bays(), std::string("hall_x4kit_hall bay_macro bay_macro"));
+    CHECK(!x4::AssetIndex::load(*w.game).macros.resolve("bay_x4kit_hall_place2_macro"));
+    CHECK_THROWS(hall("1 2 3; 1 2 3; 1 2 3", "", ""));
+    CHECK_EQ(hall("", "", "; 1 2 3, 4 5 6, 7 8 9"), std::string("||; 1 2 3, 4 5 6, 7 8 9"));  // a path for each group of places
+    const auto far = w.store().document(x4::AssetIndex::load(*w.game).components.resolve("hall_x4kit_hall")->path);
+    CHECK(far->select_node("//waypoint[@group='far' and @tags='dockpath end']") && !far->select_node("//connection[@group='x4kit_path']"));
+    CHECK_THROWS(hall("", "", "1 2 3, 4 5 6; ; 1 2 3, 4 5 6"));
+    CHECK_EQ(hall("5 5 5; 6 6 6", "", ""), std::string("5 5 5; 6 6 6||"));  // for all ships; one ship then goes its own way from the pad as it was
+    auto lone = with("ship_a", "con_x4kitpad_hall", "hall_macro");
+    lone.rows.back()["line"] = val("; 0 77 0");
+    w.save(w.store().edit(kind("ship"), "ship_a", {{"pads", lone}}, 44));
+    CHECK_EQ(pads("ship_a").rows.back()["line"].text + pads("ship_a").rows.back()["whole"].text, std::string("; 0 77 0"));
+    CHECK_EQ(w.store().pad_points("hall_macro").line, std::string("5 5 5; 6 6 6"));
+    const auto copy = w.store().document(x4::AssetIndex::load(*w.game).macros.resolve("hall_x4kit_ship_a_macro")->path);
+    CHECK(copy->select_node("//connection[@ref='b1']/macro[@ref='bay_macro']") && copy->select_node("//connection[@ref='b2']/macro[@ref='bay_x4kit_ship_a_macro']"));
+    lone.rows.pop_back();
+    w.save(w.store().edit(kind("ship"), "ship_a", {{"pads", lone}}, 44));
+    CHECK_EQ(hall("", "", ""), std::string("||"));
+    CHECK_EQ(bays(), std::string("hall bay_macro bay_macro"));
+
+    // a copy keeps them and goes its own way
+    pointed("ship_a", "0 50 0", false);
+    w.save(w.store().duplicate(kind("ship"), "ship_a", "ship_two", "Two", 44));
+    CHECK_EQ(pads("ship_two").rows.size(), std::size_t(1));
+    auto none = pads("ship_a");
+    none.rows.clear();
+    w.save(w.store().edit(kind("ship"), "ship_a", {{"pads", none}, {"hangar_s", val("")}}, 44));
+    CHECK(pads("ship_a").rows.empty());
+    CHECK(w.store().read(kind("ship"), "ship_a", 44)->values["hangar_s"].text.empty());
+    CHECK_EQ(pads("ship_two").rows.at(0)["line"].text, std::string("0 50 0"));
+    CHECK_EQ(w.store().read(kind("ship"), "ship_two", 44)->values["hangar_s"].text, std::string("10"));
+    CHECK(dock_at() != orders);  // (the copy is one too)
+    w.save(w.store().remove(kind("ship"), "ship_two"));
+    CHECK_EQ(dock_at(), orders);
+    w.save(w.store().edit(kind("ship"), "ship_b", {{"pads", w.store().read(kind("ship"), "ship_b", 44)->game_values["pads"]}}, 44));
+    told.clear();
+    for (auto& c : w.store().project_changes(44)) told += c.path + " " + c.action + " " + c.id + "." + c.field + " " + c.after + "\n";
+    CHECK_EQ(told, std::string());
+}
+
+TEST(own_landing_pad_nobody_sees) {
+    World w;
+    std::vector<x4::CatalogInput> in;
+    auto add = [&](const char* path, const std::string& text) {
+        const auto src = "src/q" + std::to_string(in.size());
+        w.put(src, text);
+        in.push_back({path, w.root / src});
+    };
+    add("libraries/material_library.xml", "<materiallibrary/>");
+    add("index/macros.xml", "<index><entry name='ship_a_macro' value='assets\\units\\macros\\ship_a_macro'/><entry name='area_macro' value='assets\\macros\\area_macro'/><entry name='bay_macro' value='assets\\macros\\bay_macro'/></index>");
+    add("index/components.xml", "<index><entry name='hull' value='assets\\units\\hull'/><entry name='area' value='assets\\dock\\area'/><entry name='bay' value='assets\\bay'/></index>");
+    add("assets/units/macros/ship_a_macro.xml", "<macros><macro name='ship_a_macro' class='ship_l'><component ref='hull'/><properties><hull max='1'/></properties><connections>"
+                                                "<connection ref='con_dock'><macro ref='area_macro' connection='root'/></connection></connections></macro></macros>");
+    add("assets/units/hull.xml", "<components><component name='hull' class='ship_l'><connections><connection name='con_dock' tags='dockarea'/></connections></component></components>");
+    add("assets/dock/area.xml", "<components><component name='area' class='dockarea'><source geometry='assets\\area_data'/><connections><connection name='root' tags='part component '><offset/><parts><part name='part_main'/></parts></connection>"
+                           "<connection name='lamp' tags='part ' parent='part_main'><parts><part name='part_lamp'/></parts></connection>"
+                           "<connection name='b1' tags='dockingbay' parent='part_main'><offset><position x='0' y='0' z='5'/></offset></connection></connections></component></components>");
+    add("assets/bay.xml", "<components><component name='bay' class='dockingbay'><source geometry='assets\\bay_data'/><connections><connection name='x' tags='component '/><connection name='floor' tags='part '><parts><part name='part_floor'/></parts></connection>"
+                          "<connection name='stand' tags='dockpos ' parent='part_floor'/><connection name='in' tags='todock '><offset><position x='0' y='30' z='0'/></offset></connection>"
+                          "<connection name='out' tags='launchpos '><offset><position x='0' y='20' z='0'/></offset></connection></connections></component></components>");
+    add("assets/macros/area_macro.xml", "<macros><macro name='area_macro' class='dockarea'><component ref='area'/><connections><connection ref='b1'><macro ref='bay_macro' connection='x'/></connection></connections></macro></macros>");
+    add("assets/macros/bay_macro.xml", "<macros><macro name='bay_macro' class='dockingbay'><component ref='bay'/><properties><dock external='1'/><docksize tags='dock_s'/></properties></macro></macros>");
+    x4::write_catalog(w.root / "02.cat", in);
+    w.reload();
+    const auto like = x4::read_ship_template(*w.game, x4::AssetIndex::load(*w.game), "area_macro", x4::OwnKind::Pad);
+    CHECK_EQ(like.bays.size(), std::size_t(1));
+    CHECK_EQ(like.points.at(0).place.pos[2], 5.0f);
+    x4::ShipImportOptions o;
+    o.id = "gap", o.like = "area_macro", o.name = "Gap", o.invisible = true;
+    o.points["in"].pos = {0, -60, 5};
+    x4::ProjectShip notes;
+    auto import = [&] {
+        const auto files = x4::import_ship(w.store(), *w.game, "my_mod", {}, like, o);
+        notes.id = o.id, notes.ware = files.ware, notes.like = like.ware, notes.options = o;
+        x4::write_ship(*w.base, w.root / "mod", files, notes);
+        w.reload();
+    };
+    import();
+    CHECK_EQ(notes.ware, std::string("pad_own_s_gap"));
+    auto pads = x4::load_pads(*w.game, x4::AssetIndex::load(*w.game));
+    CHECK_EQ(pads.size(), std::size_t(2));
+    CHECK(pads.at(0).own && pads[0].bare && !pads[0].seen && pads[0].ships == 0 && pads[0].macro == "pad_own_s_gap_macro");
+    CHECK_EQ(pads[0].bays.at(0).from[1], -60.0f);
+    CHECK_EQ(pads[0].bays[0].at[2], 5.0f);
+    CHECK_EQ(x4::ship_templates(*w.game, x4::AssetIndex::load(*w.game), x4::OwnKind::Pad).size(), std::size_t(1));  // (own ones are no templates)
+    const auto index = x4::AssetIndex::load(*w.game);
+    const auto area = w.store().document(index.components.resolve("pad_own_s_gap")->path);
+    CHECK(area->select_node("//connection[@name='root']") && area->select_node("//connection[@name='b1']") && !area->select_node("//connection[@name='lamp']"));  // it hangs on the ship by root
+    CHECK(!area->select_node("//part") && !area->select_node("//@parent"));
+    std::string told;
+    for (auto& c : x4::with_ship_changes(w.root / "mod", "my_mod", w.store().project_changes(44))) told += c.kind + ":" + c.id + " ";
+    CHECK_EQ(told, std::string("pad:pad_own_s_gap "));
+
+    // on a ship, for it alone with another approach: it cannot go while it is there
+    auto on = w.store().read(kind("ship"), "ship_a", 44)->values["pads"];
+    on.rows.push_back({{"name", val("con_x4kitpad_a_01")}, {"macro", val("pad_own_s_gap_macro")}, {"x", val("0")}, {"y", val("9")}, {"z", val("0")}, {"turn", val("0 0 0")}, {"line", val("0 -70 0")}});
+    w.save(w.store().edit(kind("ship"), "ship_a", {{"pads", on}}, 44));
+    CHECK_EQ(w.store().read(kind("ship"), "ship_a", 44)->values["pads"].rows.at(1)["macro"].text, std::string("pad_own_s_gap_macro"));
+    CHECK_THROWS(x4::remove_ship(w.store(), *w.base, w.root / "mod", "gap", x4::OwnKind::Pad));
+    on.rows.pop_back();
+    w.save(w.store().edit(kind("ship"), "ship_a", {{"pads", on}}, 44));
+    o.name = "Gap two";
+    import();
+    x4::remove_ship(w.store(), *w.base, w.root / "mod", "gap", x4::OwnKind::Pad);
+    w.reload();
+    CHECK_EQ(x4::load_pads(*w.game, x4::AssetIndex::load(*w.game)).size(), std::size_t(1));
+    CHECK(w.store().project_changes(44).empty());
+    std::string left;
+    for (auto& f : std::filesystem::recursive_directory_iterator(w.root / "mod"))
+        if (f.is_regular_file() && f.path().generic_string().find("gap") != std::string::npos) left += f.path().generic_string() + " ";
+    CHECK_EQ(left, std::string());
+    o.id = "a_x4kit_b";
+    CHECK_THROWS(import());
 }
 
 TEST(entity_rename_writes_texts_of_the_project) {

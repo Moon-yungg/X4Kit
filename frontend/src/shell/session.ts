@@ -3,7 +3,7 @@
 import type { SerializedDockview } from "dockview-react";
 import { gameState, gameWhen } from "../game";
 import { readView, writeView } from "../services/viewState";
-import { dockApi, openDocument, setWorkbench, workbench } from "./workbench";
+import { dockApi, openDocument, setWorkbench, workbench, resetTabHistory } from "./workbench";
 
 export interface Session {
   project: string;
@@ -59,6 +59,7 @@ export async function keepTabs(components: string[]): Promise<void> {
     dock.clear();  // a layout of another version: the start page instead of half a layout
     openDocument("start");
   }
+  resetTabHistory();
   const save = () => writeView("tabs", { project: mod(), preview: workbench().preview, layout: dock.toJSON() } satisfies Session);
   dock.onDidLayoutChange(save);
   dock.onDidActivePanelChange(save);

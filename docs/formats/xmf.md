@@ -207,6 +207,14 @@ several connections: they fill the group's free slots that offer every tag the i
 are contained in the slot's in 1724 of the 1728 single-slot entries; the 4 others are missile turrets on slots without
 the `missile` tag. `<virtualmacros>` (thrusters) name no connection: a ship's visible thrusters are its own parts.
 
+**Which connection of the equipment counts** (**code**, 9.00): the first one with the tag of its kind, `engine`, `weapon`, `turret` or
+`shield` (missile launchers `weapon`, missile turrets `turret`). The defaults of each class look it up when they load (`54ffd0`,
+`81e3f0`, `80d080`, `60b520`, `790ce0`, by filters like `TemplateConnectionFilterByIsEngineSlot`, whose flags come from the tags,
+`889dd0`) and keep it at `+0x4c8`; without one the equipment fits nowhere (`2225d0`). The word `component` plays no part: it is taken
+out of the tags as they are read (`881ed0`), on slots as well. 8.00 does the same (its exe: `84ccbf` takes the word out, `519167`,
+`7effd6`, `7de79a`, `5cee8a`, `7667e1` look the joint up by the tag and keep it at `+0x4a0`, `4c1900` compares). So mods may leave it out: 90 of 94 engines, 58 of 127 turrets and 7
+of 37 shields of the Star Wars mod do ("engine mc75 large").
+
 **Joint.** The child's connection tagged `component` (never more than one) meets the parent's connection:
 `child = slot * joint^-1`. The connection named by `connection="..."` counts only when the child has no tagged one.
 Evidence:

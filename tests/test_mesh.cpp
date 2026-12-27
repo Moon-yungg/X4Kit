@@ -552,6 +552,24 @@ TEST(equipment_slots_and_choices) {
     CHECK_THROWS(x4::load_model(*g.fs, ix, "ship_macro", o));
 }
 
+// a mod's equipment may leave "component" out of its own side of the joint ("engine mc75 large" in the Star Wars mod)
+TEST(equipment_without_the_component_tag) {
+    ShipGame g("", "", {{"a/turret.xml", "<components><component name='turret' class='turret'><connections>"
+                                         "<connection name='c' tags='part'/><connection name='s' tags='shield small component'/>"
+                                         "<connection name='joint' tags='turret small'><offset><position z='5'/></offset></connection>"
+                                         "</connections></component></components>"}});
+    auto ix = x4::AssetIndex::load(*g.fs);
+    x4::ModelOptions o;
+    o.connected = true;
+    o.equip = {{"con_t2", "turret_macro"}};
+    auto m = x4::load_model(*g.fs, ix, "ship_macro", o);
+    CHECK(g.at(m, "con_t2") && std::abs(g.at(m, "con_t2")->world.pos[2] + 5) < 1e-4f);  // by the turret's joint, not by its shield's
+    const auto s = x4::equipment_slots(*g.fs, ix, "turret_macro");  // the joint is no slot, the shield's place is one
+    CHECK(s.slots.size() == 1 && s.slots[0].kind == "shield");
+    o.equip = {{"con_big", "turret_macro"}};
+    CHECK_THROWS(x4::load_model(*g.fs, ix, "ship_macro", o));
+}
+
 // places that are not saved yet stand in the model like those of the file
 TEST(equipment_own_places) {
     ShipGame g("<loadouts><loadout id='default'>" + kEngine + "</loadout></loadouts>", "");

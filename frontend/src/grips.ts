@@ -9,6 +9,7 @@ export class Grips {
   private move: TransformControls;
   private turn: TransformControls;
   private object: Object3D | null = null;
+  private still = false;
 
   // changed: draw again; dragged: the object stands or faces elsewhere; held: a grip is taken (true) or let go
   constructor(camera: Camera, private dom: HTMLElement, on: { changed: () => void; dragged: (turned: boolean) => void; held: (on: boolean, turned: boolean) => void }) {
@@ -39,13 +40,17 @@ export class Grips {
   // the grip under the mouse: "move X", "turn Y" ...
   get over(): string | null { return this.move.axis ? `move ${this.move.axis}` : this.turn.axis ? `turn ${this.turn.axis}` : null; }
 
-  hold(object: Object3D | null) {
+  // still: it has no direction, only a place
+  hold(object: Object3D | null, still = false) {
     this.object = object;
+    this.still = still;
     if (!object) this.move.detach(), this.turn.detach();
     else {
-      this.turn.attach(object);
+      if (still) this.turn.detach();
+      else this.turn.attach(object);
       this.move.attach(object);
-      if (this.dragging) this.show(this.move.dragging ? this.move : this.turn);
+      if (!this.dragging) this.show(null);
+      else this.show(this.move.dragging ? this.move : this.turn);
     }
   }
   dispose() {
@@ -79,14 +84,14 @@ export class Grips {
   }
   private show(only: TransformControls | null) {
     this.move.getHelper().visible = !!this.object && (!only || only === this.move);
-    this.turn.getHelper().visible = !!this.object && (!only || only === this.turn);
+    this.turn.getHelper().visible = !!this.object && !this.still && (!only || only === this.turn);
   }
   private choose = (e: PointerEvent) => {
     if (!this.object || this.dragging) return;
     const r = this.dom.getBoundingClientRect();
     const at: Vector2Like = { x: ((e.clientX - r.left) / r.width) * 2 - 1, y: 1 - ((e.clientY - r.top) / r.height) * 2 };
     (this.move as unknown as { pointerHover(p: Vector2Like): void }).pointerHover(at);
-    this.turn.enabled = !this.move.axis;
+    this.turn.enabled = !this.move.axis && !this.still;
     if (this.move.axis) this.turn.axis = null;
   };
 }

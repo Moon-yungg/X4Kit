@@ -82,7 +82,7 @@ export function TaskSettings({ section, value, game, dirty, onChange }: WidgetPr
             <div className="form-control">
               <Control setting={s} value={r.value?.text ?? ""} label={label} onChange={change} />
               {order && !s && <span className="form-warning">{t("This task has no such setting.")}</span>}
-              {old && !sameValue(old.value, r.value) && <IconButton icon={Glyph.Reset} label={t("Back to the game's value: %1", old.value.text)} onClick={() => change(old.value.text)} />}
+              {old && !sameValue(old.value, r.value) && <IconButton icon={Glyph.Reset} label={t("Back to the original: %1", old.value.text)} onClick={() => change(old.value.text)} />}
               <IconButton icon={Glyph.Cancel} label={t("Remove %1", label)} onClick={() => set(rows.filter((_, k) => k !== i))} />
             </div>
           </div>

@@ -116,6 +116,7 @@ TEST(index_matching_case_duplicates_patterns) {
     CHECK_EQ(r.duplicates[0].key, std::string("pier_arg_harbor_02_macro"));
     CHECK(r.duplicates[0].same_path);  // doubled backslashes normalize away
     CHECK(!r.duplicates[1].same_path);
+    CHECK(r.duplicates[1].entries.back() == t.resolve(r.duplicates[1].key)->entry);  // (the winner stands last)
     CHECK_EQ(r.wildcards, std::size_t(6));
     // existing: zones, dlc4_zones, basegame_map_* (a file matches), both pier entries
     CHECK_EQ(r.dangling.size(), std::size_t(13 - 5));

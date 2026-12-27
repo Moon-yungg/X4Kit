@@ -297,7 +297,7 @@ void print_shell(const x4::ShipTemplate& t) {
                                  z.box.max[0] - z.box.min[0], z.box.max[1] - z.box.min[1], z.box.max[2] - z.box.min[2]);
 }
 
-// --kind ship|module|weapon|cockpit; without it `otherwise`
+// --kind ship|module|weapon|cockpit|pad; without it `otherwise`
 x4::OwnKind kind_option(const CommandLine& a, x4::OwnKind otherwise) { return a.has("kind") ? x4::parse_own_kind(a.get("kind")) : otherwise; }
 
 void print_fit(const x4::ShipFit& fit, const x4::ShipTemplate& like) {
@@ -390,6 +390,8 @@ x4::ShipImportOptions import_options(const CommandLine& a, const std::string& id
         o.shell[p.substr(0, eq)] = x4::parse_shell_fate(p.substr(eq + 1));
     }
     o.cockpit = a.has("keep-cockpit");
+    o.bare = a.has("bare"), o.invisible = a.has("invisible"), o.size = a.get("size");
+    if (!o.size.empty() && ((o.size != "s" && o.size != "m") || !(o.bare || o.invisible))) throw x4::Error("--size s|m is for a landing pad with --bare or --invisible");
     o.ships = option_values(a, "for");
     return o;
 }
@@ -451,7 +453,7 @@ int cmd_ship(const CommandLine& a, const x4::GameFsOptions& options) {
     if (sub == "export" && a.pos.size() > 2) {
         if (!a.has("o")) throw x4::Error("usage: ship export <ware|macro> -o out.glb");
         auto v = open_views(options, false);
-        const auto g = x4::export_ship(*v.with, *v.index, a.pos[2], kind_option(a, x4::own_kind_of(*v.with, *v.index, a.pos[2])), x4::own_cockpits(v.folder));
+        const auto g = x4::export_ship(*v.with, *v.index, a.pos[2], kind_option(a, x4::own_kind_of(*v.with, *v.index, a.pos[2])), x4::own_cockpits(v.folder), a.has("bare"));
         const auto bytes = x4::write_glb(g);
         x4::write_file(x4::utf8_path(a.get("o")), bytes);
         std::size_t points = 0;
@@ -475,16 +477,18 @@ int cmd_ship(const CommandLine& a, const x4::GameFsOptions& options) {
         std::cout << "removed " << a.pos[2] << "\n";
         return 0;
     }
-    if (sub == "import" && a.pos.size() > 2) {
+    if (sub == "import" && (a.pos.size() > 2 || a.has("invisible"))) {
         if (!a.has("as") || !a.has("like")) throw x4::Error("usage: ship import <model> --project <mod> --as <id> --like <ship, module or weapon ware, bridge or room macro> [--forward +z] [--up +y] ...");
         auto v = open_views(options, !a.has("dry-run"));
         auto o = import_options(a, a.get("as"));
-        const auto file = x4::utf8_path(a.pos[2]);
+        if (o.invisible && a.pos.size() > 2) throw x4::Error("an invisible pad takes no model");
+        const auto file = x4::utf8_path(o.invisible ? "" : a.pos[2]);
         const auto t0 = std::chrono::steady_clock::now();
         x4::SceneOptions so;
         so.allow_outside = o.allow_outside, so.clips = true;
-        const auto model = x4::read_scene(file, so);
-        const auto like = x4::read_ship_template(*v.with, *v.index, o.like, kind_option(a, x4::own_kind_of(*v.with, *v.index, o.like)), x4::own_cockpits(v.folder));
+        const auto model = o.invisible ? x4::GltfFile() : x4::read_scene(file, so);
+        const auto like = x4::pad_template(x4::read_ship_template(*v.with, *v.index, o.like, kind_option(a, x4::own_kind_of(*v.with, *v.index, o.like)), x4::own_cockpits(v.folder)), o);
+        if ((o.bare || o.invisible) && like.kind != x4::OwnKind::Pad) throw x4::Error("--bare and --invisible are for landing pads");
         if (!o.bullet.empty()) x4::weapon_bullet(*v.with, *v.index, o.bullet, like);  // (fails before the work starts)
         for (auto& [piece, part] : o.pieces)
             if (like.around && like.kind == x4::OwnKind::Module) {
@@ -505,14 +509,16 @@ int cmd_ship(const CommandLine& a, const x4::GameFsOptions& options) {
         std::cerr << "\n";
         x4::ProjectShip notes;
         notes.id = o.id, notes.ware = files.ware, notes.like = like.ware, notes.options = asked, notes.triangles = fit.triangles;
-        std::error_code ec;
-        notes.source = std::filesystem::absolute(file, ec).u8string() | std::ranges::to<std::string>();
-        notes.source_size = std::filesystem::file_size(file, ec);
-        notes.source_time = std::filesystem::last_write_time(file, ec).time_since_epoch().count();
+        if (!o.invisible) {
+            std::error_code ec;
+            notes.source = std::filesystem::absolute(file, ec).u8string() | std::ranges::to<std::string>();
+            notes.source_size = std::filesystem::file_size(file, ec);
+            notes.source_time = std::filesystem::last_write_time(file, ec).time_since_epoch().count();
+        }
         for (auto& n : files.notes) std::cout << "note: " << n.str() << "\n";
         const auto written = x4::write_ship(*v.without, v.folder, files, notes);
         for (auto& w : written) std::cout << "  " << w << "\n";
-        std::cout << std::format("{} as {} ({}), {} files in {:.1f} s\n", a.pos[2], files.ware, files.macro.empty() ? "a component" : files.macro, written.size(),
+        std::cout << std::format("{} as {} ({}), {} files in {:.1f} s\n", o.invisible ? "an invisible pad" : a.pos[2], files.ware, files.macro.empty() ? "a component" : files.macro, written.size(),
                                  std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
         return 0;
     }

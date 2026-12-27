@@ -6,12 +6,14 @@ import {
   MeshStandardMaterial, NeutralToneMapping, NoToneMapping, Object3D, PerspectiveCamera, PMREMGenerator, Quaternion, Raycaster, Scene, Sphere, SphereGeometry, Sprite, SpriteMaterial,
   Vector2, Vector3, WebGLRenderer, WebGLRenderTarget, type Material,
 } from "three";
+import { highestIn, type Space } from "./clearance";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { FlightLines, type Flight } from "./flightLines";
 import { Grips } from "./grips";
 import { FreeFlight } from "./freeFlight";
 import { Doors, doorMatrix, type MotionState, type PartDoor, type PartMotion } from "./doors";
@@ -216,7 +218,7 @@ class DarkSky extends Scene {
   }
 }
 
-function ringOf(colour: Color): SpriteMaterial {
+function ringOf(colour: Color, label = ""): SpriteMaterial {
   const c = document.createElement("canvas"), g = c.getContext("2d")!;
   c.width = c.height = 64;
   const circle = (radius: number, width: number, of: Color) => {
@@ -228,15 +230,19 @@ function ringOf(colour: Color): SpriteMaterial {
   };
   circle(22, 14, cssColor("--model-background"));
   circle(22, 7, colour);
-  circle(3, 7, colour);
+  if (label) {
+    g.beginPath(), g.arc(32, 32, 20, 0, Math.PI * 2), g.fillStyle = `#${cssColor("--model-background").getHexString()}`, g.fill();
+    g.fillStyle = `#${colour.getHexString()}`, g.font = `${label.length > 1 ? 24 : 30}px sans-serif`, g.textAlign = "center", g.textBaseline = "middle";
+    g.fillText(label, 32, 34);
+  } else circle(3, 7, colour);
   const map = new CanvasTexture(c);
   map.colorSpace = "srgb";
   return new SpriteMaterial({ map, sizeAttenuation: false, depthTest: false, depthWrite: false, toneMapped: false });
 }
 
 // a place that can be taken hold of; game space
-export interface Handle { name: string; at: [number, number, number]; turn: Quat }
-export interface Mark { name: string; at: [number, number, number]; on?: boolean }  // on: chosen along with the one in hand
+export interface Handle { name: string; at: [number, number, number]; turn: Quat; still?: boolean }  // still: moves, does not turn
+export interface Mark { name: string; at: [number, number, number]; on?: boolean; label?: string }  // on: chosen along with the one in hand
 
 export interface Stand { position: Vector3; target: Vector3; middle: Vector3; fov: number; pace: number; radius: number; spread: number }
 
@@ -450,24 +456,67 @@ export class ModelScene {
     }
   };
 
+  // how far the ship, without its `pads`, reaches into the space over a landing pad at that place, in metres; 0: it is clear
+  reachesInto(pads: ReadonlySet<string>, at: [number, number, number], turn: Quat, spaces: readonly Space[]): number {
+    const pad = new Matrix4().compose(new Vector3(at[0], at[1], -at[2]), new Quaternion(-turn[0], -turn[1], turn[2], turn[3]).normalize(), new Vector3(1, 1, 1)).invert();
+    const m = new Matrix4(), box = new Box3();
+    let top = 0;
+    for (const { part, mesh } of this.meshes.values()) {
+      if (startsHidden(part) || pads.has((part.slot ?? "").split("/")[0].toLowerCase())) continue;
+      mesh.updateMatrixWorld();
+      m.multiplyMatrices(pad, mesh.matrixWorld);
+      const { index } = mesh.geometry, from = mesh.geometry.getAttribute("position");
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+      box.copy(mesh.geometry.boundingBox!).applyMatrix4(m);
+      const near = spaces.filter((s) => box.max.x > s.at[0] - s.half[0] && box.min.x < s.at[0] + s.half[0] && -box.min.z > s.at[1] - s.half[1] && -box.max.z < s.at[1] + s.half[1] && box.max.y > top && box.min.y < s.height);
+      if (!near.length) continue;
+      // (a large ship has a million corners: plain numbers, each asked for once)
+      const e = m.elements, seen = new Float32Array(from.count * 3);
+      for (let i = 0, k = 0; i < from.count; ++i, k += 3) {
+        const x = from.getX(i), y = from.getY(i), z = from.getZ(i);
+        seen[k] = e[0] * x + e[4] * y + e[8] * z + e[12], seen[k + 1] = e[1] * x + e[5] * y + e[9] * z + e[13], seen[k + 2] = -(e[2] * x + e[6] * y + e[10] * z + e[14]);
+      }
+      for (const g of part.groups.filter((g) => g.count && !g.effect))
+        for (const s of near) top = Math.max(top, highestIn(seen, index?.array ?? null, g.first, g.count, s));
+    }
+    return top;
+  }
+
   // places marked with a ring, seen through the hull; a click chooses one, with Ctrl one more
   onMark: ((name: string, more: boolean) => void) | null = null;
   private marks: readonly Mark[] = [];
   private rings: Sprite[] = [];
+  private labels: SpriteMaterial[] = [];
   private ring: { off: SpriteMaterial; on: SpriteMaterial } | null = null;
   setMarks(marks: readonly Mark[]) {
     if (marks === this.marks) return;
     this.marks = marks;
     this.scene.remove(...this.rings);
     if (marks.length) this.ring ??= { off: ringOf(cssColor("--model-mark")), on: ringOf(cssColor("--model-chosen")) };
-    this.rings = marks.map(({ at, on }) => {
-      const s = new Sprite(on ? this.ring!.on : this.ring!.off);
+    for (const m of this.labels) m.map?.dispose(), m.dispose();
+    this.labels = [];
+    this.rings = marks.map(({ at, on, label }) => {
+      const own = label ? ringOf(cssColor(on ? "--model-chosen" : "--model-mark"), label) : null;
+      if (own) this.labels.push(own);
+      const s = new Sprite(own ?? (on ? this.ring!.on : this.ring!.off));
       s.position.set(at[0], at[1], -at[2]);
       s.scale.setScalar(0.045);
       s.renderOrder = 20;
       return s;
     });
     this.scene.add(...this.rings);
+    this.draw();
+  }
+
+  // the ways to and from landing pads
+  private flights: readonly Flight[] = [];
+  private flightLines: FlightLines | null = null;
+  setFlights(flights: readonly Flight[]) {
+    if (flights === this.flights) return;
+    this.flights = flights;
+    if (this.flightLines) this.scene.remove(this.flightLines), this.flightLines.dispose();
+    this.flightLines = flights.length ? new FlightLines(flights, { arrival: cssColor("--model-arrival"), departure: cssColor("--model-departure"), path: cssColor("--model-path"), pad: cssColor("--model-mark"), chosen: cssColor("--model-chosen") }) : null;
+    if (this.flightLines) this.scene.add(this.flightLines);
     this.draw();
   }
 
@@ -511,7 +560,7 @@ export class ModelScene {
       this.held3d.quaternion.set(-handle.turn[0], -handle.turn[1], handle.turn[2], handle.turn[3]).normalize();
       this.held3d.updateMatrixWorld();
     }
-    this.grips.hold(handle && this.held3d);
+    this.grips.hold(handle && this.held3d, handle?.still);
     this.draw();
   }
   private grip(): { at: [number, number, number]; turn: Quat } {
@@ -860,6 +909,7 @@ export class ModelScene {
     this.placeSun();
     const b = new Box3();
     for (const { part, mesh } of this.meshes.values()) if (mesh.visible) b.union(extent(part, this.light.visible));
+    if (!b.isEmpty() && !reset) for (const { points } of this.flights) for (const [x, y, z] of points) b.expandByPoint(new Vector3(x, y, -z));
     if (b.isEmpty()) return;
     const s = b.getBoundingSphere(new Sphere());
     this.radius = Math.max(s.radius, 1e-3);

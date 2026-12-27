@@ -46,9 +46,10 @@ constexpr std::size_t kMaxNames = 1000;  // macros of one file, search hits
 
 // what a game view's files say once for every model: read on first use, dropped with the view
 struct Shared {
-    std::once_flag materials_once, equipment_once;
+    std::once_flag materials_once, equipment_once, pads_once;
     x4::MaterialLibrary materials;
     std::vector<x4::Equipment> equipment;    // x4::load_equipment
+    std::vector<x4::LandingPad> pads;        // x4::load_pads
 };
 
 std::shared_ptr<Shared> shared_of(const std::shared_ptr<const x4::GameFs>& game) {
@@ -829,6 +830,19 @@ json equipment_request(const ModelContext& ctx) {
     return r;
 }
 
+// the landing pads a ship can be given: those of the game's and the mods' ships
+json pads_request(const ModelContext& ctx) {
+    json r = json::array();
+    auto shared = shared_of(ctx.game);
+    std::call_once(shared->pads_once, [&] { shared->pads = x4::load_pads(*ctx.game, *ctx.index); });
+    for (auto& p : shared->pads) {
+        json bays = json::array();
+        for (auto& b : p.bays) bays.push_back({{"size", b.size}, {"at", b.at}, {"from", b.from}, {"leave", b.leave}, {"points", b.points}, {"group", b.group}, {"turn", b.frame.rot}, {"across", std::abs(b.frame.rotate({0, 0, 1})[0]) > 0.7f}});
+        r.push_back({{"macro", p.macro}, {"bays", std::move(bays)}, {"seen", p.seen}, {"joint", {{"at", p.joint.pos}, {"turn", p.joint.rot}}}, {"paths", p.paths}, {"groups", p.groups}, {"own", p.own}, {"bare", p.bare}, {"title", p.title.empty() ? "" : ctx.resolve_text(p.title)}, {"ships", p.ships}, {"shipMacro", p.ship}, {"ship", p.name.empty() ? p.ship : ctx.resolve_text(p.name)}});
+    }
+    return r;
+}
+
 // --- what flight and fire are worked out from (frontend/src/play.ts)
 
 // a macro's own element and class; null when there is none
@@ -1074,6 +1088,7 @@ json handle_model(const ModelContext& ctx, const std::string& method, const json
     if (method == "model.textures") return textures_request(ctx, params);
     if (method == "model.slots") return slots_request(ctx, params);
     if (method == "model.equipment") return equipment_request(ctx);
+    if (method == "model.pads") return pads_request(ctx);
     if (method == "model.play") return play_request(ctx, params);
     if (method == "model.search") return search_request(ctx, params);
     throw x4::Error("unknown method " + method);

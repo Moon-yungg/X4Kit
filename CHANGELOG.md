@@ -3,6 +3,32 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.17]
+
+- **Landing pads on any ship:** "Add a landing pad" on a ship's page, choose the size, click the spot on the hull. Move, turn and mirror it like
+  the places for equipment, and choose what it looks like. A ship without a hangar gets one along with it. X4Kit warns where the ship stands in
+  the way of those that land. Small ships work as carriers, too: X4Kit then also adjusts the game's two docking orders in your mod.
+  Tried in the game with pads for S ships on a fighter and a destroyer; pads for M ships are untested, so tell me how it goes.
+- **How ships come to a landing pad and leave it:** choose a pad and drag its approach and departure point in the 3D view, or give it a flight path with
+  numbered points you can insert, move and remove. It applies to this ship only or to all ships with that pad, and one click brings the original back.
+  Pads with several landing places work, too: change one place or all of them at once, on the ship's page or, for all ships, on the page of the pad.
+  Not tried in the running game yet, so tell me how it goes.
+- **Landing pads of your own:** the new category "Landing pads" under "Ships and equipment" shows all pads in 3D, with their landing places, approach and departure points
+  and a ship of your choice standing on them.
+  Build one with your own 3D model (GLB, FBX, OBJ) round the game's platform or instead of it, or an invisible one for an opening in the hull, for ships of
+  size S or M. Save a pad of the game as a 3D model, work on yours in Blender and see every save at once. Not tried in the running game yet, so tell me how it goes.
+- Landing pads are chosen in a window with a 3D preview. Some pads of other mods are invisible, because the hull itself has the opening: those are marked,
+  and a frame shows where ships stand.
+- The side buttons of the mouse go back and forward through the tabs, as in a browser.
+- How many S and M ships fit inside a carrier, destroyer or any other ship with a hangar can be set on its page, under "Hull and crew".
+  Only that ship changes, although the game shares one hangar among many. 0 means no limit. Not tried in the running game yet, so tell me how it goes.
+- Engines, turrets, shields and weapons that a mod wrote without the word "component" can now be chosen on its ships, too: with the Star Wars
+  mod nearly every engine was missing, so the list of engines stayed empty.
+- Command line: `shapes` names the collision shapes for X4 8.00 and also reads installed mods with catalogs, one or a whole folder of them ("shapes <game>/extensions"):
+  X4 9.00 can crash on those. `verify` and `check` no longer call new files under another extension's path "patches without a base file", and `macro --check` marks
+  the right one of two entries with the same name. Thanks to Torsten for the report.
+- What a changed value was is now marked "Original" instead of "In the game".
+
 ## [0.9.16]
 
 - **X4 9.00 crashed on ships, station modules, weapons and rooms with models of your own** made with X4Kit: 9.00 stores collision

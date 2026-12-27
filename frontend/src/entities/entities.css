@@ -220,11 +220,19 @@
 .mounts-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-8); }
 .fold-title { display: flex; align-items: center; gap: var(--space-8); min-height: var(--height-field); cursor: pointer; }
 .fold-title > .form-note { margin: 0; }
+.fold-help { color: var(--text-dim); cursor: help; }
 .mounts-lists { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--space-8) var(--space-16); align-items: start; max-height: var(--mounts-height); overflow: auto; }
 /* asked for a spot: what to put there */
 .mounts-add { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); padding: var(--space-8); margin-top: var(--space-8); border-radius: var(--radius-card); background: var(--raised); }
 .mount-group { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); padding: 0 var(--space-8) var(--space-8); }
 .mount-oversized { display: inline-flex; align-items: center; gap: var(--space-4); padding: 1px 8px; border-radius: var(--radius-full); font-size: var(--font-11); color: var(--warning); background: var(--warning-soft); white-space: nowrap; }
+.pad-hint { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); margin: var(--space-4) 0; padding: var(--space-4) var(--space-8); border-radius: var(--radius-card); color: var(--warning); background: var(--warning-soft); }
+[data-pads] .mounts-lists { max-height: none; }
+[data-pads] [data-mount]:has(.mount-angles) { grid-column: 1 / -1; }
+.pad-ways { max-width: 520px; display: flex; flex-direction: column; gap: var(--space-2); padding: 0 var(--space-8) var(--space-8); }
+.pad-ways > .mount-group, .pad-ways > .form-note { padding: var(--space-4) 0 0; margin: 0; }
+.pad-sign { display: inline-block; width: 20px; color: var(--text-dim); }
+.equipment-pick.pad-pick { width: auto; }
 .mount-changed > span:first-child { color: var(--accent); }
 .mount-angles { display: flex; flex-wrap: wrap; gap: var(--space-8); padding: var(--space-4) var(--space-8) var(--space-8); }
 .mount-angles label { display: grid; grid-template-columns: var(--angle-field) auto; align-items: center; gap: 0 var(--space-4); }

@@ -10,9 +10,11 @@ import { plainText } from "../ui/GameText";
 import { gameLanguage, t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { Button, Checkbox, cx, formatDecimal, IconButton, NumberField, Select, Skeleton } from "../ui";
-import { alignedWith, groupsFor, isOwnPlace, kOwnPlace, grouped, likePlaces, membersOf, mountKind, mountSize, needsGroup, offersFor, oversized, partnerOf, placedTogether, placesAt, sizesFor, takes, taking, type Gear, type MountKind, type Offer, type Point } from "./mountRows";
+import { alignedWith, groupsFor, isOwnPlace, kOwnPlace, grouped, likePlaces, membersOf, mountKind, mountSize, needsGroup, offersFor, oversized, partnerOf, placed, placedTogether, placesAt, sizesFor, takes, taking, type Gear, type MountKind, type Offer, type Point } from "./mountRows";
 import { FoldHead, useFold } from "./Fold";
 import { Motions, useMotions } from "./Motions";
+import { addedAt, Pads, usePads, type Docks } from "./Pads";
+import { canPoint, flightsOf, forAll, isOwnPad, movedPoint, padAt, pointAt, pointName, spotsOn, withWays, type PointKey } from "./padRows";
 import { sameValue, textValue, type Row, type Value } from "./model";
 import "../ships/ships.css";
 
@@ -26,6 +28,7 @@ const shown = (r: Row) => readAngles(r.turn?.text).map((v) => `${formatDecimal(v
 const turnsOf = (rows: Row[]): Turns => new Map(rows.map((r) => [nameOf(r).toLowerCase(), { at: placeOf(r), turn: rotationOf(readAngles(r.turn?.text)) }]));
 const kStand = ["x", "y", "z", "turn"] as const;  // where a place is and how it faces
 const kNone: ReadonlySet<string> = new Set();
+const kStraight: Quat = [0, 0, 0, 1];
 const placeOf = (r: Row): [number, number, number] => [number(r.x), number(r.y), number(r.z)];
 
 export function AngleFields({ value, onChange }: { value: Angles; onChange: (next: Angles) => void }) {
@@ -106,7 +109,7 @@ const TooLarge = ({ size }: { size: string }) => (
   </span>
 );
 
-export function ShipView({ id, macro, group, value, game, onChange, play, motions }: {
+export function ShipView({ id, macro, group, value, game, onChange, play, motions, docks }: {
   id: string;
   macro: string;
   group?: string;  // the ship's size, "Large (L)"
@@ -115,12 +118,14 @@ export function ShipView({ id, macro, group, value, game, onChange, play, motion
   onChange: (v: Value) => void;
   play?: PlayValues | null;
   motions?: { value: Value; game?: Value; onChange: (v: Value) => void };  // the movements of its parts
+  docks?: Docks;  // its landing pads
 }) {
   const moving = useMotions(id, motions?.value);
   const rows = useMemo(() => value.rows ?? [], [value]);
   const [selected, setSelected] = useState("");
   const [also, setAlso] = useState(kNone);  // chosen along with it: they turn together
   const select = (name: string, more = false) => {
+    if (name) pads.setSelected("");  // one pair of grips
     if (!more || !selected) return void (setSelected(name), setAlso(kNone));
     const next = new Set(also);
     if (name !== selected) {
@@ -143,16 +148,21 @@ export function ShipView({ id, macro, group, value, game, onChange, play, motion
   }, [macro]);
   const labels = slotLabels(rows.map((r) => ({ name: nameOf(r), kind: mountKind(r), size: mountSize(r) })));
   const groups = kinds.map((k) => [k, byLabel(rows.filter((r) => mountKind(r) === k).map((row) => ({ name: nameOf(row), row })), labels)] as const).filter(([, l]) => l.length);
-  const turns = useMemo(() => turnsOf(rows), [rows]);
+  const pads = usePads(id, docks, both);
+  const padRows = pads.rows, pad = pads.chosen;
+  const turns = useMemo(() => turnsOf([...rows, ...padRows]), [rows, padRows]);
   const chosen = rows.find((r) => nameOf(r) === selected);
   // the view shows them as they are here, saved or not
-  const places = useMemo(() => rows.filter(isOwnPlace).map((r) => ({ name: nameOf(r), tags: r.tags?.text ?? "", group: r.group?.text ?? "", at: placeOf(r), turn: rotationOf(readAngles(r.turn?.text)) })), [rows]);
+  const places = useMemo(() => [...rows.filter(isOwnPlace), ...padRows.filter(isOwnPad)].map((r) => ({ name: nameOf(r), tags: isOwnPad(r) ? "dockarea" : (r.tags?.text ?? ""), group: r.group?.text ?? "", at: placeOf(r), turn: rotationOf(readAngles(r.turn?.text)) })), [rows, padRows]);
+  const lying = JSON.stringify(padRows.filter(isOwnPad).map((r) => [nameOf(r), r.macro?.text ?? ""]));
+  const onPads = useMemo(() => Object.fromEntries(JSON.parse(lying) as [string, string][]), [lying]);  // (moving one reads nothing again)
   // "Add a place": the next click on the hull puts it there
   const [unfolded, setUnfolded] = useFold("mounts");
   const shownPlaces = unfolded || !!selected;  // one chosen in the 3D view shows its fields
   const [adding, setAdding] = useState<{ kind: MountKind; size: string } | null>(null);
-  const latest = useRef({ rows, value, both, gear, onChange });
-  latest.current = { rows, value, both, gear, onChange };
+  const latest = useRef({ rows, value, both, gear, onChange, pads });
+  latest.current = { rows, value, both, gear, onChange, pads };
+  const padSpot = useMemo(() => pads.adding && ((at: Point) => addedAt(latest.current.pads, at)), [pads.adding]);
   const onSpot = useMemo(() => adding && ((at: Point, normal: Point) => {
     const now = latest.current, made = placesAt(adding.kind, adding.size, now.rows, { at, normal }, now.both, now.gear);
     now.onChange({ ...now.value, rows: [...now.rows, ...made] });
@@ -166,6 +176,7 @@ export function ShipView({ id, macro, group, value, game, onChange, play, motion
     if (selected.startsWith(kOwnPlace)) list.current?.querySelector(`[data-mount="${CSS.escape(selected)}"]`)?.scrollIntoView({ block: "nearest" });
   }, [selected]);
   const add = (kind: MountKind, size?: string) => {
+    pads.setAdding(null);
     const sizes = sizesFor(kind, rows, gear);
     setAdding({ kind, size: size ?? (sizes.find((s) => rows.some((r) => mountKind(r) === kind && mountSize(r) === s)) ?? sizes[0] ?? "medium") });
   };
@@ -175,10 +186,25 @@ export function ShipView({ id, macro, group, value, game, onChange, play, motion
     onChange({ ...value, rows: rows.filter((x) => x !== r) });
     if (selected === nameOf(r)) select("");
   };
-  const mount = useMemo(() => (chosen ? { name: nameOf(chosen), at: placeOf(chosen), turn: rotationOf(readAngles(chosen.turn?.text)) } : null), [chosen]);
+  const held = pad ?? chosen;
+  const padLook = useMemo(() => (pad ? padAt(pad, pads.pads) : undefined), [pad, pads.pads]);
+  const wayed = canPoint(padLook) ? padLook : undefined;
+  const bay = pads.hold.of(wayed);
+  const spots = useMemo(() => (pad && wayed ? spotsOn(pad, wayed, bay).map((s) => ({ ...s, name: pointName(nameOf(pad), s.key) })) : []), [pad, wayed, bay]);
+  const spotHeld = spots.find((s) => s.key === pads.hold.point);
+  const waysFor = (list: Row[]) => list.flatMap((r) => {
+    const look = padAt(r, pads.pads), on = nameOf(r) === pads.selected;
+    return look && (on || isOwnPad(r)) ? flightsOf(r, look, on, on ? bay : -1) : [];
+  });
+  const flights = useMemo(() => waysFor(padRows), [padRows, pads.pads, pads.selected, bay]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const movedSpot = (key: PointKey, at: Point) => withWays(padRows, pad!, wayed!, movedPoint(pad!, wayed!, key, at, pads.hold.all), forAll(pad!), both);
+  const mount = useMemo(() => (spotHeld ? { name: spotHeld.name, at: spotHeld.at as [number, number, number], turn: kStraight, still: true } : held ? { name: nameOf(held), at: placeOf(held), turn: rotationOf(readAngles(held.turn?.text)) } : null), [held, spotHeld]);
   // one's own places always, the game's of the same kind once one is chosen
-  const marks = useMemo<Mark[]>(() => rows.filter((r) => nameOf(r) !== selected && (isOwnPlace(r) || (chosen && mountKind(r) === mountKind(chosen))))
-    .map((r) => ({ name: nameOf(r), at: placeOf(r), on: also.has(nameOf(r)) })), [rows, selected, chosen, also]);
+  const marks = useMemo<Mark[]>(() => [...padRows.filter((r) => (r !== pad || spotHeld) && (pad || isOwnPad(r))), ...rows.filter((r) => nameOf(r) !== selected && (isOwnPlace(r) || (chosen && mountKind(r) === mountKind(chosen))))]
+    .map((r): Mark => ({ name: nameOf(r), at: placeOf(r), on: also.has(nameOf(r)) })).concat(spots.filter((s) => s !== spotHeld).map(({ name, at, label }) => ({ name, at: at as [number, number, number], label }))), [rows, selected, chosen, also, padRows, pad, spots, spotHeld]);
+  const isPad = (name: string) => padRows.some((r) => nameOf(r) === name);
+  const choose = (name: string, more: boolean) => (pointAt(name) ? pads.hold.take(pointAt(name)![1]) : isPad(name) ? (select(""), pads.setSelected(name)) : select(name, more));
+  const movedPad = (name: string, to: { at?: Point; turn?: Quat }) => placed(padRows, padRows.find((r) => nameOf(r) === name)!, { at: to.at, turn: to.turn && anglesOf(to.turn) }, both);
   const like = chosen ? likePlaces(rows, chosen) : [];
   const gameRow = (r: Row) => game?.rows?.find((g) => nameOf(g) === nameOf(r));
   const changed = (r: Row) => {
@@ -203,8 +229,12 @@ export function ShipView({ id, macro, group, value, game, onChange, play, motion
   };
   return (
     <>
-      <div className="entity-model entity-model-ship"><Suspense fallback={<Skeleton />}><ModelView name={macro} panel={false} mount={mount} turns={turns} play={play} onScene={moving.onScene} onSpot={onSpot} places={places} marks={marks} onChoose={select}
-        onPlace={(name, to) => onChange({ ...value, rows: gripped(name, to) })} onDragged={(name, to) => turnsOf(gripped(name, to))} /></Suspense></div>
+      <div className="entity-model entity-model-ship"><Suspense fallback={<Skeleton />}><ModelView name={macro} panel={false} mount={mount} turns={turns} play={play} onScene={moving.onScene} onSpot={padSpot ?? onSpot} places={places} pads={onPads} marks={marks} flights={flights} onChoose={choose}
+        onPlace={(name, to) => (pointAt(name) ? to.at && pads.put(movedSpot(pointAt(name)![1], to.at)) : isPad(name) ? pads.put(movedPad(name, to)) : onChange({ ...value, rows: gripped(name, to) }))} onDragged={(name, to) => {
+          const key = pointAt(name)?.[1], next = key ? (to.at ? movedSpot(key, to.at) : padRows) : isPad(name) ? movedPad(name, to) : null;
+          if (next) moving.scene?.setFlights(waysFor(next));  // (the lines go along)
+          return turnsOf(next ? [...rows, ...next] : [...gripped(name, to), ...padRows]);
+        }} /></Suspense></div>
       {motions && <Motions {...motions} scene={moving.scene} error={moving.error} />}
       {groups.length > 0 && (
         <div className="mounts">
@@ -285,6 +315,7 @@ export function ShipView({ id, macro, group, value, game, onChange, play, motion
           </>}
         </div>
       )}
+      <Pads state={pads} scene={moving.scene} onAdd={() => (select(""), setAdding(null))} />
     </>
   );
 }

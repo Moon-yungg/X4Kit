@@ -17,7 +17,7 @@ import { MissionNavigator } from "./missions/MissionNavigator";
 import { ScriptNavigator } from "./scripts/ScriptNavigator";
 import { Glyph, glyph } from "./icons";
 import { CommandPalette, openPalette } from "./shell/CommandPalette";
-import { installKeys, registerCommands } from "./shell/commands";
+import { installSideButtons, installKeys, registerCommands } from "./shell/commands";
 import { activeDocument, CloseDialog, documentComponents, fail, requestClose, saveAll, saveDocument, tabComponents } from "./shell/documents";
 import { ContactDialog, showContact } from "./shell/Contact";
 import { answerAi, useAiWorking } from "./shell/mcp";
@@ -28,7 +28,7 @@ import { ModNavigator } from "./shell/ModView";
 import { keepTabs } from "./shell/session";
 import { UpdateNotice, useUpdateLook } from "./shell/updates";
 import { useSettings } from "./settings";
-import { areas, openDocument, selectArea, setDock, setWorkbench, useWorkbench, workbench } from "./shell/workbench";
+import { areas, openDocument, selectArea, setDock, setWorkbench, useWorkbench, workbench, stepTab } from "./shell/workbench";
 import { useViewState } from "./services/viewState";
 import { Banner, Button, cx, SidePane, Spinner, Tabs, toast, ToastHost } from "./ui";
 
@@ -50,6 +50,7 @@ registerCommands([
   { id: "importModule", label: "Import a station module", glyph: Glyph.Factory, run: () => openDocument("newmodule:new") },
   { id: "importWeapon", label: "Import a weapon", glyph: Glyph.Import, run: () => openDocument("newweapon:new") },
   { id: "importCockpit", label: "Import a cockpit, bridge or room", glyph: Glyph.Import, run: () => openDocument("newcockpit:new") },
+  { id: "newPad", label: "New landing pad", glyph: Glyph.Import, run: () => openDocument("newpad:new") },
   { id: "interiors", label: "Look at cockpits and rooms", glyph: Glyph.Eye, run: () => openDocument("interiors") },
   { id: "newMod", label: "New mod", glyph: Glyph.Add, run: () => void newMod() },
   { id: "openMod", label: "Open mod", glyph: Glyph.Folder, run: () => void openMod().catch(fail) },
@@ -173,7 +174,8 @@ export function App() {
   useEffect(() => answerAi(Object.keys(documentComponents)), []);
   useEffect(() => {
     void loadGame();
-    return installKeys();
+    const keys = installKeys(), side = installSideButtons(stepTab);
+    return () => (keys(), side());
   }, []);
   // the mod open last time could not be opened again: said once
   const missing = game.notice?.missingProject, failed = game.notice?.failedProject;

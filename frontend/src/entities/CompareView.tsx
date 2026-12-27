@@ -302,7 +302,7 @@ function CompareTable({ kind }: { kind: Kind }) {
                     return (
                       <div key={key} role="gridcell" data-field={key} aria-readonly={!can}
                         className={cx("compare-cell", isNumber(c.field) && "compare-number", can && "compare-can", on && "compare-cursor", game && "compare-changed", key in changes && "compare-dirty")}
-                        title={game ? t("In the game: %1", shownValue(c.field, game) || "\u2013") : isNumber(c.field) ? undefined : shown || undefined}
+                        title={game ? t("Original: %1", shownValue(c.field, game) || "\u2013") : isNumber(c.field) ? undefined : shown || undefined}
                         onClick={() => {
                           if (edited) return;
                           setAt({ id, col: i + 1 });

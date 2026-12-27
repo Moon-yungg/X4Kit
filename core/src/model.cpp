@@ -168,13 +168,6 @@ std::set<std::string> words(std::string_view s) {
     return out;
 }
 
-// a component's own side of the joint: its one connection tagged "component"
-const ComponentDoc::Connection* component_connection(const ComponentDoc& c) {
-    for (auto& con : c.connections)
-        if (words(con.node.attribute("tags").as_string()).contains("component")) return &con;
-    return nullptr;
-}
-
 const char* tags_of(const ComponentDoc::Connection& c) { return c.node.attribute("tags").as_string(); }
 
 bool fits(const ComponentDoc::Connection& slot, const ComponentDoc::Connection& equipment) {
@@ -186,6 +179,27 @@ std::string slot_kind(const std::set<std::string>& tags) {
     for (auto k : {"engine", "weapon", "turret", "shield"})  // a thruster has no slot: <virtualmacros>, no model
         if (tags.contains(k)) return k;
     return {};
+}
+
+// what is mounted into a slot, by the class of its macro or component; the kind of slot it goes into
+std::string_view mounted_kind(std::string_view cls) {
+    static const std::map<std::string_view, std::string_view> kinds{
+        {"engine", "engine"}, {"weapon", "weapon"}, {"missilelauncher", "weapon"}, {"bomblauncher", "weapon"},
+        {"turret", "turret"}, {"missileturret", "turret"}, {"shieldgenerator", "shield"}};
+    const auto it = kinds.find(cls);
+    return it == kinds.end() ? std::string_view() : it->second;
+}
+
+// a component's own side of the joint. Equipment's is, as in the game (code, docs/formats/xmf.md), the first connection with the tag
+// of its kind: the game drops the word "component" when it reads the tags, and mods leave it out. Everything else, thrusters among
+// it, has one tagged "component"
+const ComponentDoc::Connection* component_connection(const ComponentDoc& c) {
+    if (const auto kind = mounted_kind(c.node.attribute("class").as_string()); !kind.empty())
+        for (auto& con : c.connections)
+            if (words(tags_of(con)).contains(std::string(kind))) return &con;
+    for (auto& con : c.connections)
+        if (words(tags_of(con)).contains("component")) return &con;
+    return nullptr;
 }
 
 constexpr int kMaxDepth = 8;               // attached macros inside attached macros; the game's L/XL ships nest 2 deep
@@ -228,6 +242,11 @@ struct Loader {
         return it->second.first.get();
     }
 
+    static bool own_place(std::string_view name) {
+        const auto n = normalize_path(name);
+        return n.starts_with(kOwnPlace) || n.starts_with(kOwnPad);
+    }
+
     // X4Kit's own places of the model are those asked for, instead of those in its file. Before anything points at its
     // connections
     void use_places(const std::string& name) {
@@ -235,10 +254,10 @@ struct Loader {
         if (!opt.places || it == components.end() || !it->second.first) return;
         if (opt.places->size() > 1000) throw Error("too many places");
         auto& c = *it->second.first;
-        std::erase_if(c.connections, [](auto& con) { return normalize_path(con.node.attribute("name").as_string()).starts_with(kOwnPlace); });
+        std::erase_if(c.connections, [](auto& con) { return own_place(con.node.attribute("name").as_string()); });
         c.own = std::make_shared<pugi::xml_document>();
         for (auto& p : *opt.places) {
-            if (!p.name.starts_with(kOwnPlace) || c.find(p.name)) throw Error("not a place of X4Kit's own, or there twice: " + p.name);
+            if (!own_place(p.name) || c.find(p.name)) throw Error("not a place of X4Kit's own, or there twice: " + p.name);
             Transform t{p.at, p.turn};
             float size = 0;
             for (float v : t.pos) if (!std::isfinite(v)) throw Error("bad position: " + p.name);
@@ -638,9 +657,40 @@ struct Loader {
             }
     }
 
+    // a ship on the pad `place` is part of: its "dockpos" meets the bay's
+    void land(const Transform& place, const std::string& name) {
+        auto& m = macro(name);
+        if (!m.found) throw Error(m.error);
+        std::string error;
+        auto* c = component(m.found->info.component, &error);
+        if (!m.found->info.cls.starts_with("ship_")) throw Error(name + " is no ship");
+        if (!c) throw Error(error);
+        const auto dock = std::ranges::find_if(c->connections, [](auto& con) { return words(tags_of(con)).contains("dockpos"); });
+        ModelAttachment a;
+        a.slot = kLandedShip, a.macro = name, a.component = m.found->info.component;
+        a.world = dock == c->connections.end() ? place : place * dock->world.inverse();
+        const Transform world = a.world;
+        const std::size_t before = model.parts.size();
+        model.attachments.push_back(a);
+        add_parts(*c, world, a.slot);
+        const auto gear = moves_of(*c);
+        for (std::size_t i = before; i < model.parts.size(); ++i)
+            if (const auto it = gear.find(normalize_path(model.parts[i].name)); it != gear.end())
+                for (auto& move : it->second)
+                    if (move.id == "landinggears" && !move.way.empty()) model.parts[i].world = world * move.way.back() * world.inverse() * model.parts[i].world;
+        model.attachments.back().parts = model.parts.size() - before;
+        connect(m, *c, world, a.slot, own_loadout(m, "default"), 1);
+    }
+
     void check_choices(const ComponentDoc& c) {
         for (auto& [con, name] : equip) {
             auto* s = c.find(con);
+            if (s && con.starts_with(kOwnPad)) {
+                auto& pad = macro(name);
+                if (!pad.found) throw Error(pad.error);
+                if (pad.found->info.cls != "dockarea") throw Error(name + " is no landing pad");
+                continue;
+            }
             if (!s || slot_kind(words(tags_of(*s))).empty())
                 throw Error(std::format("{} has no equipment slot {}", model.macro, con));
             if (name.empty()) continue;
@@ -670,7 +720,7 @@ struct Loader {
         for (auto& con : m.found->info.connections) {
             if (con.macro.empty()) continue;
             auto* s = c.find(con.ref);
-            if (depth == 0 && equip.contains(normalize_path(con.ref))) continue;
+            if (depth == 0 && (equip.contains(normalize_path(con.ref)) || (opt.places && normalize_path(con.ref).starts_with(kOwnPad)))) continue;
             used.insert(s);
             attach(s, base, where(con.ref), con.macro, con.connection, false, depth);
         }
@@ -744,8 +794,18 @@ Model load_model(const GameFs& fs, const AssetIndex& ix, std::string_view name, 
         if (!opt.equip.empty()) throw Error(std::format("{} takes no equipment: only a macro with its connected parts does", name));
         return std::move(l.model);
     }
+    std::string ship;
+    if (const auto it = l.equip.find(std::string(kLandedShip)); it != l.equip.end() && mac.found->info.cls == "dockarea") ship = it->second, l.equip.erase(it);
     l.check_choices(*c);
     l.connect(mac, *c, {}, {}, l.root_loadout(mac), 0);
+    if (!ship.empty() && (l.only.empty() || l.only.contains(std::string(kLandedShip)))) {
+        const auto pad = load_pad(fs, ix, name);
+        const std::string size = l.macro(ship).found ? "dock" + l.macro(ship).found->info.cls.substr(std::min<std::size_t>(4, l.macro(ship).found->info.cls.size())) : "";
+        bool any = false;
+        for (auto& bay : pad.bays)
+            if (bay.dock && words(bay.size).contains(size)) l.land(pad.joint * Transform{bay.at} * *bay.dock, ship), any = true;
+        if (!any) throw Error(std::format("{} has no landing place for {}", name, ship));
+    }
     return std::move(l.model);
 }
 
@@ -789,13 +849,12 @@ EquipmentSlots equipment_slots(const GameFs& fs, const AssetIndex& ix, std::stri
     EquipmentSlots out;
     out.macro = mac.found->info.name;
     // "component" marks an equipment's own side of the joint; the Star Wars mod writes it on its ships' slots too
-    static const std::set<std::string_view> equipment{"weapon", "missilelauncher", "turret", "missileturret", "shieldgenerator", "engine", "bomblauncher"};
-    const bool mounted = equipment.contains(mac.found->info.cls);
+    const auto* own_side = mounted_kind(mac.found->info.cls).empty() ? nullptr : component_connection(*c);
     for (auto& con : c->connections) {
         const auto tags = words(tags_of(con));
         EquipmentSlot s;
         s.kind = slot_kind(tags);
-        if (s.kind.empty() || (mounted && tags.contains("component"))) continue;
+        if (s.kind.empty() || &con == own_side) continue;
         s.name = con.node.attribute("name").as_string();
         s.tags = tags_of(con);
         for (auto size : {"extrasmall", "small", "medium", "large", "extralarge"})
@@ -848,8 +907,6 @@ TurningRange turning_range(const pugi::xml_node& component, const std::map<std::
 }
 
 std::vector<Equipment> load_equipment(const GameFs& fs, const AssetIndex& ix) {
-    static const std::set<std::string> classes = {"engine", "weapon", "turret", "shieldgenerator", "missilelauncher",
-                                                  "missileturret", "bomblauncher"};
     std::map<std::string, std::string> wares;  // macro (normalized) -> ware
     if (fs.find("libraries/wares.xml")) {
         auto doc = std::move(fs.merge_xml("libraries/wares.xml").doc);
@@ -872,16 +929,169 @@ std::vector<Equipment> load_equipment(const GameFs& fs, const AssetIndex& ix) {
         if (e.wildcard || (ware == wares.end() && e.path.find("assets/props/") == std::string::npos)) continue;
         if (!seen.insert(key).second) continue;
         auto& m = l.macro(e.name);
-        if (!m.found || !classes.contains(m.found->info.cls)) continue;
+        if (!m.found || mounted_kind(m.found->info.cls).empty()) continue;
         auto* c = l.component(m.found->info.component);
         auto* mate = c ? component_connection(*c) : nullptr;
-        if (!mate || slot_kind(words(tags_of(*mate))).empty()) continue;  // thrusters have no model and no slot
+        // without the tag of its kind the game finds no joint, so it fits nowhere: thrusters, and a "weapon" with a turret's tags
+        if (!mate || !words(tags_of(*mate)).contains(std::string(mounted_kind(m.found->info.cls)))) continue;
         auto range = turning_range(c->node);  // about where it is fixed
         for (std::size_t k = 0; k < 3; ++k) range.at[k] -= mate->world.pos[k];
         out.push_back({m.found->info.name, m.found->info.cls, m.found->info.ident_name.empty() ? m.found->info.ident_basename
                                                                                                : m.found->info.ident_name,
                        ware == wares.end() ? std::string() : ware->second, tags_of(*mate), range});
     }
+    return out;
+}
+
+std::string dockarea_joint(const GameFs& fs, const AssetIndex& ix, std::string_view macro) {
+    ModelOptions opt;
+    Loader l{fs, ix, opt};
+    auto& m = l.macro(std::string(macro));
+    if (!m.found || m.found->info.cls != "dockarea") return {};
+    auto* c = l.component(m.found->info.component);
+    auto* mate = c ? component_connection(*c) : nullptr;
+    return mate ? mate->node.attribute("name").as_string() : "";
+}
+
+std::string pad_original(std::string_view macro) {
+    const auto at = macro.find(kPadCopy);
+    return at == macro.npos || at == 0 ? std::string(macro) : std::string(macro.substr(0, at)) + "_macro";
+}
+
+// Whether a component draws anything one can make out; ends at the first such part, so most cost one small file
+static bool pad_drawn(Loader& l, const ComponentDoc& c) {
+    l.model = {};
+    l.add_parts(c, {}, {});
+    for (auto& p : l.model.parts) {
+        if (p.invisible || p.file.empty()) continue;
+        try {
+            const auto b = bounds(xmf_mesh(read_xmf(read_vfs(l.fs, p.file))));
+            for (int k = 0; k < 3; ++k)
+                if (!b.empty && b.max[k] - b.min[k] > 1) return true;
+        } catch (const Error&) {}  // (not readable: not drawn either)
+    }
+    return false;
+}
+
+std::vector<std::vector<pugi::xml_node>> dock_paths(const pugi::xml_node& component) {
+    std::vector<std::vector<pugi::xml_node>> out;
+    std::map<std::string, pugi::xml_node> all;
+    std::vector<pugi::xml_node> starts;
+    for (auto layer : component.child("layers").children("layer"))
+        for (auto w : layer.child("waypoints").children("waypoint")) {
+            const auto tags = words(w.attribute("tags").as_string());
+            if (!tags.contains("dockpath")) continue;
+            all.emplace(w.attribute("name").as_string(), w);
+            if (tags.contains("start")) starts.push_back(w);
+        }
+    for (auto w : starts) {
+        std::vector<pugi::xml_node> path;
+        for (std::set<std::string> been; w && path.size() < 200 && been.insert(w.attribute("name").as_string()).second;) {
+            path.push_back(w);
+            const auto next = all.find(w.child("links").child("link").attribute("ref").as_string());
+            w = next == all.end() ? pugi::xml_node() : next->second;
+        }
+        out.push_back(std::move(path));
+    }
+    return out;
+}
+
+std::vector<std::array<float, 3>> path_points(const std::vector<pugi::xml_node>& path) {
+    std::vector<std::array<float, 3>> out;
+    for (auto& w : path) out.push_back({w.attribute("x").as_float(), w.attribute("y").as_float(), w.attribute("z").as_float()});
+    return out;
+}
+
+static LandingPad read_pad(Loader& l, const std::string& macro, bool look) {
+    LandingPad p;
+    auto& m = l.macro(macro);
+    if (!m.found || m.found->info.cls != "dockarea") return p;
+    auto* c = l.component(m.found->info.component.substr(0, m.found->info.component.find(kPadCopy)));
+    auto* mate = c ? component_connection(*c) : nullptr;
+    if (!mate) return p;
+    p.seen = !look || pad_drawn(l, *c);
+    p.joint = mate->world;
+    for (auto& path : dock_paths(c->node)) {
+        p.groups.push_back(path[0].attribute("group").as_string());
+        for (auto& at : p.paths.emplace_back(path_points(path))) at = p.joint.inverse().apply(at);
+    }
+    for (auto& b : m.found->info.connections) {
+        auto& bay = l.macro(pad_original(b.macro));  // (one with other points: those stand in the ship's rows)
+        auto* at = c->find(b.ref);
+        if (!at || !bay.found || bay.found->info.cls != "dockingbay") continue;
+        const Transform stands = mate->world.inverse() * at->world;
+        LandingPad::Bay made;
+        made.at = stands.pos;
+        made.macro = bay.found->info.name;
+        made.ref = b.ref;
+        made.group = at->node.attribute("group").as_string();
+        made.frame = {{0, 0, 0}, stands.rot};
+        if (auto* inner = l.component(bay.found->info.component)) {
+            p.seen = p.seen || pad_drawn(l, *inner);
+            if (auto* joint = component_connection(*inner)) made.frame = made.frame * joint->world.inverse();
+            bool line = false, leave = false;
+            for (auto& con : inner->connections) {
+                const auto tags = words(tags_of(con));
+                if (!line && tags.contains("todock")) made.from = made.frame.apply(con.world.pos), line = true;
+                if (!made.dock && tags.contains("dockpos")) made.dock = made.frame * con.world;
+                if (!leave && tags.contains("launchpos")) made.leave = made.frame.apply(con.world.pos), leave = true;
+            }
+            made.points = line && leave;
+        }
+        auto doc = read_index_file(l.fs, bay.found->match.path);
+        for (auto n : doc->document_element().children("macro"))
+            if (normalize_path(n.attribute("name").as_string()) == normalize_path(bay.found->info.name)) {
+                made.size = n.child("properties").child("docksize").attribute("tags").as_string();
+                p.bays.push_back(made);
+            }
+    }
+    for (auto& b : p.bays)
+        if (std::ranges::find(p.groups, b.group) == p.groups.end()) p.groups.push_back(b.group);
+    if (!p.bays.empty()) p.macro = m.found->info.name;
+    p.own = normalize_path(m.found->info.name).starts_with(kOwnPads);
+    if (p.own) p.title = m.found->info.ident_name, p.bare = normalize_path(p.bays.empty() ? "" : p.bays[0].macro).starts_with(kOwnPads);
+    return p;
+}
+LandingPad load_pad(const GameFs& fs, const AssetIndex& ix, std::string_view macro) {
+    ModelOptions opt;
+    opt.meshes = false;
+    Loader l{fs, ix, opt};
+    return read_pad(l, std::string(macro), false);
+}
+std::vector<LandingPad> load_pads(const GameFs& fs, const AssetIndex& ix) {
+    ModelOptions opt;
+    opt.meshes = false;
+    Loader l{fs, ix, opt};
+    std::map<std::string, LandingPad> found;
+    std::set<std::string> seen;
+    for (auto& e : ix.macros.entries()) {
+        const auto key = normalize_path(e.name);
+        if (e.wildcard || e.path.find("/units/") == std::string::npos || !seen.insert(key).second) continue;
+        auto& ship = l.macro(e.name);
+        if (!ship.found || !ship.found->info.cls.starts_with("ship_")) continue;
+        std::set<std::string> on_it;
+        for (auto& con : ship.found->info.connections) {
+            const auto pad = normalize_path(pad_original(con.macro));
+            if (pad.empty() || !on_it.insert(pad).second) continue;
+            auto [it, fresh] = found.try_emplace(pad);
+            auto& p = it->second;
+            if (fresh) {
+                p = read_pad(l, pad_original(con.macro), true);
+                p.ship = ship.found->info.name;
+                p.name = ship.found->info.ident_basename.empty() ? ship.found->info.ident_name : ship.found->info.ident_basename;
+            }
+            ++p.ships;
+        }
+    }
+    for (auto& e : ix.macros.entries()) {  // (own ones no ship has yet)
+        const auto key = normalize_path(e.name);
+        if (e.wildcard || !key.starts_with(kOwnPads) || key.find(kPadCopy) != key.npos || found.contains(key)) continue;
+        found.emplace(key, read_pad(l, e.name, true));
+    }
+    std::vector<LandingPad> out;
+    for (auto& [_, p] : found)
+        if (!p.macro.empty()) out.push_back(std::move(p));
+    std::stable_sort(out.begin(), out.end(), [](auto& a, auto& b) { return a.own != b.own ? a.own : a.ships > b.ships; });
     return out;
 }
 

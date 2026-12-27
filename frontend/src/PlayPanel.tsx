@@ -118,7 +118,7 @@ function GunTable({ guns, game }: { guns: { name: string; count: number; fire: F
       </tr></thead>
       <tbody>
         {guns.map((g) => row(game ? t("With your changes") : g.name, g.count, g.fire))}
-        {game && row(t("In the game"), 1, game)}
+        {game && row(t("Original"), 1, game)}
         {guns.length > 1 && <tr><td>{t("All together")}</td><td>{n(all((f) => f.burst))}</td><td>{n(all((f) => f.sustained))}</td><td /><td /><td /></tr>}
       </tbody>
     </table>
@@ -306,7 +306,7 @@ export function PlayPanel({ scene, name, title, equipment, equip, values, range,
         {!flight && data.ship && <p className="form-note">{t("Without an engine it does not fly: choose one under Equipment.")}</p>}
         <div className="play-tables">
           {flight && (
-            <FlightTable columns={[{ title: before ? t("With your changes") : t("This ship"), flight }, ...(before ? [{ title: t("In the game"), flight: before }] : []), ...(beside ? [{ title: other!.name, flight: beside }] : [])]} />
+            <FlightTable columns={[{ title: before ? t("With your changes") : t("This ship"), flight }, ...(before ? [{ title: t("Original"), flight: before }] : []), ...(beside ? [{ title: other!.name, flight: beside }] : [])]} />
           )}
           {kinds.length > 0 && <GunTable guns={kinds} game={gameGun} />}
         </div>

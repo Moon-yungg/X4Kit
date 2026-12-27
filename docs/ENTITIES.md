@@ -92,6 +92,46 @@ the extra damage to shields and hull. Writing a value of the other sort is refus
 
 Not covered: impact and muzzle effects, ricochet, disruption, self-destruction, damage multipliers.
 
+## Hangars: how many ships fit inside
+
+Fields with `part = 5` (ships, "Hangar: S ships" and "Hangar: M ships") read `dock/@capacity` of the macro that one of the ship's
+connections names: class `dockingbay`, `<dock storage="1">`, the size (`Field::hangar`) in `docksize/@tags`. Shown only where the ship has
+one. How the game uses it: formats/docking.md.
+
+- The game's hangars are shared (`shipstorage_gen_s_six_macro` by 31 ships). The first change gives the ship its own,
+  `shipstorage_<ship>_s_macro.xml` beside the ship's macros, with an entry in `index/macros.xml`; the game's number again takes it out, and
+  so does removing a copied ship. A hangar the mod brought itself is changed in place unless another ship of the mod uses it.
+- 0 is allowed: the game does not count then, so there is no limit (read in its code, not tried). Empty is refused; it would mean the same.
+- A ship without one gets it with a number: the macro as above (`assets/props/surfaceelements/macros/`), a place
+  `con_x4kithangar_<ship>_s` in the component, the connection in the ship's macro. Empty takes such a one out again.
+
+## Landing pads
+
+The ships' field `pads` (`part = 6`): each connection of the ship's macro that hangs a macro of class `dockarea`, with its place in the
+component. `EntityStore::pads_of` makes one document of both files, `edit_pads` writes them back. Launch tubes are not listed.
+
+- The game's pads can be moved and turned, for all variants of the hull. Own ones are named `con_x4kitpad_<ship>_01` (another start than
+  the equipment places, whose field drops every `con_x4kit_` it does not know); they hang in the one ship's macro only. A place no macro
+  of the project uses any more leaves the component.
+- What can lie there: the dock areas some ship has and the mod's own (MODELS.md, "Landing pads"; `x4::load_pads`, host `model.pads`, `x4kit-cli model --pads`), never a station's.
+- With the first pad of a size the page also gives the ship a hangar of that size; with the last one it goes again.
+- S ships: while one of the project has an own pad, `EntityStore::settle_docking` keeps `class.ship_s` in the destinations of the orders
+  `DockAt` and `DockAndWait` (formats/docking.md). "My mod" does not list those two patches by themselves.
+- **Ways in and out** (`padRows.ts`, `Pads.tsx`): `line` (approach point, "todock"), `leave` (departure point, "launchpos") and `path` (the
+  `dockpath` waypoints in flying order), all in metres, points seen from their landing place, paths from the pad; empty means as the pad has it.
+  Each cell holds an entry per bay (in the order of `LandingPad::bays`) or per path (`LandingPad::groups`: the paths there are, then the groups of bays
+  without one) with ";" between them, empty ones at the end left out. Bays without both points stay as they are. `EntityStore::point_pad` gives the ship copies of the pad's and the bay's files, `<name>_x4kit_<ship>`; with `whole` the
+  bay's copy is `<name>_x4kit_<pad>` and the pad's own macro is patched, so every ship with it follows. Back at the pad's own points the copies go.
+  Bays with the same macro and the same points share a copy, further ones end in `_place2`, `_place3`; a changed path takes the place and the group of the old one.
+- The page of a pad (`ships/LandingPads.tsx`) changes the same for all ships that have it, without a ship: `EntityStore::pad_points` / `edit_pad`, host `pad.points` /
+  `pad.save`, `x4kit-cli pad`. "My mod" lists it as a change of the kind `padpoints`. "For all places" moves a point of every bay as far, each the way it stands.
+  (Copies are always made from the original, so one ship's own points do not mix with those for all.)
+  `load_pads` lists a copy as its original. A path inserts between neighbours and renumbers; links follow the order in the list.
+- Pads without a shape (`LandingPad::seen`: nothing larger than a metre is drawn; other mods put them into openings of the hull) are drawn as a frame
+  (`flightLines.ts`) and are left out of the warning below.
+- The page warns where the ship reaches more than 0.75 m into the space over a pad (`clearance.ts`: every triangle against a box per bay).
+  On S and XS ships a new pad stands on top of the hull, as a bay's shaft is 30 m deep; two that would overlap become one in the middle.
+
 ## Angles: which way equipment faces, how far a gun turns
 
 Both stand in the **component** file, not in the macro: a field with `part = 2`. Every macro with that component shares

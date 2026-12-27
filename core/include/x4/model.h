@@ -81,6 +81,9 @@ struct ModelPlace {
 };
 // the names of all places X4Kit makes start with this
 inline constexpr std::string_view kOwnPlace = "con_x4kit_";
+inline constexpr std::string_view kOwnPad = "con_x4kitpad_";  // and of those for landing pads
+// no place at all: of a landing pad, the ship that stands on it (ModelOptions::equip)
+inline constexpr std::string_view kLandedShip = "x4kit_ship";
 
 struct ModelOptions {
     int lod = 0;
@@ -92,7 +95,8 @@ struct ModelOptions {
     // macro, else none; "none": no equipment; else that id
     std::string loadout;
     // equipment chosen by hand, over the loadout: a slot's connection -> an equipment macro, or empty for an empty slot.
-    // Needs `connected`. A slot the ship lacks, an unknown macro or one that does not fit throws Error.
+    // One of X4Kit's own places for a landing pad takes a dock area; kLandedShip of a dock area a ship, set down with its gear out
+    // on every landing place for its size, all in that one slot. Needs `connected`. A slot the ship lacks, an unknown macro or one that does not fit throws Error.
     std::map<std::string, std::string> equip;
     // when not empty: only what hangs on these connections of the model, without its own parts (a view that swaps one
     // slot of a big ship)
@@ -102,7 +106,8 @@ struct ModelOptions {
     // tracks in place of those in the game's files, by <source geometry>: a movement that is not saved yet
     std::map<std::string, std::vector<AniTrack>> tracks;
     bool meshes = true;  // false: the parts without their meshes
-    // when set: X4Kit's own places are these, whatever the game's files say (a name without kOwnPlace throws Error)
+    // when set: X4Kit's own places are these, whatever the game's files say, and its landing pads those in
+    // `equip` (a name without kOwnPlace or kOwnPad throws Error)
     std::optional<std::vector<ModelPlace>> places;
 };
 
@@ -184,13 +189,52 @@ struct Equipment {
     std::string cls;   // "engine", "turret", "missileturret", "shieldgenerator" ...
     std::string name;  // <identification name> as written: "{20107,1204}"
     std::string ware;  // the ware that sells it; empty for story variants, drone and missile engines
-    std::string tags;  // of its connection tagged "component"
+    std::string tags;  // of its own side of the joint: the connection tagged "component", or the one that stands for it
     TurningRange range;
 };
 
 // every engine, weapon, turret and shield macro with a model: those under assets/props and those a ware sells. Reads
 // some 1000 files (about a second): keep the result.
 std::vector<Equipment> load_equipment(const GameFs& fs, const AssetIndex& index);
+
+// The landing pads ships can be given: those an import made (kOwnPads, x4/ship.h), then every dock area some ship of the game
+// or a mod has, the one most ships have first
+struct LandingPad {
+    struct Bay {
+        std::string size;           // "dock_s"
+        std::array<float, 3> at{};  // from where the pad is fixed
+        std::array<float, 3> from{}, leave{};  // where ships line up before they land ("todock") and fly to when they leave ("launchpos"), seen from `at`
+        bool points = false;        // it names both
+        std::string macro, ref;     // what stands there; the connection of the pad that hangs it
+        std::string group;          // of that connection: ships that come here take the path of the same group
+        Transform frame;            // from the bay's component to `at`
+        std::optional<Transform> dock;  // where the "dockpos" of a ship that has landed is, seen from `at`
+    };
+    std::string macro;
+    // the ways ships fly in and out by ("dockpath"), one for each group of bays: from where the pad is fixed, in flying order
+    std::vector<std::vector<std::array<float, 3>>> paths;
+    std::vector<std::string> groups;  // of each path, then those of bays that have none: where one can be added
+    Transform joint;  // where that is in the pad's component
+    bool seen = true;  // false: nothing larger than a metre is drawn. Mods do that where the ship's own hull has the opening
+    std::vector<Bay> bays;
+    std::size_t ships = 0;    // that have it
+    std::string ship, name;   // the first of them, its macro and <identification basename>, else name
+    bool own = false;         // of an import
+    bool bare = false;        // and without a platform of the game, so no shaft below its floor
+    std::string title;        // of an own one: what it is called
+};
+std::vector<LandingPad> load_pads(const GameFs& fs, const AssetIndex& index);
+// one of them, without its ships; empty macro: no dock area
+LandingPad load_pad(const GameFs& fs, const AssetIndex& index, std::string_view macro);
+// A pad whose approach was changed is a copy of its files, called "<pad>_x4kit_<ship>_macro", with a bay "<bay>_x4kit_<ship>_macro"; for
+// all ships with that pad only the bay is one, "<bay>_x4kit_<pad>_macro" (docs/ENTITIES.md, "Landing pads")
+inline constexpr std::string_view kOwnPads = "pad_own_";  // how the macros of imported ones begin
+inline constexpr std::string_view kPadCopy = "_x4kit_";
+std::string pad_original(std::string_view macro);
+std::vector<std::vector<pugi::xml_node>> dock_paths(const pugi::xml_node& component);  // the <waypoint>s of each, in flying order
+std::vector<std::array<float, 3>> path_points(const std::vector<pugi::xml_node>& path);  // in the component's own space
+// the connection by which a dock area is hung on a ship; empty: no dock area
+std::string dockarea_joint(const GameFs& fs, const AssetIndex& index, std::string_view macro);
 
 // the materials the game draws as light or distortion over the scene (material library blend modes ADDITIVE, SCREEN,
 // DISTORTION): "collection.material", lower-cased. Exhaust plumes, light cones and holograms wear nothing else.

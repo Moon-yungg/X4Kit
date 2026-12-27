@@ -481,3 +481,31 @@ TEST(a_mods_own_models_below_another_extensions_path) {
     CHECK_EQ(text(*views.without, "extensions/p/extensions/ego_dlc_mini_01/assets/mine.xmf"), std::string("-"));
     CHECK_EQ(text(*views.with, "extensions/xup/libraries/wares.xml"), std::string("-"));  // a patch is no file of its own
 }
+
+// (extensions/<other>/... in a mod: a new file there, a patch for the other's, or a patch for nothing)
+TEST(patches_without_a_base_are_told_from_new_files) {
+    FakeGame g;
+    g.base("01.cat", {{"libraries/jobs.xml", "<jobs/>"}, {"index/macros.xml", "<index/>"}});
+    g.ext("ego_dlc_x", "", {{"libraries/jobs.xml", "<jobs><job id='a'/></jobs>"}, {"md/story.xml", "<mdscript/>"}});
+    const std::string ship = "extensions/ego_dlc_x/assets/ship.xml";
+    g.ext("a_mod", "", {{ship, "<macros><macro name='m'/></macros>"}, {"extensions/ego_dlc_x/assets/ship.xmf", "x"}});
+    g.ext("b_mod", "", {{"extensions/a_mod/" + ship, "<diff><add sel='/macros/macro' type='@size'>s</add></diff>"},
+                        {"extensions/ego_dlc_x/libraries/jobs.xml", "<diff><remove sel='//job'/></diff>"},
+                        {"extensions/ego_dlc_x/md/story.xml", "<diff/>"}, {"extensions/ego_dlc_x/md/none.xml", "<diff/>"}});
+    x4::GameFsOptions o;
+    o.game = g.root;
+    const auto fs = x4::GameFs::open(o);
+    bool named = false;
+    auto lost = [&](const std::string& path) { return fs->files().at(path).base ? 9 : fs->lost_patches(fs->files().at(path), [&] { return named; }).size(); };
+    CHECK_EQ(lost(ship), std::size_t(0));
+    CHECK_EQ(lost("extensions/ego_dlc_x/assets/ship.xmf"), std::size_t(0));
+    CHECK_EQ(lost("extensions/a_mod/" + ship), std::size_t(0));
+    CHECK_EQ(lost("extensions/ego_dlc_x/md/story.xml"), std::size_t(9));  // (the DLC's own)
+    CHECK_EQ(lost("extensions/ego_dlc_x/md/none.xml"), std::size_t(1));
+    CHECK_EQ(lost("extensions/ego_dlc_x/libraries/jobs.xml"), std::size_t(1));  // merged into the game's, never opened by this name
+    named = true;
+    CHECK_EQ(lost("extensions/ego_dlc_x/libraries/jobs.xml"), std::size_t(0));
+    const auto m = fs->merge_own("extensions/a_mod/" + ship);
+    CHECK_EQ(std::string(m.doc->select_node("//macro/@size").attribute().value()), std::string("s"));
+    CHECK_THROWS(fs->merge_own("extensions/a_mod/none.xml"));
+}

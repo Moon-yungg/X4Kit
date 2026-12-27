@@ -34,6 +34,7 @@ export const Glyph = {
   DesktopPulse: 0xe49d,
   Window: 0xf8b5,
   Eye: 0xe5f2,
+  EyeOff: 0xe5f5,
   Gauge: 0xf4c7,
   Lightbulb: 0xf4d6,
   Cube: 0xf335,

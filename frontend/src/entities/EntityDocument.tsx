@@ -267,7 +267,9 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
             <Section title={t("3D model")} className="entity-section entity-section-wide">
               {entity.values.mounts?.rows?.length || entity.values.motions?.rows?.length
                 ? <ShipView id={id} macro={entity.macro} group={entity.summary.group} value={value("mounts")} game={game("mounts")} onChange={(v) => change("mounts", v)} play={play}
-                    motions={entity.values.motions?.rows?.length ? { value: value("motions"), game: game("motions"), onChange: (v) => change("motions", v) } : undefined} />
+                    motions={entity.values.motions?.rows?.length ? { value: value("motions"), game: game("motions"), onChange: (v) => change("motions", v) } : undefined}
+                    docks={{ value: value("pads"), game: game("pads"), hangars: { s: { value: value("hangar_s"), game: game("hangar_s") }, m: { value: value("hangar_m"), game: game("hangar_m") } }, small: /\((XS|S)\)/.test(entity.summary.group ?? ""),
+                      onChange: (rows, { s, m }) => changeAll({ pads: rows, ...(s && { hangar_s: s }), ...(m && { hangar_m: m }) }) }} />
                 : <div className="entity-model"><Suspense fallback={<Skeleton />}><ModelView name={entity.macro} panel={false} range={range} play={play} /></Suspense></div>}
             </Section>
           )}
@@ -279,7 +281,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
             const own = startWidgets[s.widget];
             if (own?.hidden?.(value, game)) return null;
             if (s.widget === "mounts" || s.widget === "motions") return null;  // below the 3D model
-            const fields = s.fields.filter((f) => s.widget === "shot" ? shotFieldShown(f.key, value, (k) => entity.game[k]) || f.key in draft.changes : (!f.ifThere || value(f.key).text !== "") && (own || f.type === "rows" || !s.widget || ["price", "place", "colour", "factionlook", "paintpattern"].includes(s.widget) || value(f.key).text !== "" || (entity.game[f.key]?.text ?? "") !== ""));
+            const fields = s.fields.filter((f) => s.widget === "shot" ? shotFieldShown(f.key, value, (k) => entity.game[k]) || f.key in draft.changes : (!f.ifThere || value(f.key).text !== "" || f.key in draft.changes) && (own || f.type === "rows" || !s.widget || ["price", "place", "colour", "factionlook", "paintpattern"].includes(s.widget) || value(f.key).text !== "" || (entity.game[f.key]?.text ?? "") !== ""));
             if (!fields.length) return null;
             const Widget = own?.widget ?? (s.widget ? (widgets[s.widget] ?? RowsWidget) : PlainFields);
             return (

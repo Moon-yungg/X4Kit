@@ -22,6 +22,7 @@
 #include "x4/film.h"
 #include "x4/icons.h"
 #include "x4/map_edit.h"
+#include "x4/model.h"
 #include "x4/project.h"
 #include "x4/ship.h"
 #include "x4/ui.h"
@@ -877,6 +878,44 @@ std::string EntityStore::shot_path(const pugi::xml_node& macro, std::string* sho
     return m && m->exists ? m->path : std::string();
 }
 
+static bool has_word(std::string_view words, std::string_view word) {
+    while (!words.empty()) {
+        const auto end = std::min(words.find(' '), words.size());
+        if (words.substr(0, end) == word) return true;
+        words.remove_prefix(std::min(words.size(), end + 1));
+    }
+    return false;
+}
+
+// The room inside a ship: a macro of the class dockingbay with <dock storage="1">, hung on one of the ship's connections. Its
+// landing pads are docking bays, too, but without `storage`
+EntityStore::Hangar EntityStore::hangar_of(const pugi::xml_node& ship, std::string_view size, bool with_project, const EditedFiles* files) const {
+    for (auto c : ship.child("connections").children("connection")) {
+        Hangar h;
+        h.name = c.child("macro").attribute("ref").value();
+        if (h.name.empty()) continue;
+        try {
+            if (const auto m = index_->macros.resolve(h.name); m && m->exists) {
+                h.path = m->path;
+                if (files && files->contains(h.path) && files->at(h.path)) h.macro = macro_element(*files->at(h.path), h.name);
+                else if ((with_project ? *game_ : *base_).find(h.path)) h.doc = document(h.path, with_project), h.macro = macro_element(*h.doc, h.name);
+            } else if (files)  // made by an earlier change of this edit
+                for (auto& [path, doc] : *files)
+                    if (doc && own_file(path) && (h.macro = macro_element(*doc, h.name))) {
+                        h.path = path;
+                        break;
+                    }
+        } catch (const Error&) {  // (cargo or a pad that does not read is no hangar)
+            continue;
+        }
+        const auto properties = h.macro.child("properties");
+        if (std::string_view(h.macro.attribute("class").value()) == "dockingbay" && properties.child("dock").attribute("storage").as_bool() &&
+            has_word(properties.child("docksize").attribute("tags").value(), size))
+            return h;
+    }
+    return {};
+}
+
 static bool has_fields_in(const EntityKind& kind, int part) {
     for (auto& s : kind.sections)
         for (auto& f : s.fields)
@@ -888,7 +927,7 @@ static bool has_component_fields(const EntityKind& kind) { return has_fields_in(
 static bool is_missile(const pugi::xml_node& shot) { return std::string_view(shot.attribute("class").value()) == "missile"; }
 
 // An imported ship's places are turned where it is imported: another import would write them anew
-static bool out_of_reach(const Field& f, std::string_view id) { return (f.part == 2 || f.part == 4) && f.fixed_rows && is_own_ware(id); }
+static bool out_of_reach(const Field& f, std::string_view id) { return (f.part == 2 || f.part == 4 || f.part == 6) && f.fixed_rows && is_own_ware(id); }
 
 // "<source geometry>.ani" where the game has one: its movements are read, and changed, as a document of that name (ship_motion.h)
 // Of a model the project brings itself there is only the project's file: it is what is read, compared with and written
@@ -1168,6 +1207,17 @@ std::optional<EntityData> EntityStore::read(const EntityKind& kind, std::string_
         }
     std::shared_ptr<const pugi::xml_document> motion, base_motion;
     if (component && has_fields_in(kind, 4)) motion = motions(component, true, &d.motion_path), base_motion = motions(component, false);
+    std::shared_ptr<const pugi::xml_document> pads, base_pads;
+    if (component && has_fields_in(kind, 6)) {
+        pads = pads_of(macro, component);
+        if (base_component) base_pads = pads_of(base_macro, base_component, false);
+    }
+    std::map<std::string, std::pair<Hangar, Hangar>> hangars;  // by size: with the project, without
+    if (macro)
+        for (auto& s : kind.sections)
+            for (auto& f : s.fields)
+                if (f.part == 5) hangars.try_emplace(f.hangar, hangar_of(macro, f.hangar, true), base_macro ? hangar_of(base_macro, f.hangar, false) : Hangar());
+    for (auto& [size, h] : hangars) d.summary.modified |= base_row && base_macro && !same_element(h.first.macro, h.second.macro);
     if (motion && base_motion && base_row && !same_element(motion->document_element(), base_motion->document_element())) d.summary.modified = true;
     d.summary.modified |= base_row && (!same_element(row, base_row) || !same_element(macro, base_macro) || !same_element(component, base_component) || !same_element(shot, base_shot));
 
@@ -1177,6 +1227,16 @@ std::optional<EntityData> EntityStore::read(const EntityKind& kind, std::string_
             if (f.part == 4) {
                 d.values[f.key] = value_of(f, motion ? motion->document_element() : pugi::xml_node(), lang);
                 if (base_row) d.game_values[f.key] = value_of(f, base_motion ? base_motion->document_element() : pugi::xml_node(), lang);
+                continue;
+            }
+            if (f.part == 6) {
+                d.values[f.key] = value_of(f, pads ? pads->document_element() : pugi::xml_node(), lang);
+                if (base_row) d.game_values[f.key] = value_of(f, base_pads ? base_pads->document_element() : pugi::xml_node(), lang);
+                continue;
+            }
+            if (f.part == 5) {
+                d.values[f.key] = value_of(f, hangars[f.hangar].first.macro, lang);
+                if (base_row) d.game_values[f.key] = value_of(f, hangars[f.hangar].second.macro, lang);
                 continue;
             }
             d.values[f.key] = value_of(f, f.part == 3 ? shot : f.part == 2 ? component : f.part == 1 ? macro : row, lang);
@@ -1299,6 +1359,12 @@ EntityTable EntityStore::table(const EntityKind& kind, const std::vector<std::st
         }
         if (macro && base_macro && !out.summary.added) out.summary.modified |= !same_element(macro, base_macro) || (shots && !same_element(shot, base_shot));
         for (auto f : t.fields) {
+            if (f->part == 5) {
+                const auto hangar = hangar_of(macro, f->hangar, true), was = hangar_of(base_macro, f->hangar, false);
+                out.values.push_back(value(*f, hangar.macro));
+                if (base != before.end()) out.game.push_back(value(*f, was.macro));
+                continue;
+            }
             out.values.push_back(value(*f, f->part == 3 ? shot : f->part == 2 ? component : f->part == 1 ? macro : row));
             if (base != before.end()) out.game.push_back(value(*f, f->part == 3 ? base_shot : f->part == 2 ? base_component : f->part == 1 ? base_macro : base->second));
         }
@@ -1719,6 +1785,651 @@ pugi::xml_node EntityStore::shot_to_edit(EditedFiles& files, const std::string& 
     return element;
 }
 
+void EntityStore::own_macros(const EditedFiles* files, const std::function<bool(const pugi::xml_node&)>& each) const {
+    auto walk = [&](const pugi::xml_document& doc) {
+        for (auto m : doc.document_element().children("macro"))
+            if (!each(m)) return false;
+        return true;
+    };
+    for (auto& [path, vf] : game_->files()) {
+        if (!path.ends_with(".xml") || path.find("/macros/") == path.npos || (files && files->contains(path))) continue;
+        if (!own_file(path) && std::none_of(vf.patches.begin(), vf.patches.end(), [&](auto& p) { return p.owner == project_; })) continue;
+        if (!walk(*document(path))) return;
+    }
+    if (files)
+        for (auto& [path, doc] : *files)
+            if (doc && path.find("/macros/") != path.npos && !walk(*doc)) return;
+}
+
+bool EntityStore::hangar_in_use(std::string_view name, std::string_view but_for_ship) const {
+    bool used = false;
+    try {
+        own_macros(nullptr, [&](const pugi::xml_node& m) {
+            if (lower_ascii(m.attribute("name").value()) == lower_ascii(but_for_ship)) return true;
+            for (auto c : m.child("connections").children("connection"))
+                used |= lower_ascii(c.child("macro").attribute("ref").value()) == lower_ascii(name);
+            return !used;
+        });
+    } catch (const Error&) {  // (who may use it cannot be told: better one file too many)
+        return true;
+    }
+    return used;
+}
+
+constexpr std::string_view kPadPlace = kOwnPad, kHangarPlace = "con_x4kithangar_";  // (not "con_x4kit_": those are the rows of `mounts`)
+
+// the connection of a hangar that X4Kit gave the ship
+static pugi::xml_node given_hangar(const pugi::xml_node& ship, std::string_view hangar) {
+    return ship.child("connections").find_child([&](pugi::xml_node c) {
+        return std::string_view(c.attribute("ref").value()).starts_with(kHangarPlace) && hangar == c.child("macro").attribute("ref").value();
+    });
+}
+
+static std::string point_text(const std::array<float, 3>& p) {
+    std::string out;
+    for (float v : p) out += std::format("{}{}", out.empty() ? "" : " ", std::round(v * 1000) / 1000 + 0.0f);
+    return out;
+}
+static std::array<float, 3> point_of(const std::string& text) {
+    std::array<float, 3> p{};
+    std::istringstream in(text);
+    std::string more;
+    in.imbue(std::locale::classic());
+    if (!(in >> p[0] >> p[1] >> p[2]) || in >> more || std::any_of(p.begin(), p.end(), [](float v) { return !std::isfinite(v) || std::abs(v) > 10000; }))
+        throw Error("\"" + text + "\" is no point: three numbers in metres, up to 10000");
+    return p;
+}
+static std::vector<std::array<float, 3>> path_of(const std::string& text) {
+    std::vector<std::array<float, 3>> out;
+    std::istringstream in(text);
+    for (std::string part; std::getline(in, part, ',');) out.push_back(point_of(part));
+    if (out.size() == 1 || out.size() > 50) throw Error("a flight path has 2 to 50 points");
+    return out;
+}
+static std::string path_text(const std::vector<std::array<float, 3>>& path) {
+    std::string out;
+    for (auto& p : path) out += (out.empty() ? "" : ", ") + point_text(p);
+    return out;
+}
+static std::string trimmed(const std::string& s) {
+    const auto a = s.find_first_not_of(" \t\r\n");
+    return a == s.npos ? std::string() : s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1);
+}
+// a cell with an entry for each landing place or path, and back; the empty ones at its end go unsaid
+static std::vector<std::string> cell_parts(const std::string& cell, std::size_t count) {
+    std::vector<std::string> out;
+    for (std::size_t from = 0; from <= cell.size();) {
+        const auto end = std::min(cell.find(';', from), cell.size());
+        out.push_back(trimmed(cell.substr(from, end - from)));
+        from = end + 1;
+    }
+    while (out.size() > count && out.back().empty()) out.pop_back();
+    if (out.size() > count) throw Error(std::format("\"{}\" has {} entries, the pad takes {}", cell, out.size(), count));
+    out.resize(count);
+    return out;
+}
+static std::string cell_of(std::vector<std::string> parts) {
+    while (!parts.empty() && parts.back().empty()) parts.pop_back();
+    std::string out;
+    for (std::size_t i = 0; i < parts.size(); ++i) out += (i ? "; " : "") + parts[i];
+    return out;
+}
+static bool same_spot(const std::array<float, 3>& a, const std::array<float, 3>& b) {  // (turned to and fro, single precision, points a kilometre out)
+    for (int k = 0; k < 3; ++k)
+        if (std::abs(a[k] - b[k]) > 0.005f) return false;
+    return true;
+}
+static bool same_way(const std::vector<std::array<float, 3>>& a, const std::vector<std::array<float, 3>>& b) {
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), same_spot);
+}
+// written alike, without what the pad has anyway
+static EntityStore::PadPoints tidy_points(const LandingPad& pad, const EntityStore::PadPoints& p) {
+    auto line = cell_parts(p.line, pad.bays.size()), leave = cell_parts(p.leave, pad.bays.size()), path = cell_parts(p.path, pad.groups.size());
+    for (std::size_t i = 0; i < pad.bays.size(); ++i) {
+        auto& bay = pad.bays[i];
+        if (!bay.points && !(line[i].empty() && leave[i].empty())) throw Error(pad.macro + std::format(": landing place {} has no points that could be changed", i + 1));
+        for (auto [text, was] : {std::pair(&line[i], &bay.from), std::pair(&leave[i], &bay.leave)})
+            if (!text->empty()) *text = same_spot(point_of(*text), *was) ? std::string() : point_text(point_of(*text));
+    }
+    for (std::size_t i = 0; i < path.size(); ++i)
+        if (!path[i].empty()) path[i] = i < pad.paths.size() && same_way(path_of(path[i]), pad.paths[i]) ? std::string() : path_text(path_of(path[i]));
+    return {cell_of(line), cell_of(leave), cell_of(path)};
+}
+constexpr std::string_view kPathGroup = "x4kit_path";  // of places without a group that get a path: the scripts look for the one of the bay's group
+static pugi::xml_node bay_at(const pugi::xml_node& pad, std::string_view ref) {  // the <macro> that hangs there
+    return pad.child("connections").find_child_by_attribute("connection", "ref", std::string(ref).c_str()).child("macro");
+}
+static pugi::xml_node tagged(const pugi::xml_node& component, std::string_view tag) {
+    return component.child("connections").find_child([&](pugi::xml_node c) {
+        const auto have = words(c.attribute("tags").value());
+        return std::find(have.begin(), have.end(), tag) != have.end();
+    });
+}
+
+std::shared_ptr<const pugi::xml_document> EntityStore::pads_of(const pugi::xml_node& ship, const pugi::xml_node& component, bool with_project) const {
+    auto out = std::make_shared<pugi::xml_document>();
+    auto pads = out->append_child("pads");
+    const auto places = component.child("connections");
+    std::set<std::string> seen;
+    for (auto c : ship.child("connections").children("connection")) {
+        const std::string name = c.attribute("ref").value(), macro = c.child("macro").attribute("ref").value();
+        if (name.empty() || macro.empty()) continue;
+        try {
+            const auto m = find_macro(*game_, *index_, macro);
+            if (!m || m->info.cls != "dockarea") continue;
+        } catch (const Error&) {  // (one that does not read is none)
+            continue;
+        }
+        const auto place = places.find_child([&](pugi::xml_node p) { return lower_ascii(p.attribute("name").value()) == lower_ascii(name); });
+        if (!place || !seen.insert(lower_ascii(name)).second) continue;
+        auto pad = pads.append_child("pad");
+        pad.append_attribute("name").set_value(place.attribute("name").value());
+        const std::string original = pad_original(macro);
+        pad.append_attribute("macro").set_value(original.c_str());
+        pad.append_attribute("hung").set_value(macro.c_str());
+        if (auto offset = place.child("offset")) pad.append_copy(offset);
+        try {
+            const auto points = points_of(macro, with_project);
+            for (auto& [key, text] : {std::pair("line", &points.line), std::pair("leave", &points.leave), std::pair("path", &points.path)})
+                if (!text->empty()) pad.append_attribute(key).set_value(text->c_str());
+            if (macro == original && !points.empty()) pad.append_attribute("whole").set_value("1");
+        } catch (const Error&) {}  // (one that does not read: as the pad has it)
+    }
+    return out;
+}
+
+// other points stand in copies of the bays, other paths in a copy of the pad's component
+EntityStore::PadPoints EntityStore::points_of(const std::string& macro, bool with_project) const {
+    const auto at = index_->macros.resolve(macro);
+    if (!at || !at->exists || (!with_project && !base_->find(at->path))) return {};
+    const auto doc = document(at->path, with_project);
+    const auto hangs = macro_element(*doc, macro);
+    const std::string area = hangs.child("component").attribute("ref").value();
+    bool copied = area.find(kPadCopy) != area.npos;
+    for (auto c : hangs.child("connections").children("connection")) copied |= std::string_view(c.child("macro").attribute("ref").value()).find(kPadCopy) != std::string_view::npos;
+    if (!copied) return {};
+    const auto known = load_pad(*game_, *index_, pad_original(macro));
+    std::vector<std::string> line(known.bays.size()), leave(known.bays.size()), path(known.groups.size());
+    for (std::size_t i = 0; i < known.bays.size(); ++i) {
+        const std::string bay = bay_at(hangs, known.bays[i].ref).attribute("ref").value();
+        const auto bay_file = index_->macros.resolve(bay);
+        if (bay.find(kPadCopy) == bay.npos || !bay_file || !bay_file->exists) continue;
+        const auto bay_doc = document(bay_file->path);
+        const auto element = macro_element(*bay_doc, bay);
+        const auto model = document(component_path(element));
+        const auto inner = find_component(*model, element.child("component").attribute("ref").value());
+        for (auto [text, tag] : {std::pair(&line[i], "todock"), std::pair(&leave[i], "launchpos")}) {
+            const auto p = tagged(inner, tag).child("offset").child("position");
+            *text = point_text(known.bays[i].frame.apply({p.attribute("x").as_float(), p.attribute("y").as_float(), p.attribute("z").as_float()}));
+        }
+    }
+    if (area.find(kPadCopy) != area.npos) {
+        const auto component = document(component_path(hangs));
+        for (auto& way : dock_paths(find_component(*component, area))) {
+            const std::string group = way[0].attribute("group").value();
+            for (std::size_t i = 0; i < path.size(); ++i) {
+                if (!path[i].empty() || group != (known.groups[i].empty() && i >= known.paths.size() ? kPathGroup : known.groups[i])) continue;
+                auto points = path_points(way);
+                for (auto& p : points) p = known.joint.inverse().apply(p);
+                path[i] = path_text(points);
+                break;
+            }
+        }
+    }
+    return tidy_points(known, {cell_of(line), cell_of(leave), cell_of(path)});
+}
+
+EntityStore::PadPoints EntityStore::pad_points(const std::string& pad) const {
+    if (load_pad(*game_, *index_, pad).macro.empty()) throw Error(pad + " is no landing pad");
+    return points_of(pad);
+}
+
+EditedFiles EntityStore::edit_pad(const std::string& pad, const PadPoints& points) const {
+    const auto known = load_pad(*game_, *index_, pad);
+    if (known.macro.empty()) throw Error(pad + " is no landing pad");
+    if (pad.find(kPadCopy) != pad.npos) throw Error(pad + " is a copy for one ship: its points are in the ship's field pads");
+    const auto to = tidy_points(known, points);
+    EditedFiles files;
+    if (to == points_of(known.macro)) return files;
+    restore_bays(files, known.macro);
+    if (!to.empty()) point_pad(files, known.macro, to, true, "", {});
+    return files;
+}
+
+static void drop_own(EditedFiles& files, const EntityStore& store, const char* list, const std::string& name, const std::string& path) {
+    auto index = editable(files, store, list).document_element();
+    while (auto entry = index.find_child_by_attribute("entry", "name", name.c_str())) index.remove_child(entry);
+    if (store.exists(path)) files[path] = nullptr;
+    else files.erase(path);
+}
+
+void EntityStore::restore_bays(EditedFiles& files, const std::string& pad) const {
+    const auto at = index_->macros.resolve(pad);
+    if (!at || !at->exists) return;
+    auto element = macro_element(editable(files, *this, at->path), pad);
+    if (auto area = element.child("component").attribute("ref"); std::string_view(area.value()).find(kPadCopy) != std::string_view::npos) {
+        const std::string copy = area.value();
+        if (const auto area_at = index_->components.resolve(copy); area_at && own_file(area_at->path)) drop_own(files, *this, "index/components.xml", copy, area_at->path);
+        area.set_value(copy.substr(0, copy.find(kPadCopy)).c_str());
+    }
+    std::set<std::string> gone;  // (places that are alike share one)
+    for (auto c : element.child("connections").children("connection")) {
+        auto bay = c.child("macro").attribute("ref");
+        const std::string copy = bay.value();
+        if (copy.find(kPadCopy) == copy.npos) continue;
+        bay.set_value(pad_original(copy).c_str());
+        const auto bay_file = index_->macros.resolve(copy);
+        if (!gone.insert(copy).second || !bay_file || !own_file(bay_file->path)) continue;
+        const std::string model = macro_element(*document(bay_file->path), copy).child("component").attribute("ref").value();
+        if (const auto model_at = index_->components.resolve(model); model_at && own_file(model_at->path)) drop_own(files, *this, "index/components.xml", model, model_at->path);
+        drop_own(files, *this, "index/macros.xml", copy, bay_file->path);
+    }
+}
+
+void EntityStore::drop_pad(EditedFiles& files, const std::string& pad, const std::string& ship) const {
+    const auto at = index_->macros.resolve(pad);
+    if (pad.find(kPadCopy) == pad.npos || !at || !own_file(at->path) || !document(at->path) || hangar_in_use(pad, ship)) return;
+    restore_bays(files, pad);
+    drop_own(files, *this, "index/macros.xml", pad, at->path);
+}
+
+std::string EntityStore::point_pad(EditedFiles& files, const std::string& pad, const PadPoints& points, bool whole, const std::string& ship, const std::set<std::string>& taken) const {
+    const auto known = load_pad(*game_, *index_, pad);
+    const auto line = cell_parts(points.line, known.bays.size()), leave = cell_parts(points.leave, known.bays.size()), path = cell_parts(points.path, known.groups.size());
+    auto short_name = [](std::string name) {
+        name = lower_ascii(name);
+        return name.ends_with("_macro") ? name.substr(0, name.size() - 6) : name;
+    };
+    auto put = [&](const char* list, const std::string& name, const std::string& folder, std::unique_ptr<pugi::xml_document> doc) {
+        const std::string file = "extensions/" + normalize_path(project_dir()) + "/" + folder + name + ".xml";
+        files[file] = std::move(doc);
+        auto index = editable(files, *this, list).document_element();
+        while (auto old = index.find_child_by_attribute("entry", "name", name.c_str())) index.remove_child(old);
+        auto entry = index.append_child("entry");
+        entry.append_attribute("name").set_value(name.c_str());
+        std::string at = file.substr(0, file.size() - 4);
+        std::replace(at.begin(), at.end(), '/', '\\');
+        entry.append_attribute("value").set_value(at.c_str());
+    };
+    // called by the pad and the ship it belongs to, a second such pad of the ship "_2"; for all ships by the pad alone
+    const std::string stem = short_name(pad), of = std::string(kPadCopy) + (whole ? stem : short_name(ship));
+    std::string tail = of;
+    if (!whole)
+        for (int n = 2; taken.contains(stem + tail + "_macro") || hangar_in_use(stem + tail + "_macro", ship); ++n) tail = of + "_" + std::to_string(n);
+    auto set_axes = [](pugi::xml_node to, const std::array<float, 3>& p) {
+        const char* axes[] = {"x", "y", "z"};
+        for (int k = 0; k < 3; ++k) {
+            auto a = to.attribute(axes[k]);
+            if (!a) a = to.append_attribute(axes[k]);
+            a.set_value(std::format("{}", std::round(p[k] * 1000) / 1000 + 0.0f).c_str());
+        }
+    };
+    // a copy of the bay for each landing place with points of its own; places with the same bay and the same points share one
+    std::map<std::string, std::string> copies, own_bays;  // what is in it -> its name; connection -> its name
+    for (std::size_t i = 0; i < known.bays.size(); ++i) {
+        if (line[i].empty() && leave[i].empty()) continue;
+        auto& at = known.bays[i];
+        const auto to_bay = at.frame.inverse();
+        const auto from = to_bay.apply(line[i].empty() ? at.from : point_of(line[i])), out = to_bay.apply(leave[i].empty() ? at.leave : point_of(leave[i]));
+        std::string key = lower_ascii(at.macro);
+        for (auto& p : {from, out})
+            for (float v : p) key += std::format(" {}", std::lround(v * 100));
+        auto [copy, fresh] = copies.try_emplace(key);
+        if (fresh) {
+            const std::string end = tail + (copies.size() > 1 ? "_place" + std::to_string(copies.size()) : "");
+            copy->second = short_name(at.macro) + end + "_macro";
+            const auto bay_file = index_->macros.resolve(at.macro);
+            if (!bay_file || !bay_file->exists) throw Error("no macro " + at.macro);
+            const auto bay_doc = document(bay_file->path);
+            const auto bay_element = macro_element(*bay_doc, at.macro);
+            const std::string model = bay_element.child("component").attribute("ref").value(), own_model = short_name(model) + end;
+            const auto model_doc = document(component_path(bay_element));
+            auto doc = std::make_unique<pugi::xml_document>();
+            auto made = doc->append_child("components").append_copy(find_component(*model_doc, model));
+            made.attribute("name").set_value(own_model.c_str());
+            for (auto& [tag, p] : {std::pair("todock", from), std::pair("launchpos", out)}) {
+                auto place = tagged(made, tag);
+                auto offset = place.child("offset");
+                if (!offset) offset = place.prepend_child("offset");
+                auto position = offset.child("position");
+                if (!position) position = offset.prepend_child("position");
+                set_axes(position, p);
+            }
+            put("index/components.xml", own_model, "assets/structures/dock/", std::move(doc));
+            doc = std::make_unique<pugi::xml_document>();
+            made = doc->append_child("macros").append_copy(bay_element);
+            made.attribute("name").set_value(copy->second.c_str());
+            made.child("component").attribute("ref").set_value(own_model.c_str());
+            put("index/macros.xml", copy->second, "assets/structures/dock/macros/", std::move(doc));
+        }
+        own_bays[at.ref] = copy->second;
+    }
+
+    const auto pad_at = index_->macros.resolve(pad);
+    const auto pad_doc = document(pad_at->path);
+    std::string from = macro_element(*pad_doc, pad).child("component").attribute("ref").value();
+    from = from.substr(0, from.find(kPadCopy));  // (the pad may be changed for all ships already)
+    // the ways in and out stand in the pad's own component
+    std::string area;
+    if (!points.path.empty()) {
+        const auto area_at = index_->components.resolve(from);
+        if (!area_at || !area_at->exists) throw Error("no component " + from);
+        const auto area_doc = document(area_at->path);
+        area = short_name(from) + tail;
+        auto doc = std::make_unique<pugi::xml_document>();
+        auto made = doc->append_child("components").append_copy(find_component(*area_doc, from));
+        made.attribute("name").set_value(area.c_str());
+        const auto had = dock_paths(made);
+        for (std::size_t n = 0; n < path.size(); ++n) {
+            if (path[n].empty()) continue;
+            const auto way = path_of(path[n]);
+            const pugi::xml_node start = n < had.size() ? had[n][0] : pugi::xml_node();  // the new ones take its place, so the paths keep their order
+            std::string group = known.groups[n];
+            pugi::xml_node list = start.parent();
+            if (!start) {
+                if (group.empty()) {
+                    group = kPathGroup;
+                    for (auto& b : known.bays)
+                        if (auto place = made.child("connections").find_child([&](pugi::xml_node c) { return b.group.empty() && lower_ascii(c.attribute("name").value()) == lower_ascii(b.ref); })) {
+                            place.remove_attribute("group");
+                            place.append_attribute("group").set_value(group.c_str());
+                        }
+                }
+                auto layers = made.child("layers");
+                if (!layers) layers = made.child("connections") ? made.insert_child_before("layers", made.child("connections")) : made.append_child("layers");
+                auto layer = layers.child("layer");
+                if (!layer) layer = layers.append_child("layer");
+                list = layer.child("waypoints");
+                if (!list) list = layer.prepend_child("waypoints");
+            }
+            auto called = [&](std::size_t i) { return std::format("x4kit_path{}_{:02}", n ? std::to_string(n + 1) : "", i + 1); };
+            for (std::size_t i = 0; i < way.size(); ++i) {
+                auto w = start ? list.insert_child_before("waypoint", start) : list.append_child("waypoint");
+                w.append_attribute("name").set_value(called(i).c_str());
+                w.append_attribute("tags").set_value(i == 0 ? "dockpath start" : i + 1 == way.size() ? "dockpath end" : "dockpath");
+                if (!group.empty()) w.append_attribute("group").set_value(group.c_str());
+                set_axes(w, known.joint.apply(way[i]));
+                for (auto q : {"qx", "qy", "qz"}) w.append_attribute(q).set_value("0");
+                w.append_attribute("qw").set_value("1");
+                auto links = w.append_child("links");
+                if (i + 1 < way.size()) links.append_child("link").append_attribute("ref").set_value(called(i + 1).c_str());
+            }
+            for (std::size_t i = 0; start && i < had[n].size(); ++i) {  // (two paths may end in the same points)
+                bool shared = false;
+                for (std::size_t k = 0; k < had.size(); ++k) shared |= k != n && std::find(had[k].begin(), had[k].end(), had[n][i]) != had[k].end();
+                if (!shared) had[n][i].parent().remove_child(had[n][i]);
+            }
+        }
+        put("index/components.xml", area, "assets/structures/dock/", std::move(doc));
+    }
+    // (from the pad as it was: what is not named here stays as the pad has it)
+    auto hang = [&](pugi::xml_node element) {
+        for (auto c : element.child("connections").children("connection")) {
+            auto ref = c.child("macro").attribute("ref");
+            const auto own = own_bays.find(c.attribute("ref").value());
+            if (own != own_bays.end()) ref.set_value(own->second.c_str());
+            else if (std::string_view(ref.value()).find(kPadCopy) != std::string_view::npos) ref.set_value(pad_original(ref.value()).c_str());
+        }
+        element.child("component").attribute("ref").set_value(area.empty() ? from.c_str() : area.c_str());
+    };
+    if (whole) {
+        hang(macro_element(editable(files, *this, pad_at->path), pad));
+        return pad;
+    }
+    const std::string own_pad = stem + tail + "_macro";
+    auto doc = std::make_unique<pugi::xml_document>();
+    auto made = doc->append_child("macros").append_copy(macro_element(*pad_doc, pad));
+    made.attribute("name").set_value(own_pad.c_str());
+    hang(made);
+    put("index/macros.xml", own_pad, "assets/structures/dock/macros/", std::move(doc));
+    return own_pad;
+}
+
+namespace {
+void set_fixed_rows(pugi::xml_node element, const pugi::xml_node& base, const Field& f, const EntityValue& v, const EntityKind& kind);
+}
+
+// A pad stands in two files: the place in the component, which all ships of that hull share, and in the ship's macro what
+// lies there. So the places are named by the ship, and another ship that got them with a copy of the macro keeps its own
+void EntityStore::edit_pads(EditedFiles& files, const Field& f, const EntityValue& value, const std::string& macro_file, const std::string& macro_name, const EntityKind& kind) const {
+    auto component = component_to_edit(files, macro_file, macro_name);
+    auto shown = macro_element(editable(files, *this, macro_file), macro_name);
+    const auto now = pads_of(shown, component);
+    std::shared_ptr<const pugi::xml_document> game = std::make_shared<pugi::xml_document>();
+    if (base_->find(macro_file) && !own_file(macro_file)) {
+        const auto doc = document(macro_file, false);
+        const auto was = macro_element(*doc, macro_name);
+        if (const auto path = component_path(was); !path.empty() && base_->find(path)) {
+            const auto base = document(path, false);
+            game = pads_of(was, find_component(*base, was.child("component").attribute("ref").value()), false);
+        }
+    }
+    pugi::xml_document next;
+    next.reset(*now);
+    auto pads = next.document_element();
+    set_fixed_rows(pads, game->document_element(), f, value, kind);
+    auto places = component.child("connections"), hung = shown.child("connections");
+    if (!places) places = component.append_child("connections");
+    if (!hung) hung = shown.append_child("connections");
+    auto find = [](const pugi::xml_node& in, const char* attribute, std::string_view name) {
+        return in.find_child([&](pugi::xml_node c) { return lower_ascii(c.attribute(attribute).value()) == lower_ascii(name); });
+    };
+    for (auto pad : now->document_element().children()) {
+        const std::string name = pad.attribute("name").value();
+        if (find(pads, "name", name)) continue;
+        while (auto c = find(hung, "ref", name)) hung.remove_child(c);
+        bool shared = false;
+        own_macros(&files, [&](const pugi::xml_node& m) { return !(shared = static_cast<bool>(find(m.child("connections"), "ref", name))); });
+        if (!shared) places.remove_child(find(places, "name", name));
+        drop_pad(files, pad.attribute("hung").value(), macro_name);
+    }
+    for (auto pad : pads.children()) {
+        const std::string name = pad.attribute("name").value(), macro = pad.attribute("macro").value();
+        const auto was = find(now->document_element(), "name", name);
+        auto place = find(places, "name", name);
+        if (!was) {
+            if (place) throw MessageError({kExists, {name}});
+            place = places.append_child("connection");
+            place.append_attribute("name").set_value(name.c_str());
+            place.append_attribute("tags").set_value("dockarea");
+        }
+        if (!was || !same_element(was.child("offset"), pad.child("offset"))) {
+            const auto offset = pad.child("offset");
+            auto old = place.child("offset");
+            if (offset && old) place.insert_copy_after(offset, old);
+            else if (offset) place.prepend_copy(offset);
+            place.remove_child(old);
+        }
+        PadPoints points{pad.attribute("line").value(), pad.attribute("leave").value(), pad.attribute("path").value()};
+        if (!points.empty()) points = tidy_points(load_pad(*game_, *index_, macro), points);
+        const bool pointed = !points.empty(), whole = pointed && pad.attribute("whole").as_bool();
+        const std::string was_hung = was.attribute("hung").value();
+        const PadPoints were{was.attribute("line").value(), was.attribute("leave").value(), was.attribute("path").value()};
+        const bool was_whole = was.attribute("whole").as_bool(), same = was && macro == was.attribute("macro").value();
+        if (same && points == were && whole == was_whole) continue;
+        if (same) restore_bays(files, was_whole ? macro : was_hung);  // (begins anew from the pad as it was)
+        std::string hangs_there = macro;
+        if (pointed) {
+            std::set<std::string> taken;
+            for (auto c : hung.children("connection"))
+                if (lower_ascii(c.attribute("ref").value()) != lower_ascii(name)) taken.insert(lower_ascii(c.child("macro").attribute("ref").value()));
+            hangs_there = point_pad(files, macro, points, whole, macro_name, taken);
+        }
+        if (was && was_hung != hangs_there) drop_pad(files, was_hung, macro_name);
+        if (was && was_hung == hangs_there) continue;
+        const auto joint = dockarea_joint(*game_, *index_, macro);
+        if (joint.empty()) throw Error(f.key + ": " + macro + " is no landing pad");
+        auto hangs = find(hung, "ref", name);
+        if (!hangs) hangs = hung.append_child("connection"), hangs.append_attribute("ref").set_value(name.c_str());
+        hangs.remove_children();
+        auto what = hangs.append_child("macro");
+        what.append_attribute("ref").set_value(hangs_there.c_str());
+        what.append_attribute("connection").set_value(joint.c_str());
+    }
+}
+
+// The game's orders to dock let small ships choose stations and ships from size M up as their destination, never one of size S
+// (docs/formats/docking.md). So long as an S ship of the project has a pad X4Kit gave it, they take those as well
+constexpr const char* kDockScripts[] = {"aiscripts/order.dock.xml", "aiscripts/order.dock.wait.xml"};
+constexpr const char* kDockAt = "/aiscript/order/params/param[@name='destination']/input_param[@name='class']/@value";
+
+bool EntityStore::small_ship_has_pad(const EditedFiles* files) const {
+    bool wanted = false;
+    own_macros(files, [&](const pugi::xml_node& m) {
+        if (std::string_view(m.attribute("class").value()) == "ship_s")
+            for (auto c : m.child("connections").children("connection")) wanted |= std::string_view(c.attribute("ref").value()).starts_with(kPadPlace);
+        return !wanted;
+    });
+    return wanted;
+}
+
+void EntityStore::settle_docking(EditedFiles& files) const {
+    const bool wanted = small_ship_has_pad(&files);
+    // "if this.ship.isclass.[class.ship_s, ...] then [class.station, class.ship_m, ...] else [...]"
+    auto with_small = [](std::string text) {
+        for (std::size_t at = text.find("[class.station"); at != text.npos; at = text.find("[class.station", at + 1)) {
+            const auto end = text.find(']', at), m = text.find("class.ship_m", at);
+            if (end == text.npos || m > end || text.substr(at, end - at).find("class.ship_s") != text.npos) continue;
+            return text.insert(m, "class.ship_s, ");
+        }
+        return text;
+    };
+    for (const char* path : kDockScripts) {
+        if (!exists(path)) continue;
+        const auto doc = files.contains(path) && files.at(path) ? nullptr : document(path);
+        const std::string now = (doc ? *doc : *files.at(path)).select_node(kDockAt).attribute().value();
+        const std::string game = base_->find(path) ? document(path, false)->select_node(kDockAt).attribute().value() : std::string();
+        const std::string to = wanted ? with_small(now) : !game.empty() && now == with_small(game) ? game : now;
+        if (to != now) editable(files, *this, path).select_node(kDockAt).attribute().set_value(to.c_str());
+    }
+}
+
+static std::string own_hangar(const std::string& ship, const std::string& size) {
+    const std::string name = lower_ascii(ship);
+    return "shipstorage_" + (name.ends_with("_macro") ? name.substr(0, name.size() - 6) : name) + size.substr(size.find('_')) + "_macro";
+}
+
+// takes away a hangar X4Kit made for this ship (own_hangar); one the mod's author made stays
+void EntityStore::drop_hangar(EditedFiles& files, const Hangar& hangar, const std::string& ship, bool made) const {
+    const std::string start = own_hangar(ship, "_");
+    if (!own_file(hangar.path) || (!made && !lower_ascii(hangar.name).starts_with(start.substr(0, start.size() - 7) + "_")) || hangar_in_use(hangar.name, ship)) return;
+    auto index = editable(files, *this, "index/macros.xml").document_element();
+    if (auto entry = index.find_child_by_attribute("entry", "name", hangar.name.c_str())) index.remove_child(entry);
+    if (exists(hangar.path)) files[hangar.path] = nullptr;
+    else files.erase(hangar.path);
+}
+
+// How many ships fit in. The game's hangars are macros that many ships share, so a ship gets one of its own with the first change
+void EntityStore::edit_hangar(EditedFiles& files, const Field& f, const EntityValue& value, const std::string& macro_file, const std::string& macro_name, const EntityKind& kind) const {
+    auto ship = macro_element(files.contains(macro_file) ? *files.at(macro_file) : *document(macro_file), macro_name);
+    const auto now = hangar_of(ship, f.hangar, true, &files);
+    // one more file with a macro of the ship's own; one left over from before, that no ship has any more, makes room
+    auto add_file = [&](const std::string& own, const std::string& folder, std::unique_ptr<pugi::xml_document> doc) {
+        const std::string file = "extensions/" + normalize_path(project_dir()) + "/" + folder + own + ".xml";
+        const auto left = index_->macros.resolve(own);
+        if (files.contains(file) || (left && (!own_file(left->path) || hangar_in_use(own, macro_name)))) throw MessageError({kExists, {own}});
+        files[file] = std::move(doc);
+        auto index = editable(files, *this, "index/macros.xml").document_element();
+        while (auto old = index.find_child_by_attribute("entry", "name", own.c_str())) index.remove_child(old);
+        auto entry = index.append_child("entry");
+        entry.append_attribute("name").set_value(own.c_str());
+        std::string at = file.substr(0, file.size() - 4);
+        std::replace(at.begin(), at.end(), '/', '\\');
+        entry.append_attribute("value").set_value(at.c_str());
+    };
+    if (!now.macro) {
+        if (value.text.empty()) return;
+        check_value(f, value);
+        const std::string own = own_hangar(macro_name, f.hangar), place = std::string(kHangarPlace) + own.substr(12, own.size() - 18);
+        auto doc = std::make_unique<pugi::xml_document>();
+        // (as the game's own: the names are those of its hangars)
+        auto made = doc->append_child("macros").append_child("macro");
+        made.append_attribute("name").set_value(own.c_str());
+        made.append_attribute("class").set_value("dockingbay");
+        made.append_child("component").append_attribute("ref").set_value("generic_dockingbay");
+        auto properties = made.append_child("properties");
+        auto named = properties.append_child("identification");
+        named.append_attribute("name").set_value("{20104,79701}");
+        named.append_attribute("description").set_value("{20104,79702}");
+        auto dock = properties.append_child("dock");
+        dock.append_attribute("capacity").set_value(value.text.c_str());
+        dock.append_attribute("storage").set_value("1");
+        properties.append_child("room").append_attribute("walkable").set_value("0");
+        properties.append_child("docksize").append_attribute("tags").set_value(f.hangar.c_str());
+        add_file(own, "assets/props/surfaceelements/macros/", std::move(doc));
+        auto component = component_to_edit(files, macro_file, macro_name);
+        auto places = component.child("connections");
+        if (!places) places = component.append_child("connections");
+        if (!places.find_child_by_attribute("connection", "name", place.c_str())) {
+            auto at = places.append_child("connection");
+            at.append_attribute("name").set_value(place.c_str());
+            at.append_attribute("tags").set_value("dockingbay");
+            at.append_child("offset");
+        }
+        auto element = macro_element(editable(files, *this, macro_file), macro_name);
+        auto hung = element.child("connections");
+        if (!hung) hung = element.append_child("connections");
+        auto hangs = hung.append_child("connection");
+        hangs.append_attribute("ref").set_value(place.c_str());
+        auto what = hangs.append_child("macro");
+        what.append_attribute("ref").set_value(own.c_str());
+        what.append_attribute("connection").set_value("object");
+        return;
+    }
+    Hangar game;
+    if (base_->find(macro_file)) {
+        const auto doc = document(macro_file, false);
+        game = hangar_of(macro_element(*doc, macro_name), f.hangar, false);
+    }
+    auto point_at = [&](const std::string& name) {
+        auto element = macro_element(editable(files, *this, macro_file), macro_name);
+        for (auto c : element.child("connections").children("connection"))
+            if (now.name == c.child("macro").attribute("ref").value()) {
+                c.child("macro").attribute("ref").set_value(name.c_str());
+                return;
+            }
+    };
+    if (game.macro && same_input(value, value_of(f, game.macro, kEnglish))) {
+        if (now.name != game.name && value_of(f, hangar_of(macro_element(*document(macro_file, false), macro_name), f.hangar, true).macro, kEnglish).text == value.text) {
+            point_at(game.name);
+            drop_hangar(files, now, macro_name);
+            return;
+        }
+        if (now.name == game.name && value_of(f, now.macro, kEnglish).text == value.text) return;
+    }
+    if (value.text.empty() && !game.macro) {  // one X4Kit gave the ship goes again
+        if (const auto hung = given_hangar(ship, now.name)) {
+            const std::string place = hung.attribute("ref").value();
+            auto in_ship = macro_element(editable(files, *this, macro_file), macro_name).child("connections");
+            in_ship.remove_child(in_ship.find_child_by_attribute("connection", "ref", place.c_str()));
+            bool shared = false;
+            own_macros(&files, [&](const pugi::xml_node& m) { return !(shared = static_cast<bool>(m.child("connections").find_child_by_attribute("connection", "ref", place.c_str()))); });
+            if (!shared) {
+                auto places = component_to_edit(files, macro_file, macro_name).child("connections");
+                places.remove_child(places.find_child_by_attribute("connection", "name", place.c_str()));
+            }
+            drop_hangar(files, now, macro_name, true);
+            return;
+        }
+    }
+    check_value(f, value);
+    if (value.text.empty()) throw MessageError({L("The hangar needs a number. 0 means no limit."), {}}, f.key);
+    if (files.contains(now.path) || (own_file(now.path) && !hangar_in_use(now.name, macro_name))) {
+        set_path(macro_element(editable(files, *this, now.path), now.name), f.path, value.text);
+        return;
+    }
+    const std::string own = own_hangar(macro_name, f.hangar);
+    std::string folder = now.path.substr(0, now.path.rfind('/') + 1);
+    if (folder.starts_with("extensions/")) folder = folder.substr(std::min(folder.size(), folder.find('/', 11) + 1));
+    auto doc = std::make_unique<pugi::xml_document>();
+    auto made = doc->append_child("macros").append_copy(now.macro);
+    made.attribute("name").set_value(own.c_str());
+    make_way(made, f, kind);
+    set_path(made, f.path, value.text);
+    add_file(own, folder, std::move(doc));
+    point_at(own);
+}
+
 namespace {
 
 // Rows that are a choice of a longer list (Field::fixed_rows): found by their first column, only the columns a form may
@@ -2001,6 +2712,17 @@ void EntityStore::edit_into(EditedFiles& files, const EntityKind& kind, std::str
             if (macro_file.empty()) throw Error(change.key + ": " + std::string(id) + " has no macro file");
             if (out_of_reach(*f, id)) throw Error(change.key + ": " + std::string(id) + " is imported, with movements of its own");
             edit_motions(files, *f, change.value, macro_file, macro_name, kind);
+            continue;
+        } else if (f->part == 6) {
+            if (macro_file.empty()) throw Error(change.key + ": " + std::string(id) + " has no macro file");
+            if (out_of_reach(*f, id)) throw Error(change.key + ": " + std::string(id) + " is imported: its docks are set there");
+            edit_pads(files, *f, change.value, macro_file, macro_name, kind);
+            settle_docking(files);
+            component = {};  // (a copy's was perhaps made just now)
+            continue;
+        } else if (f->part == 5) {
+            if (macro_file.empty()) throw Error(change.key + ": " + std::string(id) + " has no macro file");
+            edit_hangar(files, *f, change.value, macro_file, macro_name, kind);
             continue;
         } else if (f->part == 3) {
             if (macro_file.empty()) throw Error(change.key + ": " + std::string(id) + " has no macro file");
@@ -2325,6 +3047,12 @@ EditedFiles EntityStore::remove(const EntityKind& kind, std::string_view id) con
                     files[file] = nullptr;
                 }
             }
+        if (has_fields_in(kind, 6))
+            for (auto c : element.child("connections").children("connection")) drop_pad(files, c.child("macro").attribute("ref").value(), macro);
+        for (auto& s : kind.sections)
+            for (auto& f : s.fields)
+                if (f.part == 5)
+                    if (const auto h = hangar_of(element, f.hangar, true); h.macro) drop_hangar(files, h, macro, static_cast<bool>(given_hangar(element, h.name)));
         if (const auto picture = picture_prefix(kind) + macro; exists("libraries/icons.xml") &&
             document("libraries/icons.xml")->document_element().find_child_by_attribute("icon", "name", picture.c_str())) {
             auto icons = editable(files, *this, "libraries/icons.xml").document_element();
@@ -2344,6 +3072,7 @@ EditedFiles EntityStore::remove(const EntityKind& kind, std::string_view id) con
             if (kind.leave_scripts(script, *document(path, false), id)) editable(files, *this, path).reset(script);
         }
     row.parent().remove_child(row);
+    if (has_fields_in(kind, 6)) settle_docking(files);
     return files;
 }
 
@@ -2397,6 +3126,7 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
     if (project_.empty()) return out;
     // macro files belong to the entity whose macro they hold: ships and equipment, by their linked macro's path
     std::map<std::string, std::vector<std::pair<const EntityKind*, std::string>>> macro_owners;
+    std::set<std::string> pads_told;  // a ship's pads stand in its macro and its component: told once
     for (auto& kind : entity_kinds()) {
         if (kind.macro_ref.empty() || kind.lookup) continue;
         auto doc = document(kind.file);
@@ -2546,7 +3276,12 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
         bool any = false;
         for (auto& s : kind.sections)
             for (auto& f : s.fields) {
-                if (f.part != part || !differs(f.key)) continue;
+                if (f.part == 6 ? part != 1 && part != 2 : (f.part == 5 ? 1 : f.part) != part) continue;  // (a hangar of its own stands in the ship's macro)
+                if (!differs(f.key)) continue;
+                if (f.part == 6 && !pads_told.insert(id).second) {
+                    any = true;
+                    continue;
+                }
                 if (!f.goes_with.empty() && differs(f.goes_with)) continue;
                 auto now = data->values.find(f.key);
                 auto game = data->game_values.find(f.key);
@@ -2624,6 +3359,26 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
                 for (auto key : {"name", "description"}) n.node().remove_attribute(key);
         return xml_equal(a.document_element(), b.document_element());
     };
+    // a component with nothing but places for pads and hangars more: the ship's macro says it
+    auto only_docks = [&](const pugi::xml_document& now, const pugi::xml_document& before) {
+        pugi::xml_document a;
+        a.reset(now);
+        for (auto component : a.document_element().children("component"))
+            for (auto c = component.child("connections").first_child(); c;) {
+                const auto next = c.next_sibling();
+                const std::string_view name = c.attribute("name").value();
+                if (name.starts_with(kPadPlace) || name.starts_with(kHangarPlace)) c.parent().remove_child(c);
+                c = next;
+            }
+        return xml_equal(a.document_element(), before.document_element());
+    };
+    auto only_docking = [&](const std::string& path) {
+        pugi::xml_document a;
+        a.reset(*document(path));
+        const auto before = document(path, false);
+        a.select_node(kDockAt).attribute().set_value(before->select_node(kDockAt).attribute().value());
+        return xml_equal(a.document_element(), before->document_element()) && small_ship_has_pad(nullptr);
+    };
     // a component whose animations only have other frames: the ship's movements say it
     auto only_frames = [&](const pugi::xml_document& now, const pugi::xml_document& before) {
         pugi::xml_document a, b;
@@ -2689,7 +3444,31 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
                     kind.leave_scripts(rest, *document(path, false), id);
             only_companions |= xml_equal(rest.document_element(), document(path, false)->document_element());
         }
-        if (only_companions) continue;
+        if (only_companions || (std::find(std::begin(kDockScripts), std::end(kDockScripts), path) != std::end(kDockScripts) && vf.base->owner != project_ && only_docking(path))) continue;
+        // the points of a pad for all ships that have it: a page of its own
+        if (!own_file(path) && path.find("/macros/") != path.npos && path.ends_with(".xml")) {
+            pugi::xml_document rest;
+            rest.reset(*document(path));
+            std::vector<std::string> pointed;
+            for (auto m : rest.document_element().children("macro")) {
+                if (std::string_view(m.attribute("class").value()) != "dockarea") continue;
+                bool any = false;
+                for (auto c : m.child("connections").children("connection"))
+                    if (auto ref = c.child("macro").attribute("ref"); std::string_view(ref.value()).find(kPadCopy) != std::string_view::npos) ref.set_value(pad_original(ref.value()).c_str()), any = true;
+                auto area = m.child("component").attribute("ref");
+                if (const std::string name = area.value(); name.find(kPadCopy) != name.npos) area.set_value(name.substr(0, name.find(kPadCopy)).c_str()), any = true;
+                if (any) pointed.push_back(m.attribute("name").value());
+            }
+            for (auto& id : pointed) {
+                ProjectChange c;
+                c.kind = "padpoints";
+                c.id = c.name = id;
+                c.path = path;
+                c.action = "changed";
+                out.push_back(std::move(c));
+            }
+            if (!pointed.empty() && xml_equal(rest.document_element(), document(path, false)->document_element())) continue;
+        }
         const auto before_file = out.size();
         for (auto& kind : entity_kinds()) {
             if (kind.file != path || kind.lookup) continue;
@@ -2713,11 +3492,11 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
             if (!names_only)
                 for (auto& [kind, id] : it->second) entity_changes(*kind, id, path, 1);
         }
-        bool frames_only = false;
+        bool frames_only = false;  // or its docks
         if (!known && !own_file(path) && path.ends_with(".xml") && std::string_view(document(path)->document_element().name()) == "components")
             for (auto& [kind, id] : owners_of_component(path)) {
                 known = true;
-                if (frames_only = only_frames(*document(path), *document(path, false)); frames_only) break;
+                if (frames_only = only_frames(*document(path), *document(path, false)) || only_docks(*document(path), *document(path, false)); frames_only) break;
                 entity_changes(*kind, id, path, 2);
             }
         if (frames_only) continue;
@@ -2728,6 +3507,11 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
             const auto stem = path.substr(path.rfind('/') + 1, path.size() - path.rfind('/') - 5);
             known = macro_owners.contains(path.substr(0, path.rfind('/') + 1) + "macros/" + stem + "_macro.xml") && !is_own_ware(stem);
         }
+        // likewise a ship's own hangar
+        if (own_file(path) && !known && path.find("/macros/shipstorage_") != path.npos && path.ends_with("_macro.xml"))
+            known = hangar_in_use(path.substr(path.rfind('/') + 1, path.size() - path.rfind('/') - 5), "");
+        // and a pad with an approach of its own, which stands in the ship's rows
+        if (own_file(path) && path.find("/structures/dock/") != path.npos && path.find(kPadCopy) != path.npos) known = true;
         // what duplicating and renaming bring along is told by the entity already
         if (own_file(path) && known) continue;
         if (std::vector<MapAddition> regions; out.size() == before_file && !own_file(path) && only_map_additions(*this, path, regions)) {

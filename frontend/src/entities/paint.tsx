@@ -115,8 +115,8 @@ export function PaintPattern(p: WidgetProps) {
           <div className="form-slot" />
           {changed && (
             <div className="form-changed">
-              <span className="form-was">{t("In the game: %1", was ? patternName(was) : t("none"))}</span>
-              <IconButton icon={Glyph.Reset} label={t("Back to the game's value: %1", was ? patternName(was) : t("none"))} onClick={() => p.onChange("pattern", textValue(was))} />
+              <span className="form-was">{t("Original: %1", was ? patternName(was) : t("none"))}</span>
+              <IconButton icon={Glyph.Reset} label={t("Back to the original: %1", was ? patternName(was) : t("none"))} onClick={() => p.onChange("pattern", textValue(was))} />
             </div>
           )}
         </div>
@@ -132,9 +132,9 @@ export function PaintPattern(p: WidgetProps) {
           <div className="form-slot" />
           {recoloured && (
             <div className="form-changed">
-              <span className="form-was">{t("In the game: %1", before)}</span>
+              <span className="form-was">{t("Original: %1", before)}</span>
               <span className="entity-swatch" style={{ width: 14, height: 14, background: before }} />
-              <IconButton icon={Glyph.Reset} label={t("Back to the game's value: %1", before)} onClick={() => p.onChanges(Object.fromEntries(kChannels.map((k) => [k, p.game(k) ?? textValue("")])))} />
+              <IconButton icon={Glyph.Reset} label={t("Back to the original: %1", before)} onClick={() => p.onChanges(Object.fromEntries(kChannels.map((k) => [k, p.game(k) ?? textValue("")])))} />
             </div>
           )}
         </div>

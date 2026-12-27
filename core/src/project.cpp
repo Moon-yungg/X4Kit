@@ -319,6 +319,42 @@ ProjectShapes project_shapes(const std::filesystem::path& project, int game_vers
     return r;
 }
 
+ModShapes mod_shapes(const std::filesystem::path& folder) {
+    ModShapes r;
+    auto count = [&](const std::string& name, std::span<const std::uint8_t> bytes) {
+        ++r.count;
+        const int layout = jcs_layout(bytes);
+        if (layout) (layout >= 900 ? r.v9 : r.v8).push_back(name);
+    };
+    std::set<std::string> packed;
+    for (auto* prefix : {"ext_", "subst_"}) {
+        std::map<std::string, std::pair<std::shared_ptr<const Catalog>, const CatalogEntry*>> last;  // (as the game: a later catalog wins, an empty entry takes away)
+        for (auto& path : list_catalogs(folder, prefix, 900)) {
+            const auto cat = std::make_shared<const Catalog>(Catalog::open(path));
+            for (auto& e : cat->entries()) {
+                if (!e.key.ends_with(".jcs")) continue;
+                if (e.size == 0) last.erase(e.key);
+                else last[e.key] = {cat, &e};
+            }
+        }
+        for (auto& [name, at] : last) packed.insert(name), count(name, at.first->read(*at.second));
+    }
+    std::vector<CatalogInput> loose;
+    if (is_packed_extension(folder)) {  // (what lies beside the catalogs is read where they have no such file)
+        for (auto& e : std::filesystem::recursive_directory_iterator(folder, std::filesystem::directory_options::skip_permission_denied))
+            if (e.is_regular_file()) loose.push_back({generic_utf8(e.path().lexically_relative(folder)), e.path()});
+    } else {
+        const auto files = scan_project(folder);
+        for (auto* group : {&files.ext, &files.subst, &files.loose}) loose.insert(loose.end(), group->begin(), group->end());
+    }
+    for (auto& f : loose)
+        if (is_shape(f) && !packed.contains(normalize_path(f.path))) {
+            const auto text = read_bytes(f.source);
+            count(normalize_path(f.path), {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()});
+        }
+    return r;
+}
+
 std::size_t convert_shapes(const std::filesystem::path& project, int game_version) {
     FileSet set;
     std::size_t n = 0;

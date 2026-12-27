@@ -41,8 +41,8 @@ export function RangeWidget({ value, game, dirty, onChanges }: WidgetProps) {
           <div className="form-slot" />
           {changed && (
             <div className="form-changed">
-              <span className="form-was">{t("In the game: %1", degrees(was))}</span>
-              <IconButton icon={Glyph.Reset} label={t("Back to the game's value: %1", degrees(was))} onClick={() => set(was)} />
+              <span className="form-was">{t("Original: %1", degrees(was))}</span>
+              <IconButton icon={Glyph.Reset} label={t("Back to the original: %1", degrees(was))} onClick={() => set(was)} />
             </div>
           )}
         </div>

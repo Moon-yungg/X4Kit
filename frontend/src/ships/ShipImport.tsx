@@ -1,5 +1,5 @@
-// "Import a ship", "a station module", "a weapon", "a cockpit, bridge or room": a model of one's own (.glb, .gltf, .fbx, .obj) becomes the hull of a
-// thing of the game. One page for the four: the file, the template it borrows everything else from, front, top and size,
+// "Import a ship", "a station module", "a weapon", "a cockpit, bridge or room", "New landing pad": a model of one's own (.glb, .gltf, .fbx, .obj) becomes the hull of a
+// thing of the game. One page for the five: the file, the template it borrows everything else from, front, top and size,
 // a 3D view beside the template with the points to drag, a weapon's moving parts, checks in plain words, and the name.
 // host ship.* (docs/SHIPS.md, docs/MODELS.md)
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -11,7 +11,7 @@ import { GameIcon } from "../GameIcon";
 import { anglesOf, mirrored, rotationOf, type Angles } from "../angles";
 import { AngleFields, SpotFields } from "../entities/Mounts";
 import { t } from "../i18n";
-import { Glyph } from "../icons";
+import { Glyph, glyph } from "../icons";
 import { askForMod } from "../shell/ModDialogs";
 import { fail, requestClose } from "../shell/documents";
 import { closeDocument, openDocument } from "../shell/workbench";
@@ -22,9 +22,9 @@ import { OwnMoves, type FileClip, type Moves } from "./OwnMoves";
 import { ShipStage, type OwnWay, type ShipPoint, type ShipZone } from "./shipStage";
 import "./ships.css";
 
-export type OwnKind = "ship" | "module" | "weapon" | "cockpit";  // the entity kinds' ids; a cockpit, bridge or room is none
+export type OwnKind = "ship" | "module" | "weapon" | "cockpit" | "pad";  // the entity kinds' ids; a cockpit, bridge or room is none, nor is a landing pad
 export const importDoc = (kind: OwnKind, id: string) => `new${kind}:${id}`;
-export const importPicture = (kind: OwnKind, macro: string) => ({ ship: "ship_", module: "module_", weapon: "upgrade_", cockpit: macro.startsWith("ship_") ? "ship_" : "" })[kind] + macro;
+export const importPicture = (kind: OwnKind, macro: string) => ({ ship: "ship_", module: "module_", weapon: "upgrade_", cockpit: macro.startsWith("ship_") ? "ship_" : "", pad: "" })[kind] + macro;
 
 interface Message {
   text: string;
@@ -51,6 +51,8 @@ interface Preview {
   own?: OwnWay[];
   onlyFloors?: boolean;  // of a dock's model: the template's skin stays then
   glb?: string;
+  zones?: ShipZone[];  // of a pad without the game's platform
+  turned?: number[];  // and how its template stands then
   points?: ShipPoint[];
   fromModel?: string[];
   checks?: Message[];
@@ -80,6 +82,9 @@ interface TemplateView {
   pointsStay?: boolean;
   around?: boolean;
   hasCockpit?: boolean;
+  places?: number;  // of a landing pad
+  sizes?: ("s" | "m")[];  // its landing places that can do without the game's platform
+  skin?: boolean;  // it draws something of its own round the platforms
   shell?: Shell;
   ships?: { macro: string; name: string }[];
   macro: string;
@@ -87,6 +92,9 @@ interface TemplateView {
 interface Options extends Moves {
   shell: Record<string, Fate>;
   cockpit: boolean;
+  bare: boolean;
+  invisible: boolean;
+  size: string;  // of a bare pad: "s", "m", or the template's smallest
   ships: string[];
   id: string;
   like: string;
@@ -105,8 +113,8 @@ interface Options extends Moves {
 }
 
 // a fighter, a storage and a gun most know
-const kFirst: Record<OwnKind, string> = { ship: "ship_arg_s_fighter_01_a", module: "module_arg_stor_container_s_01", weapon: "weapon_gen_s_laser_01_mk1", cockpit: "bridge_arg_l_01_macro" };
-const fallback: Record<OwnKind, number> = { ship: Glyph.Ship, module: Glyph.Factory, weapon: Glyph.Ship, cockpit: Glyph.Ship };
+const kFirst: Record<OwnKind, string> = { ship: "ship_arg_s_fighter_01_a", module: "module_arg_stor_container_s_01", weapon: "weapon_gen_s_laser_01_mk1", cockpit: "bridge_arg_l_01_macro", pad: "dockarea_arg_s_ship_01_macro" };
+const fallback: Record<OwnKind, number> = { ship: Glyph.Ship, module: Glyph.Factory, weapon: Glyph.Ship, cockpit: Glyph.Ship, pad: Glyph.Download };
 const words = (kind: OwnKind) => ({
   ship: {
     title: t("Import a ship"), search: t("Search ships"), loading: t("Reading the ships"), example: t("e.g. Kestrel"), length: t("As long as the template"),
@@ -136,13 +144,20 @@ const words = (kind: OwnKind) => ({
     like: t("Seats, controls, screens, doors, cameras and where people walk stay where they are in this one of the game; your model takes the place of its walls."),
     after: "",
   },
+  pad: {
+    title: t("New landing pad"), search: t("Search by ship"), loading: t("Reading the landing pads"), example: t("e.g. Hangar bay"), length: t("As large as the template"),
+    skeleton: t("its skeleton is not needed for a landing pad and left out"),
+    about: t("For the hull of a ship: with a model of your own, or invisible."),
+    like: t("How many ships of which size land there, their lights, lift and flight paths come from this pad of the game."),
+    after: "",
+  },
 })[kind];
 const classLabel = (x: Template) => ({
   production: t("Production"), storage: t("Storage"), habitation: t("Habitation"), connectionmodule: t("Connection module"), defencemodule: t("Defence module"),
   dockarea: t("Dock"), buildmodule: t("Shipyard"), processingmodule: t("Processing module"), cockpit: t("Bridge"), room: t("Room"), ship_s: t("Cockpit"), ship_m: t("Cockpit"),
   pier: t("Pier"), radar: t("Radar"), welfaremodule: t("Welfare module"), weapon: t("Weapon"), missilelauncher: t("Missile launcher"), turret: t("Turret"), missileturret: t("Missile turret"),
 } as Record<string, string>)[x.class] ?? "";
-const kindOfTemplate = (kind: OwnKind, x: Template) => [kind === "ship" ? "" : classLabel(x), kind === "module" ? "" : x.size === "int" ? "" : t(sizes[x.size] ?? x.size)].filter(Boolean).join(" \u00B7 ");
+const kindOfTemplate = (kind: OwnKind, x: Template) => [kind === "ship" || kind === "pad" ? "" : classLabel(x), kind === "module" ? "" : x.size === "int" ? "" : t(sizes[x.size] ?? x.size)].filter(Boolean).join(" \u00B7 ");
 const whatLabel = (w: ShellPart["what"]) => ({ skin: t("Hull"), paint: t("Paint and signs"), glass: t("Glass"), screen: t("Screen"), light: t("Light effect"), moving: t("Moves") })[w];
 const zoneLabel = (z: ShipZone["kind"]) => ({ pad: t("Landing place"), approach: t("Way to it"), bay: t("Building place"), person: t("Someone stands or sits here"), eye: t("The pilot looks from here") })[z];
 const roleLabel = (r: Exclude<Part["role"], "moves">) => ({ still: t("stands still"), turns: t("turns sideways"), tilts: t("tilts up and down"), recoils: t("recoils when firing") })[r];
@@ -169,20 +184,26 @@ const percentOf = (scale: number) => Math.round(scale * 1e6) / 1e4;
 const idFrom = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").replace(/^([0-9])/, "s$1").slice(0, 30);
 const pointLabel = (p: ShipPoint) => (p.name.startsWith("trail:") ? t("Trail %1", Number(p.name.slice(6)) + 1) : p.name.startsWith("part:") ? p.name.slice(5) : p.name.replace(/^con_/, "").replace(/_/g, " "));
 
+// a landing pad's three points, always in this order (core/src/pad.cpp)
+const padPoint = (i: number) => [t("Landing place"), t("Approach point"), t("Departure point")][i];
+
 export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: OwnKind }) {
   const doc = importDoc(kind, page);
   const text = words(kind);
-  const again = page !== "new";
+  const first = page.startsWith("new@") ? page.slice(4) : "";  // built like this one
+  const again = page !== "new" && !first;
+  const pad = kind === "pad";
   const [source, setSource] = useState("");
   const [typed, setTyped] = useState("");
-  const [o, setO] = useState<Options>({ id: "", like: kFirst[kind], forward: "+z", up: "+y", fit: true, scale: 1, centre: true, points: {}, name: "", description: "", allowOutside: false, pieces: {}, bullet: "", factions: true, clips: {}, poses: {}, shell: {}, cockpit: false, ships: [] });
+  const [o, setO] = useState<Options>({ id: "", like: first || kFirst[kind], forward: "+z", up: "+y", fit: true, scale: 1, centre: true, points: {}, name: "", description: "", allowOutside: false, pieces: {}, bullet: "", factions: true, clips: {}, poses: {}, shell: {}, cockpit: false, bare: false, invisible: false, size: "", ships: [] });
   const change = (next: Partial<Options>) => setO((old) => ({ ...old, ...next }));
   const [templates, setTemplates] = useState<Template[] | null>(null);
   const [picking, setPicking] = useState<"" | "like" | "bullet">("");
   const [view, setView] = useState<TemplateView | null>(null);
   const [seat, setSeat] = useState<Shell | null>(null);  // what a small ship keeps with its cockpit
   const [zones, setZones] = useState(true);
-  const stays = !!view?.pointsStay;  // (a pier, a dock: its points belong to what stays)
+  const bare = o.bare || o.invisible;
+  const stays = !!view?.pointsStay && !bare;  // (a pier, a dock: its points belong to what stays)
   const [preview, setPreview] = useState<Preview | null>(null);
   const [reading, setReading] = useState(false);
   const [trouble, setTrouble] = useState("");
@@ -230,6 +251,8 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
       stage.current = null;
     };
   }, [box.current]);  // eslint-disable-line react-hooks/exhaustive-deps
+  // (the ways to a landing place are the game's for that size: from another pad, if this one has none)
+  const sizeTo = (size: string) => change({ size, points: {}, ...(!view?.sizes?.includes(size as "s") && { like: size === "s" ? kFirst.pad : (templates?.find((x) => x.size === size)?.ware ?? o.like) }) });
   // dragged in the view or typed (its partner on the other side goes along)
   const movePoint = (name: string, position: readonly [number, number, number]) =>
     setO((old) => {
@@ -257,11 +280,14 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
       if (stale) return;
       await stage.current?.showTemplate(r.glb || null);
       if (stale) return;
-      if (r.around) await stage.current?.showKept(null, true);
+      if (r.around && !pad) await stage.current?.showKept(null, true);
       setView(r);
     }, fail);
     return () => { stale = true; };
   }, [o.like, kind]);
+  useEffect(() => {
+    if (pad && view) void stage.current?.showKept(null, !bare);
+  }, [pad, view, bare]);
   useEffect(() => {
     setSeat(null);
     if (kind !== "ship" || !o.cockpit || !view?.hasCockpit) return void (view && !view.around && stage.current?.showKept(null));
@@ -273,7 +299,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
     }, fail);
     return () => { stale = true; };
   }, [view, o.cockpit]);  // eslint-disable-line react-hooks/exhaustive-deps
-  const shell = view?.around ? view.shell : undefined;
+  const shell = view?.around && !bare ? view.shell : undefined;
   const onlyFloors = !!preview?.onlyFloors;
   const usual = (p: ShellPart): Fate => (onlyFloors ? "keep" : p.fate);
   const fateOf = (p: ShellPart): Fate => o.shell[p.name] ?? usual(p);
@@ -281,8 +307,9 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
     const own = new Map((shell?.parts ?? []).map((p) => [p.name, o.shell[p.name] ?? (onlyFloors ? "keep" : p.fate)]));
     stage.current?.setKeeps((name) => (own.get(name) ?? "keep") === "keep");
   }, [shell, o.shell, onlyFloors]);
-  const needed = (view?.around ? view.shell : seat)?.zones ?? [];
-  useEffect(() => stage.current?.setZones(needed, zones), [view, seat, zones]);  // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => stage.current?.turnTemplate(bare ? preview?.turned : undefined), [view, bare, preview?.turned]);
+  const needed = (bare ? preview?.zones : (view?.around ? view.shell : seat)?.zones) ?? [];
+  useEffect(() => stage.current?.setZones(needed, zones), [view, seat, zones, bare, preview?.zones]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   // the preview after every change (points moved by hand included), the newest answer only
   const asked = useRef(0);
@@ -292,22 +319,22 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
     setTyped(file);
     setSaves((n) => n + 1);
   });
-  const question = JSON.stringify([saves, source, o.like, o.forward, o.up, o.fit, o.scale, o.centre, o.points, o.allowOutside, o.pieces, o.clips, o.poses, o.shell, o.cockpit]);
+  const question = JSON.stringify([saves, source, o.like, o.forward, o.up, o.fit, o.scale, o.centre, o.points, o.allowOutside, o.pieces, o.clips, o.poses, o.shell, o.cockpit, o.bare, o.invisible]);
   useEffect(() => {
     const mine = ++asked.current;
-    if (!source) {
+    if (!source && !o.invisible) {
       setPreview(null);
       return;
     }
     setReading(true);
     const timer = setTimeout(() => {
       setTrouble("");
-      request<Preview>("ship.preview", { kind, path: source, options: o }).then((p) => {
+      request<Preview>("ship.preview", { kind, path: o.invisible ? "" : source, options: o }).then((p) => {
         if (asked.current !== mine) return;
         setPreview(p);
         setReading(false);
         stage.current?.setOwn(p.own ?? []);
-        if (p.glb) void stage.current?.showModel(p.glb);
+        if (p.glb || o.invisible) void stage.current?.showModel(p.glb ?? null);
         if (p.points && p.bounds) stage.current?.setPoints(p.points, extent(kind, p.bounds), stays);
       }, (e: Error) => {
         if (asked.current !== mine) return;
@@ -323,7 +350,8 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
   const ready = !!preview && !preview.error && !!id && !reading && !busy;
   const groups = useMemo(() => kinds.map((k) => [k, (preview?.points ?? []).filter((p) => p.kind === k)] as const).filter(([, l]) => l.length), [preview?.points]);
 
-  const lacks = !source ? t("Choose a model first.") : !id ? t("Give it a name first.") : "";
+  const landHelp = [t("The game's platform: your model lies around it, and lights, lift and way out keep working."), t("My model: ships stand on its floor, and you move the approach. The game's lift goes, so nobody can get out there on foot."), t("Nothing visible: for an opening the hull already has.")].join("\n\n");
+  const lacks = !source && !o.invisible ? t("Choose a model first.") : !id ? t("Give it a name first.") : "";
 
   const choose = (file: string) => {
     if (file === source) return;
@@ -365,7 +393,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
   const save = async () => {
     const folder = await request<string | null>("dialog.pickFolder", { title: t("Where should the model go?") });
     if (!folder) return "";
-    const r = await request<{ file: string }>("ship.export", { kind, ware: o.like, folder });
+    const r = await request<{ file: string }>("ship.export", { kind, ware: o.like, folder, whole: pad && (o.bare || !view?.skin) });
     toast(t("Saved: %1", r.file), { severity: "success", duration: 0 });
     return r.file;
   };
@@ -374,7 +402,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
     const file = await save();
     if (!file) return;
     choose(file);
-    change({ fit: false, scale: 1, centre: false });  // (its size and place are right already: a longer nose must not shrink the rest)
+    change({ fit: false, scale: 1, centre: false, ...(pad && !view?.skin ? { bare: true } : {}) });  // (its size and place are right already: a longer nose must not shrink the rest)
     await openInBlender(file);
   };
   const run = async () => {
@@ -384,11 +412,12 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
     try {
       const picture = stage.current?.picture() ?? undefined;
       const r = await request<{ id: string; ware: string; notes: Message[] }>("ship.import",
-        { kind, again, path: source, options: { ...o, id }, picture, lang: gameLanguage() });
+        { kind, again, path: o.invisible ? "" : source, options: { ...o, id }, picture, lang: gameLanguage() });
       for (const n of r.notes) toast(say(n), { severity: "info" });
       toast(t("%1 is in your mod now", o.name || id), { severity: "success" });
       closeDocument(doc);
-      if (kind !== "cockpit") openDocument(entityDoc(kind, r.ware));
+      if (pad) openDocument(`landingpad:${r.ware}_macro`);
+      else if (kind !== "cockpit") openDocument(entityDoc(kind, r.ware));
       else if (!again) openDocument(importDoc(kind, r.id));
     } catch (e) {
       fail(e as Error);
@@ -399,6 +428,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
   };
 
   const length = preview?.bounds ? extent(kind, preview.bounds) : 0;
+  const labelOf = (p: ShipPoint) => (pad && preview?.points?.length === 3 ? padPoint(preview.points.indexOf(p)) : pointLabel(p));
   const chosen = preview?.points?.find((p) => p.name === selected);
   const own = preview?.own ?? [], moves = new Set(own.map((p) => p.part));
   const parts = (preview?.parts ?? []).filter((p) => !moves.has(p.name));  // the template's
@@ -419,19 +449,31 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
           </div>
         </header>
         <fieldset className="entity-sections ship-import" disabled={busy}>
-          <Section title={t("Your model")} className="entity-section entity-section-wide">
-            <div className="form-row"><span className="form-label">{t("File")}</span><div className="form-control">
-              <TextField value={typed} onChange={setTyped} ariaLabel={t("File")} placeholder={t("a .glb, .gltf, .fbx or .obj file")} disabled={again}
+          <Section title={pad ? t("Your landing pad") : t("Your model")} className="entity-section entity-section-wide">
+            {pad && (
+              <div className="form-row"><span className="form-label">{t("Ships land on")}</span><div className="form-control">
+                <SelectField ariaLabel={t("Ships land on")} value={o.invisible ? "invisible" : o.bare ? "bare" : ""} onChange={(v) => change({ bare: v === "bare", invisible: v === "invisible", points: {} })}
+                  options={[{ value: "", label: t("the game's platform") }, ...(view?.sizes?.length || bare ? [{ value: "bare", label: t("my model") }, { value: "invisible", label: t("nothing visible") }] : [])]} />
+                <span className="ui-glyph fold-help" role="img" aria-label={landHelp} title={landHelp}>{glyph(Glyph.Help)}</span>
+              </div></div>
+            )}
+            {pad && bare && (
+              <div className="form-row"><span className="form-label">{t("For ships of size")}</span><div className="form-control">
+                <SelectField ariaLabel={t("For ships of size")} value={o.size || (!view?.sizes || view.sizes.includes("s") ? "s" : "m")} onChange={sizeTo} options={["s", "m"].map((s) => ({ value: s, label: s.toUpperCase() }))} />
+              </div></div>
+            )}
+            {!o.invisible && <div className="form-row"><span className="form-label">{t("File")}</span><div className="form-control">
+              <TextField value={typed} onChange={setTyped} ariaLabel={t("File")} placeholder={t("a .glb, .gltf, .fbx or .obj file")} disabled={again && !pad}
                 onBlur={() => choose(typed.trim())} onKeyDown={(e) => e.key === "Enter" && choose(typed.trim())} />
-              {!again && <Button icon={Glyph.Folder} onClick={() => void pick().catch(fail)}>{t("Choose\u2026")}</Button>}
+              {(!again || pad) && <Button icon={Glyph.Folder} onClick={() => void pick().catch(fail)}>{t("Choose\u2026")}</Button>}
               <Button icon={Glyph.Cube} disabled={!source} title={t("Every save there shows here at once")} onClick={() => void openInBlender(source).catch(fail)}>{t("Open in Blender")}</Button>
-            </div></div>
+            </div></div>}
             <div className="form-row"><span className="form-label">{t("Name")}</span><div className="form-control">
-              <TextField value={o.name} onChange={(name) => change({ name })} ariaLabel={t("Name")} placeholder={text.example} disabled={again} />
+              <TextField value={o.name} onChange={(name) => change({ name })} ariaLabel={t("Name")} placeholder={text.example} disabled={again && !pad} />
             </div></div>
-            <div className="form-row"><span className="form-label">{t("Description")}</span><div className="form-control">
+            {!pad && <div className="form-row"><span className="form-label">{t("Description")}</span><div className="form-control">
               <TextField multiline rows={3} value={o.description} onChange={(description) => change({ description })} ariaLabel={t("Description")} placeholder={t("What the encyclopedia says about it")} disabled={again} />
-            </div></div>
+            </div></div>}
             {preview?.notes?.some((n) => n.text.includes("outside its folder")) && (
               <div className="form-row"><span className="form-label">{t("Other folders")}</span><div className="form-control">
                 <Checkbox checked={o.allowOutside} onChange={(allowOutside) => change({ allowOutside })} label={t("Read the pictures the model names in other folders")} />
@@ -440,7 +482,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
           </Section>
 
           <Section title={t("Built like")} className="entity-section entity-section-wide"
-            hint={text.like}>
+            hint={bare ? undefined : text.like}>
             <div className="ship-template">
               <GameIcon name={like ? importPicture(kind, like.macro) : null} size={96} fallbackGlyph={like?.class === "room" ? Glyph.Home : fallback[kind]} />
               <div>
@@ -448,7 +490,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
                 <div className="form-note">{like ? kindOfTemplate(kind, like) : ""}</div>
               </div>
               <Button icon={Glyph.Save} variant="quiet" title={t("To build your model around it in your 3D program")} onClick={() => void save().catch(fail)}>{t("Save as a 3D model\u2026")}</Button>
-              {!again && <Button icon={Glyph.Cube} variant="quiet" title={t("Saves the template as your model and opens it: change its hull instead of beginning from nothing")} onClick={() => void reshape().catch(fail)}>{t("Rework it in Blender\u2026")}</Button>}
+              {!again && !o.invisible && !(pad && view && !view.skin && view.places !== 1) && <Button icon={Glyph.Cube} variant="quiet" title={t("Saves the template as your model and opens it: change its hull instead of beginning from nothing")} onClick={() => void reshape().catch(fail)}>{t("Rework it in Blender\u2026")}</Button>}
               <Button onClick={() => setPicking("like")} disabled={again}>{t("Choose another")}</Button>
             </div>
             {kind === "ship" && view?.hasCockpit && (
@@ -486,7 +528,8 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
           </Section>
 
           <Section title={t("How it will look")} className="entity-section entity-section-wide"
-            actions={<Checkbox checked={beside} onChange={setBeside} label={t("Beside the template")} />}>
+            actions={!o.invisible && <Checkbox checked={beside} onChange={setBeside} label={t("Beside the template")} />}>
+            {!o.invisible && <>
             <div className="form-row"><span className="form-label">{t("Front of the model")}</span><div className="form-control">
               <SelectField ariaLabel={t("Front of the model")} value={o.forward} onChange={(forward) => change({ forward, up: forward[1] === o.up[1] ? o.forward : o.up })} options={axes.map((a) => ({ value: a, label: a }))} />
               <span className="form-label ship-inline">{t("Top")}</span>
@@ -509,18 +552,19 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
               <span className="form-unit">%</span>
               {length > 0 && <span className="form-note">{t("%1 m long", formatDecimal(length, length < 10 ? 2 : 1))}</span>}
             </div></div>
+            </>}
             {trouble ? <ErrorState title={t("This model could not be read")} error={trouble} />
               : preview?.error ? <p className="form-warning" role="alert">{say(preview.error)}</p>
-              : !source ? <EmptyState icon={fallback[kind]} title={t("Choose a model to see it here")} />
+              : !source && !o.invisible ? <EmptyState icon={fallback[kind]} title={t("Choose a model to see it here")} />
               : null}
-            {needed.length > 0 && !!source && (
+            {needed.length > 0 && (!!source || o.invisible) && (
               <div className="ship-zones">
                 <Checkbox checked={zones} onChange={setZones} label={t("Show the room that has to stay free")} />
                 {[...new Set(needed.map((z) => z.kind))].map((k) => <span key={k} className="ship-zone"><span className="ship-dot" data-zone={k} />{zoneLabel(k)}</span>)}
               </div>
             )}
-            <div className={cx("ship-stage", !source && "ship-stage-empty", large && "view-large")} ref={box}>{sizeButton}{noGl && <ErrorState title={t("No 3D view")} error={noGl} />}</div>
-            {preview && !preview.error && (
+            <div className={cx("ship-stage", !source && !o.invisible && "ship-stage-empty", large && "view-large")} ref={box}>{sizeButton}{noGl && <ErrorState title={t("No 3D view")} error={noGl} />}</div>
+            {preview && !preview.error && !o.invisible && (
               <p className="ship-facts">{t("%1 triangles", (preview.triangles ?? 0).toLocaleString(document.documentElement.lang || undefined))}{", "}{preview.format}
                 {preview.skeleton && <>{", "}{text.skeleton}</>}</p>
             )}
@@ -533,6 +577,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
               actions={Object.keys(o.shell).length > 0 && <Button variant="quiet" icon={Glyph.Reset} onClick={() => change({ shell: {} })}>{t("As suggested")}</Button>}
               hint={kind === "module"
                 ? t("Landing places, building places, doors, connection points and everything that moves always stay as they are. You choose what happens to the outer shell.")
+                : pad ? t("The platforms with lights and lift always stay.")
                 : t("Seats, controls, doors and walkways always stay. You choose what happens to the walls and what hangs on them.")}>
               <div className="ship-shell">
                 {shell.parts.map((p) => (
@@ -590,8 +635,9 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
           )}
           {groups.length > 0 && (
             <Section title={t("Points")} className="entity-section entity-section-wide"
-              actions={!stays && <Checkbox checked={mirror} onChange={setMirror} label={t("Move both sides together")} />}
-              hint={view?.around ? t("The connection points belong to the template and stay: your model has to reach them.")
+              actions={!stays && !pad && <Checkbox checked={mirror} onChange={setMirror} label={t("Move both sides together")} />}
+              hint={bare ? t("Choose a point and drag it in the view. The ways have to be free.")
+                : view?.around ? t("The connection points belong to the template and stay: your model has to reach them.")
                 : stays ? t("A pier keeps the arms, landing places and connection points of its template: build your model around them.")
                 : kind === "weapon" && preview?.fromModel?.length ? t("%1 points were placed by objects of the same name in your model.", preview.fromModel.length)
                 : preview?.fromModel?.length ? t("%1 points were placed by empties of the same name in your model.", preview.fromModel.length)
@@ -602,13 +648,13 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
                     options={[{ value: "", label: t("As at the template") }, ...Object.keys(ways).map((w) => ({ value: w, label: wayLabel(w) }))]} />
                 </div></div>
               )}
-              {chosen && !stays && !view?.around && turned.has(chosen.kind) && (
-                <div className="form-row"><span className="form-label">{t("Which way %1 faces", pointLabel(chosen))}</span><div className="form-control">
+              {chosen && !stays && (!view?.around || chosen === preview?.points?.[0]) && turned.has(chosen.kind) && (
+                <div className="form-row"><span className="form-label">{t("Which way %1 faces", labelOf(chosen))}</span><div className="form-control">
                   <AngleFields value={anglesOf(chosen.rotation)} onChange={(a) => turn(chosen, a)} />
                 </div></div>
               )}
-              {chosen && !stays && !view?.around && (
-                <div className="form-row"><span className="form-label">{t("Where %1 is", pointLabel(chosen))}</span><div className="form-control">
+              {chosen && !stays && (!view?.around || bare) && (
+                <div className="form-row"><span className="form-label">{t("Where %1 is", labelOf(chosen))}</span><div className="form-control">
                   <SpotFields at={chosen.position} onMove={(at) => movePoint(chosen.name, at)} />
                 </div></div>
               )}
@@ -619,7 +665,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
                     {list.map((p) => (
                       <div key={p.name} className={cx("ship-point", selected === p.name && "ship-point-on")} role="button" tabIndex={0}
                         onClick={() => setSelected(selected === p.name ? "" : p.name)} onKeyDown={(e) => e.key === "Enter" && setSelected(p.name)}>
-                        <span>{pointLabel(p)}</span>
+                        <span>{labelOf(p)}</span>
                         <span className="form-note">{p.position.map((v) => formatDecimal(v, 1)).join(" / ")}</span>
                         {o.points[p.name] && (
                           <IconButton icon={Glyph.Reset} label={t("Back to where the template has it")} onClick={(e) => {
@@ -645,7 +691,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
         <Picker title={picking === "like" ? t("Built like") : t("Fires the shots of")} placeholder={text.search} current={picking === "like" ? o.like : o.bullet} loading={text.loading}
           entries={templates ? templates.filter((x) => picking === "like" || missiles(x) === missiles(like)).map((x) => ({ key: x.ware, label: x.name || x.ware, hint: `${kindOfTemplate(kind, x)} \u00B7 ${x.ware}`, icon: <GameIcon name={importPicture(kind, x.macro)} size={20} fallbackGlyph={fallback[kind]} /> })) : null}
           preview={(e) => <div className="ship-pick-preview"><GameIcon name={importPicture(kind, templates?.find((x) => x.ware === e.key)?.macro ?? "")} size={160} fallbackGlyph={templates?.find((x) => x.ware === e.key)?.class === "room" ? Glyph.Home : fallback[kind]} /></div>}
-          onPick={(ware) => { change(picking === "like" ? { like: ware, points: {}, pieces: {}, bullet: "", shell: {}, cockpit: false, ships: [] } : { bullet: ware }); setPicking(""); }} onCancel={() => setPicking("")} />
+          onPick={(ware) => { change(picking === "like" ? { like: ware, points: {}, pieces: {}, bullet: "", shell: {}, cockpit: false, bare: false, invisible: false, size: "", ships: [] } : { bullet: ware }); setPicking(""); }} onCancel={() => setPicking("")} />
       )}
       {!templates && !trouble && <Skeleton />}
     </div>

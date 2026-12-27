@@ -43,6 +43,7 @@ json field_json(const x4::Field& f, int game) {
     if (f.ungrouped) j["ungrouped"] = true;
     if (f.optional) j["optional"] = true;
     if (f.share) j["share"] = true;
+    if (f.zero_no_limit) j["zeroNoLimit"] = true;
     if (f.if_there || (f.until && game > f.until)) j["ifThere"] = true;
     if (f.repeats) j["repeats"] = true;
     if (f.fixed_rows) j["fixedRows"] = true;
@@ -150,6 +151,15 @@ json changes_json(const std::vector<x4::ProjectChange>& changes) {
 
 json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const std::string& method, const json& params) {
     const int lang = params.value("lang", x4::kEnglish);
+    if (method == "pad.points" || method == "pad.save") {  // of a landing pad, for all ships that have it
+        const auto pad = params.value("macro", std::string());
+        auto p = store.pad_points(pad);
+        if (method == "pad.points") return {{"line", p.line}, {"leave", p.leave}, {"path", p.path}};
+        const auto changes = params.value("changes", json::object());
+        for (auto [key, to] : {std::pair("line", &p.line), std::pair("leave", &p.leave), std::pair("path", &p.path)})
+            if (changes.contains(key)) *to = value_from(changes[key]).text;
+        return write(store.edit_pad(pad, p));
+    }
     if (method == "entity.kinds") {
         json out = json::array();
         // what this version of the game has; 0: unknown, everything

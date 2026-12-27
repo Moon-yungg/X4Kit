@@ -249,6 +249,12 @@ TEST(collision_shapes_for_the_version_a_build_is_for) {
     CHECK_EQ(x4::zip_project(mod, f.root / "zip", 900).file.filename().string(), std::string("my_mod-1.05-X4-9.00.zip"));
     CHECK(f.get("src/my_mod/assets/a-hull.jcs") == old_text);  // the project keeps its own
     CHECK_EQ(x4::project_shapes(mod, 900).other.size(), std::size_t(1));
+    // the same by name, of the project and of the mod packed from it
+    for (auto& folder : {mod, f.root / "out/my_mod"}) {
+        const auto s = x4::mod_shapes(folder);
+        CHECK_EQ(s.count, std::size_t(2));
+        CHECK(s.v9.empty() && s.v8.size() == 1 && s.v8[0] == "assets/a-hull.jcs");
+    }
     CHECK_EQ(x4::convert_shapes(mod, 900), std::size_t(1));
     CHECK(f.get("src/my_mod/assets/a-hull.jcs") == now_text);
     CHECK_EQ(x4::project_shapes(mod, 900).other.size(), std::size_t(0));

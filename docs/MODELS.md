@@ -1,4 +1,4 @@
-# Own 3D models as station modules, weapons, bridges, cockpits and rooms
+# Own 3D models as station modules, weapons, bridges, cockpits, rooms and landing pads
 
 ## Status
 
@@ -297,6 +297,29 @@ static module's skin from another component collides; that a component may lie e
 bridge looks in a hull it was not made for.
 
 Not built: own moving parts for docks and rooms (weapons below, ships in SHIPS.md have them); two docks for ventures and the venture platform.
+
+## Landing pads
+
+"Landing pads" in the ships area lists what the ships have (`x4::load_pads`) and the mod's own; `newpad:` is the import page with kind `pad`.
+The result is a dock area `pad_own_<size>_<id>_macro` without a ware, chosen on a ship's page (ENTITIES.md, "Landing pads"). Code: `core/src/pad.cpp`.
+
+| Ships land on | What is written |
+| --- | --- |
+| the game's platform | the template's dock area with its bays, lights and paths; the model replaces only what the dock area itself draws round them |
+| my model (`--bare`) | the model, and one bay `<ware>_bay` with nothing but its points: stand (`dockpos_pivot`, `dockpos`), `todock`, `launchpos` |
+| nothing visible (`--invisible`) | the same bay without a model, for an opening of the ship's own hull |
+
+- **Size** (`--size s|m`): only for the latter two. A platform of the game has lift, lights and room for one size. No ship of the game has a pad with a single M place,
+  so `pad_template` takes one landing place of that size out of a pad with several, moved to the middle and turned ahead. On the page another size changes the template
+  when it has none. An own pad keeps its ware when size or template change later: ships name it.
+- The stand settles on the ground of the model: the lowest level a ship has room above, so the floor of a hall and not its roof. With "centre" that ground comes to
+  the template's height, which is what a click on a ship's hull sets down.
+- Checks: ground at the landing place, room for the largest ship of the size, free ways to both points.
+- Such a bay has `<room walkable="0">` (no floor to get out on) and a plate of 4 cm as its only part, as no bay without one was seen; an invisible one also `uselandinggear="0"`.
+- A pad that is still on a ship cannot be removed. `ship export --bare` writes the whole pad with its platforms.
+- The page of a pad can show a ship on every landing place for its size: its "dockpos" on the bay's, landing gear out (`ModelOptions::equip` with `kLandedShip`; CLI `--equip x4kit_ship=<macro>`).
+  It also draws each landing place as a frame, with the lines to its approach and departure point (`flightsIn`).
+- **Not tried in the game**: own and invisible pads of either size.
 
 ## Weapons
 

@@ -71,7 +71,10 @@
      own index files refer to DLC assets (`extensions\ego_dlc_boron\assets\...`).
 4. An extension's index may name a file of its own that lies at one of the first two kinds of path by that long name, too:
    XUP's new models are `extensions/xup_dlc_mini_01/extensions/ego_dlc_mini_01/assets/...`. `GameFs::find` finds models,
-   textures and other binary files that way (`second_`), `read_index_file` whole XML files.
+   textures and other binary files that way (`second_`), `read_index_file` whole XML files with the patches other mods have for that
+   long name (`GameFs::merge_own`). `verify` and `check` tell such new files from patches for nothing (`GameFs::lost_patches`): a `<diff>` is
+   lost when no file is there, and also at `extensions/<dlc>/libraries/...` whose file is merged into the game's, unless an index names the
+   long path. **Seen in the game** by a user (debug.txt, 225 mods): 158 such files opened; a patch for `extensions/ego_dlc_.../libraries/jobs.xml` never.
 
 A **non-XML** file in `ext_` at a base path does not replace the game's (**code**): it lies under `extensions/<folder>/<path>`, where
 nobody looks for it unless told to. Replacing is what `subst_` catalogs do, and a **new** file that the game asks for by a plain

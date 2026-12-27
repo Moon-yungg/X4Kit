@@ -78,7 +78,7 @@ export function RewardsDocument() {
   const dirty = isDirty(doc);
   const modified = all.some((v) => v.game !== undefined && v.text !== v.game.text);
   const back = (v: MissionValue) =>
-    changed(v) && <IconButton icon={Glyph.Reset} label={t("Back to the game's value: %1", showValue({ text: v.game!.text }, field(v)))} onClick={() => change(v, { text: v.game!.text })} />;
+    changed(v) && <IconButton icon={Glyph.Reset} label={t("Back to the original: %1", showValue({ text: v.game!.text }, field(v)))} onClick={() => change(v, { text: v.game!.text })} />;
   const revert = () =>
     untilReloaded(doc, () => request("mission.revert", { id: kRewards, lang: gameLanguage() })).then(() => {
       discard(doc);

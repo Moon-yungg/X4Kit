@@ -16,6 +16,7 @@ import { boundsOf, hasLight, heldBy, ModelScene, readParts, startsHidden, type L
 import { Glyph } from "./icons";
 import { IconButton, Spinner } from "./ui";
 import { VirtualList } from "./VirtualList";
+import type { Flight } from "./flightLines";
 import "./ModelView.css";
 
 interface Info {
@@ -69,11 +70,13 @@ export interface Mount {
   name: string;
   at: [number, number, number];
   turn: Quat;
+  still?: boolean;  // a point: moved, not turned
 }
 
 // a place that is not in the game, or not yet (host places_of)
 export interface OwnPlace extends Mount { tags: string; group: string }
 const kNoMarks: readonly OwnPlace[] = [];
+const kNoFlights: readonly Flight[] = [];
 
 const kNoTurns: Turns = new Map();
 const kSleep = 30_000;  // ms out of sight until a view gives its graphics memory back
@@ -103,15 +106,17 @@ export interface ModelViewProps {
   onPlace?: (name: string, to: { at?: Mount["at"]; turn?: Quat }) => void;  // moved or turned with the grips; without it there are none
   onDragged?: (name: string, to: { at?: Mount["at"]; turn?: Quat }) => Turns;  // while a grip is dragged: how all places stand then
   marks?: readonly Mark[];  // places shown with a ring (memoized)
+  flights?: readonly Flight[];  // the ways to and from landing pads (memoized)
   onChoose?: (name: string, more: boolean) => void;  // one of them was clicked; more: with Ctrl
   play?: PlayValues | null;  // a ship's or gun's own page: its numbers with the unsaved changes, and those of the game (memoized)
   wearing?: Paint;  // a paint's own page: the ship wears it instead of its owner's (memoized)
   onScene?: (scene: ModelScene | null) => void;  // the scene whenever its model is another, for controls beside the view (memoized)
+  pads?: Choices;  // landing pads of X4Kit's own among `places`, and what lies there (memoized)
   equip?: Choices;  // the page around it decides what hangs in the slots (memoized); then nothing is chosen here
 }
 
 // Stands alone: it asks the host itself, and fills the box it is put in, which has to have a height
-export default function ModelView({ name, path, plan, generation = 0, inside = false, panel = true, equip: given, wearing, range, mount, places, onPlace, onDragged, marks = kNoMarks, onChoose, play, onScene, onSpot = null, turns = kNoTurns }: ModelViewProps) {
+export default function ModelView({ name, path, plan, generation = 0, inside = false, panel = true, pads, equip: given, wearing, range, mount, places, onPlace, onDragged, marks = kNoMarks, flights = kNoFlights, onChoose, play, onScene, onSpot = null, turns = kNoTurns }: ModelViewProps) {
   // an XML file may define several macros or components: the first unless another is picked
   const [picked, setPicked] = useState("");
   const [info, setInfo] = useState<Info | null>(null);
@@ -165,7 +170,8 @@ export default function ModelView({ name, path, plan, generation = 0, inside = f
   const data = model?.view === view ? model : null;
   // choices belong to the model they were made for
   const [choices, setChoices] = useState<{ target: object; equip: Choices }>({ target, equip: kNoChoices });
-  const equip = given ?? (choices.target === target ? choices.equip : kNoChoices);
+  const dressing = given ?? (choices.target === target ? choices.equip : kNoChoices);
+  const equip = useMemo(() => (pads && Object.keys(pads).length ? { ...dressing, ...pads } : dressing), [dressing, pads]);
   // Own places: which there are and what fits them asks the host again; where they are does not
   const latestPlaces = useRef(places);
   latestPlaces.current = places;
@@ -260,11 +266,11 @@ export default function ModelView({ name, path, plan, generation = 0, inside = f
     const add: Record<string, string> = {};
     for (const { name } of bare) {
       dressed.current.add(name);
-      const macro = name in equip ? "" : starterFor(equipment, name);
+      const macro = name in dressing ? "" : starterFor(equipment, name);
       if (macro) add[name] = macro;
     }
-    if (Object.keys(add).length) setChoices({ target, equip: { ...equip, ...add } });
-  }, [equipment, slots, placesKey, connected, equip, target, given]);
+    if (Object.keys(add).length) setChoices({ target, equip: { ...dressing, ...add } });
+  }, [equipment, slots, placesKey, connected, dressing, target, given]);
 
   // the grips of the chosen place: the game's own can be turned only
   const placing = useRef({ onPlace, onDragged, onChoose });
@@ -355,8 +361,9 @@ export default function ModelView({ name, path, plan, generation = 0, inside = f
     if (data) laid.current = { view: data.view, key: data.key };
     s.setSpot(playing ? null : onSpot);
     s.setMarks(data && !playing ? marks : kNoMarks);
+    s.setFlights(data && !playing ? flights : kNoFlights);
     s.setHandle(data && !playing && !onSpot && onPlace && mount ? mount : null);
-  }, [awake, data, triangles, hidden, effects, wireframe, grid, textured, light, worn, paint, turns, aim, playing, onSpot, marks, mount, !onPlace]);
+  }, [awake, data, triangles, hidden, effects, wireframe, grid, textured, light, worn, paint, turns, aim, playing, onSpot, marks, flights, mount, !onPlace]);
   useEffect(() => told.current?.(data ? scene.current : null), [awake, data, triangles]);
   const [painted, setPainted] = useState(1);  // how much of the model has its pictures
   // the shapes are there; their pictures follow, and finer ones when the view is large
@@ -391,7 +398,7 @@ export default function ModelView({ name, path, plan, generation = 0, inside = f
   const startPlaying = () => {
     scene.current?.stopWalking();
     if (!playing && equipment && !given && !equipment.slots.some((s) => s.kind === "engine" && chosen(s, equip))) {
-      setChoices({ target, equip: fillEmpty(groupSlots(equipment), equipment.macro, equip) });
+      setChoices({ target, equip: fillEmpty(groupSlots(equipment), equipment.macro, dressing) });
       setConnected(true);
     }
     setPlaying(!playing);
@@ -548,7 +555,7 @@ export default function ModelView({ name, path, plan, generation = 0, inside = f
         {data?.reduced && <p className="note">{t("model.reduced", { lod: data.lod ?? 0 })}</p>}
         {data?.left === "all" && <p className="note">{t("Too large with everything attached: showing the hull alone.")}</p>}
         {data?.left === "nested" && <p className="note">{t("Too large with everything attached: the docking bays are left out.")}</p>}
-        {connected && equipment && !equipment.loadout && !Object.keys(equip).length && (
+        {connected && equipment && !equipment.loadout && !Object.keys(dressing).length && (
           <p className="note">{t("The game picks the equipment at run time, so the slots are empty here.")}</p>
         )}
         <div className="model-canvas" ref={canvas}>
@@ -580,7 +587,7 @@ export default function ModelView({ name, path, plan, generation = 0, inside = f
       {equipment && !given && !inside && (
         <EquipmentPanel
           data={equipment}
-          choices={equip}
+          choices={dressing}
           onChange={(next) => {
             setChoices({ target, equip: next });
             setConnected(true);

@@ -452,6 +452,74 @@ TEST(shell_checks_what_a_model_covers) {
     CHECK(says(x4::fit_ship(roof, t, o), "closes the way"));
 }
 
+namespace {
+
+// one landing place for small ships in the middle, which they come to and leave from above
+x4::ShipTemplate landing_pad() {
+    x4::ShipTemplate t;
+    t.kind = x4::OwnKind::Pad, t.cls = "dockarea", t.size = "s", t.around = t.points_stay = true;
+    t.macro = t.ware = "area_macro", t.component = "area";
+    hull(t, {-20, -1, -20}, {20, 0, 20});
+    t.whole = t.bounds;
+    x4::ShipTemplate::PadBay b;
+    b.connection = "b1", b.sizes = {"dock_s"};
+    b.stand = b.dock = "stand", b.line = "in", b.leave = "out";
+    t.points = {point("stand", x4::ShipPointKind::Dock, {0, 0, 0}), point("in", x4::ShipPointKind::Dock, {0, 60, 0}), point("out", x4::ShipPointKind::Dock, {0, 50, 0})};
+    for (auto& p : t.points) b.places[p.name] = p.place;
+    t.bays = {b};
+    return t;
+}
+
+}  // namespace
+
+TEST(pad_on_a_model) {
+    const auto t = landing_pad();
+    x4::ShipImportOptions o;
+    o.fit = o.centre = false, o.bare = true;
+    x4::GltfFile hangar;
+    piece(hangar, "floor", {0, 0, 0}, {-30, -12, -40}, {30, -10, 40});
+    auto fit = x4::fit_ship(hangar, t, o);
+    CHECK_EQ(fit.points.size(), std::size_t(3));
+    CHECK(near(fit.points[0].place.pos, {0, -10, 0}) && near(fit.points[1].place.pos, {0, 50, 0}));  // onto the floor, the ways with it
+    CHECK(fit.checks.empty());
+    CHECK_EQ(x4::pad_zones(fit, t).size(), std::size_t(3));
+    piece(hangar, "roof", {0, 0, 0}, {-30, 40, -40}, {30, 42, 40});
+    fit = x4::fit_ship(hangar, t, o);
+    CHECK(near(fit.points[0].place.pos, {0, -10, 0}));  // the floor, not the roof
+    CHECK(says(fit, "in the way"));
+    o.points["in"].pos = {0, -5, 200}, o.points["out"].pos = {0, -5, 200};  // out at the front instead
+    CHECK(x4::fit_ship(hangar, t, o).checks.empty());
+    o.points["stand"].pos = {0, 5, 0};
+    fit = x4::fit_ship(hangar, t, o);
+    CHECK(says(fit, "no ground") && near(fit.points[1].place.pos, {0, -5, 200}));
+    o.points.clear(), o.centre = true;  // its floor comes to where the template's is
+    fit = x4::fit_ship(hangar, t, o);
+    CHECK(near(fit.points[0].place.pos, {0, 0, 0}) && std::abs(fit.bounds.min[1] + 2) < 1e-3f);
+
+    x4::ShipImportOptions none;
+    none.invisible = true;
+    none.points["in"].pos = {0, -80, 0};  // from below, for an opening in the belly
+    fit = x4::fit_ship({}, t, none);
+    CHECK(fit.hull.indices.empty() && near(fit.points[1].place.pos, {0, -80, 0}) && near(fit.points[2].place.pos, {0, 50, 0}));
+    auto two = t;
+    two.bays.push_back(two.bays[0]);
+    CHECK_THROWS(x4::fit_ship({}, two, none));
+    // of several landing places one is taken by its size, into the middle and facing ahead
+    two.bays[1].sizes = {"dock_m"}, two.points.clear();
+    const x4::Transform aside{{70, 5, -30}, {0, 1, 0, 0}};
+    for (auto& [name, place] : two.bays[1].places) place = aside * place;
+    CHECK_EQ(x4::pad_sizes(two).size(), std::size_t(2));
+    CHECK_EQ(x4::pad_template(two, none).size, std::string("s"));
+    none.size = "m", none.points.clear();
+    const auto m = x4::pad_template(two, none);
+    CHECK_EQ(m.size + *m.bays.at(0).sizes.begin(), std::string("mdock_m"));
+    fit = x4::fit_ship({}, m, none);
+    CHECK(near(fit.points.at(0).place.pos, {0, 0, 0}) && near(fit.points.at(1).place.pos, {0, 60, 0}));
+    CHECK_THROWS(x4::pad_template(t, none));
+    none.invisible = false;
+    CHECK_THROWS(x4::fit_ship({}, t, none));
+}
+
 TEST(shell_checks_the_pilots_view) {
     x4::ShipTemplate t;
     t.kind = x4::OwnKind::Cockpit, t.cls = "cockpit", t.size = "l", t.around = t.points_stay = true;

@@ -59,7 +59,10 @@ struct Field {
     // a resource area's id, "<size>_<ware>_<yield>_<speed>" (get_path)
     std::string path;
     int part = 0;       // 0: the kind's own row; 1: the linked macro (EntityKind::macro_ref); 2: that macro's component; 3: its projectile's macro;
-                        // 4: the movements of that component's parts, as ship_motion.h makes a document of them
+                        // 4: the movements of that component's parts, as ship_motion.h makes a document of them;
+                        // 5: the macro of the ship's hangar for ships of the size `hangar` (docs/ENTITIES.md, "Hangars")
+                        // 6: the ship's landing pads, as pads_of makes a document of them (docs/ENTITIES.md, "Landing pads")
+    std::string hangar; // part 5: the tag of that size, "dock_s"
     std::string unit;   // catalog key shown after the value ("m³", "Cr", "s")
     std::string ref;    // Ref: the kind it points to
     std::string ref_by;  // Ref: what of that kind's row the value names, when not its id ("component/@ref": the macro)
@@ -91,6 +94,7 @@ struct Field {
     // with fixed_rows: rows whose key starts with this are X4Kit's own (a new place for a turret). They come and go, and all
     // their columns can be changed
     std::string own_rows;
+    bool zero_no_limit = false;  // 0 does not mean none: the game does not count then
     bool if_there = false;       // the page leaves it out for an entity whose file has no such place (a small ship's bridge)
     // before a new value is written: puts right what goes with it in `element`, or throws Error when it cannot be there
     void (*with_value)(pugi::xml_node element, const std::string& value, const GameFs& game, const AssetIndex& index) = nullptr;
@@ -361,6 +365,16 @@ public:
     // X4Kit made and only those these very edits let go: a text a script builds the reference to is never guessed away
     EditedFiles unused_texts(const EditedFiles& files) const;
 
+    // How ships come to and leave a landing pad, for all ships that have it: the cells `line`, `leave` and `path` of the ships' field
+    // `pads`. An entry per landing place (or path, in the order of LandingPad) with ";" between them; empty: as the pad has it
+    struct PadPoints {
+        std::string line, leave, path;
+        bool empty() const { return line.empty() && leave.empty() && path.empty(); }
+        bool operator==(const PadPoints&) const = default;
+    };
+    PadPoints pad_points(const std::string& pad) const;
+    EditedFiles edit_pad(const std::string& pad, const PadPoints& points) const;
+
     // puts back an entity of the game that the project took out
     EditedFiles put_back(const EntityKind& kind, std::string_view id) const;
 
@@ -384,6 +398,27 @@ private:
     std::string component_path(const pugi::xml_node& macro) const;
     std::string shot_path(const pugi::xml_node& macro, std::string* shot) const;
     pugi::xml_node shot_to_edit(EditedFiles& files, const std::string& macro_file, const std::string& macro) const;
+    struct Hangar {
+        std::string name, path;
+        std::shared_ptr<const pugi::xml_document> doc;  // keeps `macro`
+        pugi::xml_node macro;                           // null: the ship has none of that size
+    };
+    Hangar hangar_of(const pugi::xml_node& ship, std::string_view size, bool with_project, const EditedFiles* files = nullptr) const;
+    // <pads><pad name="con_..." macro="dockarea_..."><offset/></pad></pads>: what the ship's macro hangs on its component there
+    std::shared_ptr<const pugi::xml_document> pads_of(const pugi::xml_node& ship, const pugi::xml_node& component, bool with_project = true) const;
+    PadPoints points_of(const std::string& hangs, bool with_project = true) const;  // of a pad or its copy
+    void restore_bays(EditedFiles& files, const std::string& pad) const;  // for all ships with that pad: its approach as it was
+    void drop_pad(EditedFiles& files, const std::string& pad, const std::string& ship) const;  // a copy (kPadCopy) no other ship has
+    // the approach of one pad; returns the macro that hangs on the ship then
+    std::string point_pad(EditedFiles& files, const std::string& pad, const PadPoints& points, bool whole, const std::string& ship, const std::set<std::string>& taken) const;
+    void edit_pads(EditedFiles& files, const Field& f, const EntityValue& value, const std::string& macro_file, const std::string& macro_name, const EntityKind& kind) const;
+    // calls `each` with every ship macro the project writes, as `files` have it; false from it ends the walk
+    void own_macros(const EditedFiles* files, const std::function<bool(const pugi::xml_node&)>& each) const;
+    bool small_ship_has_pad(const EditedFiles* files) const;  // one X4Kit gave it
+    void settle_docking(EditedFiles& files) const;  // the orders to dock take small ships as a destination while one of the project has a pad
+    bool hangar_in_use(std::string_view name, std::string_view but_for_ship) const;  // by a macro the project writes
+    void drop_hangar(EditedFiles& files, const Hangar& hangar, const std::string& ship, bool made = false) const;  // made: X4Kit gave it to a ship that had none
+    void edit_hangar(EditedFiles& files, const Field& f, const EntityValue& value, const std::string& macro_file, const std::string& macro_name, const EntityKind& kind) const;
     bool lacks_officer(const pugi::xml_node& component, const std::string& ship_class) const;
     pugi::xml_node component_to_edit(EditedFiles& files, const std::string& macro_file, const std::string& macro) const;
     const char* group_of_macro(const EntityKind& kind, const pugi::xml_node& row) const;  // size group by macro class or component tags

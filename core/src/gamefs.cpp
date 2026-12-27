@@ -631,19 +631,70 @@ XmlDoc GameFs::patch_document(const FileRef& p, std::string& why) const {
     return nullptr;
 }
 
+std::optional<FileRef> GameFs::own_file(std::string_view path) const {
+    const std::string p = normalize_path(path);
+    if (!p.starts_with("extensions/")) return std::nullopt;
+    const auto slash = p.find('/', 11);
+    if (slash == std::string::npos) return std::nullopt;
+    std::string id = p.substr(11, slash - 11);
+    const auto vf = find(p.substr(slash + 1));
+    if (!vf) return std::nullopt;
+    for (auto& e : active_)  // (files know their owner by its id, which need not be the folder's name: ws_<item>)
+        if (normalize_path(e.dir) == id) {
+            id = normalize_path(e.id);
+            break;
+        }
+    std::optional<FileRef> out;
+    if (vf->base && normalize_path(vf->base->owner) == id) out = *vf->base;
+    for (auto& f : vf->patches)
+        if (normalize_path(f.owner) == id) out = f;
+    return out;
+}
+
+std::vector<FileRef> GameFs::lost_patches(const VirtualFile& vf, const std::function<bool()>& named) const {
+    std::vector<FileRef> out;
+    if (vf.base || !vf.path.ends_with(".xml")) return out;
+    for (auto& p : vf.patches) {
+        std::string why;
+        const auto doc = patch_document(p, why);
+        if (doc && !is_diff_document(*doc)) return {};
+        out.push_back(p);
+    }
+    const auto own = own_file(vf.path);
+    if (!own) return out;
+    std::string why;
+    const auto doc = patch_document(*own, why);
+    if (!doc || is_diff_document(*doc)) return out;
+    // (a DLC's libraries/jobs.xml is merged into the game's and never opened by its long name)
+    const auto merged = find(own->path);
+    if (merged && merged->base && !named()) return out;
+    return {};
+}
+
 MergeResult GameFs::merge_xml(std::string_view path, NonDiffMode mode, bool overlaps) const {
-    OverlapTracker tracker;
     auto vf = find(path);
     if (!vf || !vf->base) throw Error(std::string(path) + ": no such file (or only patches for it)");
+    return merge_over(*vf->base, vf->path, vf->patches, mode, overlaps);
+}
+
+MergeResult GameFs::merge_own(std::string_view path, NonDiffMode mode, bool overlaps) const {
+    const auto own = own_file(path);
+    if (!own) throw Error(std::string(path) + ": no such file");
+    const auto vf = find(path);
+    return merge_over(*own, normalize_path(path), vf ? vf->patches : std::vector<FileRef>(), mode, overlaps);
+}
+
+MergeResult GameFs::merge_over(const FileRef& base, const std::string& at, const std::vector<FileRef>& patches, NonDiffMode mode, bool overlaps) const {
+    OverlapTracker tracker;
     MergeResult res;
-    res.doc = parse_xml(read(*vf->base), vf->base->origin() + ":" + vf->path);
-    if (vf->base->source == Source::SubstCatalog || vf->base->source == Source::SubstLoose) {
+    res.doc = parse_xml(read(base), base.origin() + ":" + at);
+    if (base.source == Source::SubstCatalog || base.source == Source::SubstLoose) {
         MergeStep s;
-        s.file = *vf->base;
+        s.file = base;
         s.replaced = true;
         res.steps.push_back(std::move(s));
     }
-    for (auto& p : vf->patches) {
+    for (auto& p : patches) {
         MergeStep s;
         s.file = p;
         std::string why;

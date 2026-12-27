@@ -73,3 +73,26 @@ fieldset.ship-import { margin: 0; border: 0; min-width: 0; }
 .interiors-row-active { background: var(--raised); }
 .interiors-row .nav-id { margin: 0; }
 .interiors-view { min-width: 0; min-height: 0; }
+
+/* landing pads (LandingPads.tsx) */
+.pad-list { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pad-list .virtual-list { flex: 1; min-height: 0; max-height: none; padding: 0 var(--space-8); }
+.pad-row { flex-direction: row; align-items: center; justify-content: start; gap: var(--space-8); }
+.pad-row .entity-icon { width: 28px; height: 28px; }
+.pad-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pad-unseen { flex: none; color: var(--text-disabled); }
+/* (a column for each size, so that they stand below each other) */
+.pad-size { flex: none; width: 40px; padding: 1px 0; border-radius: var(--radius-field); background: var(--raised); color: var(--text-dim); font-size: var(--font-11); text-align: center; }
+.pad-size-none { background: none; }
+.interiors-row-active .pad-size:not(.pad-size-none) { background: var(--card); }
+.pad-page { height: 100%; display: flex; flex-direction: column; min-height: 0; }
+.pad-page .form-control { flex-wrap: wrap; }
+.pad-key { display: inline-flex; align-items: center; gap: var(--space-4); color: var(--text-dim); }
+.pad-key::before { content: ""; width: 14px; height: 2px; background: var(--key); }
+.pad-key-pad { --key: var(--model-mark); }
+.pad-key-arrival { --key: var(--model-arrival); }
+.pad-key-departure { --key: var(--model-departure); }
+.pad-key-path { --key: var(--model-path); }
+.pad-page-body { flex: 1; min-height: 0; display: flex; }
+.pad-page-view { flex: 1; min-width: 0; min-height: 0; }
+.pad-page-side { min-height: 0; overflow: auto; padding: 0 var(--space-8) var(--space-8); }

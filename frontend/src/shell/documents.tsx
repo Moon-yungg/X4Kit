@@ -15,6 +15,7 @@ import { useImport } from "../characters/importState";
 import { characterName, useCharacter, useCharacters } from "../characters/model";
 import { MyCharacterDocument } from "../characters/MyCharacterDocument";
 import { Interiors } from "../ships/Interiors";
+import { LandingPadPage } from "../ships/LandingPads";
 import { ShipImport } from "../ships/ShipImport";
 import { lazy as lazyPage, Suspense as PageSuspense } from "react";
 import "../capture/recorderState";  // (how a recording saves)
@@ -212,6 +213,8 @@ const pages: Record<string, { glyph: number; label: string }> = {
   newmodule: { glyph: Glyph.Factory, label: "Import a station module" },
   newweapon: { glyph: Glyph.Import, label: "Import a weapon" },
   newcockpit: { glyph: Glyph.Import, label: "Import a cockpit, bridge or room" },
+  newpad: { glyph: Glyph.Import, label: "Landing pad" },
+  landingpad: { glyph: Glyph.Download, label: "Landing pad" },
   interiors: { glyph: Glyph.Eye, label: "Cockpits and rooms" },
 };
 
@@ -232,7 +235,7 @@ export function DocumentTab(props: IDockviewPanelHeaderProps) {
         : kind.endsWith("character") ? <CharacterTitle doc={id} />
         : kind.endsWith("animation") ? <AnimationTitle doc={id} />
         : file ? <FileTitle path={file} />
-        : <><span className="ui-glyph">{glyph((pages[kind] ?? pages.start).glyph)}</span><span className="tab-name">{t((pages[kind] ?? pages.start).label)}</span></>}
+        : <PageTitle doc={id} />}
       <IconButton className="doc-tab-close" icon={Glyph.Cancel} label={t("Close")} onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => {
           e.stopPropagation();
@@ -242,6 +245,11 @@ export function DocumentTab(props: IDockviewPanelHeaderProps) {
   );
 }
 
+function PageTitle({ doc }: { doc: string }) {
+  useDraftVersion();
+  const page = pages[doc.split(":")[0]] ?? pages.start;
+  return <><span className="ui-glyph">{glyph(page.glyph)}</span><span className="tab-name">{t(page.label)}{isDirty(doc) && " *"}</span></>;
+}
 function FileTitle({ path }: { path: string }) {
   useDraftVersion();
   return <><FileIcon name={path} directory={false} /><span className="tab-name">{path.split("/").pop()}{isDirty(fileDoc(path)) && " *"}</span></>;
@@ -306,6 +314,8 @@ const panels: Record<string, FunctionComponent<IDockviewPanelProps<any>>> = {
   newmodule: ({ params }) => <ShipImport kind="module" id={params.id.slice(10)} />,
   newweapon: ({ params }) => <ShipImport kind="weapon" id={params.id.slice(10)} />,
   newcockpit: ({ params }) => <ShipImport kind="cockpit" id={params.id.slice(11)} />,
+  newpad: ({ params }) => <ShipImport kind="pad" id={params.id.slice(7)} />,
+  landingpad: ({ params }) => <LandingPadPage key={params.id} macro={params.id.slice(11)} />,
   interiors: () => <Interiors />,
   animation: ({ params }) => <AnimationDocument path={params.id.slice(10)} />,
   myanimation: ({ params }) => <MyAnimationDocument id={params.id.slice(12)} />,

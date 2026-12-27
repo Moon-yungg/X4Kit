@@ -32,6 +32,15 @@ std::vector<Message> shell_checks(const ShipFit& fit, const ShipTemplate& like, 
 // the connection a bridge hangs on its ship by ("con_cockpit"): what the ship's macro names beside the bridge; empty: it is none
 std::string bridge_connection(const GameFs& fs, const AssetIndex& index, std::string_view macro);
 
+// half of the largest ship of the sizes ("dock_s", "dock_m" ...): width, height, length
+std::array<float, 3> ship_room(const std::set<std::string>& sizes);
+bool zone_reached(const Mesh& hull, const ShellZone& zone);  // whether the hull lies in it
+std::set<std::string> tags_of_connection(const pugi::xml_node& connection);
+Transform place_of_connection(const pugi::xml_node& component, const pugi::xml_node& connection);  // through the parts it hangs on
+void place_connection(pugi::xml_node connection, const Transform& place);
+// the part "part_main" of the component `hull` as a part of this one
+void add_hull(pugi::xml_node connections, const std::string& hull, const std::string& tags);
+
 ShellFate shell_fate(const ShellPart& part, const ShipImportOptions& options);
 // with nothing to stand for it the template's skin stays, unless a part was chosen by hand
 ShipImportOptions shell_options(const ShipFit& fit, const ShipTemplate& like, const ShipImportOptions& options);

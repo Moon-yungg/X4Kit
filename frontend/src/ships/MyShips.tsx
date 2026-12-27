@@ -31,10 +31,10 @@ export function MyShips({ kind = "ship" }: { kind?: OwnKind }) {
   }, [project, generation, kind]);
   if (!mine.length) return null;
   return (
-    <div className="ship-mine" aria-label={{ ship: t("Your imported ships"), module: t("Your imported modules"), weapon: t("Your imported weapons"), cockpit: t("Your imported cockpits, bridges and rooms") }[kind]}>
+    <div className="ship-mine" aria-label={{ ship: t("Your imported ships"), module: t("Your imported modules"), weapon: t("Your imported weapons"), cockpit: t("Your imported cockpits, bridges and rooms"), pad: t("Your landing pads") }[kind]}>
       {mine.map((s) => (
         <div key={s.id} className="ship-mine-row">
-          <button type="button" className="ship-mine-name" onClick={() => openDocument(kind === "cockpit" ? importDoc(kind, s.id) : entityDoc(kind, s.ware))} title={s.source}>{s.options.name || s.id}</button>
+          <button type="button" className="ship-mine-name" onClick={() => openDocument(kind === "cockpit" || kind === "pad" ? importDoc(kind, s.id) : entityDoc(kind, s.ware))} title={s.source}>{s.options.name || s.id}</button>
           {s.state === "changed" && (
             <Button icon={Glyph.Refresh} disabled={!!busy} onClick={() => {
               setBusy(s.id);

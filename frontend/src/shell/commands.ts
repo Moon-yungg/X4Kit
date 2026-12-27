@@ -54,6 +54,20 @@ export function installKeys(): () => void {
   return () => window.removeEventListener("keydown", keys);
 }
 
+// The mouse's side buttons go through the tabs as they do through a browser's pages; the page itself has none to go to
+export function installSideButtons(step: (by: -1 | 1) => void): () => void {
+  const side = (e: MouseEvent) => {
+    if (e.button !== 3 && e.button !== 4) return;
+    e.preventDefault();
+    if (e.type !== "mouseup" || document.pointerLockElement || document.querySelector(kBackdrops)) return;
+    commitTyping();
+    step(e.button === 3 ? -1 : 1);
+  };
+  const kinds = ["mousedown", "mouseup", "auxclick"] as const;
+  kinds.forEach((k) => window.addEventListener(k, side, true));
+  return () => kinds.forEach((k) => window.removeEventListener(k, side, true));
+}
+
 // key names as they stand on the user's keyboard
 export const shortcutText = (shortcut: string) =>
   shortcut.split("+").map((k) => (k === "Ctrl" ? t("Ctrl") : k === "Shift" ? t("Shift") : k)).join("+");

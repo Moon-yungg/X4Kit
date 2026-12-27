@@ -3,6 +3,7 @@ import type { DockviewApi } from "dockview-react";
 import { useSyncExternalStore } from "react";
 import { Glyph } from "../icons";
 import { readView, writeView } from "../services/viewState";
+import { forgotten, stepped, visited, type TabHistory } from "./tabHistory";
 
 export interface Area {
   id: string;
@@ -75,6 +76,20 @@ function showActiveTab() {
 }
 
 let dock: DockviewApi | null = null;
+let been: TabHistory = { list: [], at: -1 };
+let replacing = "";  // the preview that makes way for the next one: going back opens it again
+// the tab looked at before, or the one after it; false: there is none
+export function stepTab(by: -1 | 1): boolean {
+  const to = stepped(been, by);
+  if (!to || !dock) return false;
+  been = to;
+  const id = to.list[to.at];
+  openDocument(id, { preview: !dock.getPanel(id) });
+  return true;
+}
+export const resetTabHistory = () => {
+  been = visited({ list: [], at: -1 }, dock?.activePanel?.id ?? "");
+};
 export function setDock(api: DockviewApi) {
   dock = api;
   const sync = () => setWorkbench({ active: api.activePanel?.id ?? "", open: api.panels.map((p) => p.id) });
@@ -93,11 +108,13 @@ export function setDock(api: DockviewApi) {
   };
   api.onDidActivePanelChange(() => {
     sync();
+    been = visited(been, api.activePanel?.id ?? "");
     requestAnimationFrame(follow);
   });
   api.onDidAddPanel(sync);
-  api.onDidRemovePanel(() => {
+  api.onDidRemovePanel((p) => {
     sync();
+    if (p.id !== replacing) been = visited(forgotten(been, p.id), api.activePanel?.id ?? "");
     // the last tab closed: the start page instead of an empty window
     setTimeout(() => !api.panels.length && openDocument("start"));
   });
@@ -116,7 +133,9 @@ export function openDocument(id: string, options: { preview?: boolean; params?: 
   const old = options.preview && state.preview ? dock.getPanel(state.preview) : undefined;
   dock.addPanel({ id, component: id.split(":")[0], tabComponent: "document", params: { id, ...options.params } });
   setWorkbench({ preview: options.preview ? id : state.preview });
+  replacing = old?.id ?? "";
   old?.api.close();
+  replacing = "";
 }
 export const pinDocument = (id: string) => state.preview === id && setWorkbench({ preview: "" });
 export const closeDocument = (id: string) => dock?.getPanel(id)?.api.close();

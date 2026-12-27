@@ -39,6 +39,12 @@ struct ProjectShapes {
     std::vector<std::filesystem::path> other;  // those this game version cannot read
 };
 ProjectShapes project_shapes(const std::filesystem::path& project, int game_version);
+// The same of any mod, as it is installed, too: read from its catalogs, by the names the game knows them by
+struct ModShapes {
+    std::size_t count = 0;
+    std::vector<std::string> v8, v9;  // those of 8.00 and of 9.00; the rest are shapes X4Kit does not know
+};
+ModShapes mod_shapes(const std::filesystem::path& folder);
 // writes those anew for this game version, all or none; returns how many
 std::size_t convert_shapes(const std::filesystem::path& project, int game_version);
 
