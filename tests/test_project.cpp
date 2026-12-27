@@ -263,5 +263,19 @@ TEST(an_extension_is_known_by_its_published_folder) {
     CHECK(x4::parse_extension(root / "starwarsmod_m1").dir == "starwarsmod_m1");  // packed: as it lies
     x4::unpack_extension(root / "starwarsmod_m1", root / "work");
     CHECK(x4::parse_extension(root / "work").dir == "starwarsmod_m1");  // unpacked: it remembers
+    // a Workshop item copied by hand: its index says the folder, whatever the copy is called
+    std::filesystem::create_directories(root / "copy/index");
+    std::filesystem::create_directories(root / "copy/maps");
+    std::ofstream(root / "copy/content.xml") << "<content id='ws_1' name='K'/>";
+    std::ofstream(root / "copy/maps/a.xml") << "<macros/>";
+    auto index = [&](std::string entries) {
+        std::ofstream(root / "copy/index/macros.xml") << "<diff><add sel='/index'>" + entries + "</add></diff>";
+        return x4::parse_extension(root / "copy").dir;
+    };
+    const std::string own = "<entry name='a' value='extensions\\Kaiori_9\\maps\\a'/>";
+    CHECK_EQ(index(own), std::string("Kaiori_9"));
+    CHECK_EQ(index(own + "<entry name='b' value='extensions\\ws_1\\maps\\a'/>"), std::string("ws_1"));  // as many each: the id
+    CHECK_EQ(index("<entry name='a' value='extensions\\other\\maps\\none'/>"), std::string("ws_1"));   // of another mod
+    CHECK_EQ(index("<entry name='a' value='extensions\\..\\maps\\a'/><entry name='b' value='extensions\\x\\..\\..\\a'/>"), std::string("ws_1"));
     std::filesystem::remove_all(root);
 }

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <format>
 #include <map>
 #include <numbers>
 #include <optional>
@@ -11,6 +12,7 @@
 
 #include "project_text.h"
 #include "sky_places.h"
+#include "x4/entity.h"
 #include "x4/error.h"
 #include "x4/map.h"
 #include "x4/message.h"
@@ -777,8 +779,7 @@ Template find_template(Editor& e, std::string_view macro) {
     return out;
 }
 // Regions hang on the cluster: each belongs to the nearest sector (as map.cpp tells them)
-std::vector<pugi::xml_node> regions_of(Editor& e, const Template& t) {
-    const auto list = e.look(t.cluster).child("connections");
+std::vector<pugi::xml_node> regions_in(const pugi::xml_node& list, const Template& t) {
     std::vector<pugi::xml_node> out;
     for (auto r : list.children("connection")) {
         if (std::string_view(r.attribute("ref").value()) != "regions") continue;
@@ -794,6 +795,7 @@ std::vector<pugi::xml_node> regions_of(Editor& e, const Template& t) {
     }
     return out;
 }
+std::vector<pugi::xml_node> regions_of(Editor& e, const Template& t) { return regions_in(e.look(t.cluster).child("connections"), t); }
 // where stations and jobs may stand to come along, lower case
 std::set<std::string> places_of(Editor& e, const Template& t) {
     std::set<std::string> out;
@@ -935,20 +937,27 @@ namespace {
 // What can be mined in a region: by the groups its fields are made of, and what gas fields name themselves
 class Fields {
 public:
-    explicit Fields(const EntityStore& store) {
-        std::map<std::string, std::string> groups;
+    explicit Fields(const EntityStore& store, const EditedFiles* edited = nullptr) {
+        auto& groups = groups_;
         if (store.exists(kGroupsFile))
             for (auto g : store.document(kGroupsFile)->document_element().children("group"))
                 if (const auto of = g.attribute("resource")) groups.emplace(lower(g.attribute("name").value()), lower(of.value()));
         if (!store.exists(kRegionsFile)) return;
-        for (auto r : store.document(kRegionsFile)->document_element().children("region")) {
+        const auto saved = store.document(kRegionsFile);
+        const auto it = edited ? edited->find(kRegionsFile) : EditedFiles::const_iterator();
+        const pugi::xml_document& doc = edited && it != edited->end() && it->second ? *it->second : *saved;
+        for (auto r : doc.document_element().children("region")) {
             auto& wares = regions_[lower(r.attribute("name").value())];
-            for (auto f : r.child("fields").children()) {
-                if (auto g = groups.find(lower(f.attribute("groupref").value())); g != groups.end()) wares.insert(g->second);
-                std::istringstream named(lower(f.attribute("resources").value()));
-                for (std::string w; named >> w;) wares.insert(w);
-            }
+            for (auto f : r.child("fields").children()) wares.merge(of(f));
         }
+    }
+    // of one part of a region
+    std::set<std::string> of(const pugi::xml_node& part) const {
+        std::set<std::string> wares;
+        if (auto g = groups_.find(lower(part.attribute("groupref").value())); g != groups_.end()) wares.insert(g->second);
+        std::istringstream named(lower(part.attribute("resources").value()));
+        for (std::string w; named >> w;) wares.insert(w);
+        return wares;
     }
     const std::set<std::string>& in(std::string_view region) const {
         static const std::set<std::string> none;
@@ -957,6 +966,7 @@ public:
     }
 
 private:
+    std::map<std::string, std::string> groups_;
     std::map<std::string, std::set<std::string>> regions_;
 };
 std::string region_of(const pugi::xml_node& connection) { return connection.child("macro").child("properties").child("region").attribute("ref").value(); }
@@ -999,7 +1009,7 @@ std::set<std::string> without_field(Editor& e, const Fields& fields, const Templ
 
 }  // namespace
 
-std::map<std::string, std::vector<std::string>> resources_without_field(const EntityStore& store) {
+std::map<std::string, std::vector<std::string>> resources_without_field(const EntityStore& store, FieldCheck* check) {
     std::map<std::string, std::vector<std::string>> out;
     if (store.project().empty() || !sectors_hold_resources(store)) return out;
     const auto now = store.document(kDefaultsFile), before = store.document(kDefaultsFile, false);
@@ -1013,7 +1023,9 @@ std::map<std::string, std::vector<std::string>> resources_without_field(const En
         try {
             const auto lost = without_field(*e, *fields, find_template(*e, sector), d.child("properties"));
             if (!lost.empty()) out.emplace(lower(sector), std::vector<std::string>(lost.begin(), lost.end()));
-        } catch (const Error&) {  // (of another galaxy, or a cluster nobody has: nothing is placed there from here)
+            if (check) ++check->sectors;
+        } catch (const Error& error) {  // (of another galaxy, or a cluster nobody has: nothing is placed there from here)
+            if (check) check->skipped.emplace(sector, error.what());
         }
     }
     return out;
@@ -1032,7 +1044,7 @@ EditedFiles settle_fields(const EntityStore& store, std::string_view sector, Edi
         return std::move(e.files);
     }
     if (t.whole) return std::move(e.files);
-    const Fields fields(store);
+    const Fields fields(store, &e.files);
     const auto file = e.files.find(kDefaultsFile);
     const auto game = store.document(kDefaultsFile);
     const auto properties = named(file != e.files.end() && file->second ? file->second->document_element() : game->document_element(), "dataset", "macro", sector).child("properties");
@@ -1145,6 +1157,23 @@ bool own_region_place(Editor& e, const Template& t, const pugi::xml_node& r) {
     const auto name = lower(r.attribute("name").value());
     return e.own_place(t.cluster) || name.starts_with(e.mark() + "_field") || name.starts_with(e.mark() + "_region");
 }
+// a field one could mine, or whatever the project put there; not fog and gravity
+bool placeable(const Fields& fields, const pugi::xml_node& r, bool own) {
+    const auto region = region_of(r);
+    return !region.empty() && (own || !fields.in(region).empty());
+}
+// the regions of the sector without the project, by name
+struct Before : std::map<std::string, pugi::xml_node> {
+    std::shared_ptr<const pugi::xml_document> held;
+};
+Before regions_before(Editor& e, const EntityStore& store, const Template& t) {
+    Before out;
+    const auto file = e.file_of(t.cluster);
+    if (file.empty() || store.project().empty() || store.own_file(file)) return out;
+    out.held = store.document(file, false);
+    for (auto r : regions_in(named(out.held->document_element(), "macro", "name", t.cluster).child("connections"), t)) out.emplace(lower(r.attribute("name").value()), r);
+    return out;
+}
 double reach_of(Editor& e, const Template& t) {
     const auto middle = position_of(t.sectors.front());
     double out = kReach;
@@ -1156,6 +1185,265 @@ double reach_of(Editor& e, const Template& t) {
 double extent(const pugi::xml_node& boundary) {
     const auto s = boundary.child("size");
     return std::max({s.attribute("r").as_double(), s.attribute("x").as_double(), s.attribute("z").as_double()});
+}
+
+bool has_radius(const pugi::xml_node& boundary) { return boundary.child("size").attribute("r").as_double() > 0; }
+
+using Vec = std::array<double, 3>;
+double length(const Vec& v) { return std::hypot(v[0], v[1], v[2]); }
+// how a region's connection is turned; <rotation> wins over <quaternion> (docs/formats/xmf.md)
+struct Turn {
+    std::array<double, 4> q{0, 0, 0, 1};
+    explicit Turn(const pugi::xml_node& connection) {
+        const auto offset = connection.child("offset");
+        if (const auto r = offset.child("rotation")) {
+            const auto f = angles_rotation(std::format("{:.2f} {:.2f} {:.2f}", std::remainder(r.attribute("yaw").as_double(), 360), std::remainder(r.attribute("pitch").as_double(), 360), std::remainder(r.attribute("roll").as_double(), 360)));
+            q = {f[0], f[1], f[2], f[3]};
+        } else if (const auto n = offset.child("quaternion")) q = {n.attribute("qx").as_double(), n.attribute("qy").as_double(), n.attribute("qz").as_double(), n.attribute("qw").as_double(1)};
+        const double size = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+        if (size > 1e-6 && std::isfinite(size)) for (auto& c : q) c /= size;
+        else q = {0, 0, 0, 1};
+    }
+    Vec apply(const Vec& v, bool back = false) const {
+        const double s = back ? -1 : 1;
+        const Vec u{s * q[0], s * q[1], s * q[2]};
+        const auto cross = [](const Vec& a, const Vec& b) { return Vec{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; };
+        const auto t = cross(u, v), w = cross(u, t);
+        return {v[0] + 2 * (q[3] * t[0] + w[0]), v[1] + 2 * (q[3] * t[1] + w[1]), v[2] + 2 * (q[3] * t[2] + w[2])};
+    }
+    WayPoint apply(const WayPoint& p, bool back = false) const {
+        const auto at = apply(Vec{p.x, p.y, p.z}, back), to = apply(Vec{p.tx, p.ty, p.tz}, back);
+        return {at[0], at[1], at[2], to[0], to[1], to[2], p.before, p.after};
+    }
+};
+WayPoint point_of(const pugi::xml_node& s) {
+    auto n = [&](const char* key) { return s.attribute(key).as_double(); };
+    return {n("x"), n("y"), n("z"), n("tx"), n("ty"), n("tz"), n("inlength"), n("outlength")};
+}
+std::vector<WayPoint> way_of(const pugi::xml_node& boundary, const Turn& turn) {
+    std::vector<WayPoint> out;
+    for (auto s : boundary.children("splineposition")) out.push_back(turn.apply(point_of(s)));
+    return out;
+}
+// the same to a metre; a handle without length has no direction
+bool alike(const WayPoint& a, const WayPoint& b) {
+    auto near = [](const Vec& p, const Vec& q) { return length({p[0] - q[0], p[1] - q[1], p[2] - q[2]}) < 1; };
+    auto handle = [](const WayPoint& p, double far) { return Vec{p.tx * far, p.ty * far, p.tz * far}; };
+    return near({a.x, a.y, a.z}, {b.x, b.y, b.z}) && near(handle(a, a.before), handle(b, b.before)) && near(handle(a, a.after), handle(b, b.after));
+}
+bool alike(const std::vector<WayPoint>& a, const std::vector<WayPoint>& b) {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const WayPoint& p, const WayPoint& q) { return alike(p, q); });
+}
+constexpr std::size_t kMostPoints = 64;  // (the game's longest belt has 34)
+
+constexpr double kSmallestField = 2'500, kLargestField = 100'000;
+
+// the regions in use, with how often
+std::map<std::string, int> region_uses(Editor& e, const EntityStore& store) {
+    std::map<std::string, int> out;
+    const auto galaxy = store.document(kGalaxyFile);
+    for (auto c : galaxy->document_element().find_child_by_attribute("macro", "class", "galaxy").child("connections").children("connection"))
+        if (std::string_view(c.attribute("ref").value()) == "clusters")
+            for (auto r : e.look(c.child("macro").attribute("ref").value()).child("connections").children("connection"))
+                if (std::string_view(r.attribute("ref").value()) == "regions") ++out[lower(region_of(r))];
+    return out;
+}
+
+// Gives a field the wares and the radius asked for. `first`: its connection without the project
+void fill_field(Editor& e, const EntityStore& store, pugi::xml_node connection, const FieldPlace& p, const pugi::xml_node& first) {
+    auto ref = connection.child("macro").child("properties").child("region").attribute("ref");
+    if (p.wares.empty() && p.radius <= 0 && !p.way) return;
+    const Fields now(store, &e.files);
+    auto definition = [](const pugi::xml_node& root, std::string_view name) { return named(root, "region", "name", name); };
+    std::set<std::string> want;
+    for (auto& w : p.wares) want.insert(lower(w));
+    if (want.empty()) want = now.in(ref.value());
+    const auto edited = e.files.find(kRegionsFile);
+    const auto saved = store.document(kRegionsFile), before = store.document(kRegionsFile, false);
+    const auto from = definition(edited != e.files.end() && edited->second ? edited->second->document_element() : saved->document_element(), ref.value());
+    if (!from) throw Error("no region " + std::string(ref.value()));
+    const double old = from.child("boundary").child("size").attribute("r").as_double(), radius = p.radius > 0 ? p.radius : old;
+    const bool resized = std::abs(radius - old) >= 1;
+    const Turn turn(connection);
+    const auto old_way = way_of(from.child("boundary"), turn), way = p.way.value_or(old_way);
+    const bool bent = !alike(old_way, way);
+    if (bent && (way.size() == 1 || way.size() > kMostPoints)) throw Error("a belt has 2 to " + std::to_string(kMostPoints) + " points");
+    for (std::size_t i = 0; bent && i < way.size(); ++i) {
+        const auto& w = way[i];
+        for (double v : {w.x, w.y, w.z, w.tx, w.ty, w.tz, w.before, w.after})
+            if (!std::isfinite(v) || std::abs(v) > 8 * kReach) throw Error("a point of the belt lies too far away");
+        if (w.before < 0 || w.after < 0 || ((w.before > 0 || w.after > 0) && length({w.tx, w.ty, w.tz}) < 1e-6)) throw Error("a point of the belt has no direction");
+        if (i && length({w.x - way[i - 1].x, w.y - way[i - 1].y, w.z - way[i - 1].z}) < 100)
+            throw MessageError({L("Two points of the belt lie on each other. Move or delete one."), {}});
+    }
+    if (resized && !has_radius(from.child("boundary")) && way.empty()) throw Error("this field has no radius");
+    if (resized && (!std::isfinite(radius) || radius < kSmallestField || radius > std::max(kLargestField, old)))
+        throw MessageError({L("A field can be %1 to %2 km across."), {number(2 * kSmallestField / 1000), number(2 * kLargestField / 1000)}});
+    if (want == now.in(ref.value()) && !resized && !bent) return;
+
+    const auto uses = region_uses(e, store);
+    const auto used = [&](std::string_view region) {
+        const auto it = uses.find(lower(region));
+        return it == uses.end() ? 0 : it->second;
+    };
+    const bool shared = used(ref.value()) > 1 || std::any_of(std::begin(kReadyFields), std::end(kReadyFields), [&](auto r) { return same(r, ref.value()); });
+    // as the game has it: its own region again, whole
+    const std::string first_ref = first ? region_of(first) : std::string();
+    const auto original = first_ref.empty() ? pugi::xml_node() : definition(before->document_element(), first_ref);
+    std::set<std::string> held;
+    for (auto part : original.child("fields").children()) held.merge(now.of(part));
+    const auto first_boundary = original.child("boundary");
+    const bool as_it_was = original && alike(way_of(first_boundary, turn), way);
+    if (as_it_was && held == want && std::abs(first_boundary.child("size").attribute("r").as_double() - radius) < 1) {
+        if (!same(first_ref, ref.value())) return void(ref.set_value(first_ref.c_str()));
+        auto def = definition(e.root(kRegionsFile), first_ref);
+        def.insert_copy_after(original.child("fields"), def.child("fields"));
+        def.remove_child("fields");
+        def.insert_copy_after(first_boundary, def.child("boundary"));
+        def.remove_child("boundary");
+        return;
+    }
+
+    auto root = e.root(kRegionsFile);
+    auto def = definition(root, ref.value());
+    const std::string own = e.mark() + "_fieldkind";
+    if (shared) {
+        int k = 1;
+        while (definition(root, own + std::to_string(k))) ++k;
+        def = root.append_copy(def);
+        def.attribute("name").set_value((own + std::to_string(k)).c_str());
+        ref.set_value(def.attribute("name").value());
+    }
+    auto parts = def.child("fields") ? def.child("fields") : def.append_child("fields");
+    auto is = [](const pugi::xml_node& n, const char* name) { return std::string_view(n.name()) == name; };
+    // the fog that goes with a gas: "hydrogen"
+    auto fog_of = [&](const pugi::xml_node& list, const std::string& ware) {
+        return list.find_child([&](const pugi::xml_node& n) { return is(n, "volumetricfog") && lower(n.attribute("medium").value()) == ware; });
+    };
+    for (auto part = parts.first_child(); part;) {
+        const auto next = part.next_sibling();
+        std::string left;
+        bool gone = false, fog = false;
+        for (auto& w : now.of(part)) {
+            if (want.contains(w)) left += (left.empty() ? "" : " ") + w;
+            else gone = true, fog |= static_cast<bool>(fog_of(parts, w));
+        }
+        if (gone && is(part, "nebula") && (!left.empty() || !fog)) {  // (a mist of several gases, or one that is there for its looks)
+            left.empty() ? part.remove_attribute("resources") : part.attribute("resources").set_value(left.c_str());
+        } else if (gone) parts.remove_child(part);
+        part = next;
+    }
+    std::set<std::string> there;
+    for (auto part : parts.children()) there.merge(now.of(part));
+    for (auto part = parts.child("volumetricfog"); part;) {
+        const auto next = part.next_sibling("volumetricfog");
+        const auto medium = lower(part.attribute("medium").value());
+        if (*field_for(medium) && !want.contains(medium)) parts.remove_child(part);
+        part = next;
+    }
+    for (auto& w : want) {
+        if (there.contains(w)) continue;
+        const bool again = held.contains(w);
+        const auto source = again ? original : definition(root, field_for(w));
+        // as dense as in the field it comes from; a wide one stays as thin as it is
+        const double density = def.attribute("density").as_double(1), scale = again || radius > kLargestField || density <= 0 ? 1 : source.attribute("density").as_double(1) / density;
+        auto take = [&](const pugi::xml_node& part) {
+            auto c = parts.append_copy(part);
+            if (auto f = c.attribute("densityfactor"); f && scale != 1) f.set_value(std::format("{:.4g}", f.as_double() * scale).c_str());
+            return c;
+        };
+        bool found = false;
+        for (auto part : source.child("fields").children()) {
+            if (!now.of(part).contains(w)) continue;
+            found = true;
+            auto c = take(part);
+            if (!c.attribute("resources")) continue;
+            c.attribute("resources").set_value(w.c_str());
+            // the same mist may still be there without its gas
+            auto bare = parts.append_copy(c);
+            bare.remove_attribute("resources");
+            for (auto o : parts.children("nebula"))
+                if (o != bare && o != c && xml_equal(o, bare)) {
+                    o.append_attribute("resources").set_value(w.c_str());
+                    parts.remove_child(c);
+                    break;
+                }
+            parts.remove_child(bare);
+        }
+        if (!found) throw Error("no field of the game holds " + w);
+        if (const auto fog = fog_of(source.child("fields"), w); fog && !parts.child("volumetricfog")) take(fog);
+    }
+    auto boundary = def.child("boundary");
+    if (bent && as_it_was) {
+        def.insert_copy_before(first_boundary, boundary);
+        def.remove_child(boundary);
+        boundary = def.child("boundary");
+    } else if (bent) {
+        std::vector<pugi::xml_node> there_now;
+        for (auto s : boundary.children("splineposition")) there_now.push_back(s);
+        auto fresh = def.insert_child_before("boundary", boundary);
+        fresh.append_attribute("class").set_value(way.empty() ? "cylinder" : "splinetube");
+        auto size = fresh.append_child("size");
+        size.append_attribute("r").set_value(number(radius).c_str());
+        if (way.empty()) size.append_attribute("linear").set_value("5000");  // (as thick as the game's ready fields)
+        for (auto& w : way) {
+            const auto local = turn.apply(w, true);
+            // a point that stays keeps its own way of writing: nothing of it is patched
+            if (auto s = std::find_if(there_now.begin(), there_now.end(), [&](const pugi::xml_node& n) { return alike(point_of(n), local); }); s != there_now.end()) {
+                fresh.append_copy(*s);
+                continue;
+            }
+            auto s = fresh.append_child("splineposition");
+            const double far = std::max(1e-9, length({local.tx, local.ty, local.tz}));
+            for (auto [key, value, digits] : {std::tuple{"x", local.x, 1}, {"y", local.y, 1}, {"z", local.z, 1}, {"tx", local.tx / far, 6}, {"ty", local.ty / far, 6}, {"tz", local.tz / far, 6}, {"inlength", local.before, 1}, {"outlength", local.after, 1}})
+                s.append_attribute(key).set_value(std::format("{:.{}f}", value + 0.0, digits).c_str());
+        }
+        def.remove_child(boundary);
+        boundary = fresh;
+        // a belt thins out along and across; a ball only has the one
+        auto falloff = def.child("falloff") ? def.child("falloff") : def.insert_child_after("falloff", boundary);
+        for (auto [name, steps] : {std::pair{"radial", "0 1 0.5 0.9 0.9 0.4 1 0"}, {"lateral", "0 0 0.1 1 0.9 1 1 0"}}) {
+            if (falloff.child(name)) continue;
+            auto list = falloff.prepend_child(name);
+            std::istringstream in(steps);
+            for (std::string at, value; in >> at >> value;) {
+                auto step = list.append_child("step");
+                step.append_attribute("position").set_value(at.c_str());
+                step.append_attribute("value").set_value(value.c_str());
+            }
+        }
+    }
+    if (auto r = boundary.child("size").attribute("r"); r && std::abs(r.as_double() - radius) >= 1) r.set_value(number(radius).c_str());
+    // two alike are one
+    if (!lower(ref.value()).starts_with(own) || used(ref.value()) > 1) return;
+    for (auto o : root.children("region")) {
+        if (o == def || !lower(o.attribute("name").value()).starts_with(own)) continue;
+        auto twin = root.append_copy(def);
+        twin.attribute("name").set_value(o.attribute("name").value());
+        const bool alike = xml_equal(o, twin);
+        root.remove_child(twin);
+        if (!alike) continue;
+        ref.set_value(o.attribute("name").value());
+        root.remove_child(def);
+        return;
+    }
+}
+// the versions no field uses any more
+void drop_field_kinds(Editor& e, const EntityStore& store) {
+    if (!store.exists(kRegionsFile)) return;
+    const std::string own = e.mark() + "_fieldkind";
+    const auto edited = e.files.find(kRegionsFile);
+    const auto saved = store.document(kRegionsFile);
+    std::vector<std::string> kinds;
+    for (auto r : (edited != e.files.end() && edited->second ? edited->second->document_element() : saved->document_element()).children("region"))
+        if (const auto name = lower(r.attribute("name").value()); name.starts_with(own)) kinds.push_back(name);
+    if (kinds.empty()) return;
+    const auto uses = region_uses(e, store);
+    for (auto& name : kinds)
+        if (!uses.contains(name)) {
+            auto root = e.root(kRegionsFile);
+            root.remove_child(named(root, "region", "name", name));
+        }
 }
 
 }  // namespace
@@ -1194,19 +1482,40 @@ SectorPlan sector_plan(const EntityStore& store, std::string_view sector, int la
         auto& w = fields.in(region);
         return std::vector<std::string>(w.begin(), w.end());
     };
-    for (auto r : regions_of(e, t)) {
+    auto field = [&](const pugi::xml_node& r, bool own) {
         const std::string region = region_of(r), name = r.attribute("name").value();
         const auto p = position_of(r);
-        const bool own = own_region_place(e, t, r);
-        if (region.empty() || (!own && fields.in(region).empty())) continue;  // (fog and gravity: nothing one could mine)
         SectorPlan::Field f{name, region, wares(region), p.x - middle.x, r.child("offset").child("position").attribute("y").as_double(), p.z - middle.z, 0, {}, own};
         if (auto b = boundaries.find(lower(region)); b != boundaries.end()) {
             f.radius = extent(b->second);
-            for (auto s : b->second.children("splineposition")) f.way.emplace_back(s.attribute("x").as_double(), s.attribute("z").as_double());
+            f.round = has_radius(b->second);
+            f.way = way_of(b->second, Turn(r));
         }
-        out.automatic |= lower(name).starts_with(e.mark() + "_field");
-        out.fields.push_back(std::move(f));
+        return f;
+    };
+    const auto first = regions_before(e, store, t);
+    const auto regions_first = store.document(kRegionsFile, false);
+    std::set<std::string> there;
+    for (auto r : regions_of(e, t)) {
+        const std::string name = lower(r.attribute("name").value());
+        const bool own = own_region_place(e, t, r);
+        if (!placeable(fields, r, own)) continue;
+        there.insert(name);
+        out.automatic |= name.starts_with(e.mark() + "_field");
+        out.fields.push_back(field(r, own));
+        if (const auto b = first.find(name); !own && b != first.end()) {
+            auto& f = out.fields.back();
+            const auto p = position_of(b->second);
+            f.was_x = p.x - middle.x, f.was_y = height_of(b->second), f.was_z = p.z - middle.z;
+            f.moved = apart({f.x, f.z}, f.y, {f.was_x, f.was_z}, f.was_y);
+            const auto shape = named(regions_first->document_element(), "region", "name", region_of(b->second)).child("boundary");
+            f.was_way = way_of(shape, Turn(b->second)), f.was_radius = extent(shape);
+            f.bent = shape && (!alike(f.was_way, f.way) || std::abs(f.was_radius - f.radius) >= 1);
+        }
     }
+    for (auto& [name, r] : first)
+        if (!there.contains(name) && placeable(fields, r, false)) out.gone.push_back(field(r, false));
+    out.everywhere = wares("globalregion_" + t.sector);
     for (auto name : kReadyFields)
         if (auto b = boundaries.find(name); b != boundaries.end() && !fields.in(name).empty()) out.ready.push_back({name, wares(name), extent(b->second)});
 
@@ -1304,25 +1613,60 @@ SectorPlan sector_plan(const EntityStore& store, std::string_view sector, int la
     return out;
 }
 
+void smooth_way(std::vector<WayPoint>& way) {
+    const auto n = way.size();
+    auto aim = [](WayPoint& p, const Vec& to) {
+        const double far = length(to);
+        if (far > 0) p.tx = to[0] / far, p.ty = to[1] / far, p.tz = to[2] / far;
+        return far;
+    };
+    for (std::size_t i = 1; i + 1 < n; ++i) {
+        const auto &a = way[i - 1], &b = way[i + 1];
+        way[i].before = way[i].after = aim(way[i], {b.x - a.x, b.y - a.y, b.z - a.z}) / 6;
+    }
+    if (n < 2) return;
+    // the ends look at their neighbour's handle
+    auto end = [&](WayPoint& p, const WayPoint& next, double handle, double sign) {
+        const double far = aim(p, {sign * (next.x + next.tx * handle - p.x), sign * (next.y + next.ty * handle - p.y), sign * (next.z + next.tz * handle - p.z)});
+        return far / (n == 2 ? 3 : 2);
+    };
+    const auto first = way.front(), last = way.back();
+    way.front().after = end(way.front(), n == 2 ? last : way[1], n == 2 ? 0 : -way[1].before, 1);
+    way.back().before = end(way.back(), n == 2 ? first : way[n - 2], n == 2 ? 0 : way[n - 2].after, -1);
+    way.front().before = way.back().after = 0;
+}
+
 EditedFiles arrange_fields(const EntityStore& store, std::string_view sector, const std::vector<FieldPlace>& places, EditedFiles start) {
     Editor e(store);
     const auto t = sector_template(e, sector);
     const auto middle = position_of(t.sectors.front());
     const double reach = reach_of(e, t);
-    if (places.size() > kMostPlaced) throw Error("more than " + std::to_string(kMostPlaced) + " fields in a sector");
-    std::set<std::string> own, wanted;
+    if (std::count_if(places.begin(), places.end(), [](auto& p) { return p.id.empty(); }) > static_cast<long>(kMostPlaced)) throw Error("more than " + std::to_string(kMostPlaced) + " fields in a sector");
+    const Fields fields(store);
+    const auto first = regions_before(e, store, t);
+    std::map<std::string, Point> there;
+    std::set<std::string> wanted;
+    std::map<std::string, double> heights;
     for (auto r : regions_of(e, t))
-        if (own_region_place(e, t, r)) own.insert(lower(r.attribute("name").value()));
+        if (placeable(fields, r, own_region_place(e, t, r))) {
+            const auto name = lower(r.attribute("name").value());
+            there[name] = {position_of(r).x - middle.x, position_of(r).z - middle.z}, heights[name] = height_of(r);
+        }
+    auto back = [&](const std::string& name) { return !there.contains(name) && first.contains(name) && placeable(fields, first.at(name), false); };
     const auto kind = find_entity_kind("region");
     for (auto& p : places) {
-        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) || std::abs(p.y) > kReach || std::hypot(p.x, p.z) > reach)
+        const auto name = lower(p.id);
+        // (the game's own may lie farther out, and stay there)
+        const auto old = there.find(name);
+        const bool stays = (old != there.end() && !apart({p.x, p.z}, p.y, old->second, heights[name])) || (!p.id.empty() && back(name));
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) || (!stays && (std::abs(p.y) > kReach || std::hypot(p.x, p.z) > reach)))
             throw MessageError({L("A field lies too far from the middle: at most %1 km."), {std::to_string(static_cast<int>(reach / 1000))}});
-        if (p.id.empty() ? !store.read(*kind, p.region, kEnglish) : (!own.contains(lower(p.id)) || !wanted.insert(lower(p.id)).second))
-            throw Error("no field of the project in this sector: " + (p.id.empty() ? p.region : p.id));
+        if (p.id.empty() ? !store.read(*kind, p.region, kEnglish) : ((old == there.end() && !back(name)) || !wanted.insert(name).second))
+            throw Error("no field in this sector: " + (p.id.empty() ? p.region : p.id));
     }
     e.files = std::move(start);
     auto list = e.macro(t.cluster).child("connections");
-    for (auto& name : own)
+    for (auto& [name, at] : there)
         if (!wanted.contains(name)) list.remove_child(named(list, "connection", "name", name));
     auto free_name = [&] {
         int k = 1;
@@ -1333,17 +1677,35 @@ EditedFiles arrange_fields(const EntityStore& store, std::string_view sector, co
         const Point at{middle.x + p.x, middle.z + p.z};
         if (p.id.empty()) {
             e.place_region(list, free_name(), at, p.region, p.y);
+            fill_field(e, store, list.last_child(), p, {});
             continue;
         }
         auto c = named(list, "connection", "name", p.id);
+        if (!c && back(lower(p.id))) {  // where it stood among the others, so that nothing is left to patch
+            const auto from = first.at(lower(p.id));
+            pugi::xml_node before;
+            for (auto s = from.previous_sibling("connection"); s && !before; s = s.previous_sibling("connection")) before = named(list, "connection", "name", s.attribute("name").value());
+            c = before ? list.insert_copy_after(from, before) : list.prepend_copy(from);
+            fill_field(e, store, c, p, from);
+            continue;
+        }
         if (!c) continue;  // (`start` took it out with its ware)
-        move_to(c, at, p.y);
+        if (const auto old = there.find(lower(p.id)); old == there.end() || apart({p.x, p.z}, p.y, old->second, heights[lower(p.id)])) {
+            const auto from = first.find(lower(p.id));
+            if (from != first.end() && !apart(at, p.y, position_of(from->second), height_of(from->second))) {  // back: also without an offset, if it had none
+                c.remove_child("offset");
+                if (auto o = from->second.child("offset")) c.prepend_copy(o);
+            } else move_to(c, at, p.y);
+        }
+        const auto from = first.find(lower(p.id));
+        fill_field(e, store, c, p, from == first.end() ? pugi::xml_node() : from->second);
         if (lower(p.id).starts_with(e.mark() + "_field")) {  // by hand from now on
             const auto name = free_name();
             c.attribute("name").set_value(name.c_str());
             if (auto m = c.child("macro").attribute("name")) m.set_value((name + "_macro").c_str());
         }
     }
+    drop_field_kinds(e, store);
     return std::move(e.files);
 }
 
@@ -1433,7 +1795,10 @@ EditedFiles arrange_spots(const EntityStore& store, std::string_view sector, con
 
 EditedFiles arrange_fields_anew(const EntityStore& store, std::string_view sector) {
     if (!sectors_hold_resources(store)) throw Error("until 8.00 the fields are the resources themselves: there is nothing to place them by");
-    return settle_fields(store, sector, arrange_fields(store, sector, {}));
+    std::vector<FieldPlace> game;
+    for (auto& f : sector_plan(store, sector, kEnglish).fields)
+        if (!f.own) game.push_back({f.id, {}, f.x, f.y, f.z});
+    return settle_fields(store, sector, arrange_fields(store, sector, game));
 }
 
 MapEdit add_cluster(const EntityStore& store, const NewCluster& what, int lang) {

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { addItem, grid, itemsOf, mainFirst, moveItem, parseChanges, takeOut, view, within, writeChanges, type Plan } from "./plan";
+import { addItem, bringBack, copyField, depositsOf, fillField, freePlace, goneFields, grid, itemsOf, limitOf, mainFirst, moveItem, parseChanges, rowsFor, takeOut, view, within, writeChanges, type Plan } from "./plan";
+import { shortBelt, type WayPoint } from "./course";
 
-const plan: Plan = { fields: [], spots: [], ready: [], bounds: { x: 0, z: 0, wide: 0, deep: 0 }, reach: 500_000, automatic: false, canPlace: true, designs: [], planets: [], cluster: "", clusterName: "", loose: 0 };
-const field = { id: "a", region: "r", wares: [], x: 0, y: 0, z: 0, radius: 25_000, way: [] as [number, number][], own: true };
+const plan: Plan = { fields: [], gone: [], spots: [], ready: [], bounds: { x: 0, z: 0, wide: 0, deep: 0 }, reach: 500_000, automatic: false, canPlace: true, everywhere: [], designs: [], planets: [], cluster: "", clusterName: "", loose: 0 };
+const field = { id: "a", region: "r", wares: [], x: 0, y: 0, z: 0, radius: 25_000, way: [] as WayPoint[], own: true, round: true };
 
 describe("a sector from above", () => {
   it("shows what the mod placed, and is not stretched by what lies far out", () => {
@@ -15,13 +16,66 @@ describe("a sector from above", () => {
     const p: Plan = { ...plan, ready: [{ region: "r", wares: ["ice"], radius: 9 }], fields: [field, { ...field, id: "game", own: false }], spots: [gate, { ...gate, kind: "highway", id: "h" }] };
     const none = parseChanges("");
     expect(writeChanges(none)).toBe("");
-    expect(itemsOf(p, none).map((i) => i.key)).toEqual(["field:a", "gate:z/g"]);
+    expect(itemsOf(p, none).map((i) => i.key)).toEqual(["field:a", "field:game", "gate:z/g"]);
     let c = moveItem(p, none, "gate:z/g", { x: 1, y: 2, z: 3 });
     c = addItem(addItem(c, { kind: "field", what: "r", x: 0, y: 0, z: 0 }), { kind: "station", what: "s", x: 7, y: 0, z: 0 });
     c = moveItem(p, takeOut(takeOut(c, "field:a"), "new:1"), "new:2", { x: 8, y: 0, z: 0 });
-    expect(parseChanges(writeChanges(c))).toEqual({ moved: { "gate:z/g": { x: 1, y: 2, z: 3 } }, added: [{ key: "new:2", kind: "station", what: "s", x: 8, y: 0, z: 0 }], gone: ["field:a"] });
+    expect(parseChanges(writeChanges(c))).toEqual({ moved: { "gate:z/g": { x: 1, y: 2, z: 3 } }, added: [{ key: "new:2", kind: "station", what: "s", x: 8, y: 0, z: 0 }], gone: ["field:a"], made: {} });
     // back where it was: nothing is left of it
     expect(writeChanges(moveItem(p, moveItem(p, none, "gate:z/g", { x: 1, y: 2, z: 3 }), "gate:z/g", gate))).toBe("");
+  });
+  it("moves, takes out and brings back a field of the game", () => {
+    const game = { ...field, id: "game", own: false }, before = { ...game, id: "before" };
+    const p: Plan = { ...plan, fields: [game], gone: [before] };
+    const none = parseChanges("");
+    expect(itemsOf(p, moveItem(p, none, "field:game", { x: 5, y: 0, z: 0 })).map((i) => [i.key, i.x])).toEqual([["field:game", 5]]);
+    const out = takeOut(none, "field:game");
+    expect(goneFields(p, out).map((i) => i.key)).toEqual(["field:before", "field:game"]);
+    expect(writeChanges(bringBack(out, goneFields(p, out)[1]))).toBe("");
+    const back = bringBack(none, goneFields(p, none)[0]);
+    expect(itemsOf(p, back).map((i) => i.key)).toEqual(["field:game", "field:before"]);
+    expect(goneFields(p, back)).toEqual([]);
+  });
+  it("changes what a field holds, and copies it with its contents", () => {
+    const p: Plan = { ...plan, fields: [{ ...field, wares: ["ore", "silicon"] }], ready: [{ region: "ready", wares: ["ice"], radius: 9 }] };
+    let c = fillField(p, parseChanges(""), "field:a", { wares: ["ore"] });
+    expect(itemsOf(p, c)[0].field!.wares).toEqual(["ore"]);
+    c = copyField(c, itemsOf(p, c)[0], { x: 9, z: 9 });
+    c = fillField(p, c, "field:a", { wares: ["silicon", "ore"] });  // as it was
+    expect(c.made).toEqual({ "new:1": { wares: ["ore"], radius: 25_000 } });
+    expect(itemsOf(p, c).map((i) => i.field!.wares)).toEqual([["ore", "silicon"], ["ore"]]);
+    expect(writeChanges(takeOut(c, "new:1"))).toBe("");
+  });
+  it("makes a round field a belt and back", () => {
+    const p: Plan = { ...plan, fields: [{ ...field, wares: ["ore"] }] };
+    const belt = fillField(p, parseChanges(""), "field:a", { way: shortBelt(), radius: 8000 });
+    expect(itemsOf(p, belt)[0].field).toMatchObject({ radius: 8000, wares: ["ore"] });
+    expect(copyField(belt, itemsOf(p, belt)[0], { x: 0, z: 0 }).made["new:1"].way!.length).toBe(3);
+    expect(writeChanges(fillField(p, belt, "field:a", { way: [], radius: 25_000 }))).toBe("");
+  });
+  it("lets the amounts follow the fields", () => {
+    const row = (ware: string, amount = "1") => ({ ware: { text: ware }, amount: { text: amount } });
+    const kept = new Map(), rows = [row("ore", "7"), row("ice", "3")];
+    const less = rowsFor(rows, ["ore", "ore", "ice"], ["ore", "helium"], [], kept, row);
+    expect(less).toEqual([row("ore", "7"), row("helium")]);
+    expect(rowsFor(less, ["ore", "helium"], ["ore", "ice"], [], kept, row)).toEqual([row("ore", "7"), row("ice", "3")]);
+    expect(rowsFor(rowsFor(rows, ["ore", "ice"], ["ice"], [], kept, row), ["ice"], ["ice", "ore"], [], kept, row)).toEqual(rows);  // in its old order
+    expect(rowsFor(rows, ["ice"], [], ["ice"], kept, row)).toEqual(rows);  // (it is in the whole sector anyway)
+  });
+  it("puts the deposits of a ware together", () => {
+    const row = (ware: string, amount: string) => ({ ware: { text: ware }, amount: { text: amount } });
+    expect(depositsOf([row("ore", "3"), row("ice", ""), row("Ore", "2")])).toEqual([{ ware: "ore", count: 5, rows: [0, 2] }, { ware: "ice", count: 1, rows: [1] }]);
+  });
+  it("finds room for one more field", () => {
+    const seen = { x: 0, z: 0, across: 400_000 };
+    expect(freePlace([], seen, 500_000)).toEqual({ x: 0, z: 0 });
+    const p = freePlace([{ x: 0, z: 0 }], seen, 500_000);
+    expect(Math.hypot(p.x, p.z)).toBeGreaterThanOrEqual(40_000);
+  });
+  it("knows the box deposits stay in", () => {
+    const of = (v: Record<string, string>) => limitOf((k) => ({ text: v[k] ?? "" }));
+    expect(of({})).toBeNull();
+    expect(of({ bounds_x: "300000", centre_z: "-5" })).toEqual({ x: 0, z: -5, wide: 300_000, deep: Infinity });
   });
   it("keeps a field in the sector", () => {
     expect(within(3000, -4000, 500_000)).toEqual({ x: 3000, z: -4000 });

@@ -787,11 +787,14 @@ TEST(resource_areas_of_a_sector) {
     CHECK_EQ(x4::resources_without_field(w.store()).at("cluster_01_sector001_macro").size(), std::size_t(1));  // (the test's game has none for ice)
     w.put("ext/f/content.xml", "<content id='f' enabled='1'/>");
     w.put("ext/f/libraries/regionobjectgroups.xml", "<diff><add sel='/groups'><group name='ice_l' resource='ice'/><group name='rock_l' resource='ore'/></add></diff>");
-    w.put("ext/f/libraries/region_definitions.xml", "<diff><add sel='/regions'><region name='p1_40km_ice_field'><fields><asteroid groupref='ice_l'/></fields></region>"
-                                                    "<region name='p1_40km_hydrogen_field'><fields><nebula resources='hydrogen helium'/></fields></region></add></diff>");
+    w.put("ext/f/libraries/region_definitions.xml", "<diff><add sel='/regions'><region name='p1_40km_ice_field' density='4.5'><boundary class='cylinder'><size r='25000' linear='5000'/></boundary><fields><asteroid groupref='ice_l'/></fields></region>"
+                                                    "<region name='p1_40km_hydrogen_field' density='1.5'><fields><volumetricfog medium='hydrogen' densityfactor='0.37'/><nebula resources='hydrogen helium'/></fields></region></add></diff>");
     w.reload();
     auto placed = [&](const char* region) { return w.store().document("maps/xu_ep2_universe/clusters.xml")->select_nodes(("//connection[@ref='regions'][macro/properties/region/@ref='" + std::string(region) + "']").c_str()).size(); };
     CHECK(x4::resources_without_field(w.store()).size() == 1 && placed("p1_40km_ice_field") == 0);
+    x4::FieldCheck check;
+    x4::resources_without_field(w.store(), &check);
+    CHECK(check.sectors == 1 && check.skipped.empty());
     w.save(x4::settle_fields(w.store(), sector));  // (a mod made before X4Kit knew)
     CHECK(x4::resources_without_field(w.store()).empty() && placed("p1_40km_ice_field") == 3);  // (a large area: three)
     w.save(x4::settle_fields(w.store(), sector));  // (once more: no second one)
@@ -830,7 +833,7 @@ TEST(resource_areas_of_a_sector) {
     auto own = [&] {
         std::vector<x4::FieldPlace> out;
         for (auto& f : plan().fields)
-            if (f.own) out.push_back({f.id, {}, f.x, f.y, f.z});
+            out.push_back({f.id, {}, f.x, f.y, f.z});
         return out;
     };
     CHECK(plan().automatic && own().size() == 1 && !plan().ready.empty());
@@ -849,12 +852,78 @@ TEST(resource_areas_of_a_sector) {
     CHECK_THROWS(x4::arrange_fields(w.store(), sector, {{moved.id, {}, 9e6, 0, 0}}));
     CHECK_THROWS(x4::arrange_fields(w.store(), sector, {{{}, "no_such_field", 0, 0, 0}}));
     CHECK_THROWS(x4::arrange_fields(w.store(), sector, {moved, moved}));
-    for (auto& f : plan().fields)
-        if (!f.own) CHECK_THROWS(x4::arrange_fields(w.store(), sector, {{f.id, {}, 0, 0, 0}}));  // the game's
     w.save(x4::arrange_fields_anew(w.store(), sector));
     CHECK(plan().automatic && placed("p1_40km_ice_field") == 4 && placed("p1_40km_hydrogen_field") == 1);
+    // the game's fields as well: moved, back, taken out and brought back, each time without a trace
     w.save(x4::arrange_fields(w.store(), sector, {}));
     CHECK(own().empty());
+    w.put("ext/f/maps/xu_ep2_universe/clusters.xml", "<diff><add sel=\"/macros/macro[@name='Cluster_01_macro']/connections\"><connection name='Ice1' ref='regions'><offset><position x='700000' y='4' z='3000'/><rotation yaw='90'/></offset>"
+                                                     "<macro name='ice1'><properties><region ref='p1_40km_ice_field'/></properties></macro></connection>"
+                                                     "<connection name='Last' ref='regions'><macro name='last'><properties><region ref='p1_40km_hydrogen_field'/></properties></macro></connection></add></diff>");
+    w.reload();
+    const auto clusters = [&] { return w.store().project_changes(49); };
+    const auto untouched = clusters().size();
+    const auto game = own();
+    CHECK(game.size() == 2 && !plan().fields[0].own && plan().gone.empty() && game[0].x == 700000);
+    auto there = game;
+    there[1].x = 5000;
+    w.save(x4::arrange_fields(w.store(), sector, there));  // (the other one lies farther out than one may move it, and stays)
+    CHECK(own().size() == 2 && own()[1].x == 5000 && plan().fields[1].moved && plan().fields[1].was_x == 0 && !plan().fields[0].moved);
+    there[0].x = 700001;
+    CHECK_THROWS(x4::arrange_fields(w.store(), sector, there));
+    w.save(x4::arrange_fields(w.store(), sector, game));
+    CHECK(!plan().fields[1].moved && clusters().size() == untouched);
+    w.save(x4::arrange_fields(w.store(), sector, {game[1]}));
+    CHECK(own().size() == 1 && plan().gone.size() == 1 && plan().gone[0].id == "Ice1" && plan().gone[0].x == 700000);
+    w.save(x4::arrange_fields(w.store(), sector, game));
+    CHECK(own().size() == 2 && plan().gone.empty() && clusters().size() == untouched);
+    CHECK_THROWS(x4::arrange_fields(w.store(), sector, {{"nobody", {}, 0, 0, 0}}));
+    // what a field holds: a field of a kind that others use gets a version of its own, one that is alone changes in place
+    const auto kinds = [&] { return w.store().document("libraries/region_definitions.xml")->select_nodes("//region[contains(@name, '_fieldkind')]").size(); };
+    there = game;
+    there[0].wares = {"ice", "hydrogen"};  // (Ice1's kind is one X4Kit places everywhere)
+    w.save(x4::arrange_fields(w.store(), sector, there));
+    CHECK(kinds() == 1 && plan().fields[0].wares == std::vector<std::string>({"hydrogen", "ice"}) && plan().fields[1].wares.size() == 2);
+    CHECK(w.store().document("libraries/region_definitions.xml")->select_nodes("//region[contains(@name, '_fieldkind')]/fields/volumetricfog[@densityfactor > 0.12 and @densityfactor < 0.13]").size() == 1);  // (thinner, not gone)
+    there.push_back({{}, "p1_40km_ice_field", 0, 0, 60000, {"ice", "hydrogen"}});
+    w.save(x4::arrange_fields(w.store(), sector, there));
+    CHECK(kinds() == 1 && own().size() == 3);  // (two alike are one)
+    there = own();
+    there.back().wares = {"hydrogen"};
+    w.save(x4::arrange_fields(w.store(), sector, there));
+    CHECK(kinds() == 2 && plan().fields[0].wares.size() == 2 && plan().fields.back().wares.size() == 1);
+    CHECK_THROWS(x4::arrange_fields(w.store(), sector, {{game[0].id, {}, game[0].x, game[0].y, game[0].z, {"nosuchware"}}, game[1]}));
+    CHECK_THROWS(x4::arrange_fields(w.store(), sector, {{game[0].id, {}, game[0].x, game[0].y, game[0].z, {}, 9e6}, game[1]}));
+    there = game;
+    there[0].wares = {"ice"};
+    w.save(x4::arrange_fields(w.store(), sector, there));  // as the game has it: its own kind again, and no version left
+    CHECK(kinds() == 0 && clusters().size() == untouched);
+    // a belt: a round field of the game gets a course, changes it, and is round again without a trace
+    std::vector<x4::WayPoint> way = {{-60000, 0, 40000}, {0, 5000, -40000}, {60000, 0, 40000}};
+    x4::smooth_way(way);
+    CHECK(way[1].tx == 1 && way[1].before == 20000 && way[1].after == 20000 && way[0].before == 0 && way[0].tz < 0 && way[2].tz > 0 && way[2].after == 0);
+    there = game;
+    there[0].way = way, there[0].radius = 8000;
+    w.save(x4::arrange_fields(w.store(), sector, there));
+    const auto belt = [&] { return plan().fields[0]; };
+    CHECK(belt().way.size() == 3 && belt().radius == 8000 && belt().bent && belt().was_way.empty() && std::abs(belt().way[1].x) < 0.1 && std::abs(belt().way[1].y - 5000) < 0.1 && belt().wares.size() == 1);
+    // (its place is turned by 90 degrees: north there is east here)
+    CHECK_EQ(w.store().document("libraries/region_definitions.xml")->select_node("//region[contains(@name, '_fieldkind')]/boundary/splineposition/@z").attribute().as_double(), -60000.0);
+    way[1].tx = 0, way[1].tz = 1;
+    there = game;
+    there[0].way = way;
+    w.save(x4::arrange_fields(w.store(), sector, there));
+    CHECK(kinds() == 1 && std::abs(belt().way[1].tz - 1) < 1e-4 && belt().radius == 8000);
+    there[0].way = std::vector<x4::WayPoint>{way[0], way[0]};
+    CHECK_THROWS(x4::arrange_fields(w.store(), sector, there));
+    there[0].way = std::vector<x4::WayPoint>{way[0]};
+    CHECK_THROWS(x4::arrange_fields(w.store(), sector, there));
+    there[0].way = way, (*there[0].way)[1].x = std::nan("");
+    CHECK_THROWS(x4::arrange_fields(w.store(), sector, there));
+    there = game;
+    there[0].way = std::vector<x4::WayPoint>{}, there[0].radius = 25000;
+    w.save(x4::arrange_fields(w.store(), sector, there));
+    CHECK(kinds() == 0 && clusters().size() == untouched && belt().way.empty());
     // taken back: nothing is left of it
     w.save(w.store().edit(kind("sector"), sector, {{"resourceareas", {}}}, 49));
     CHECK(w.store().project_changes(49).empty());

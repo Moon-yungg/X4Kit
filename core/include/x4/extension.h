@@ -20,7 +20,7 @@ struct Dependency {
 struct Extension {
     std::string id;  // content.xml id; the folder name when absent
     // the folder name the game knows it by: its files are extensions/<dir>/..., whatever the id (a published mod may
-    // say id="SW Interworlds" in the folder starwarsmod_m1). A project keeps the published name in `.x4kit-folder`.
+    // say id="SW Interworlds" in the folder starwarsmod_m1). A project keeps the published name in `.x4kit-folder`; without that it is the one its own index names, else the id.
     std::string dir;
     std::string name, description, author, version, date;
     bool enabled = true;  // the manifest default; the player's choice in the game's extension menu is not read here

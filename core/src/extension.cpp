@@ -26,6 +26,49 @@ bool attr_true(const pugi::xml_node& n, const char* name, bool def) {
     std::string_view v = a.value();
     return v == "1" || v == "true";
 }
+// The folder an unpacked mod was made for: the one its own index names (extensions\\<folder>\\...) for files that lie in it. A Workshop
+// item says id="ws_<item>" in its author's folder, and a copy of it may lie in a folder of any name
+std::string folder_in_index(const std::filesystem::path& folder, const std::string& id) {
+    std::map<std::string, std::pair<std::string, std::vector<std::string>>> named;  // name in lower case -> as written, paths below it
+    for (auto* file : {"index/macros.xml", "index/components.xml"}) {
+        std::error_code ec;
+        const auto at = in_folder(folder, file);
+        if (!std::filesystem::is_regular_file(at, ec)) continue;
+        try {
+            const auto doc = load_xml_file(at);
+            for (auto& hit : doc->select_nodes("//entry/@value")) {
+                std::string path = hit.attribute().value();
+                std::replace(path.begin(), path.end(), '\\', '/');
+                const auto end = path.find('/', 11);
+                if (end == std::string::npos || normalize_path(path.substr(0, 11)) != "extensions/") continue;
+                const auto name = path.substr(11, end - 11), key = normalize_path(name);
+                if (!is_folder_name(name) || key.starts_with("ego_")) continue;
+                auto& [as, paths] = named[key];
+                if (as.empty()) as = name;
+                paths.push_back(path.substr(end + 1));
+            }
+        } catch (const Error&) {  // (said where the index is read)
+        }
+    }
+    const auto own = normalize_path(id);
+    if (named.empty() || (named.size() == 1 && named.contains(own))) return {};
+    auto there = [&](const std::vector<std::string>& paths) {
+        return std::count_if(paths.begin(), paths.end(), [&](const std::string& p) {
+            try {
+                std::error_code ec;
+                return std::filesystem::is_regular_file(in_folder(folder, safe_relative(p + ".xml")), ec);
+            } catch (const Error&) {
+                return false;
+            }
+        });
+    };
+    std::ptrdiff_t most = named.contains(own) ? there(named[own].second) : 0;
+    std::string best;
+    for (auto& [key, of] : named)
+        if (key != own)
+            if (const auto n = there(of.second); n > most) most = n, best = of.first;
+    return best;
+}
 }  // namespace
 
 Extension parse_extension(const std::filesystem::path& folder) {
@@ -38,7 +81,7 @@ Extension parse_extension(const std::filesystem::path& folder) {
     if (e.id.empty()) e.id = folder.filename().string();
     {
         // a packed mod is published as it lies: its folder name; a source project goes out under its id unless it
-        // remembers its published name (unpack writes that); scan_extensions names installed ones by their folder
+        // remembers its published name (unpack writes that) or its index says it; scan_extensions names installed ones by their folder
         if (!list_catalogs(folder, "ext_").empty() || !list_catalogs(folder, "subst_").empty()) {
             auto u = folder.filename().u8string();
             e.dir.assign(u.begin(), u.end());
@@ -48,6 +91,7 @@ Extension parse_extension(const std::filesystem::path& folder) {
             while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
             if (is_folder_name(line)) e.dir = line;  // (nothing that leaves the extensions folder)
         }
+        if (e.dir.empty()) e.dir = folder_in_index(folder, e.id);
         if (e.dir.empty()) e.dir = e.id;
     }
     e.name = c.attribute("name").value();

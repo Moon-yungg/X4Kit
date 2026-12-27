@@ -197,11 +197,13 @@ map (the galaxy: clusters, sectors, gates; docs/MAP.md)
   map region <sector> <region>       a resource region there; own-region | no-region <cluster> <connection>
   map fields [<sector>]              sectors of the --project whose resources have no asteroid or gas field (since 9.00 nothing can
                                      be mined there); with a sector: places what is missing
-  map plan <sector>                  its fields, gates and stations from above: km from the middle (east, north), * may be moved
+  map plan <sector>                  its fields, gates and stations from above: km from the middle (east, north), * of the project, ~ moved, - taken out
   map place <sector> <field | region> <east> <north> [<height>]
                                      moves a field of the project (km), or places one of a region of the game
   map place <sector> gate:<zone/gate> | station:<id> <east> <north> [<height>]
                                      moves a gate or a station with a fixed place; gate:<sector> builds one there, station:+<id> a station like that one
+  map fill <sector> <field> <ware,ware,..> [km across]
+  map bend <sector> <field> <"x,z[,y] x,z ..." | round> [km thick]   a belt through these points
   map unplace <sector> <field | gate:.. | station:..> | map place-anew <sector>
                                      takes it out; lets X4Kit place all fields again
   map remove <cluster | sector>      take out what the --project added, with its gates
@@ -2461,21 +2463,33 @@ int map_edit(const Args& a, int lang) {
     if (what == "region") return made(x4::add_region(store, arg(2), arg(3)));
     if (what == "fields") {
         if (a.pos.size() > 2) return opened.write(x4::settle_fields(store, arg(2)));
-        for (auto& [sector, wares] : x4::resources_without_field(store)) {
+        if (std::atoi(store.game().game_version().c_str()) < 900) return std::cout << "not checked: resources need a field since X4 9.00, this is " << store.game().game_version() << "\n", 0;
+        x4::FieldCheck check;
+        const auto bare = x4::resources_without_field(store, &check);
+        for (auto& [sector, wares] : bare) {
             std::cout << sector;
             for (auto& w : wares) std::cout << "\t" << w;
             std::cout << "\n";
         }
-        return 0;
+        // an empty list alone would look the same for "all have one" and "none was found"
+        const auto index = x4::AssetIndex::load(store.game());
+        for (auto& n : x4::load_map(index, [&](const std::string& p) { return store.document(p); }, [&](std::string_view raw) { return store.readable(raw, lang); }).notes)
+            std::cout << "note: " << n << "\n";
+        for (auto& [sector, why] : check.skipped) std::cout << "not checked: " << sector << ": " << why << "\n";
+        std::cout << check.sectors << (check.sectors == 1 ? " sector" : " sectors") << " checked, " << bare.size() << " without a field";
+        if (!check.skipped.empty()) std::cout << ", " << check.skipped.size() << " not checked";
+        std::cout << "\n";
+        return !bare.empty() || (!check.sectors && !check.skipped.empty()) ? 1 : 0;
     }
     if (what == "plan") {
         const auto p = x4::sector_plan(store, arg(2), lang);
         auto km = [](double v) { return std::to_string(std::llround(v / 1000)); };
         for (auto& f : p.fields) {
-            std::cout << (f.own ? "* " : "  ") << f.id << "\t" << f.region << "\t" << km(f.x) << "\t" << km(f.z) << "\t" << km(f.y) << "\tradius " << km(f.radius);
+            std::cout << (f.own ? "* " : f.moved ? "~ " : "  ") << f.id << "\t" << f.region << "\t" << km(f.x) << "\t" << km(f.z) << "\t" << km(f.y) << "\tradius " << km(f.radius);
             for (auto& w : f.wares) std::cout << "\t" << w;
             std::cout << "\n";
         }
+        for (auto& f : p.gone) std::cout << "- " << f.id << "\t" << f.region << "\n";
         for (auto& s : p.spots) std::cout << s.kind << "\t" << s.id << "\t" << s.name << "\t" << km(s.x) << "\t" << km(s.z) << "\t" << km(s.y) << (s.own ? "\town" : s.moved ? "\tmoved" : "") << "\n";
         return 0;
     }
@@ -2502,16 +2516,46 @@ int map_edit(const Args& a, int lang) {
     if (what == "place" || what == "unplace") {
         std::vector<x4::FieldPlace> places;
         bool found = false;
-        for (auto& f : x4::sector_plan(store, arg(2), lang).fields) {
-            if (!f.own) continue;
+        const auto plan = x4::sector_plan(store, arg(2), lang);
+        for (auto& f : plan.fields) {
             const bool it = x4::normalize_path(f.id) == x4::normalize_path(arg(3));
             found |= it;
             if (it && what == "unplace") continue;
             if (it) places.push_back({f.id, {}, number(arg(4)) * 1000, a.pos.size() > 6 ? number(arg(6)) * 1000 : f.y, number(arg(5)) * 1000});
             else places.push_back({f.id, {}, f.x, f.y, f.z});
         }
-        if (!found && what == "unplace") throw x4::Error("no field of the project in this sector: " + arg(3));
+        if (!found && what == "unplace") throw x4::Error("no field in this sector: " + arg(3));
+        for (auto& f : plan.gone)
+            if (!found && what == "place" && x4::normalize_path(f.id) == x4::normalize_path(arg(3))) places.push_back({f.id, {}, f.x, f.y, f.z}), found = true;  // (back to its old place)
         if (!found) places.push_back({{}, arg(3), number(arg(4)) * 1000, a.pos.size() > 6 ? number(arg(6)) * 1000 : 0, number(arg(5)) * 1000});
+        return opened.write(x4::arrange_fields(store, arg(2), places));
+    }
+    if (what == "fill" || what == "bend") {
+        std::vector<x4::FieldPlace> places;
+        bool found = false;
+        for (auto& f : x4::sector_plan(store, arg(2), lang).fields) {
+            places.push_back({f.id, {}, f.x, f.y, f.z});
+            if (x4::normalize_path(f.id) != x4::normalize_path(arg(3))) continue;
+            found = true;
+            if (a.pos.size() > 5) places.back().radius = number(arg(5)) * 500;
+            std::istringstream list(arg(4));
+            if (what == "bend") {
+                auto& way = places.back().way.emplace();
+                if (arg(4) == "round") continue;
+                for (std::string at; list >> at;) {
+                    double v[3] = {};
+                    std::istringstream in(at);
+                    std::string n;
+                    for (int k = 0; k < 3 && std::getline(in, n, ','); ++k) v[k] = number(n) * 1000;
+                    way.push_back({v[0], v[2], v[1]});
+                }
+                x4::smooth_way(way);
+                continue;
+            }
+            for (std::string w; std::getline(list, w, ',');)
+                if (!w.empty()) places.back().wares.push_back(w);
+        }
+        if (!found) throw x4::Error("no field in this sector: " + arg(3));
         return opened.write(x4::arrange_fields(store, arg(2), places));
     }
     if (what == "own-region") return made(x4::own_region(store, arg(2), arg(3), lang));
@@ -2757,7 +2801,7 @@ bool changes_project(const Args& a) {
     if (c == "motion") return is_animation_command(a) ? one_of({"import", "remove"}) && !a.has("dry-run") : n > 2 && !a.has("check");
     if (c == "mission") return n > 2 || a.has("revert");
     if (c == "script") return !a.has("check") && !a.has("references") && !a.has("describe") && !a.has("texts") && (n > 2 || a.has("revert") || a.has("from"));
-    if (c == "map") return what == "sky" ? n > 3 : what == "fields" ? n > 2 : one_of({"new-cluster", "copy", "new-sector", "gate", "no-gate", "region", "own-region", "no-region", "place", "unplace", "place-anew", "remove", "take-out", "put-back"});
+    if (c == "map") return what == "sky" ? n > 3 : what == "fields" ? n > 2 : one_of({"new-cluster", "copy", "new-sector", "gate", "no-gate", "region", "own-region", "no-region", "fill", "bend", "place", "unplace", "place-anew", "remove", "take-out", "put-back"});
     if (c == "sky") return one_of({"copy", "edit", "add", "remove"});
     if (c == "ui") return (what == "colour" && n > 3) || (what == "picture" && (n > 3 || a.has("reset"))) || (one_of({"menu", "panel", "hud"}) && (a.has("from") || a.has("remove")));
     if (c == "voice") return a.has("remove");

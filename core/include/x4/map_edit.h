@@ -3,6 +3,7 @@
 // regions a sector holds. Each gives edited documents for write_project_files. How Egosoft's DLCs do it, and what the
 // generated parts copy from them: docs/MAP.md "Adding to the map"
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -74,22 +75,43 @@ MapEdit add_gate(const EntityStore& store, std::string_view from, std::string_vi
 MapEdit add_region(const EntityStore& store, std::string_view sector, std::string_view region);
 // Since 9.00: a sector's resource areas are only filled where a region of the sector holds the same ware (an asteroid or gas field); without
 // one the game says "Could not place resource area" and ships find nothing to mine. docs/MAP.md "Resources need a field"
-// The project's sectors with wares that have none: sector macro -> wares, lower case both
-std::map<std::string, std::vector<std::string>> resources_without_field(const EntityStore& store);
+// The project's sectors with wares that have none: sector macro -> wares, lower case both. `check`: how many were looked at, and which could
+// not be (sector -> why): no answer about those is no good news
+struct FieldCheck {
+    std::size_t sectors = 0;
+    std::map<std::string, std::string> skipped;
+};
+std::map<std::string, std::vector<std::string>> resources_without_field(const EntityStore& store, FieldCheck* check = nullptr);
 // whether settle_fields knows a field for it (Kha'ak scrap has none that fits everywhere)
 bool has_ready_field(std::string_view ware);
 // Places what is missing for a sector, more fields for wider areas; takes out what it placed for wares that are gone, and spreads what lies on
 // each other once the bounds leave room. `start`: files edited already, for one write
 EditedFiles settle_fields(const EntityStore& store, std::string_view sector, EditedFiles start = {});
 // A sector from above, for placing its fields by hand: metres from its middle. docs/MAP.md "Placing fields by hand"
+// A belt's course is a curve through its points: from one to the next a Bezier curve, whose handles lie `before` and `after` metres from the
+// point along its direction (region_definitions.xml, splineposition: x y z, tx ty tz, inlength, outlength). In the sector's axes, from the
+// field's place
+struct WayPoint {
+    double x = 0, y = 0, z = 0;
+    double tx = 0, ty = 0, tz = 1;
+    double before = 0, after = 0;
+};
+// The directions and handles as the game's own belts have them: along the line from the point before to the one after, a sixth of it long
+void smooth_way(std::vector<WayPoint>& way);
 struct SectorPlan {
     struct Field {
         std::string id, region;         // the cluster's connection; region_definitions.xml
         std::vector<std::string> wares;
         double x = 0, y = 0, z = 0;
         double radius = 0;              // of a tube: how thick it is
-        std::vector<std::pair<double, double>> way;  // a tube's, from the field's place
-        bool own = false;               // the project placed it: it may be moved and taken out
+        std::vector<WayPoint> way;      // a belt's; empty: no belt
+        bool own = false;               // the project placed it
+        bool round = false;             // it has a radius that can be changed
+        bool moved = false;             // by the project, from where the game or another mod has it
+        double was_x = 0, was_y = 0, was_z = 0;
+        bool bent = false;              // the project gave a field of the game another course or thickness than:
+        std::vector<WayPoint> was_way;  // (empty: it was none)
+        double was_radius = 0;
     };
     struct Spot {
         std::string kind, id, name, owner;  // gate | highway: where it leads; station: its type, owner a faction. A gate's id: "<zone>/<gate>", as its path ends
@@ -111,6 +133,8 @@ struct SectorPlan {
     std::vector<std::pair<std::string, std::string>> planets;  // of the cluster: part, name
     std::vector<Field> fields;
     std::vector<Spot> spots;            // stations without a fixed place are not among them
+    std::vector<std::string> everywhere;  // wares the sector holds without a field (its globalregion)
+    std::vector<Field> gone;            // those the project took out, where they were
     std::vector<Ready> ready;           // the game's fields that fit everywhere
     std::vector<Design> designs;        // one for each faction and type
     int loose = 0;                      // stations the game finds a place for
@@ -120,10 +144,15 @@ struct SectorPlan {
 };
 SectorPlan sector_plan(const EntityStore& store, std::string_view sector, int lang);
 struct FieldPlace {
-    std::string id, region;             // id: empty for a new one
+    std::string id, region;             // id: empty for a new one, which begins like this region
     double x = 0, y = 0, z = 0;
+    std::vector<std::string> wares;     // what is to be in it, and nothing else; empty: as it is
+    double radius = 0;                  // 0: as it is
+    std::optional<std::vector<WayPoint>> way = {};  // makes it a belt with this course; empty: a round field again
 };
-// All of the project's fields in the sector, as they are to be: what is not in the list goes. From then on settle_fields leaves them where they are
+// All fields in the sector, the game's too, as they are to be: what is not in the list goes, one of SectorPlan::gone comes back. From then on
+// settle_fields leaves the project's where they are. What a field holds is its region's: one that only this field uses is changed, of any other
+// the field gets a version of its own ("<project>_fieldkind<n>")
 // (`start`: files edited already, for one write; fields only these have are left alone)
 EditedFiles arrange_fields(const EntityStore& store, std::string_view sector, const std::vector<FieldPlace>& fields, EditedFiles start = {});
 // All gates and stations with a fixed place, the game's too, as they are to be: what is not in the list goes (a gate with its other end, a

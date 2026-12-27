@@ -1,8 +1,13 @@
+import type { Row, Value } from "../entities/model";
+import { sameWay, type WayPoint } from "./course";
+
 // What the view of a sector from above counts with: metres from the sector's middle, x to the east and z to the north
-export interface PlanField { id: string; region: string; wares: string[]; x: number; y: number; z: number; radius: number; way: [number, number][]; own: boolean }
+export interface PlanField { id: string; region: string; wares: string[]; x: number; y: number; z: number; radius: number; way: WayPoint[]; own: boolean; round: boolean; was?: Place; shape?: { way: WayPoint[]; radius: number } }
+// (way: of a belt, else empty; round: its size can be changed; was, shape: the game's, where the mod has it otherwise)
 export interface PlanSpot { kind: "gate" | "highway" | "station"; id: string; name: string; owner: string; x: number; y: number; z: number; own: boolean; linked?: boolean; was?: Place }
 export interface Plan {
   fields: PlanField[];
+  gone: PlanField[];  // of the game, taken out by the mod
   spots: PlanSpot[];
   ready: { region: string; wares: string[]; radius: number }[];
   designs: { station: string; owner: string; type: string }[];
@@ -14,34 +19,51 @@ export interface Plan {
   reach: number;
   automatic: boolean;   // X4Kit placed some of the fields, and still minds them
   canPlace: boolean;    // it can (since 9.00)
+  everywhere: string[];  // wares that need no field
 }
 export interface Extent { x: number; z: number; across: number }
 export interface Place { x: number; y: number; z: number }
 
 // What the page changes of a plan, as the host takes it (map.h, arrange_sector). A draft holds it as text, "" for nothing
 export interface Added extends Place { key: string; kind: "field" | "gate" | "station"; what: string }
-export interface Changes { moved: Record<string, Place>; added: Added[]; gone: string[] }
+export interface Made { wares?: string[]; radius?: number; way?: WayPoint[] }  // what a field is to hold, and nothing else; its size; its course
+export interface Changes { moved: Record<string, Place>; added: Added[]; gone: string[]; made: Record<string, Made> }
 export function parseChanges(text: string): Changes {
-  if (!text) return { moved: {}, added: [], gone: [] };
-  return JSON.parse(text) as Changes;
+  return { moved: {}, added: [], gone: [], made: {}, ...(text ? (JSON.parse(text) as Partial<Changes>) : {}) };
 }
-export const writeChanges = (c: Changes) => (Object.keys(c.moved).length || c.added.length || c.gone.length ? JSON.stringify(c) : "");
+export const writeChanges = (c: Changes) => (Object.keys(c.moved).length || Object.keys(c.made).length || c.added.length || c.gone.length ? JSON.stringify(c) : "");
 
 // one thing of the view that can be moved
 export interface Item extends Place { key: string; kind: "field" | "gate" | "station"; field?: PlanField; spot?: PlanSpot; what?: string }
+const fieldItem = (f: PlanField): Item => ({ key: `field:${f.id}`, kind: "field", field: f, x: f.x, y: f.y, z: f.z });
 const stands = (p: Plan): Item[] => [
-  ...p.fields.filter((f) => f.own).map((f): Item => ({ key: `field:${f.id}`, kind: "field", field: f, x: f.x, y: f.y, z: f.z })),
+  ...p.fields.map(fieldItem),
   ...p.spots.flatMap((s): Item[] => (s.kind === "highway" ? [] : [{ key: `${s.kind}:${s.id}`, kind: s.kind, spot: s, x: s.x, y: s.y, z: s.z }])),
 ];
+// what a field added begins as: one of the ready ones, or a copy of one that is there
+const beginning = (plan: Plan, region: string) => plan.ready.find((r) => r.region === region) ?? [...plan.fields, ...plan.gone].find((f) => f.region === region);
 export function itemsOf(plan: Plan, c: Changes): Item[] {
   const gone = new Set(c.gone);
+  const made = (i: Item): Item => {
+    const m = i.field && c.made[i.key];
+    return m ? { ...i, field: { ...i.field!, wares: m.wares ? mainFirst(m.wares) : i.field!.wares, radius: m.radius ?? i.field!.radius, way: m.way ?? i.field!.way } } : i;
+  };
   return [
     ...stands(plan).filter((i) => !gone.has(i.key)).map((i) => ({ ...i, ...c.moved[i.key] })),
+    ...plan.gone.map(fieldItem).filter((i) => c.moved[i.key]),  // (brought back, to where they were)
     ...c.added.map((a): Item => {
-      const ready = a.kind === "field" ? plan.ready.find((r) => r.region === a.what) : undefined;
-      return { ...a, field: ready && { ...ready, id: a.key, x: a.x, y: a.y, z: a.z, way: [], own: true } };
+      const from = a.kind === "field" ? beginning(plan, a.what) : undefined;
+      return { ...a, field: from && { way: [], round: true, ...from, was: undefined, shape: undefined, id: a.key, x: a.x, y: a.y, z: a.z, own: true } };
     }),
-  ];
+  ].map(made);
+}
+export const goneFields = (plan: Plan, c: Changes): Item[] => [
+  ...plan.gone.map(fieldItem).filter((i) => !c.moved[i.key]),
+  ...plan.fields.filter((f) => !f.own).map(fieldItem).filter((i) => c.gone.includes(i.key)),
+];
+export function bringBack(c: Changes, i: Item): Changes {
+  if (c.gone.includes(i.key)) return { ...c, gone: c.gone.filter((k) => k !== i.key) };
+  return { ...c, moved: { ...c.moved, [i.key]: { x: i.x, y: i.y, z: i.z } } };
 }
 export function moveItem(plan: Plan, c: Changes, key: string, to: Place): Changes {
   const at = { x: to.x, y: to.y, z: to.z };
@@ -49,7 +71,23 @@ export function moveItem(plan: Plan, c: Changes, key: string, to: Place): Change
   const { [key]: _, ...moved } = c.moved, now = stands(plan).find((i) => i.key === key);
   return { ...c, moved: now && now.x === at.x && now.y === at.y && now.z === at.z ? moved : { ...moved, [key]: at } };
 }
-export function takeOut(c: Changes, key: string): Changes {
+// gives a field other wares or another size; as it was: nothing is left of the change
+export function fillField(plan: Plan, c: Changes, key: string, to: Made): Changes {
+  const { [key]: now, ...made } = c.made, next = { ...now, ...to };
+  const was = itemsOf(plan, { ...c, made }).find((i) => i.key === key)?.field;
+  if (!was) return c;
+  if (next.wares && next.wares.length === was.wares.length && next.wares.every((w) => was.wares.includes(w))) delete next.wares;
+  if (next.radius !== undefined && Math.abs(next.radius - was.radius) < 1) delete next.radius;
+  if (next.way && sameWay(next.way, was.way)) delete next.way;
+  return { ...c, made: next.wares || next.way || next.radius !== undefined ? { ...made, [key]: next } : made };
+}
+// one more field like this one. (Its wares are written down: the one it is a copy of may still get others)
+export function copyField(c: Changes, i: Item, at: { x: number; z: number }): Changes {
+  const next = addItem(c, { kind: "field", what: i.field!.region, x: at.x, y: i.y, z: at.z }), key = next.added[next.added.length - 1].key;
+  return { ...next, made: { ...next.made, [key]: { wares: i.field!.wares, ...(i.field!.round && { radius: i.field!.radius }), ...(i.field!.way.length > 1 && { way: i.field!.way }) } } };
+}
+export function takeOut(plain: Changes, key: string): Changes {
+  const { [key]: _made, ...made } = plain.made, c = { ...plain, made };
   if (c.added.some((a) => a.key === key)) return { ...c, added: c.added.filter((a) => a.key !== key) };
   const { [key]: _, ...moved } = c.moved;
   return { ...c, moved, gone: [...c.gone, key] };
@@ -59,11 +97,12 @@ export function addItem(c: Changes, what: Omit<Added, "key">): Changes {
   return { ...c, added: [...c.added, { ...what, key: `new:${n}` }] };
 }
 
-// The gates, stations and the mod's own fields, and what of the game is near them: some of its fields lie 1,500 km out
+// The gates, stations and the mod's fields, and what of the game is near them: some of its fields lie 1,500 km out
 export function view(plan: Plan): Extent {
   let far = 150_000;
   for (const s of plan.spots) if (Math.hypot(s.x, s.z) < 600_000) far = Math.max(far, Math.abs(s.x), Math.abs(s.z));
-  for (const f of plan.fields) if (f.own) far = Math.max(far, Math.abs(f.x) + f.radius, Math.abs(f.z) + f.radius);
+  for (const f of plan.fields)
+    if (f.own) for (const p of f.way.length ? f.way : [{ x: 0, z: 0 }]) far = Math.max(far, Math.abs(f.x + p.x) + f.radius, Math.abs(f.z + p.z) + f.radius);
   return { x: 0, z: 0, across: far * 2.2 };
 }
 
@@ -71,6 +110,57 @@ export function view(plan: Plan): Extent {
 const order = ["rawscrap", "rawkhaakscrap", "ore", "silicon", "ice"];
 const rank = (ware: string) => (order.includes(ware) ? order.indexOf(ware) : order.length);
 export const mainFirst = (wares: string[]) => [...wares].sort((a, b) => rank(a) - rank(b));
+
+// A ware's amount comes and goes with the fields that hold it: the rows once `after` is what the fields hold. `kept` remembers those that
+// went, so that ticking a ware again brings its own numbers back
+export function rowsFor(rows: Row[], before: string[], after: string[], everywhere: string[], kept: Map<string, { at: number; row: Row }[]>, start: (ware: string) => Row): Row[] {
+  const is = (r: Row, w: string) => (r.ware?.text ?? "").toLowerCase() === w;
+  let out = rows;
+  for (const w of new Set(before))
+    if (!after.includes(w) && !everywhere.includes(w) && out.some((r) => is(r, w))) {
+      kept.set(w, out.flatMap((row, at) => (is(row, w) ? [{ at, row }] : [])));
+      out = out.filter((r) => !is(r, w));
+    }
+  for (const w of new Set(after))
+    if (!before.includes(w) && !out.some((r) => is(r, w))) {
+      out = [...out];
+      // (at their old places, so that nothing of the change is left)
+      for (const { at, row } of kept.get(w) ?? [{ at: out.length, row: start(w) }]) out.splice(at, 0, row);
+    }
+  return out;
+}
+
+// the rows of a sector's resourceareas, ware by ware: the first as the game's list has them
+export function depositsOf(rows: Row[]): { ware: string; count: number; rows: number[] }[] {
+  const out = new Map<string, { ware: string; count: number; rows: number[] }>();
+  rows.forEach((r, i) => {
+    const ware = (r.ware?.text ?? "").toLowerCase();
+    const d = out.get(ware) ?? { ware, count: 0, rows: [] };
+    out.set(ware, { ...d, count: d.count + Number(r.amount?.text || 1), rows: [...d.rows, i] });
+  });
+  return [...out.values()];
+}
+
+// the box a sector keeps its deposits in, half as long as `wide`; null: anywhere
+export const limitKeys = ["bounds_x", "bounds_y", "bounds_z", "centre_x", "centre_y", "centre_z"];
+export function limitOf(value: (key: string) => Value): { x: number; z: number; wide: number; deep: number } | null {
+  if (limitKeys.every((k) => !value(k).text)) return null;
+  const n = (key: string) => Number(value(key).text) || 0;
+  return { x: n("centre_x"), z: n("centre_z"), wide: n("bounds_x") || Infinity, deep: n("bounds_z") || Infinity };
+}
+
+// a place for one more field: 40 km from everything at least, in rings around the middle of the view
+export function freePlace(taken: { x: number; z: number }[], view: Extent, reach: number): { x: number; z: number } {
+  let best = within(Math.round(view.x), Math.round(view.z), reach), most = -1;
+  for (const out of [0, 0.15, 0.25, 0.35].map((s) => s * view.across))
+    for (let k = 0; k < 12; k++) {
+      const a = (k * Math.PI) / 6, p = within(Math.round(view.x + out * Math.cos(a)), Math.round(view.z + out * Math.sin(a)), reach);
+      const d = Math.min(Infinity, ...taken.map((o) => Math.hypot(o.x - p.x, o.z - p.z)));
+      if (d >= 40_000) return p;
+      if (d > most) [best, most] = [p, d];
+    }
+  return best;
+}
 
 // the point, or the one at the edge of the sector in its direction
 export function within(x: number, z: number, reach: number): { x: number; z: number } {

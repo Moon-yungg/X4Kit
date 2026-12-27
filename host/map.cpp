@@ -22,7 +22,19 @@ x4::EditedFiles arrange_sector(const x4::EntityStore& store, const std::string& 
     bool field = false, spot = false;
     std::set<std::string> gone, known;
     for (auto& g : changes.value("gone", json::array())) gone.insert(g.get<std::string>());
-    const auto moved = changes.value("moved", json::object());
+    const auto moved = changes.value("moved", json::object()), made = changes.value("made", json::object());
+    // what a field is to hold, and how large it is to be
+    auto fill = [&](const std::string& key, x4::FieldPlace& p) {
+        const auto it = made.find(key);
+        if (it == made.end()) return;
+        if (const auto w = it->find("way"); w != it->end()) {
+            p.way.emplace();
+            for (auto& at : *w)
+                p.way->push_back({at.value("x", 0.0), at.value("y", 0.0), at.value("z", 0.0), at.value("tx", 0.0), at.value("ty", 0.0), at.value("tz", 0.0), at.value("before", 0.0), at.value("after", 0.0)});
+        }
+        p.wares = it->value("wares", std::vector<std::string>()), p.radius = it->value("radius", 0.0), field = true;
+        if (it->contains("wares") && p.wares.empty()) throw x4::Error("a field without a ware: " + key);
+    };
     // as it is, moved, or out
     auto stays = [&](const std::string& key, double& x, double& y, double& z, bool& touched) {
         known.insert(key);
@@ -32,7 +44,12 @@ x4::EditedFiles arrange_sector(const x4::EntityStore& store, const std::string& 
     };
     for (auto& f : plan.fields) {
         x4::FieldPlace p{f.id, {}, f.x, f.y, f.z};
-        if (f.own && stays("field:" + f.id, p.x, p.y, p.z, field)) fields.push_back(p);
+        fill("field:" + f.id, p);
+        if (stays("field:" + f.id, p.x, p.y, p.z, field)) fields.push_back(p);
+    }
+    for (auto& f : plan.gone) {  // moved: brought back
+        known.insert("field:" + f.id);
+        if (moved.contains("field:" + f.id)) fields.push_back({f.id, {}, f.x, f.y, f.z}), field = true, fill("field:" + f.id, fields.back());
     }
     for (auto& s : plan.spots) {
         x4::SpotPlace p{s.kind, s.id, {}, s.x, s.y, s.z};
@@ -40,15 +57,19 @@ x4::EditedFiles arrange_sector(const x4::EntityStore& store, const std::string& 
     }
     for (auto& key : gone)
         if (!known.contains(key)) throw x4::Error("not in this sector, or not to be taken out: " + key);
+    for (auto& [key, to] : made.items())
+        if (!known.contains(key) && !key.starts_with("new:")) throw x4::Error("not a field of this sector: " + key);
     for (auto& [key, to] : moved.items())
         if (!known.contains(key)) throw x4::Error("not in this sector, or not to be moved: " + key);
     for (auto& a : changes.value("added", json::array())) {
         const auto kind = a.value("kind", std::string()), what = a.value("what", std::string());
         const double x = a.value("x", 0.0), y = a.value("y", 0.0), z = a.value("z", 0.0);
-        if (kind == "field") fields.push_back({{}, what, x, y, z}), field = true;
+        if (kind == "field") fields.push_back({{}, what, x, y, z}), field = true, fill(a.value("key", std::string()), fields.back());
         else spots.push_back({kind, {}, what, x, y, z}), spot = true;
     }
-    if (field) start = x4::arrange_fields(store, sector, fields, std::move(start));
+    // Fields placed for wares that are new in the same save are not in `start`, where each got one of X4Kit's own already: settled again, these
+    // go, and a ware that lost its last field gets one
+    if (field) start = x4::settle_fields(store, sector, x4::arrange_fields(store, sector, fields, std::move(start)));
     if (spot) start = x4::arrange_spots(store, sector, spots, std::move(start));
     return start;
 }
@@ -86,12 +107,20 @@ json handle_map(const x4::EntityStore& store, const x4::AssetIndex& index, const
     if (method == "map.addFields") return write(x4::settle_fields(store, text("sector")));
     if (method == "map.sectorPlan") {
         const auto p = x4::sector_plan(store, text("sector"), lang);
-        json fields = json::array(), spots = json::array(), ready = json::array();
-        for (auto& f : p.fields) {
-            json way = json::array();
-            for (auto& [x, z] : f.way) way.push_back({x, z});
-            fields.push_back({{"id", f.id}, {"region", f.region}, {"wares", f.wares}, {"x", f.x}, {"y", f.y}, {"z", f.z}, {"radius", f.radius}, {"way", way}, {"own", f.own}});
-        }
+        auto field_json = [](const x4::SectorPlan::Field& f) {
+            auto way_json = [](const std::vector<x4::WayPoint>& way) {
+                json out = json::array();
+                for (auto& w : way) out.push_back({{"x", w.x}, {"y", w.y}, {"z", w.z}, {"tx", w.tx}, {"ty", w.ty}, {"tz", w.tz}, {"before", w.before}, {"after", w.after}});
+                return out;
+            };
+            json j = {{"id", f.id}, {"region", f.region}, {"wares", f.wares}, {"x", f.x}, {"y", f.y}, {"z", f.z}, {"radius", f.radius}, {"way", way_json(f.way)}, {"own", f.own}, {"round", f.round}};
+            if (f.bent) j["shape"] = {{"way", way_json(f.was_way)}, {"radius", f.was_radius}};
+            if (f.moved) j["was"] = {{"x", f.was_x}, {"y", f.was_y}, {"z", f.was_z}};
+            return j;
+        };
+        json fields = json::array(), gone = json::array(), spots = json::array(), ready = json::array();
+        for (auto& f : p.fields) fields.push_back(field_json(f));
+        for (auto& f : p.gone) gone.push_back(field_json(f));
         for (auto& s : p.spots) {
             spots.push_back({{"kind", s.kind}, {"id", s.id}, {"name", s.name}, {"owner", s.owner}, {"x", s.x}, {"y", s.y}, {"z", s.z}, {"own", s.own}});
             if (s.kind == "gate") spots.back()["linked"] = !s.link.empty();
@@ -103,7 +132,7 @@ json handle_map(const x4::EntityStore& store, const x4::AssetIndex& index, const
         json planets = json::array();
         for (auto& [part, name] : p.planets) planets.push_back({{"part", part}, {"name", name}});
         const bool can_place = std::atoi(store.game().game_version().c_str()) >= 900;
-        return {{"cluster", p.cluster}, {"clusterName", p.cluster_name}, {"planets", planets}, {"canPlace", can_place}, {"fields", fields}, {"spots", spots}, {"ready", ready}, {"designs", designs}, {"loose", p.loose}, {"bounds", {{"x", p.x}, {"z", p.z}, {"wide", p.wide}, {"deep", p.deep}}}, {"reach", p.reach}, {"automatic", p.automatic}};
+        return {{"cluster", p.cluster}, {"clusterName", p.cluster_name}, {"planets", planets}, {"canPlace", can_place}, {"everywhere", p.everywhere}, {"fields", fields}, {"gone", gone}, {"spots", spots}, {"ready", ready}, {"designs", designs}, {"loose", p.loose}, {"bounds", {{"x", p.x}, {"z", p.z}, {"wide", p.wide}, {"deep", p.deep}}}, {"reach", p.reach}, {"automatic", p.automatic}};
     }
     if (method == "map.arrange") {
         if (params.value("anew", false)) return write(x4::arrange_fields_anew(store, text("sector")));

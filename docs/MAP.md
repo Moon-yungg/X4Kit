@@ -103,8 +103,9 @@ with the last resource they hold. Kha'ak scrap has no field that fits everywhere
 The sector's page shows it in metres from its middle (`frontend/src/map/SectorView.tsx`, `map.sectorPlan`, `core` `sector_plan`). What one changes there is part of the page's draft, under the key `places`: only
 what was moved, added and taken out, so that what came into the sector meanwhile is left alone (`host/map.cpp`, `arrange_sector`; `map.arrange` for other programs).
 
-- **Fields** (`arrange_fields`): only the project's. A field belongs to the sector nearest to it, so it may lie half way to the next sector of the cluster at most, 500 km where there is none. The first time by
-  hand `<mod>_field<n>` become `<mod>_region<n>`, which `settle_fields` never moves or takes out, and which count as the ware's field. A ware without any still gets one. `arrange_fields_anew` takes them all out
+- **Fields** (`arrange_fields`), the game's too: a patch moves the region's connection in the cluster or takes it out; `SectorPlan::gone` lists those taken out, which come back to where they stood among the
+  others, so that nothing is left to patch. One that already lies farther out than the limit may stay there. A field belongs to the sector nearest to it, so it may lie half way to the next sector of the cluster at most, 500 km where there is none. The first time by
+  hand `<mod>_field<n>` become `<mod>_region<n>`, which `settle_fields` never moves or takes out, and which count as the ware's field. A ware without any still gets one. `arrange_fields_anew` takes the project's out
   and lets `settle_fields` place them. Until 8.00 a field is the resource itself, and its place is changed the same way.
 - **Gates** (`arrange_spots`), the game's too: the zone moves where it holds nothing but the gate and no station is placed in it, else the gate within its zone. Taking one out is `remove_gate`: a gate of the game
   stays there and leads nowhere. A new one is `add_gate` with a place of its own at this end.
@@ -112,6 +113,36 @@ what was moved, added and taken out, so that what came into the sector meanwhile
   sector is not the mod's. Stations without a position are only counted: the game finds a place for them.
 
 `god.xml` is read when a new game begins. Whether a saved game takes over a moved gate is not known; the page says to look at it in a new game.
+
+### What a field holds
+
+The view sets a field's contents and, where its boundary has a radius, its size (`FieldPlace::wares`, `radius`; page: `made` in `plan.ts`; CLI `map fill`). They belong to the region definition, not to the place:
+a definition that only this field uses is changed in place, any other (and the ready ones X4Kit places itself) gets a version `<mod>_fieldkind<n>`; two alike are one, one that no field uses goes, and a field of
+the game with its own contents and size again has its own definition again (`fill_field`, `drop_field_kinds`). A ware taken out loses its `asteroid`, `debris` and `nebula` parts and a gas its `volumetricfog`; a mist
+that is there for its looks stays without its `resources`. A ware put in takes the parts of the ready field that holds it, or those the game's own field had. Groups in `regionobjectgroups.xml` hold one ware
+each, so a field can hold ore alone. **Not tried in the running game.**
+
+### Belts
+
+66 definitions of the game are belts (`boundary class="splinetube"`, 2 to 34 `splineposition`): a Bezier curve through the points, whose handles lie `inlength` and `outlength` metres from the point along its
+direction `tx ty tz`; `size/@r` is half the thickness, one for the whole belt. Measured over all of them: the handles are a third of the way to the next point (median 0.32), the direction of a point between two
+others is that of the line from the one before to the one after and its handles a sixth of that line (median, 430 of 446 alike on both sides), the ends look at their neighbour's handle over about half the way.
+That is what `smooth_way` (core) and `smoothWay` (`frontend/src/map/course.ts`) make; a point that curves so goes on doing so when its neighbours move, one bent by hand keeps its handles.
+The plus at either end (`beyond`, `extendWay`) adds a point straight on from there.
+
+The points are the definition's, turned by the connection's `offset` (`rotation` or `quaternion`: five of the 53 belts placed). `SectorPlan::Field::way` has them in the sector's axes from the field's place, and
+`fill_field` writes them back in the definition's own; points that stay keep their text. A round field becomes a belt with another `boundary` and, for a ball, a `lateral` falloff; without points it is a cylinder
+again, or what the game had. **Not tried in the running game.**
+
+### Resources beside the view
+
+A deposit (`resourcearea`) has no place in the file, only a size, ware, yield, speed and count; the game puts it into any field that holds the ware, drawn by chance (X4.exe 9.00). So the page says at the field what
+is in it, and below, for the whole sector, how much of it there is (`frontend/src/map/SectorResources.tsx`). A ware put into its first field gets deposits, one taken out of its last field loses them (`rowsFor`).
+`arrange_sector` settles the fields once more after placing, so that one `settle_fields` placed for a new ware before goes again.
+
+`resourcebounds` (center, max: half a box) is new in 9.00: X4.exe 8.00 does not know the word, and its `mapdefaults.xml` has none. Four sectors of the game have it, each with a field that reaches far beyond the
+sector: Cluster_01_Sector002 (tubes out to some 1,700 km), Cluster_425_Sector001 (500 km radius, box 200 km below the middle), Cluster_108_Sector003 (Saturn's rings, 195,000 km) and a mining map of Timelines. So it
+keeps deposits near the middle; other sectors need none.
 
 ### Where miners go
 

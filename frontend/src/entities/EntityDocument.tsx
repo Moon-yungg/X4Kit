@@ -287,7 +287,8 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
         <Cards>
           {plan && (
             <Section title={t("From above")} className="entity-section entity-section-wide">
-              <SectorView sector={id} name={plainText(name)} doc={doc} plan={plan} value={value("places").text} onChange={(text) => change("places", { text })} editable={!!project} dirty={dirty || saving || working} />
+              <SectorView sector={id} name={plainText(name)} doc={doc} plan={plan} values={value} onValues={changeAll} columns={plan.canPlace ? (kind.sections.find((s) => s.id === "resources")?.fields[0].columns ?? null) : null}
+                original={!added && entity.game.resourceareas?.rows && !sameValue(value("resourceareas"), entity.game.resourceareas) ? entity.game.resourceareas.rows : undefined} editable={!!project} dirty={dirty || saving || working} />
             </Section>
           )}
           {!(entity.macro && entity.macroPath) && wholeStation(kindId, id, entity) && (
@@ -314,6 +315,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
             if (own?.hidden?.(value, game)) return null;
             if (s.widget === "mounts" || s.widget === "motions") return null;  // below the 3D model
             if (s.id === "worlds" && plan && !plan.planets.length && !value("worlds").rows?.length) return null;  // no planet to choose
+            if ((s.id === "resources" || s.id === "bounds") && (plan === undefined || plan?.canPlace)) return null;  // beside the view from above
             const fields = s.fields.filter((f) => s.widget === "shot" ? shotFieldShown(f.key, value, (k) => entity.game[k]) || f.key in draft.changes : (!f.ifThere || value(f.key).text !== "" || f.key in draft.changes) && (own || f.type === "rows" || !s.widget || ["price", "place", "colour", "factionlook", "paintpattern"].includes(s.widget) || value(f.key).text !== "" || (entity.game[f.key]?.text ?? "") !== ""));
             if (!fields.length) return null;
             // values its file does not name are left out so that the card stays short: each can be added

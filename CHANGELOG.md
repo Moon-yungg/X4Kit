@@ -3,6 +3,18 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.22]
+
+- **Fields say what is in them:** click a field in the view of a sector from above and tick its resources, only ore for example, and set its size. That works for the game's own fields too, and changes only this
+  one. A field can be duplicated. Below stands how much of each resource there is in the whole sector (X4 9.00): it comes and goes with the fields, and the game spreads it over all fields that hold it.
+- **Belts can be bent:** click one of the game's curved fields and drag its points; a double-click on the line adds one, the plus at its ends makes it longer, two handles set how it curves, and points smooth themselves until you bend them by hand.
+  Thickness and the height of each point can be set, and a round field can be turned into a belt. Belts the game has turned are drawn as they lie now. Not tried in the running game yet.
+- **Fields of the game can be moved and taken out** like the mod's own, and come back with one click. A field that fills the view is clicked first, then dragged.
+- **"Where the resources lie" is a checkbox now,** "Keep the deposits near the middle": only sectors whose fields reach far beyond them need it, such as Saturn's rings.
+- **Unpacked mods whose folder is not named like their id,** such as Workshop items (`ws_...`), are read right as a project: the folder is the one their own index names, and they are built under that name.
+  Before, their models and sectors were not found.
+- **`map fields` says what it looked at:** "6 sectors checked, 0 without a field", with notes about what could not be read or checked. It exits with 1 when a sector has no field.
+
 ## [0.9.21]
 
 - **A sector from above, on its page:** its gates, superhighways, stations, asteroid and gas fields, to scale. Drag a gate, a station or a field of your mod, or type its place and height; build a gate to any

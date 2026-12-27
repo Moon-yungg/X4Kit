@@ -86,6 +86,9 @@ by the same function (`128c9c0`, `14ee710`, `14ce190`; **code**), so the same ho
 patches looked up under it. When a folder is renamed, the mod's own `extensions/<name>/...` paths lead nowhere. A Workshop item
 keeps its author's folder, so its paths work although its id is `ws_<item>`.
 
+An open project is not in the game's folder, so its name there has to be known otherwise (`parse_extension`): a packed one has its folder's name, an unpacked one what `.x4kit-folder` says, else the folder
+its own `index/*.xml` names for files that lie in it (more of them than under the id; whatever the project's folder is called), else its id. X4Kit builds and installs it under that name as well.
+
 ## Non-diff XML at base paths
 
 Every DLC ships whole XML files (root not `<diff>`) at paths the base game has: 121 in `libraries/`
