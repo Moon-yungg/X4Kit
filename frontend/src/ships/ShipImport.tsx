@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { openInBlender, useBlender } from "../blender";
 import { on, request } from "../bridge";
 import { entityDoc, setUnfinished } from "../entities/drafts";
-import { gameLanguage, gameState } from "../game";
+import { gameLanguage, gameState, useGeneration } from "../game";
 import { GameIcon } from "../GameIcon";
 import { anglesOf, mirrored, rotationOf, type Angles } from "../angles";
 import { AngleFields, SpotFields } from "../entities/Mounts";
@@ -207,6 +207,12 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
   const [preview, setPreview] = useState<Preview | null>(null);
   const [reading, setReading] = useState(false);
   const [trouble, setTrouble] = useState("");
+  const [gone, setGone] = useState("");  // the template is not in this mod (a tab left open from another one): why
+  const [tries, setTries] = useState(0);
+  const generation = useGeneration();
+  useEffect(() => {
+    if (gone) setTries((n) => n + 1);
+  }, [generation]);  // eslint-disable-line react-hooks/exhaustive-deps
   const [selected, setSelected] = useState("");
   const [mirror, setMirror] = useState(true);
   const [beside, setBeside] = useState(true);
@@ -276,15 +282,16 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
     if (!o.like) return;
     let stale = false;
     setView(null);
+    setGone("");
     request<TemplateView>("ship.template", { kind, ware: o.like, lang: gameLanguage() }).then(async (r) => {
       if (stale) return;
       await stage.current?.showTemplate(r.glb || null);
       if (stale) return;
       if (r.around && !pad) await stage.current?.showKept(null, true);
       setView(r);
-    }, fail);
+    }, (e: Error) => !stale && setGone(e.message));
     return () => { stale = true; };
-  }, [o.like, kind]);
+  }, [o.like, kind, tries]);
   useEffect(() => {
     if (pad && view) void stage.current?.showKept(null, !bare);
   }, [pad, view, bare]);
@@ -553,7 +560,8 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
               {length > 0 && <span className="form-note">{t("%1 m long", formatDecimal(length, length < 10 ? 2 : 1))}</span>}
             </div></div>
             </>}
-            {trouble ? <ErrorState title={t("This model could not be read")} error={trouble} />
+            {gone ? <ErrorState title={t("This could not be opened")} error={gone} />
+              : trouble ? <ErrorState title={t("This model could not be read")} error={trouble} />
               : preview?.error ? <p className="form-warning" role="alert">{say(preview.error)}</p>
               : !source && !o.invisible ? <EmptyState icon={fallback[kind]} title={t("Choose a model to see it here")} />
               : null}

@@ -123,6 +123,10 @@ and its lip sync (`.../lipsync/<id>.xpm`); the page is the voice (ANIMATIONS.md,
 | `map template <cluster or sector>` | what would come along if it were used as a template |
 | `map copy <cluster or sector> <name> <column> <row> [--like <cluster>] [--no-conditions] [--no-resources] [--stations] [--jobs]` | a new cluster after an existing one (docs/MAP.md) |
 | `map fields [<sector>]` | the project's sectors whose resources have no asteroid or gas field (nothing can be mined there since 9.00); with a sector: places what is missing |
+| `map plan <sector>` | its fields, gates and stations from above, in km from the middle; `*`: the project's, may be moved |
+| `map place <sector> <field or region> <east> <north> [<height>]` | moves a field of the project, or places a region of the game (km) |
+| `map place <sector> gate:<zone/gate> or station:<id> <east> <north> [<height>]` | moves a gate or station as `map plan` names it; `gate:<sector>` builds a gate there, `station:+<id>` adds a station like that one |
+| `map unplace <sector> <field, gate:.. or station:..>`, `map place-anew <sector>` | takes it out; lets X4Kit place all fields again |
 | `map remove <cluster or sector>` | take out what the project added, with its gates |
 | `map uses <cluster>` | what hangs on a cluster: game starts, scripts, stations, jobs, gates |
 | `map take-out <connection> [n]` | take a cluster of the game or of another mod off the map, by a patch of the project; `n`: which of that name, from 0 ([MAP.md](MAP.md)) |

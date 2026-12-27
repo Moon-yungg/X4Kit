@@ -2054,6 +2054,8 @@ EntityStore::PadPoints EntityStore::points_of(const std::string& macro, bool wit
     return tidy_points(known, {cell_of(line), cell_of(leave), cell_of(path)});
 }
 
+bool EntityStore::has_pad(const std::string& pad) const { return !load_pad(*game_, *index_, pad).macro.empty(); }
+
 EntityStore::PadPoints EntityStore::pad_points(const std::string& pad) const {
     if (load_pad(*game_, *index_, pad).macro.empty()) throw Error(pad + " is no landing pad");
     return points_of(pad);

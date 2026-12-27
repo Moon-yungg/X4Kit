@@ -89,9 +89,35 @@ whose group in `regionobjectgroups.xml` has that `resource`, or a `nebula` with 
 resource area for resource '%s' ... are there no compatible regions?", "No overlap between %s resource area at %s and any compatible region" and "No yield density in overlap ...". A user's mod with
 five wares and no region had miners that never filled their hold.
 
-So saving a sector's resources places the game's own `p1_40km_*_field` for each ware that has none (`settle_fields`, `<mod>_field<n>` in the cluster's macro): 40 to 130 km from the middle, away from zones and
-other fields, inside `resourcebounds` where the sector has one (in its middle when it is smaller). They go with the last resource they hold. Scrap has no field that fits everywhere: that is only told.
+How much an area holds does not depend on the field: X4.exe multiplies the natural yield of the overlap by (amount of the area) / (that yield), so a small field is only denser. Areas have a radius of
+20 (tiny), 30, 50, 100 or 200 km (huge), the game's ready fields one of 25 km; it places up to five of a kind in a sector, 18 to 208 km from the middle, often 30 to 40 km apart.
+
+So saving a sector's resources or its bounds places the game's own `p1_40km_*_field` for each ware that no other region holds, `p1_wreckfield_station_10km` for scrap (`settle_fields`, `<mod>_field<n>` in the
+cluster's macro): one for tiny and small areas, two for medium, three for large, four for huge ones. They lie 40 to 170 km from the middle, away from zones and other fields, inside `resourcebounds` where the
+sector has one; the second and later ones only with 30 km of room. Placed fields stay where they are, unless they lie outside the bounds, or closer than 30 km to another while there is room elsewhere. They go
+with the last resource they hold. Kha'ak scrap has no field that fits everywhere: that is only told.
 `resources_without_field` finds sectors without (map, checks of "My mod", CLI `map fields`). **Not tried in the running game.**
+
+### A sector from above
+
+The sector's page shows it in metres from its middle (`frontend/src/map/SectorView.tsx`, `map.sectorPlan`, `core` `sector_plan`). What one changes there is part of the page's draft, under the key `places`: only
+what was moved, added and taken out, so that what came into the sector meanwhile is left alone (`host/map.cpp`, `arrange_sector`; `map.arrange` for other programs).
+
+- **Fields** (`arrange_fields`): only the project's. A field belongs to the sector nearest to it, so it may lie half way to the next sector of the cluster at most, 500 km where there is none. The first time by
+  hand `<mod>_field<n>` become `<mod>_region<n>`, which `settle_fields` never moves or takes out, and which count as the ware's field. A ware without any still gets one. `arrange_fields_anew` takes them all out
+  and lets `settle_fields` place them. Until 8.00 a field is the resource itself, and its place is changed the same way.
+- **Gates** (`arrange_spots`), the game's too: the zone moves where it holds nothing but the gate and no station is placed in it, else the gate within its zone. Taking one out is `remove_gate`: a gate of the game
+  stays there and leads nowhere. A new one is `add_gate` with a place of its own at this end.
+- **Stations** with a place in `god.xml`, the game's too. A new one is a copy of the game's first with the same faction and design tag, in a `location` of class sector, with `matchextension="false"` where the
+  sector is not the mod's. Stations without a position are only counted: the game finds a place for them.
+
+`god.xml` is read when a new game begins. Whether a saved game takes over a moved gate is not known; the page says to look at it in a new game.
+
+### Where miners go
+
+`find_closest_resource` (X4.exe 9.00, `Scripts::FindClosestResourceAction`) compares the distance to the middle of each resource area and gives back that middle, not an asteroid; `order.mining.routine` flies there. A
+saved game keeps each area with its place (`<resourceareas><area yieldid yield><offset>`), so in a game begun before a sector had its fields miners still go to the old, empty place, but mine something as soon as a field
+lies within the area. In a saved game of the plain game all 105 areas compared (small to large, `p1_40km_*` fields) reached their field, 72 had their middle in it, the others at most 10 km beside.
 
 ### Using a place as a template
 

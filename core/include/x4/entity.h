@@ -378,6 +378,7 @@ public:
         bool empty() const { return line.empty() && leave.empty() && path.empty(); }
         bool operator==(const PadPoints&) const = default;
     };
+    bool has_pad(const std::string& pad) const;
     PadPoints pad_points(const std::string& pad) const;
     EditedFiles edit_pad(const std::string& pad, const PadPoints& points) const;
 

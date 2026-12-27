@@ -57,6 +57,18 @@ Point position_of(const pugi::xml_node& connection) {
     auto p = connection.child("offset").child("position");
     return {p.attribute("x").as_double(), p.attribute("z").as_double()};
 }
+double height_of(const pugi::xml_node& connection) { return connection.child("offset").child("position").attribute("y").as_double(); }
+void put_values(pugi::xml_node position, Point at, double height) {
+    for (auto [key, value] : {std::pair{"x", at.x}, {"y", height}, {"z", at.z}})
+        (position.attribute(key) ? position.attribute(key) : position.append_attribute(key)).set_value(number(value).c_str());
+}
+bool apart(Point a, double a_height, Point b, double b_height) { return std::abs(a.x - b.x) >= 1 || std::abs(a.z - b.z) >= 1 || std::abs(a_height - b_height) >= 1; }
+// to another place, with the turn it has
+void move_to(pugi::xml_node connection, Point at, double height) {
+    if (!apart(position_of(connection), height_of(connection), at, height)) return;
+    auto offset = connection.child("offset") ? connection.child("offset") : connection.prepend_child("offset");
+    put_values(offset.child("position") ? offset.child("position") : offset.prepend_child("position"), at, height);
+}
 void set_offset(pugi::xml_node connection, Point at) {
     auto p = connection.prepend_child("offset").append_child("position");
     p.append_attribute("x").set_value(number(at.x).c_str());
@@ -84,8 +96,9 @@ struct SectorPlace {
 
 class Editor {
 public:
-    explicit Editor(const EntityStore& store) : store_(store), source_([&store](const std::string& p, bool with) { return store.document(p, with); }) {
-        if (store.project().empty()) throw Error("no project is open");
+    explicit Editor(const EntityStore& store, bool only_read = false) : store_(store), source_([&store](const std::string& p, bool with) { return store.document(p, with); }) {
+        if (store.project().empty() && !only_read) throw Error("no project is open");
+        if (store.project().empty()) mark_ = "\n";  // (nothing is named so: nothing is the project's)
         for (char c : store.project_dir()) {
             const bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
             mark_ += ok ? c : c >= 'A' && c <= 'Z' ? char(c + 32) : '_';
@@ -273,7 +286,7 @@ public:
     }
 
     // one end of a gate: a zone towards the other cluster with the gate in it, facing the sector's middle
-    std::string gate(const SectorPlace& here, const SectorPlace& there, const std::string& gate_name, const std::string& end) {
+    std::string gate(const SectorPlace& here, const SectorPlace& there, const std::string& gate_name, const std::string& end, const Point* place = nullptr, double height = 0) {
         auto s = macro(here.sector);
         std::vector<Point> taken;
         for (auto z : s.child("connections").children("connection"))
@@ -287,10 +300,12 @@ public:
             at = {kGateDistance * std::cos(angle), kGateDistance * std::sin(angle)};
             if (std::none_of(taken.begin(), taken.end(), [&](const Point& t) { return std::hypot(t.x - at.x, t.z - at.z) < 40'000; })) break;
         }
+        if (place) at = *place;
         std::string sector_base = here.sector;
         if (lower(sector_base).ends_with("_macro")) sector_base.resize(sector_base.size() - 6);
         const std::string zone_name = "Zone_" + gate_name + end + "_" + sector_base;
         auto z = zone(s, zone_name, at);
+        if (height != 0) move_to(named(s.child("connections"), "connection", "name", zone_name + "_connection"), at, height);
         const std::string connection = "connection_" + gate_name + end;
         auto g = z.child("connections").append_child("connection");
         g.append_attribute("name").set_value(connection.c_str());
@@ -947,25 +962,34 @@ private:
 std::string region_of(const pugi::xml_node& connection) { return connection.child("macro").child("properties").child("region").attribute("ref").value(); }
 
 // the wares a sector's resource areas hold, lower case
-std::set<std::string> area_wares(const pugi::xml_node& properties) {
-    std::set<std::string> out;
+// with the fields they want: the game gives each area its whole amount in whatever part of it lies in a field (X4.exe scales the yield by the
+// overlap), so more fields bring no more, they spread it. The radii: tiny 20 km, small 30, medium 50, large 100, huge 200
+constexpr int kMostFields = 4;
+std::map<std::string, int> area_wares(const pugi::xml_node& properties) {
+    std::map<std::string, int> out;
     for (auto a : properties.child("resourceareas").children("resourcearea"))
-        if (auto ware = get_path(a, "@ref#1"); ware && !ware->empty()) out.insert(lower(*ware));
+        if (auto ware = get_path(a, "@ref#1"); ware && !ware->empty()) {
+            const std::string size = get_path(a, "@ref#0").value_or("");
+            auto& n = out[lower(*ware)];
+            n = std::max(n, size == "sphere_huge" ? kMostFields : size == "sphere_large" ? 3 : size == "sphere_medium" ? 2 : 1);
+        }
     return out;
 }
-// the game's own fields for them, each of which it uses in 11 sectors or more
+// the game's own fields for them, each of which it uses in 11 sectors or more; scrap: the one wreck field that is of no race and no story
 const char* field_for(std::string_view ware) {
     if (ware == "ore" || ware == "silicon" || ware == "nividium") return "p1_40km_asteroid_field";
     if (ware == "ice") return "p1_40km_ice_field";
     if (ware == "hydrogen") return "p1_40km_hydrogen_field";
     if (ware == "helium") return "p1_40km_helium_field";
     if (ware == "methane") return "p1_40km_methane_field";
+    if (ware == "rawscrap") return "p1_wreckfield_station_10km";
     return "";
 }
 bool sectors_hold_resources(const EntityStore& store) { return std::atoi(store.game().game_version().c_str()) >= 900; }
 
 std::set<std::string> without_field(Editor& e, const Fields& fields, const Template& t, const pugi::xml_node& properties) {
-    auto out = area_wares(properties);
+    std::set<std::string> out;
+    for (auto& [ware, size] : area_wares(properties)) out.insert(ware);
     if (out.empty()) return out;
     for (auto r : regions_of(e, t))
         for (auto& w : fields.in(region_of(r))) out.erase(w);
@@ -995,6 +1019,8 @@ std::map<std::string, std::vector<std::string>> resources_without_field(const En
     return out;
 }
 
+bool has_ready_field(std::string_view ware) { return *field_for(ware) != 0; }
+
 EditedFiles settle_fields(const EntityStore& store, std::string_view sector, EditedFiles start) {
     if (!sectors_hold_resources(store)) return start;
     Editor e(store);
@@ -1017,50 +1043,397 @@ EditedFiles settle_fields(const EntityStore& store, std::string_view sector, Edi
     const double wide = box.child("max").attribute("x").as_double(), deep = box.child("max").attribute("z").as_double();
     auto inside = [&](const Point& p) { return (wide <= 0 || std::abs(p.x - centre.x) <= wide) && (deep <= 0 || std::abs(p.z - centre.z) <= deep); };
 
-    // those placed here before for a ware that is no longer there, or where the sector no longer lets its areas lie
-    const auto wares = area_wares(properties);
+    // How many of which field: more for wider areas, none where the sector has another region with the ware (the game's own do as well)
     const std::string mark = e.mark() + "_field";
+    auto ours = [&](const pugi::xml_node& r) { return lower(r.attribute("name").value()).starts_with(mark); };
+    auto wares = area_wares(properties);
+    for (auto r : regions_of(e, t))
+        if (!ours(r))
+            for (auto& w : fields.in(region_of(r))) wares.erase(w);
+    for (auto& w : fields.in("globalregion_" + t.sector)) wares.erase(w);
+    std::map<std::string, int> wanted;
+    for (auto& [ware, size] : wares)
+        if (const std::string field = field_for(ware); fields.in(field).contains(ware)) wanted[field] = std::max(wanted[field], size);
+
+    // Those placed before stay where they are; gone are the ones too many and those outside of where the sector lets its areas lie
+    struct Own {
+        std::string name, field;
+        Point at;
+    };
+    std::vector<Own> kept;
     std::vector<std::string> gone;
+    auto left = wanted;
     for (auto r : regions_of(e, t)) {
-        const std::string name = r.attribute("name").value();
-        const auto& holds = fields.in(region_of(r));
-        if (lower(name).starts_with(mark) && (std::none_of(holds.begin(), holds.end(), [&](auto& w) { return wares.contains(w); }) || !inside({position_of(r).x - middle.x, position_of(r).z - middle.z}))) gone.push_back(name);
+        if (!ours(r)) continue;
+        Own o{r.attribute("name").value(), region_of(r), {position_of(r).x - middle.x, position_of(r).z - middle.z}};
+        if (const auto it = left.find(o.field); inside(o.at) && it != left.end() && it->second > 0) --it->second, kept.push_back(std::move(o));
+        else gone.push_back(o.name);
+    }
+
+    // Away from the middle, where ships and stations begin, from the zones and from other fields. The game's own lie 18 to 208 km out, half
+    // of them beyond 140, and often 30 to 40 km from the next
+    std::vector<Point> taken;
+    for (auto z : e.look(t.sector).child("connections").children("connection"))
+        if (std::string_view(z.attribute("ref").value()) == "zones") taken.push_back(position_of(z));
+    for (auto r : regions_of(e, t))
+        if (!ours(r) && !fields.in(region_of(r)).empty()) taken.push_back({position_of(r).x - middle.x, position_of(r).z - middle.z});
+    auto nearest = [](const std::vector<Point>& all, const Point& p) {
+        double d = 1e300;
+        for (auto& o : all) d = std::min(d, std::hypot(o.x - p.x, o.z - p.z));
+        return d;
+    };
+    std::vector<double> rings{90'000, 130'000, 170'000, 40'000};
+    if (wide > 0 && deep > 0 && std::min(wide, deep) < 90'000) rings.push_back(0.8 * std::min(wide, deep));
+    auto place = [&]() -> std::pair<Point, double> {
+        Point best = centre;
+        double most = nearest(taken, centre) < 1 ? 0 : -1;
+        for (const double out : rings)
+            for (int k = 0; k < 12 && most < 60'000; ++k) {
+                const double a = (k * 5 % 12) * std::numbers::pi / 6;
+                const Point p{std::round(centre.x + out * std::cos(a)), std::round(centre.z + out * std::sin(a))};
+                if (!inside(p)) continue;
+                if (const double d = nearest(taken, p); d > most) best = p, most = d;
+            }
+        return {best, most};
+    };
+    // Fields that lie on each other part once there is room: the bounds were small when they were placed
+    for (auto& o : kept) {
+        if (const double now = nearest(taken, o.at); now < 30'000)
+            if (const auto [at, room] = place(); room >= 30'000) {
+                gone.push_back(o.name), ++left[o.field];
+                continue;  // (placed anew below, with the missing ones)
+            }
+        taken.push_back(o.at);
     }
     for (auto& name : gone) {
         auto list = e.macro(t.cluster).child("connections");
         list.remove_child(named(list, "connection", "name", name));
     }
+    // the first of each before the second of any; what is more than one only with room for it
+    for (int round = 0; round < kMostFields; ++round)
+        for (auto& [field, missing] : left) {
+            if (missing <= 0) continue;
+            const bool first = missing == wanted[field];
+            const auto [at, room] = place();
+            if (!first && room < 30'000) continue;
+            --missing;
+            taken.push_back(at);
+            auto list = e.macro(t.cluster).child("connections");
+            int k = 1;
+            while (named(list, "connection", "name", mark + std::to_string(k))) ++k;
+            e.place_region(list, mark + std::to_string(k), {middle.x + at.x, middle.z + at.z}, field, box.child("center").attribute("y").as_double());
+        }
+    return std::move(e.files);
+}
 
-    std::set<std::string> wanted;
-    for (auto& ware : without_field(e, fields, t, properties))
-        if (const std::string field = field_for(ware); fields.in(field).contains(ware)) wanted.insert(field);
-    if (wanted.empty()) return std::move(e.files);
+namespace {
 
-    // Away from the middle, where ships and stations begin, from the zones and from other fields; inside the box the sector gives its areas
-    std::vector<Point> taken;
-    for (auto z : e.look(t.sector).child("connections").children("connection"))
-        if (std::string_view(z.attribute("ref").value()) == "zones") taken.push_back(position_of(z));
-    for (auto r : regions_of(e, t))
-        if (!fields.in(region_of(r)).empty()) taken.push_back({position_of(r).x - middle.x, position_of(r).z - middle.z});
-    for (auto& field : wanted) {
-        Point best = centre;
-        double most = -1;
-        for (const double out : {90'000.0, 130'000.0, 40'000.0})
-            for (int k = 0; k < 12 && most < 60'000; ++k) {
-                const double a = (k * 5 % 12) * std::numbers::pi / 6;
-                const Point p{std::round(centre.x + out * std::cos(a)), std::round(centre.z + out * std::sin(a))};
-                if (!inside(p)) continue;
-                double nearest = 1e300;
-                for (auto& o : taken) nearest = std::min(nearest, std::hypot(o.x - p.x, o.z - p.z));
-                if (nearest > most) best = p, most = nearest;
+// a pair of gates between two sectors; `place`: of the one in `a`. The name of their connection
+std::string join(Editor& e, const SectorPlace& a, const SectorPlace& b, const Point* place = nullptr, double height = 0);
+
+constexpr double kReach = 500'000;       // of a sector alone in its cluster; the game's own fields lie within 208 km
+constexpr std::size_t kMostPlaced = 200;  // of the project's fields in one sector
+constexpr const char* kReadyFields[] = {"p1_40km_asteroid_field", "p1_40km_ice_field", "p1_40km_hydrogen_field", "p1_40km_helium_field", "p1_40km_methane_field", "p1_wreckfield_station_10km"};
+
+Template sector_template(Editor& e, std::string_view sector) {
+    auto t = find_template(e, sector);
+    if (t.whole) throw Error(std::string(sector) + " is a cluster, not a sector");
+    return t;
+}
+// placed by the project: by its own names, and whatever hangs on a cluster of its own
+bool own_region_place(Editor& e, const Template& t, const pugi::xml_node& r) {
+    const auto name = lower(r.attribute("name").value());
+    return e.own_place(t.cluster) || name.starts_with(e.mark() + "_field") || name.starts_with(e.mark() + "_region");
+}
+double reach_of(Editor& e, const Template& t) {
+    const auto middle = position_of(t.sectors.front());
+    double out = kReach;
+    for (auto c : e.look(t.cluster).child("connections").children("connection"))
+        if (std::string_view(c.attribute("ref").value()) == "sectors" && !same(c.child("macro").attribute("ref").value(), t.sector))
+            out = std::min(out, std::hypot(position_of(c).x - middle.x, position_of(c).z - middle.z) / 2 * 0.98);
+    return out;
+}
+double extent(const pugi::xml_node& boundary) {
+    const auto s = boundary.child("size");
+    return std::max({s.attribute("r").as_double(), s.attribute("x").as_double(), s.attribute("z").as_double()});
+}
+
+}  // namespace
+
+namespace {
+// what a station's design is chosen by: the first of "[shipyard]"; empty where it is one certain station
+std::string kind_of_design(const pugi::xml_node& station) {
+    std::string tags = station.child("station").child("select").attribute("tags").value();
+    std::erase_if(tags, [](char c) { return c == '[' || c == ']' || c == ' '; });
+    const bool plain = !station.child("station").attribute("macro") && !station.child("station").attribute("constructionplan");
+    return plain && station.attribute("owner") ? tags.substr(0, tags.find(',')) : std::string();
+}
+}  // namespace
+
+SectorPlan sector_plan(const EntityStore& store, std::string_view sector, int lang) {
+    Editor e(store, true);
+    const Fields fields(store);
+    const auto t = sector_template(e, sector);
+    const auto at = e.find_sector(sector);
+    const auto middle = position_of(t.sectors.front());
+    SectorPlan out;
+    out.reach = reach_of(e, t);
+    out.cluster = t.cluster;
+    const auto defaults = store.document(kDefaultsFile);
+    const auto of_cluster = named(defaults->document_element(), "dataset", "macro", t.cluster).child("properties");
+    out.cluster_name = store.readable(of_cluster.child("identification").attribute("name").value(), lang);
+    for (auto p : of_cluster.child("system").child("planets").children("planet"))
+        if (const std::string part = p.attribute("part").value(); !part.empty()) out.planets.emplace_back(part, store.readable(p.attribute("name").value(), lang));
+    std::map<std::string, pugi::xml_node> boundaries;
+    std::shared_ptr<const pugi::xml_document> regions;
+    if (store.exists(kRegionsFile)) {
+        regions = store.document(kRegionsFile);
+        for (auto r : regions->document_element().children("region")) boundaries.emplace(lower(r.attribute("name").value()), r.child("boundary"));
+    }
+    auto wares = [&](const std::string& region) {
+        auto& w = fields.in(region);
+        return std::vector<std::string>(w.begin(), w.end());
+    };
+    for (auto r : regions_of(e, t)) {
+        const std::string region = region_of(r), name = r.attribute("name").value();
+        const auto p = position_of(r);
+        const bool own = own_region_place(e, t, r);
+        if (region.empty() || (!own && fields.in(region).empty())) continue;  // (fog and gravity: nothing one could mine)
+        SectorPlan::Field f{name, region, wares(region), p.x - middle.x, r.child("offset").child("position").attribute("y").as_double(), p.z - middle.z, 0, {}, own};
+        if (auto b = boundaries.find(lower(region)); b != boundaries.end()) {
+            f.radius = extent(b->second);
+            for (auto s : b->second.children("splineposition")) f.way.emplace_back(s.attribute("x").as_double(), s.attribute("z").as_double());
+        }
+        out.automatic |= lower(name).starts_with(e.mark() + "_field");
+        out.fields.push_back(std::move(f));
+    }
+    for (auto name : kReadyFields)
+        if (auto b = boundaries.find(name); b != boundaries.end() && !fields.in(name).empty()) out.ready.push_back({name, wares(name), extent(b->second)});
+
+    // the zones: what stands in them is placed from their middle
+    std::map<std::string, Point> zones;
+    const auto connections = e.look(t.sector).child("connections");
+    // where the gate `name` of this sector leads: the other end of a connection of the galaxy
+    const auto galaxy = store.document(kGalaxyFile);
+    const auto joined = galaxy->document_element().find_child_by_attribute("macro", "class", "galaxy").child("connections");
+    auto title = [&](const std::string& macro) {
+        const auto d = store.document(kDefaultsFile);
+        return store.readable(named(d->document_element(), "dataset", "macro", macro).child("properties").child("identification").attribute("name").value(), lang);
+    };
+    auto leads_to = [&](const std::string& zone, const std::string& gate) -> std::pair<std::string, std::string> {
+        for (auto c : joined.children("connection")) {
+            if (std::string_view(c.attribute("ref").value()) != "destination") continue;
+            const auto a = path_names(c.attribute("path").value()), b = path_names(c.child("macro").attribute("path").value());
+            auto here = [&](const std::vector<std::string>& p) { return p.size() >= 4 && same(p[1], at.sector_connection) && same(p[2], zone) && same(p.back(), gate); };
+            const auto& there = here(a) ? b : a;
+            if ((!here(a) && !here(b)) || there.size() < 2) continue;
+            const std::string cluster = named(joined, "connection", "name", there[0]).child("macro").attribute("ref").value();
+            return {title(named(e.look(cluster).child("connections"), "connection", "name", there[1]).child("macro").attribute("ref").value()), c.attribute("name").value()};
+        }
+        return {};
+    };
+    // the same without the project
+    std::vector<std::shared_ptr<const pugi::xml_document>> held;
+    auto before = [&](const std::string& macro) {
+        const auto file = e.file_of(macro);
+        if (file.empty() || store.project().empty() || store.own_file(file)) return pugi::xml_node();
+        held.push_back(store.document(file, false));
+        return named(held.back()->document_element(), "macro", "name", macro).child("connections");
+    };
+    const auto connections_before = before(t.sector);
+    auto was = [](SectorPlan::Spot& s, Point p, double height) {
+        s.was_x = p.x, s.was_y = height, s.was_z = p.z, s.moved = apart({s.x, s.z}, s.y, p, height);
+    };
+    for (auto z : connections.children("connection")) {
+        if (std::string_view(z.attribute("ref").value()) != "zones") continue;
+        const std::string macro = z.child("macro").attribute("ref").value();
+        const auto p = position_of(z);
+        zones[lower(macro)] = p;
+        for (auto g : e.look(macro).child("connections").children("connection"))
+            if (std::string_view(g.attribute("ref").value()) == "gates") {
+                const std::string name = g.attribute("name").value(), zone = z.attribute("name").value();
+                auto [to, link] = leads_to(zone, name);
+                SectorPlan::Spot s{"gate", zone + "/" + name, to, {}, p.x + position_of(g).x, height_of(z) + height_of(g), p.z + position_of(g).z, link};
+                const auto z_before = named(connections_before, "connection", "name", zone), g_before = named(before(macro), "connection", "name", name);
+                s.own = !store.project().empty() && !(z_before && g_before);
+                if (z_before && g_before) was(s, {position_of(z_before).x + position_of(g_before).x, position_of(z_before).z + position_of(g_before).z}, height_of(z_before) + height_of(g_before));
+                out.spots.push_back(std::move(s));
             }
-        taken.push_back(best);
-        auto list = e.macro(t.cluster).child("connections");
+    }
+    const auto cluster = e.look(t.cluster).child("connections");
+    for (auto h : cluster.children("connection")) {
+        if (std::string_view(h.attribute("ref").value()) != "sechighways") continue;
+        const auto ends = Editor::highway_ends(h);
+        for (auto& [here, zone] : ends) {
+            if (!same(here, at.sector_connection)) continue;
+            std::string to;
+            for (auto& [there, other] : ends)
+                if (!same(there, here)) to = title(named(cluster, "connection", "name", there).child("macro").attribute("ref").value());
+            const auto p = position_of(named(connections, "connection", "name", zone));
+            out.spots.push_back({"highway", zone, to, {}, p.x, 0, p.z});
+        }
+    }
+    zones[lower(t.sector)] = {};
+    std::set<std::pair<std::string, std::string>> known;
+    if (store.exists(kGodFile)) {
+        const auto god_before = store.document(kGodFile, false);
+        for (auto list : store.document(kGodFile)->document_element().children("stations"))
+            for (auto s : list.children("station")) {
+                const auto zone = zones.find(lower(s.child("location").attribute("macro").value()));
+                const auto p = s.child("position");
+                // (a game start's own is not there in every game)
+                if (s.child("quotas").find_child([](auto q) { return !q.attribute("gamestart").empty(); })) continue;
+                const std::string id = s.attribute("id").value(), owner = s.attribute("owner").value(), type = kind_of_design(s);
+                if (!type.empty() && known.emplace(owner, type).second) out.designs.push_back({id, owner, type});
+                if (zone == zones.end()) continue;
+                if (!p) {
+                    ++out.loose;
+                    continue;
+                }
+                SectorPlan::Spot spot{"station", id, s.attribute("type").value(), owner, zone->second.x + p.attribute("x").as_double(), p.attribute("y").as_double(), zone->second.z + p.attribute("z").as_double()};
+                const auto first = named(god_before->document_element().child(list.name()), "station", "id", id);
+                spot.own = !store.project().empty() && !first;
+                if (const auto q = first.child("position"); q && same(first.child("location").attribute("macro").value(), s.child("location").attribute("macro").value()))
+                    was(spot, {zone->second.x + q.attribute("x").as_double(), zone->second.z + q.attribute("z").as_double()}, q.attribute("y").as_double());
+                out.spots.push_back(std::move(spot));
+            }
+    }
+    const auto box = named(store.document(kDefaultsFile)->document_element(), "dataset", "macro", sector).child("properties").child("resourcebounds");
+    out.x = box.child("center").attribute("x").as_double(), out.z = box.child("center").attribute("z").as_double();
+    out.wide = box.child("max").attribute("x").as_double(), out.deep = box.child("max").attribute("z").as_double();
+    return out;
+}
+
+EditedFiles arrange_fields(const EntityStore& store, std::string_view sector, const std::vector<FieldPlace>& places, EditedFiles start) {
+    Editor e(store);
+    const auto t = sector_template(e, sector);
+    const auto middle = position_of(t.sectors.front());
+    const double reach = reach_of(e, t);
+    if (places.size() > kMostPlaced) throw Error("more than " + std::to_string(kMostPlaced) + " fields in a sector");
+    std::set<std::string> own, wanted;
+    for (auto r : regions_of(e, t))
+        if (own_region_place(e, t, r)) own.insert(lower(r.attribute("name").value()));
+    const auto kind = find_entity_kind("region");
+    for (auto& p : places) {
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) || std::abs(p.y) > kReach || std::hypot(p.x, p.z) > reach)
+            throw MessageError({L("A field lies too far from the middle: at most %1 km."), {std::to_string(static_cast<int>(reach / 1000))}});
+        if (p.id.empty() ? !store.read(*kind, p.region, kEnglish) : (!own.contains(lower(p.id)) || !wanted.insert(lower(p.id)).second))
+            throw Error("no field of the project in this sector: " + (p.id.empty() ? p.region : p.id));
+    }
+    e.files = std::move(start);
+    auto list = e.macro(t.cluster).child("connections");
+    for (auto& name : own)
+        if (!wanted.contains(name)) list.remove_child(named(list, "connection", "name", name));
+    auto free_name = [&] {
         int k = 1;
-        while (named(list, "connection", "name", mark + std::to_string(k))) ++k;
-        e.place_region(list, mark + std::to_string(k), {middle.x + best.x, middle.z + best.z}, field, box.child("center").attribute("y").as_double());
+        while (named(list, "connection", "name", e.mark() + "_region" + std::to_string(k))) ++k;
+        return e.mark() + "_region" + std::to_string(k);
+    };
+    for (auto& p : places) {
+        const Point at{middle.x + p.x, middle.z + p.z};
+        if (p.id.empty()) {
+            e.place_region(list, free_name(), at, p.region, p.y);
+            continue;
+        }
+        auto c = named(list, "connection", "name", p.id);
+        if (!c) continue;  // (`start` took it out with its ware)
+        move_to(c, at, p.y);
+        if (lower(p.id).starts_with(e.mark() + "_field")) {  // by hand from now on
+            const auto name = free_name();
+            c.attribute("name").set_value(name.c_str());
+            if (auto m = c.child("macro").attribute("name")) m.set_value((name + "_macro").c_str());
+        }
     }
     return std::move(e.files);
+}
+
+EditedFiles arrange_spots(const EntityStore& store, std::string_view sector, const std::vector<SpotPlace>& places, EditedFiles start) {
+    const auto plan = sector_plan(store, sector, kEnglish);
+    Editor e(store);
+    const auto t = sector_template(e, sector);
+    const auto here = e.find_sector(sector);
+    std::map<std::string, const SectorPlan::Spot*> there;
+    for (auto& s : plan.spots)
+        if (s.kind != "highway") there.emplace(s.kind + " " + lower(s.id), &s);
+    if (places.size() > there.size() + kMostPlaced) throw Error("more than " + std::to_string(kMostPlaced) + " new things in a sector");
+    std::set<std::string> wanted;
+    for (auto& p : places) {
+        if (p.kind != "gate" && p.kind != "station") throw Error("neither a gate nor a station: " + p.kind);
+        const auto key = p.kind + " " + lower(p.id);
+        const auto it = there.find(key);
+        if (!p.id.empty() && (it == there.end() || !wanted.insert(key).second)) throw Error("no " + p.kind + " " + p.id + " in this sector");
+        const bool stays = it != there.end() && !apart({p.x, p.z}, p.y, {it->second->x, it->second->z}, it->second->y);
+        if (!stays && (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) || std::abs(p.y) > kReach || std::hypot(p.x, p.z) > plan.reach))
+            throw MessageError({L("It lies too far from the middle: at most %1 km."), {std::to_string(static_cast<int>(plan.reach / 1000))}});
+    }
+    e.files = std::move(start);
+    auto station = [&](const std::string& id) {
+        for (auto list : e.root(kGodFile).children("stations"))
+            if (auto s = named(list, "station", "id", id)) return s;
+        return pugi::xml_node();
+    };
+    for (auto& [key, s] : there) {
+        if (wanted.contains(key)) continue;
+        if (s->kind == "station") {
+            auto n = station(s->id);
+            n.parent().remove_child(n);
+        } else if (auto c = s->link.empty() ? pugi::xml_node() : named(e.galaxy(), "connection", "name", s->link)) {
+            e.drop_gate(c);
+        } else throw Error("the gate " + s->id + " leads nowhere: there is nothing to take out");
+    }
+    const auto god = store.exists(kGodFile) ? store.document(kGodFile) : nullptr;
+    for (auto& p : places) {
+        const Point at{p.x, p.z};
+        if (p.id.empty() && p.kind == "gate") {
+            join(e, here, e.find_sector(p.what), &at, p.y);
+            continue;
+        }
+        if (p.id.empty()) {
+            const auto like = station(p.what);
+            if (!like || kind_of_design(like).empty()) throw Error("no station to make another like it: " + p.what);
+            auto s = like.parent().append_copy(like);
+            int k = 1;
+            while (station(e.mark() + "_station" + std::to_string(k))) ++k;
+            s.attribute("id").set_value((e.mark() + "_station" + std::to_string(k)).c_str());
+            for (auto name : {"quotas", "location", "position"})
+                while (s.remove_child(name)) {}
+            auto place = s.prepend_child("position");
+            put_values(place, at, p.y);
+            auto location = s.prepend_child("location");
+            location.append_attribute("class").set_value("sector");
+            location.append_attribute("macro").set_value(here.sector.c_str());
+            // (otherwise only a sector of this very mod would do)
+            if (!e.own_place(here.sector)) location.append_attribute("matchextension").set_value("false");
+            s.prepend_child("quotas").append_child("quota").append_attribute("galaxy").set_value("1");
+            continue;
+        }
+        const auto& now = *there.at(p.kind + " " + lower(p.id));
+        const Point by{p.x - now.x, p.z - now.z};
+        const double up = p.y - now.y;
+        if (!apart(by, up, {}, 0)) continue;
+        if (p.kind == "station") {
+            auto place = station(now.id).child("position");
+            put_values(place, {place.attribute("x").as_double() + by.x, place.attribute("z").as_double() + by.z}, place.attribute("y").as_double() + up);
+            continue;
+        }
+        const auto slash = now.id.find('/');
+        const auto z = named(e.look(here.sector).child("connections"), "connection", "name", now.id.substr(0, slash));
+        const std::string zone = z.child("macro").attribute("ref").value();
+        const auto inside = e.look(zone).child("connections");
+        // the zone goes along where it holds nothing but the gate; a station placed in it would go, too
+        bool alone = inside.first_child() && inside.first_child() == inside.last_child();
+        if (god)
+            for (auto n : god->select_nodes("//location[@macro]")) alone &= !same(n.node().attribute("macro").value(), zone);
+        auto c = alone ? named(e.macro(here.sector).child("connections"), "connection", "name", now.id.substr(0, slash))
+                       : named(e.macro(zone).child("connections"), "connection", "name", now.id.substr(slash + 1));
+        move_to(c, {position_of(c).x + by.x, position_of(c).z + by.z}, height_of(c) + up);
+    }
+    return std::move(e.files);
+}
+
+EditedFiles arrange_fields_anew(const EntityStore& store, std::string_view sector) {
+    if (!sectors_hold_resources(store)) throw Error("until 8.00 the fields are the resources themselves: there is nothing to place them by");
+    return settle_fields(store, sector, arrange_fields(store, sector, {}));
 }
 
 MapEdit add_cluster(const EntityStore& store, const NewCluster& what, int lang) {
@@ -1371,7 +1744,12 @@ MapEdit add_sector(const EntityStore& store, const NewSector& what, int lang) {
 
 MapEdit add_gate(const EntityStore& store, std::string_view from, std::string_view to) {
     Editor e(store);
-    const auto a = e.find_sector(from), b = e.find_sector(to);
+    const auto name = join(e, e.find_sector(from), e.find_sector(to));
+    return {std::move(e.files), name, {}};
+}
+
+namespace {
+std::string join(Editor& e, const SectorPlace& a, const SectorPlace& b, const Point* place, double height) {
     if (same(a.cluster_connection, b.cluster_connection)) throw MessageError({L("Sectors of one cluster are joined by superhighways, not by gates."), {}});
     auto g = e.galaxy();
     for (auto c : g.children("connection")) {
@@ -1384,7 +1762,7 @@ MapEdit add_gate(const EntityStore& store, std::string_view from, std::string_vi
     int k = 1;
     while (named(g, "connection", "name", e.mark() + "_gate" + std::to_string(k))) ++k;
     const std::string name = e.mark() + "_gate" + std::to_string(k);
-    const auto path_a = e.gate(a, b, name, "a"), path_b = e.gate(b, a, name, "b");
+    const auto path_a = e.gate(a, b, name, "a", place, height), path_b = e.gate(b, a, name, "b");
     auto c = e.galaxy().append_child("connection");
     c.append_attribute("name").set_value(name.c_str());
     c.append_attribute("ref").set_value("destination");
@@ -1392,8 +1770,9 @@ MapEdit add_gate(const EntityStore& store, std::string_view from, std::string_vi
     auto m = c.append_child("macro");
     m.append_attribute("connection").set_value("destination");
     m.append_attribute("path").set_value(("../../../../../" + path_b).c_str());
-    return {std::move(e.files), name, {}};
+    return name;
 }
+}  // namespace
 
 MapEdit add_region(const EntityStore& store, std::string_view sector, std::string_view region) {
     Editor e(store);

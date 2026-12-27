@@ -105,9 +105,9 @@ void add_universe_kinds(std::vector<EntityKind>& kinds) {
             {.key = "own_jobs", .label = L("Only its own NPC ships"), .type = FieldType::Bool, .path = "properties/area/@extensionexclusivejobs",
              .help = L("Only jobs of the mod or DLC the sector comes from send ships here."), .fallback = "false"},
         }},
-        {"worlds", L("Planet of the sector"), "rows", {
-            {.key = "worlds", .label = L("Planet of the sector"), .type = FieldType::Rows, .path = "properties/worlds/world",
-             .help = L("Whose people come to work here: the more live there, the faster the workforce of stations grows. Without a planet there is no such bonus."),
+        {"worlds", L("Workers from planets"), "rows", {
+            {.key = "worlds", .label = L("Workers from planets"), .type = FieldType::Rows, .path = "properties/worlds/world",
+             .help = L("Whose people come to work in the stations here: the more live there, the faster their workforce grows. The planets one sees belong to the sky of the cluster."),
              .columns = {{.key = "part", .label = L("Planet"), .path = "@part", .help = L("The planet's model in the cluster, by its internal name, e.g. planet001c.")},
                          {.key = "factor", .label = L("Share"), .type = FieldType::Number, .path = "@factor", .help = L("Which part of its people counts for this sector; more than 100 % is possible. Empty: all."), .fallback = "1", .min = 0, .percent = true}}},
         }},

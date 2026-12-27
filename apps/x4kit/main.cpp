@@ -197,6 +197,13 @@ map (the galaxy: clusters, sectors, gates; docs/MAP.md)
   map region <sector> <region>       a resource region there; own-region | no-region <cluster> <connection>
   map fields [<sector>]              sectors of the --project whose resources have no asteroid or gas field (since 9.00 nothing can
                                      be mined there); with a sector: places what is missing
+  map plan <sector>                  its fields, gates and stations from above: km from the middle (east, north), * may be moved
+  map place <sector> <field | region> <east> <north> [<height>]
+                                     moves a field of the project (km), or places one of a region of the game
+  map place <sector> gate:<zone/gate> | station:<id> <east> <north> [<height>]
+                                     moves a gate or a station with a fixed place; gate:<sector> builds one there, station:+<id> a station like that one
+  map unplace <sector> <field | gate:.. | station:..> | map place-anew <sector>
+                                     takes it out; lets X4Kit place all fields again
   map remove <cluster | sector>      take out what the --project added, with its gates
   map uses <cluster>                 what hangs on a cluster: game starts, scripts, stations, jobs, gates
   map take-out <connection> [n]      take a cluster of the game or of another mod off the map, by a patch of the --project
@@ -2461,6 +2468,52 @@ int map_edit(const Args& a, int lang) {
         }
         return 0;
     }
+    if (what == "plan") {
+        const auto p = x4::sector_plan(store, arg(2), lang);
+        auto km = [](double v) { return std::to_string(std::llround(v / 1000)); };
+        for (auto& f : p.fields) {
+            std::cout << (f.own ? "* " : "  ") << f.id << "\t" << f.region << "\t" << km(f.x) << "\t" << km(f.z) << "\t" << km(f.y) << "\tradius " << km(f.radius);
+            for (auto& w : f.wares) std::cout << "\t" << w;
+            std::cout << "\n";
+        }
+        for (auto& s : p.spots) std::cout << s.kind << "\t" << s.id << "\t" << s.name << "\t" << km(s.x) << "\t" << km(s.z) << "\t" << km(s.y) << (s.own ? "\town" : s.moved ? "\tmoved" : "") << "\n";
+        return 0;
+    }
+    if (what == "place-anew") return opened.write(x4::arrange_fields_anew(store, arg(2)));
+    if (what == "place" || what == "unplace")
+        if (const auto colon = arg(3).find(':'); colon != std::string::npos) {
+            const auto kind = arg(3).substr(0, colon);
+            auto id = arg(3).substr(colon + 1);
+            const bool fresh = kind == "gate" ? id.find('/') == std::string::npos : id.starts_with("+");
+            std::vector<x4::SpotPlace> spots;
+            auto at = [&](double height) { return x4::SpotPlace{kind, fresh ? "" : id, kind == "gate" || !fresh ? id : id.substr(1), number(arg(4)) * 1000, a.pos.size() > 6 ? number(arg(6)) * 1000 : height, number(arg(5)) * 1000}; };
+            bool found = false;
+            for (auto& s : x4::sector_plan(store, arg(2), lang).spots) {
+                if (s.kind == "highway") continue;
+                const bool it = s.kind == kind && x4::normalize_path(s.id) == x4::normalize_path(id);
+                found |= it;
+                if (!it) spots.push_back({s.kind, s.id, {}, s.x, s.y, s.z});
+                else if (what == "place") spots.push_back(at(s.y));
+            }
+            if (!found && (!fresh || what == "unplace")) throw x4::Error("not in this sector: " + arg(3));
+            if (fresh && what == "place") spots.push_back(at(0));
+            return opened.write(x4::arrange_spots(store, arg(2), spots));
+        }
+    if (what == "place" || what == "unplace") {
+        std::vector<x4::FieldPlace> places;
+        bool found = false;
+        for (auto& f : x4::sector_plan(store, arg(2), lang).fields) {
+            if (!f.own) continue;
+            const bool it = x4::normalize_path(f.id) == x4::normalize_path(arg(3));
+            found |= it;
+            if (it && what == "unplace") continue;
+            if (it) places.push_back({f.id, {}, number(arg(4)) * 1000, a.pos.size() > 6 ? number(arg(6)) * 1000 : f.y, number(arg(5)) * 1000});
+            else places.push_back({f.id, {}, f.x, f.y, f.z});
+        }
+        if (!found && what == "unplace") throw x4::Error("no field of the project in this sector: " + arg(3));
+        if (!found) places.push_back({{}, arg(3), number(arg(4)) * 1000, a.pos.size() > 6 ? number(arg(6)) * 1000 : 0, number(arg(5)) * 1000});
+        return opened.write(x4::arrange_fields(store, arg(2), places));
+    }
     if (what == "own-region") return made(x4::own_region(store, arg(2), arg(3), lang));
     if (what == "no-region") return opened.write(x4::remove_region(store, arg(2), arg(3)));
     if (what == "no-gate") return opened.write(x4::remove_gate(store, arg(2)));
@@ -2704,7 +2757,7 @@ bool changes_project(const Args& a) {
     if (c == "motion") return is_animation_command(a) ? one_of({"import", "remove"}) && !a.has("dry-run") : n > 2 && !a.has("check");
     if (c == "mission") return n > 2 || a.has("revert");
     if (c == "script") return !a.has("check") && !a.has("references") && !a.has("describe") && !a.has("texts") && (n > 2 || a.has("revert") || a.has("from"));
-    if (c == "map") return what == "sky" ? n > 3 : what == "fields" ? n > 2 : one_of({"new-cluster", "copy", "new-sector", "gate", "no-gate", "region", "own-region", "no-region", "remove", "take-out", "put-back"});
+    if (c == "map") return what == "sky" ? n > 3 : what == "fields" ? n > 2 : one_of({"new-cluster", "copy", "new-sector", "gate", "no-gate", "region", "own-region", "no-region", "place", "unplace", "place-anew", "remove", "take-out", "put-back"});
     if (c == "sky") return one_of({"copy", "edit", "add", "remove"});
     if (c == "ui") return (what == "colour" && n > 3) || (what == "picture" && (n > 3 || a.has("reset"))) || (one_of({"menu", "panel", "hud"}) && (a.has("from") || a.has("remove")));
     if (c == "voice") return a.has("remove");

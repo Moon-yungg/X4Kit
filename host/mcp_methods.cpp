@@ -81,6 +81,8 @@ const std::vector<McpMethod>& mcp_methods() {
         {"map.addGate", "{from, to}", "a pair of gates between two sectors", true},
         {"map.addRegion", "{sector, region}", "a resource region into a sector", true},
         {"map.addFields", "{sector}", "since 9.00: places the asteroid and gas fields a sector's resources need and has none of (saving the sector's resources does it by itself)", true},
+        {"map.sectorPlan", "{sector, lang}", "a sector from above, metres from its middle: fields (own: the mod may move them), gates, highways and stations with a fixed place, ready: fields of the game that fit everywhere, designs: stations to copy, bounds of the resources, reach"},
+        {"map.arrange", "{sector, moved?: {\"<kind>:<id>\": {x, y, z}}, added?: [{kind, what, x, y, z}], gone?: [\"<kind>:<id>\"], anew?}", "changes a sector as map.sectorPlan shows it, metres; kind: field (the mod's own only), gate or station; what: of a field a region from ready, of a gate the sector it leads to, of a station a design's station. anew: lets X4Kit place the fields instead", true},
         {"map.ownRegion", "{cluster, connection, lang}", "a region of the game as one's own, to be changed", true},
         {"map.removeRegion", "{cluster, connection}", "takes a region out", true},
 
@@ -153,7 +155,7 @@ const std::vector<McpMethod>& mcp_methods() {
         {"model.search", "{query}", "macros and components by name"},
         {"model.info", "{name | path, lang}", "what a macro or component is and which files belong to it"},
         {"model.pads", "{}", "the mod's own landing pads (`own`, `title`) and those ships have, with the size of each bay (dock_s, dock_m), where it is and from where ships come in, and whether anything of it is drawn (`seen`): what the field `pads` of a ship takes as its macro"},
-        {"pad.points", "{macro}", "what the mod changes of where ships come to a landing pad (`line`), leave it (`leave`) and fly along (`path`), for all ships that have it; empty: as model.pads has it"},
+        {"pad.points", "{macro}", "what the mod changes of where ships come to a landing pad (`line`), leave it (`leave`) and fly along (`path`), for all ships that have it; empty: as model.pads has it; null: no such pad"},
         {"pad.save", "{macro, changes: {line?, leave?, path?: {text}}}", "changes them: \"x y z\" in metres seen from the landing place, an entry per place with \";\" between them (empty: as the pad has it); a path is \"x y z, x y z\" seen from the pad", true},
         {"model.equipment", "{}", "every weapon, turret, engine and shield that is sold, with the tags a place on a ship needs to take it"},
         {"model.slots", "{name, places?}", "a ship's equipment slots; places: [{name, tags, group, at, turn}] that are not saved yet"},

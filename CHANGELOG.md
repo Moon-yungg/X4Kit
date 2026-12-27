@@ -3,6 +3,18 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.21]
+
+- **A sector from above, on its page:** its gates, superhighways, stations, asteroid and gas fields, to scale. Drag a gate, a station or a field of your mod, or type its place and height; build a gate to any
+  sector, add a station like one of the game's or a field, take one out. It is saved with the page's other values, "Original place" puts something of the game back. X4Kit leaves fields where you put
+  them; "Place fields automatically" hands them back. Not tried in the running game yet. Command line: `map plan`, `map place`, `map unplace`, `map place-anew`.
+- **The sky of a sector on its page:** which sky its cluster shows, with a click to change it. "Planet of the sector" was only about workers and is called "Workers from planets" now; the cluster's planets
+  can be chosen there instead of typing their internal names.
+- **Resource fields fit the areas (X4 9.00):** a sector with medium, large or huge resource areas gets two to four asteroid or gas fields of a kind instead of one, so that miners and the look
+  spread out (the amount is the same: X4 gives an area its whole amount in the part that lies in a field). Fields that lie on each other, because the sector left little room for its
+  resources, part when you give it more. Scrap gets a wreck field, too; Kha'ak scrap has none that fits, and the map no longer offers to add one.
+- **No red message about a landing pad of another mod:** a tab left open from it now says on its own page that the pad is not there.
+
 ## [0.9.20]
 
 - **A place of the map as a template:** "Use sector as template" and "Use cluster as template" on the map make a new cluster from an existing one, at a free place you click. Sky, sunlight,

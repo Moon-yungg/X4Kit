@@ -247,7 +247,12 @@ const split = (changes: Changes): { ops: MissionOp[]; values: Changes } => {
   return { ops: ops ? (JSON.parse(ops.text) as MissionOp[]) : [], values };
 };
 function leftOf(doc: string, state: Changes, sent: Changes, base: Changes): Changes {
-  if (parseMissionDoc(doc) === null) return leftValues(state, sent, base, false);
+  if (parseMissionDoc(doc) === null) {
+    const left = leftValues(state, sent, base, false);
+    // (what changes in a sector from above is told by its places before the save: said again it would be done twice)
+    if (sent.places) delete left.places;
+    return left;
+  }
   // a mission's steps: the operations after the sent ones. Values sent beside them went into the list since (withOperation)
   const was = split(sent), now = split(state);
   if (JSON.stringify(now.ops.slice(0, was.ops.length)) !== JSON.stringify(was.ops)) return state;

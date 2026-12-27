@@ -81,7 +81,7 @@ function usePoints(macro: string, wanted: boolean) {
   useEffect(() => {
     if (!wanted) return setMod(null);
     let live = true;
-    request<Record<string, string>>("pad.points", { macro }).then((p) => live && (forgetSaved(doc), setMod(Object.fromEntries(wayKeys.map((k) => [k, textValue(p[k])])))), fail);
+    request<Record<string, string> | null>("pad.points", { macro }).then((p) => live && (forgetSaved(doc), setMod(p && Object.fromEntries(wayKeys.map((k) => [k, textValue(p[k])])))), fail);
     return () => {
       live = false;
     };

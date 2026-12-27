@@ -485,6 +485,7 @@ TEST(entity_ship_gets_landing_pads) {
     CHECK(std::ranges::any_of(page, [](auto& c) { return c.kind == "padpoints" && c.id == "area_macro"; }) && std::ranges::none_of(page, [](auto& c) { return c.kind.empty(); }));
     w.save(w.store().edit_pad("area_macro", {}));
     CHECK(pads("ship_b").rows[0]["line"].text.empty() && w.store().pad_points("area_macro").empty());
+    CHECK(w.store().has_pad("area_macro") && !w.store().has_pad("of_another_mod_macro"));
     auto hall = [&](const char* line, const char* leave, const char* path) {
         w.save(w.store().edit_pad("hall_macro", {line, leave, path}));
         const auto p = w.store().pad_points("hall_macro");
@@ -792,13 +793,29 @@ TEST(resource_areas_of_a_sector) {
     auto placed = [&](const char* region) { return w.store().document("maps/xu_ep2_universe/clusters.xml")->select_nodes(("//connection[@ref='regions'][macro/properties/region/@ref='" + std::string(region) + "']").c_str()).size(); };
     CHECK(x4::resources_without_field(w.store()).size() == 1 && placed("p1_40km_ice_field") == 0);
     w.save(x4::settle_fields(w.store(), sector));  // (a mod made before X4Kit knew)
-    CHECK(x4::resources_without_field(w.store()).empty() && placed("p1_40km_ice_field") == 1);
+    CHECK(x4::resources_without_field(w.store()).empty() && placed("p1_40km_ice_field") == 3);  // (a large area: three)
     w.save(x4::settle_fields(w.store(), sector));  // (once more: no second one)
-    CHECK_EQ(placed("p1_40km_ice_field"), std::size_t(1));
+    CHECK_EQ(placed("p1_40km_ice_field"), std::size_t(3));
     v = areas();
     v.rows.push_back({{"ware", val("hydrogen")}});
     w.save(w.store().edit(kind("sector"), sector, {{"resourceareas", v}}, 49));
-    CHECK(placed("p1_40km_ice_field") == 1 && placed("p1_40km_hydrogen_field") == 1);
+    CHECK(placed("p1_40km_ice_field") == 3 && placed("p1_40km_hydrogen_field") == 1);
+    // how far the two nearest fields are apart
+    auto apart = [&] {
+        const auto d = w.store().document("maps/xu_ep2_universe/clusters.xml");
+        const auto all = d->select_nodes("//connection[@ref='regions'][contains(macro/properties/region/@ref, 'p1_40km')]/offset/position");
+        double least = 1e300;
+        for (std::size_t i = 0; i < all.size(); ++i)
+            for (std::size_t j = 0; j < i; ++j)
+                least = std::min(least, std::hypot(all[i].node().attribute("x").as_double() - all[j].node().attribute("x").as_double(), all[i].node().attribute("z").as_double() - all[j].node().attribute("z").as_double()));
+        return least;
+    };
+    CHECK(apart() >= 30000);
+    // little room: one of each only; more room again: they part
+    w.save(w.store().edit(kind("sector"), sector, {{"bounds_x", val("8000")}, {"bounds_z", val("8000")}}, 49));
+    CHECK(placed("p1_40km_ice_field") == 1 && placed("p1_40km_hydrogen_field") == 1 && apart() < 30000);
+    w.save(w.store().edit(kind("sector"), sector, {{"bounds_x", val("200000")}, {"bounds_z", val("200000")}}, 49));
+    CHECK(placed("p1_40km_ice_field") == 3 && placed("p1_40km_hydrogen_field") == 1 && apart() >= 30000);
     auto at = [&] { return w.store().document("maps/xu_ep2_universe/clusters.xml")->select_node("//connection[@ref='regions'][macro/properties/region/@ref='p1_40km_hydrogen_field']/offset/position/@x").attribute().as_double(); };
     const auto before = at();
     w.save(w.store().edit(kind("sector"), sector, {{"bounds_x", val("10000")}, {"bounds_z", val("10000")}, {"centre_x", val("500000")}}, 49));  // where the areas may lie
@@ -808,6 +825,36 @@ TEST(resource_areas_of_a_sector) {
     w.save(w.store().edit(kind("sector"), sector, {{"resourceareas", v}}, 49));
     CHECK(placed("p1_40km_ice_field") == 0 && placed("p1_40km_hydrogen_field") == 1);
     for (auto& c : w.store().project_changes(49)) CHECK_EQ(c.kind, std::string("sector"));
+    // placed by hand: moved and added ones stay, whatever happens to the resources
+    auto plan = [&] { return x4::sector_plan(w.store(), sector, 49); };
+    auto own = [&] {
+        std::vector<x4::FieldPlace> out;
+        for (auto& f : plan().fields)
+            if (f.own) out.push_back({f.id, {}, f.x, f.y, f.z});
+        return out;
+    };
+    CHECK(plan().automatic && own().size() == 1 && !plan().ready.empty());
+    auto places = own();
+    places[0].x = 12000, places[0].y = -3000, places[0].z = 34000;
+    places.push_back({{}, "p1_40km_ice_field", -50000, 0, 0});
+    w.save(x4::arrange_fields(w.store(), sector, places));
+    CHECK(!plan().automatic && own().size() == 2);
+    auto moved = own()[0];
+    CHECK(moved.x == 12000 && moved.y == -3000 && moved.z == 34000);
+    v.rows.push_back({{"ware", val("ice")}, {"size", val("sphere_huge")}});
+    w.save(w.store().edit(kind("sector"), sector, {{"resourceareas", v}}, 49));
+    CHECK_EQ(own().size(), std::size_t(2));  // (its ice lies in the one placed by hand)
+    CHECK(own()[0].x == 12000);
+    CHECK_THROWS(x4::arrange_fields(w.store(), sector, {{"nobody", {}, 0, 0, 0}}));
+    CHECK_THROWS(x4::arrange_fields(w.store(), sector, {{moved.id, {}, 9e6, 0, 0}}));
+    CHECK_THROWS(x4::arrange_fields(w.store(), sector, {{{}, "no_such_field", 0, 0, 0}}));
+    CHECK_THROWS(x4::arrange_fields(w.store(), sector, {moved, moved}));
+    for (auto& f : plan().fields)
+        if (!f.own) CHECK_THROWS(x4::arrange_fields(w.store(), sector, {{f.id, {}, 0, 0, 0}}));  // the game's
+    w.save(x4::arrange_fields_anew(w.store(), sector));
+    CHECK(plan().automatic && placed("p1_40km_ice_field") == 4 && placed("p1_40km_hydrogen_field") == 1);
+    w.save(x4::arrange_fields(w.store(), sector, {}));
+    CHECK(own().empty());
     // taken back: nothing is left of it
     w.save(w.store().edit(kind("sector"), sector, {{"resourceareas", {}}}, 49));
     CHECK(w.store().project_changes(49).empty());
@@ -1349,6 +1396,56 @@ TEST(map_regions_and_the_games_gates) {
     w.save(w.store().put_back(kind("gate"), "Gate"));
     CHECK(w.store().read(kind("gate"), "Gate", 49).has_value());
     CHECK(!std::filesystem::exists(w.root / "mod/maps/xu_ep2_universe/galaxy.xml"));
+}
+
+TEST(map_gates_and_stations_of_a_sector_by_hand) {
+    World w;
+    w.put("mod/libraries/god.xml", "<diff><add sel='/god/stations'><station id='near' race='argon' owner='argon' type='factory'><quotas><quota galaxy='9'/></quotas><location class='zone' macro='zone_a_macro'/>"
+                                   "<position x='5' y='1' z='6' yaw='90'/><station><select faction='argon' tags='[wharf]'/></station></station></add></diff>");
+    w.reload();
+    const std::string sector = "Cluster_01_Sector001_macro";
+    auto spots = [&] {
+        std::vector<x4::SpotPlace> out;
+        for (auto& s : x4::sector_plan(w.store(), sector, 49).spots) out.push_back({s.kind, s.id, {}, s.x, s.y, s.z});
+        return out;
+    };
+    auto all = spots();
+    CHECK_EQ(all.size(), std::size_t(2));  // ('a' has no fixed place)
+    CHECK_EQ(all[0].id, std::string("z/g"));
+    const auto plan = x4::sector_plan(w.store(), sector, 49);
+    CHECK(plan.loose == 1 && plan.designs.size() == 1 && plan.designs[0].type == "wharf" && plan.spots[0].link == "Gate" && !plan.spots[0].own && plan.spots[1].own);
+    all[0].x = 1000, all[0].y = 50, all[0].z = -2000;
+    all[1].x = 70;
+    all.push_back({"station", "", "near", 300, 0, 400});
+    w.save(x4::arrange_spots(w.store(), sector, all));
+    all = spots();
+    CHECK_EQ(all.size(), std::size_t(3));
+    CHECK(all[0].x == 1000 && all[0].y == 50 && all[0].z == -2000);
+    CHECK(all[1].x == 70 && all[1].z == 6 && all[2].x == 300 && all[2].z == 400);
+    CHECK(x4::sector_plan(w.store(), sector, 49).spots[0].moved);
+    const auto god = w.store().document("libraries/god.xml");
+    const auto made = god->select_node("//station[@id!='near' and station/select/@tags='[wharf]']").node();
+    CHECK(made && std::string(made.child("location").attribute("matchextension").value()) == "false" && made.child("position").attribute("yaw").empty());
+    CHECK_EQ(std::string(made.child("quotas").child("quota").attribute("galaxy").value()), std::string("1"));
+    // back to the game's place, and the stations out
+    all[0].x = all[0].y = all[0].z = 0;
+    all.resize(1);
+    w.save(x4::arrange_spots(w.store(), sector, all));
+    CHECK_EQ(spots().size(), std::size_t(1));
+    CHECK(!x4::sector_plan(w.store(), sector, 49).spots[0].moved);
+    CHECK_THROWS(x4::arrange_spots(w.store(), sector, {{"gate", "z/none", {}, 0, 0, 0}}));
+    CHECK_THROWS(x4::arrange_spots(w.store(), sector, {all[0], all[0]}));
+    CHECK_THROWS(x4::arrange_spots(w.store(), sector, {all[0], {"station", "", "a", 0, 0, 0}}));
+    CHECK_THROWS(x4::arrange_spots(w.store(), sector, {{"gate", all[0].id, {}, 9e8, 0, 0}}));
+    CHECK_THROWS(x4::arrange_spots(w.store(), sector, {all[0], {"gate", "", "Cluster_02_Sector001_macro", 5, 0, 5}}));  // (joined already)
+    // the connection goes, and a new one is built at a place of one's own
+    w.save(x4::arrange_spots(w.store(), sector, {}));
+    CHECK(!w.store().read(kind("gate"), "Gate", 49));
+    all = spots();
+    all.push_back({"gate", "", "Cluster_02_Sector001_macro", 90000, 700, -5000});
+    w.save(x4::arrange_spots(w.store(), sector, all));
+    const auto built = x4::sector_plan(w.store(), sector, 49).spots.back();
+    CHECK(built.own && !built.link.empty() && built.x == 90000 && built.y == 700 && built.z == -5000);
 }
 
 TEST(entity_names_no_longer_used_go) {

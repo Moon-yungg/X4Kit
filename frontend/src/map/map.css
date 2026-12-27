@@ -6,6 +6,12 @@
   --map-step-3: #58bf5c;
   --map-step-4: #e8d13c;
   --map-step-5: #ff7a33;
+  --field-rock: #b08d64;
+  --field-ice: #7cc7e8;
+  --field-hydrogen: #5b7be0;
+  --field-helium: #c9a63a;
+  --field-methane: #58a86b;
+  --field-rawscrap: #a37bb8;
 }
 .map-page { display: flex; flex-direction: column; height: 100%; background: var(--pane); }
 .map-page .ui-combo { flex: 0 0 160px; width: 160px; min-width: 160px; }
@@ -59,3 +65,31 @@
 .map-side .clash { flex: none; margin-bottom: var(--space-12); }
 .map-take { display: flex; flex-direction: column; gap: var(--space-8); margin: var(--space-12) 0; }
 .map-warning { color: var(--warning); }
+/* a sector from above */
+.plan { display: flex; gap: var(--space-12); height: min(600px, 66vh); }
+.plan-box { flex: 1; min-width: 0; position: relative; overflow: hidden; background: var(--view); border-radius: var(--radius-card); cursor: grab; touch-action: none; user-select: none; }
+.plan-box:active { cursor: grabbing; }
+.plan-box svg { position: absolute; inset: 0; display: block; }
+.plan-side { width: 230px; flex: none; overflow: auto; display: flex; flex-direction: column; gap: var(--space-8); }
+.plan-add { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4); }
+.plan-add-field { grid-column: 1 / -1; display: grid; }
+.plan-whole { position: absolute; top: var(--space-8); right: var(--space-8); }
+.plan-ring { fill: none; stroke: var(--border); stroke-width: 1px; pointer-events: none; }
+.plan-ring circle { vector-effect: non-scaling-stroke; }
+path.plan-ring { stroke: var(--text-dim); vector-effect: non-scaling-stroke; }
+.plan-box text { font-size: var(--font-12); text-anchor: middle; stroke: none; fill: var(--text); pointer-events: none; }
+.plan-ring text { fill: var(--text-disabled); }
+.plan-bounds { fill: none; stroke: var(--text-dim); stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; pointer-events: stroke; }
+.plan-field circle { fill: currentColor; fill-opacity: 0.18; stroke: currentColor; stroke-opacity: 0.5; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.plan-field polyline { fill: none; stroke: currentColor; stroke-opacity: 0.18; stroke-linecap: round; stroke-linejoin: round; }
+.plan-field-own { cursor: move; }
+.plan-field-own circle { fill-opacity: 0.4; stroke-opacity: 1; stroke-dasharray: none; }
+.plan-field-own polyline { stroke-opacity: 0.5; }
+.plan-field-selected circle { stroke: var(--text); stroke-width: 2.5px; }
+.plan-field-selected polyline { stroke-opacity: 0.8; }
+.plan-spot { cursor: move; }
+.plan-spot .plan-grip { fill: transparent; stroke: none; }
+.plan-spot-selected .plan-grip { stroke: var(--text); stroke-width: 2px; }
+.plan-gate .plan-dot { fill: var(--accent); }
+.plan-highway circle { fill: none; stroke: var(--accent); stroke-width: 2px; }
+.plan-station rect { fill: var(--text-dim); }

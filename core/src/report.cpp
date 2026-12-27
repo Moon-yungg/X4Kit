@@ -698,7 +698,8 @@ std::vector<Finding> find_gaps(const EntityStore& store, int lang, const Scripts
         }
         if (kind->id == "sector")
             if (auto it = bare.find(normalize_path(change.id)); it != bare.end())
-                tell(true, {L("Ships find nothing to mine here: the sector has no asteroid or gas field for its resources. \u201cAdd the missing fields\u201d on the map puts that right."), {}}, L("Resources"));
+                tell(true, std::none_of(it->second.begin(), it->second.end(), [](auto& w) { return has_ready_field(w); }) ? Message{L("Ships find nothing to mine here: the resources have no asteroid or gas field."), {}} :
+                           Message{L("Ships find nothing to mine here: the sector has no asteroid or gas field for its resources. \u201cAdd the missing fields\u201d on the map puts that right."), {}}, L("Resources"));
         if (kind->id == "ship") try {
             if (store.turrets_without_officer(*kind, change.id))
                 tell(true, {L("Its turrets never fire: ships of this size have no defence officer to give them targets. Move one of its turrets a little and save: X4Kit then adds the officer."), {}}, L("Places for equipment"));

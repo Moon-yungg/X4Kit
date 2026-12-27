@@ -3,6 +3,7 @@
 #include <cmath>
 #include <set>
 
+#include "map.h"
 #include "models.h"
 #include "x4/error.h"
 #include "x4/map_edit.h"
@@ -129,6 +130,7 @@ std::vector<x4::EntityChange> changes_from(const json& item) {
     std::vector<x4::EntityChange> out;
     const auto base = item.value("base", json::object());
     for (auto& [key, v] : item.value("changes", json::object()).items()) {
+        if (key == "places" && item.value("kind", std::string()) == "sector") continue;  // (places_from)
         out.push_back({key, value_from(v), {}});
         if (base.is_object() && base.contains(key) && base[key].contains("rows")) out.back().base = value_from(base[key]);
     }
@@ -145,6 +147,14 @@ json summary_json(const x4::EntitySummary& s) {
     if (!s.macro.empty()) j["macro"] = s.macro;
     if (!s.kind.empty()) j["kind"] = s.kind;
     return j;
+}
+
+// a sector's page saves what it changed in the view from above along with the values: no field, as it stands in other files
+json places_from(const json& item) {
+    const auto changes = item.value("changes", json::object());
+    if (item.value("kind", std::string()) != "sector" || !changes.contains("places")) return nullptr;
+    const auto places = json::parse(changes["places"].value("text", std::string()), nullptr, false);
+    return places.is_object() ? places : json(nullptr);
 }
 
 const x4::EntityKind& kind_of(const json& params) {
@@ -171,6 +181,8 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
     const int lang = params.value("lang", x4::kEnglish);
     if (method == "pad.points" || method == "pad.save") {  // of a landing pad, for all ships that have it
         const auto pad = params.value("macro", std::string());
+        // null: a tab may still show a pad of the mod that was open before
+        if (method == "pad.points" && !store.has_pad(pad)) return nullptr;
         auto p = store.pad_points(pad);
         if (method == "pad.points") return {{"line", p.line}, {"leave", p.leave}, {"path", p.path}};
         const auto changes = params.value("changes", json::object());
@@ -225,12 +237,17 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
     }
     if (method == "entity.saveMany") {
         std::vector<x4::EntityEdit> edits;
+        std::vector<std::pair<std::string, json>> places;
         for (auto& item : params.value("items", json::array())) {
             x4::EntityEdit e{&kind_of(item), item.value("id", std::string()), {}};
             e.changes = changes_from(item);
-            edits.push_back(std::move(e));
+            if (auto p = places_from(item); !p.is_null()) places.emplace_back(e.id, std::move(p));
+            if (!e.changes.empty()) edits.push_back(std::move(e));
         }
-        return edits.empty() ? json::array() : write(store.edit(edits, lang));
+        if (edits.empty() && places.empty()) return json::array();
+        auto files = edits.empty() ? x4::EditedFiles{} : store.edit(edits, lang);
+        for (auto& [sector, p] : places) files = arrange_sector(store, sector, p, std::move(files));
+        return write(files);
     }
     if (method == "entity.research") {
         // the research tree in one answer: what each needs, costs and opens (the wares whose blueprint asks for it)
@@ -336,6 +353,7 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
     if (method == "entity.save" || method == "entity.preview") {
         const auto changes = changes_from(params);
         auto files = changes.empty() ? x4::EditedFiles{} : store.edit(kind, id, changes, lang);
+        if (auto p = places_from(params); !p.is_null()) files = arrange_sector(store, id, p, std::move(files));
         if (method == "entity.save") return write(files);
         // per file: what the mod already changes of this entity, and what this save adds or takes out
         json out = json::array();

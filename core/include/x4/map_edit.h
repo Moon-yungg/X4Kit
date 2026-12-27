@@ -5,6 +5,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "x4/entity.h"
@@ -75,8 +76,66 @@ MapEdit add_region(const EntityStore& store, std::string_view sector, std::strin
 // one the game says "Could not place resource area" and ships find nothing to mine. docs/MAP.md "Resources need a field"
 // The project's sectors with wares that have none: sector macro -> wares, lower case both
 std::map<std::string, std::vector<std::string>> resources_without_field(const EntityStore& store);
-// Places what is missing for a sector and takes out what it placed for wares that are gone. `start`: files edited already, for one write
+// whether settle_fields knows a field for it (Kha'ak scrap has none that fits everywhere)
+bool has_ready_field(std::string_view ware);
+// Places what is missing for a sector, more fields for wider areas; takes out what it placed for wares that are gone, and spreads what lies on
+// each other once the bounds leave room. `start`: files edited already, for one write
 EditedFiles settle_fields(const EntityStore& store, std::string_view sector, EditedFiles start = {});
+// A sector from above, for placing its fields by hand: metres from its middle. docs/MAP.md "Placing fields by hand"
+struct SectorPlan {
+    struct Field {
+        std::string id, region;         // the cluster's connection; region_definitions.xml
+        std::vector<std::string> wares;
+        double x = 0, y = 0, z = 0;
+        double radius = 0;              // of a tube: how thick it is
+        std::vector<std::pair<double, double>> way;  // a tube's, from the field's place
+        bool own = false;               // the project placed it: it may be moved and taken out
+    };
+    struct Spot {
+        std::string kind, id, name, owner;  // gate | highway: where it leads; station: its type, owner a faction. A gate's id: "<zone>/<gate>", as its path ends
+        double x = 0, y = 0, z = 0;
+        std::string link;               // a gate: the galaxy's connection that joins it; empty: none does
+        bool own = false;               // the project brought it
+        bool moved = false;             // by the project, from:
+        double was_x = 0, was_y = 0, was_z = 0;
+    };
+    struct Design {                     // a station of the game to make another like it
+        std::string station, owner, type;  // god.xml; type: the first of the tags its design is chosen by
+    };
+    struct Ready {
+        std::string region;
+        std::vector<std::string> wares;
+        double radius = 0;
+    };
+    std::string cluster, cluster_name;  // its macro
+    std::vector<std::pair<std::string, std::string>> planets;  // of the cluster: part, name
+    std::vector<Field> fields;
+    std::vector<Spot> spots;            // stations without a fixed place are not among them
+    std::vector<Ready> ready;           // the game's fields that fit everywhere
+    std::vector<Design> designs;        // one for each faction and type
+    int loose = 0;                      // stations the game finds a place for
+    double x = 0, z = 0, wide = 0, deep = 0;  // where the sector lets its resource areas lie; 0: anywhere
+    double reach = 0;                   // so far out a field still belongs to this sector
+    bool automatic = false;             // X4Kit placed some, and still minds them
+};
+SectorPlan sector_plan(const EntityStore& store, std::string_view sector, int lang);
+struct FieldPlace {
+    std::string id, region;             // id: empty for a new one
+    double x = 0, y = 0, z = 0;
+};
+// All of the project's fields in the sector, as they are to be: what is not in the list goes. From then on settle_fields leaves them where they are
+// (`start`: files edited already, for one write; fields only these have are left alone)
+EditedFiles arrange_fields(const EntityStore& store, std::string_view sector, const std::vector<FieldPlace>& fields, EditedFiles start = {});
+// All gates and stations with a fixed place, the game's too, as they are to be: what is not in the list goes (a gate with its other end, a
+// station from god.xml). They count when a new game begins
+struct SpotPlace {
+    std::string kind, id;               // gate | station; id: empty for a new one
+    std::string what;                   // of a new one: the sector a gate leads to, SectorPlan::Design::station
+    double x = 0, y = 0, z = 0;
+};
+EditedFiles arrange_spots(const EntityStore& store, std::string_view sector, const std::vector<SpotPlace>& spots, EditedFiles start = {});
+// takes out the project's fields and lets settle_fields place them again
+EditedFiles arrange_fields_anew(const EntityStore& store, std::string_view sector);
 // gives one place of a region a definition of its own, so that changing it leaves the other places alone
 MapEdit own_region(const EntityStore& store, std::string_view cluster, std::string_view connection, int lang);
 EditedFiles remove_region(const EntityStore& store, std::string_view cluster, std::string_view connection);

@@ -12,6 +12,7 @@ import type { Point } from "./hex";
 export interface Sector {
   own: boolean;  // the open mod added it
   noField?: boolean;  // resources the mod gave it have no asteroid or gas field: nothing can be mined
+  canAddFields?: boolean;  // the game has a ready field for one of them
   macro: string; name: string; x: number; z: number; sunlight: number; economy: number; security: number;
   owner: string; stations: { id: string; owner: string; type: string }[]; resources: { ware: string; yield: string; region: string; connection: string; speed: string; amount: number }[];
 }
@@ -31,8 +32,8 @@ export interface Placed { sector: Sector; cluster: Cluster; at: Point; radius: n
 // sunlight, economy and security as the forms and reports show them: 1 in the file is 100 %
 export const showShare = (n: number) => `${showNumber(n * 100)} %`;
 
-const types: Record<string, string> = { factory: "Factory", tradingstation: "Trading station", defence: "Defence station", shipyard: "Shipyard", wharf: "Wharf", piratebase: "Pirate base" };
-const stationType = (type: string) => t(types[type] ?? "Station");
+const types: Record<string, string> = { factory: "Factory", tradingstation: "Trading station", tradestation: "Trading station", equipmentdock: "Equipment dock", defence: "Defence station", shipyard: "Shipyard", wharf: "Wharf", piratebase: "Pirate base" };
+export const stationType = (type: string) => t(types[type] ?? "Station");
 
 export function SectorSide({ placed, galaxy, find, owner, wareName, yieldName, onShow, building, onGate, onNoGate, onRegion, onNoRegion, onOwnRegion, onFields, onSector, onCopy, onRemove, onDelete, onSky }: {
   placed: Placed;
@@ -111,7 +112,7 @@ export function SectorSide({ placed, galaxy, find, owner, wareName, yieldName, o
       ))}
       {s.noField && <>
         <p className="map-note map-warning">{t("Ships find nothing to mine here: the resources have no asteroid or gas field.")}</p>
-        <Button icon={Glyph.Add} className="map-add" data-fields onClick={onFields}>{t("Add the missing fields")}</Button>
+        {s.canAddFields && <Button icon={Glyph.Add} className="map-add" data-fields onClick={onFields}>{t("Add the missing fields")}</Button>}
       </>}
       {galaxy.regions
         ? <Button variant="quiet" icon={Glyph.Add} className="map-add" onClick={onRegion}>{t("Add resources")}</Button>
