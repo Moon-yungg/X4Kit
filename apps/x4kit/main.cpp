@@ -898,7 +898,7 @@ int cmd_shapes(const Args& a) {
         if (several && !s.count) continue;
         std::cout << (several ? named(mod) + ": " : "") << s.count << " collision shapes: " << s.v9.size() << " for X4 9.00, " << s.v8.size() << " for 8.00, "
                   << s.count - s.v9.size() - s.v8.size() << " neither\n";
-        for (auto& name : s.v8) std::cout << "  8.00  " << name << (s.unused.contains(name) ? "  (left over: no part uses it)" : "") << "\n";
+        for (auto& name : s.v8) std::cout << "  8.00  " << name << (s.unused.contains(name) ? "  (never opened: no part that can be hit uses it)" : "") << "\n";
         const auto used = s.v8.size() - s.unused.size();
         old += used, with_old += used > 0, left += s.unused.size();
     } catch (const std::exception& e) {  // (one that cannot be read must not hide the others)
@@ -907,7 +907,7 @@ int cmd_shapes(const Args& a) {
     }
     if (several) std::cout << mods.size() << " mods, " << with_old << " of them with " << old << " shapes for 8.00 in use\n";
     if (old) std::cout << "X4 9.00 can crash on shapes for 8.00\n";
-    if (left) std::cout << left << " shapes for 8.00 are left over: no part has their name, so the game never opens them\n";
+    if (left) std::cout << left << " shapes for 8.00 do no harm: no part that can be hit uses them, so the game never opens them\n";
     return 0;
 }
 

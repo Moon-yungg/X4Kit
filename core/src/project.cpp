@@ -332,21 +332,36 @@ std::string geometry_of(std::string_view path) {
     return p;
 }
 
-// Which of these shapes nothing asks for: the game opens <geometry>/<part>-hull.jcs for a part of a component. Only where a component
+// Which of these shapes nothing asks for: the game opens <geometry>/<part>-hull.jcs for a part of a component, and for what it becomes
+// as a wreck (<part wreck="...">). Not for a part that nothing can hit (its place is tagged "nocollision") nor for one that takes its
+// shape from elsewhere (<part ref="...">): docs/formats/jcs.md. Only where a component
 // of this mod has the geometry (else it may be another mod's); a <part> any patch adds counts for all, since its component may be anywhere
 std::set<std::string> unused_shapes(const std::vector<std::string>& shapes, const std::vector<std::function<std::string()>>& xml) {
     std::map<std::string, std::set<std::string>> parts;  // geometry -> its parts
     std::set<std::string> added, out;
+    auto collect = [](const pugi::xml_node& in, std::set<std::string>& names) {
+        for (auto& n : in.select_nodes(".//part")) {
+            const auto part = n.node();
+            auto place = part.parent();
+            while (place && std::string_view(place.name()) != "connection") place = place.parent();
+            const std::string tags = std::string(" ") + place.attribute("tags").value() + " ";
+            if (part.attribute("ref") || tags.contains(" nocollision ")) continue;
+            for (auto* key : {"name", "wreck"})
+                if (*part.attribute(key).value()) names.insert(normalize_path(part.attribute(key).value()));
+        }
+    };
     for (auto& read : xml) try {
         const auto text = read();
-        if (!text.contains("<part") && !text.contains("geometry")) continue;
+        if (!text.contains("<part") && !text.contains("geometry") && !text.contains("wreck")) continue;
         const auto doc = parse_xml(std::string_view(text), "xml");
-        if (is_diff_document(*doc))
-            for (auto& n : doc->select_nodes("//part/@name")) added.insert(normalize_path(n.attribute().value()));
+        if (is_diff_document(*doc)) {
+            collect(*doc, added);
+            for (auto& n : doc->select_nodes("//add[@type='@wreck'] | //replace[contains(@sel, '/@wreck')]")) added.insert(normalize_path(n.node().text().as_string()));
+        }
         for (auto& c : doc->select_nodes("//component[source/@geometry]"))
             for (auto& s : c.node().select_nodes("source/@geometry")) {
                 auto& names = parts[geometry_of(s.attribute().value())];
-                for (auto& n : c.node().select_nodes(".//part/@name")) names.insert(normalize_path(n.attribute().value()));
+                collect(c.node(), names);
             }
     } catch (const std::exception&) {
         return {};  // (what an unreadable file asks for is not known)

@@ -1642,6 +1642,28 @@ TEST(entity_duplicated_ship_turns_its_own_mounts) {
     CHECK(!std::filesystem::exists(w.root / "mod/index/components.xml"));
 }
 
+// changed first and copied then: the copy is a ship of its own, whatever becomes of the original afterwards
+TEST(entity_copy_of_a_changed_ship_keeps_its_places) {
+    World w;
+    add_turrets(w);
+    auto rows = [&](const char* id) { return w.store().read(kind("ship"), id, 44)->values.at("mounts"); };
+    const auto as_in_the_game = rows("ship_a");
+    auto v = turned(w.store(), "ship_a", "con_turret_01", "0 0 90");
+    v.rows.push_back({{"name", val("con_x4kit_weapon_01")}, {"tags", val("weapon small")}, {"group", val("")}, {"x", val("4")}, {"y", val("5")}, {"z", val("6")}, {"turn", val("0 0 0")}});
+    w.save(w.store().edit(kind("ship"), "ship_a", {{"mounts", v}}, 44));
+    w.save(w.store().duplicate(kind("ship"), "ship_a", "ship_b", "Nova II", 44));
+    w.save(w.store().edit(kind("ship"), "ship_a", {{"mounts", as_in_the_game}}, 44));
+    CHECK_EQ(rows("ship_a").rows.size(), as_in_the_game.rows.size());
+    CHECK_EQ(rows("ship_b").rows.size(), as_in_the_game.rows.size() + 1);
+    CHECK_EQ(rows("ship_b").rows[0].at("turn").text, std::string("0 0 90"));
+    w.save(w.store().remove(kind("ship"), "ship_b"));
+    CHECK(w.store().project_changes(44).empty());
+    CHECK(!std::filesystem::exists(w.root / "mod/index/components.xml"));
+    // an unchanged one is copied as before: the copy shares the model file until it is changed
+    w.save(w.store().duplicate(kind("ship"), "ship_a", "ship_c", "Nova III", 44));
+    CHECK(!std::filesystem::exists(w.root / "mod/assets/ship_c.xml"));
+}
+
 TEST(entity_weapon_firing_angle) {
     World w;
     add_turrets(w);
@@ -1737,6 +1759,17 @@ TEST(entity_duplicated_weapon_gets_its_own_projectile) {
     CHECK_EQ(w.store().same_shot(kind("weapon"), "weapon_n", 44).size(), std::size_t(1));
     w.save(w.store().edit(kind("weapon"), "weapon_n", {{"missile_damage", val("400")}}, 44));
     CHECK_EQ(of("weapon_m", "missile_damage"), std::string("400"));
+}
+
+// a changed gun, copied: the copy keeps the projectile as it was then
+TEST(entity_copy_of_a_changed_weapon_keeps_its_projectile) {
+    World w;
+    add_guns(w);
+    auto of = [&](const char* id) { return w.store().read(kind("weapon"), id, 44)->values.at("shot_damage").text; };
+    w.save(w.store().edit(kind("weapon"), "weapon_a", {{"shot_damage", val("99")}}, 44));
+    w.save(w.store().duplicate(kind("weapon"), "weapon_a", "weapon_own", "Mine", 44));
+    w.save(w.store().edit(kind("weapon"), "weapon_a", {{"shot_damage", val("10")}}, 44));
+    CHECK_EQ(of("weapon_a") + " " + of("weapon_own"), std::string("10 99"));
 }
 
 TEST(entity_a_store_takes_over_what_a_save_did_not_touch) {

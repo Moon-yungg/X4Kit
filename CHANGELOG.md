@@ -3,6 +3,12 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.19]
+
+- **Copying a ship you changed first:** new or moved places and landing pads now belong to the copy, too. Until now it shared them with the original and lost them once you reset
+  that one. The same for a weapon's projectile. The order no longer matters: change then copy, or copy then change. Thanks to Newton.
+- Command line: `shapes` counts the shape of a wreck as in use, and no longer those of parts that nothing can hit or that take their shape from another model. Thanks to Torsten.
+
 ## [0.9.18]
 
 - **Skies of your own:** the new category "Skies" under "Universe" shows the sky of every cluster in 3D, seen from the middle as in the game or from outside. Change it as it is, for the

@@ -53,7 +53,8 @@ name is back, the entity is gone) is taken out with the same save.
 
 Duplicating a ship, a module or a piece of equipment gives the copy a macro file of its own
 (`<mod>/<the original's folder>/<new id>_macro.xml`, named in `index/macros.xml`), so its values are its own. The model
-(component) stays shared; its picture in the menus is the original's, by an entry in `icons.xml`. Removing the copy takes both out again; so do its name and its picture. The
+(component) stays shared, unless the project itself changed it (places, landing pads, or a gun's projectile): then the copy gets both as they
+are now in files of its own at once, or resetting the original would take the copy's places away, too. Its picture in the menus is the original's, by an entry in `icons.xml`. Removing the copy takes both out again; so do its name and its picture. The
 mod's own files are written whole, not as patches.
 
 A ware's name stands in its macro as well: all 1181 wares of the game with a macro name both alike (the description

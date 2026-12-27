@@ -263,6 +263,19 @@ TEST(collision_shapes_for_the_version_a_build_is_for) {
     CHECK(x4::mod_shapes(f.root / "out2/my_mod").unused.contains("assets/a-hull.jcs"));
     f.put("src/my_mod/assets/more.xml", "<diff><add sel='//parts'><part name='A'/></add></diff>");
     CHECK(x4::mod_shapes(mod).unused.empty());
+    // the shape of a wreck is asked for by the part it was; one that nothing can hit, or that is another component's, asks for none
+    auto unused = [&](const std::string& connection, const char* more = "<diff/>") {
+        f.put("src/my_mod/assets/s.xml", "<components><component name='s'><source geometry='extensions\\my_mod\\assets'/><connections>" + connection + "</connections></component></components>");
+        f.put("src/my_mod/assets/more.xml", more);
+        return x4::mod_shapes(mod).unused.size();
+    };
+    CHECK_EQ(unused("<connection tags='part'><parts><part name='b' wreck='A'/></parts></connection>"), std::size_t(0));
+    CHECK_EQ(unused("<connection tags='part nocollision'><parts><part name='b' wreck='a'/><part name='a'/></parts></connection>"), std::size_t(1));
+    CHECK_EQ(unused("<connection tags='part nocollision_x'><parts><part name='a'/></parts></connection>"), std::size_t(0));
+    CHECK_EQ(unused("<connection tags='part'><parts><part name='a' ref='other.a'/></parts></connection>"), std::size_t(1));
+    CHECK_EQ(unused("<connection tags='nocollision'><parts><part name='a'/></parts></connection><connection><parts><part name='A'/></parts></connection>"), std::size_t(0));
+    CHECK_EQ(unused("", "<diff><add sel='//part' type='@wreck'>A</add></diff>"), std::size_t(0));
+    CHECK_EQ(unused("", "<diff><add sel='//connections'><connection tags='nocollision'><parts><part name='A'/></parts></connection></add></diff>"), std::size_t(1));
     CHECK_EQ(x4::convert_shapes(mod, 900), std::size_t(1));
     CHECK(f.get("src/my_mod/assets/a-hull.jcs") == now_text);
     CHECK_EQ(x4::project_shapes(mod, 900).other.size(), std::size_t(0));

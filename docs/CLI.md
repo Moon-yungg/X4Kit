@@ -300,7 +300,7 @@ your own mod out while authoring it).
 | `check <dir>` | apply the project on top of the game and the active extensions, report per file and every overlap with another extension |
 | `unpack <packed> <dir>` | the source form of a packed extension: every file of its `ext_` catalogs at its path, `subst_` files under `subst/`, loose files as they are; a later catalog wins as in the game. `pack` builds it again |
 | `pack <dir> <out> [--zip] [--for 8.00\|9.00]` | build `<out>/<id>/`: content.xml, ext_01 and subst_01 catalogs, loose UI files; `--zip`: one ZIP file of it to hand on; `--for`: collision shapes as that X4 reads them (formats/jcs.md) |
-| `shapes <dir> [--for 8.00\|9.00]` | for which X4 the collision shapes of a mod are, a project or an installed mod with catalogs, and the names of those for 8.00; for a folder of mods (the game's `extensions`) of each. One that no part of the mod's components has the name of is marked as left over: the game never opens it. `--for` writes a project's anew for that one; a packed mod is unpacked first |
+| `shapes <dir> [--for 8.00\|9.00]` | for which X4 the collision shapes of a mod are, a project or an installed mod with catalogs, and the names of those for 8.00; for a folder of mods (the game's `extensions`) of each. One that no part of the mod's components that can be hit asks for is marked: the game never opens it (parts tagged `nocollision` or with a `ref` ask for none, a part's `wreck` does). `--for` writes a project's anew for that one; a packed mod is unpacked first |
 | `install <built> --to <folder>` | copy a pack output into an extensions folder; replaces only a folder X4Kit installed |
 | `uninstall <id> --from <folder>` | remove an extension X4Kit installed there (pack's marker), nothing else |
 

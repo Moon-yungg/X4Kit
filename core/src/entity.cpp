@@ -2875,6 +2875,14 @@ EditedFiles EntityStore::duplicate(const EntityKind& kind, std::string_view from
     std::string value = path.substr(0, path.size() - 4);  // (index values are written with backslashes, without .xml)
     std::replace(value.begin(), value.end(), '/', '\\');
     entry.append_attribute("value").set_value(value.c_str());
+    // An original the project itself changed: the copy takes model and projectile as they are now, in files of its own. Shared, it
+    // would lose its places once the original's are taken back, while its loadouts still name them
+    auto ours = [&](const std::string& file) {
+        const auto* vf = game_->find(file);
+        return vf && !own_file(file) && std::any_of(vf->patches.begin(), vf->patches.end(), [&](auto& p) { return p.owner == project_; });
+    };
+    if (has_component_fields(kind) && ours(component_path(element)) && !is_own_ware(element.child("component").attribute("ref").value())) component_to_edit(files, path, new_macro);
+    if (has_fields_in(kind, 3) && ours(shot_path(element, nullptr))) shot_to_edit(files, path, new_macro);
     // menus show a macro by the picture of its name ("ship_*", "module_*", "upgrade_*"): the copy borrows the original's
     if (const auto prefix = picture_prefix(kind); !prefix.empty() && exists("libraries/icons.xml")) {
         auto icons = document("libraries/icons.xml");

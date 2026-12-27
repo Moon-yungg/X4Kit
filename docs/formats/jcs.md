@@ -13,6 +13,12 @@ Physics 5.0.0** (MIT, pinned in `scripts/setup_deps.py`), whose files are 8.00's
   file of the game goes to 8.00's layout and back unchanged. A few files are still in 8.00's layout, among them 20 of the Timelines DLC (start menu,
   one room, two landmarks): **data**: no `<part>` of the components with that geometry has their name, so the game never asks for them. They say
   nothing about old shapes being safe. `shapes` marks such leftovers of any mod (`ModShapes::unused`).
+- **Which shapes the game opens**, for each `<part>` of a component:
+  - its `name` and its `wreck="..."`, both in lower case: **code** (`884c50` takes the two and opens `-mesh` and `-hull` of each through
+    `f52790`); **data**: 402 of the 403 `wreck` names under `assets/units` have a shape.
+  - not of a part whose connection is tagged `nocollision`: **code** leaves such parts out where a body is put together (`c1760`; the flag is
+    set in `889dd0`), and a user's log of a running game shows 0 of 840 opened. **Data**: 3324 of them have a shape all the same.
+  - not under its own name for `<part ref="...">`: that log shows 0 of 33 opened. **Data**: none of the game's 3859 has one.
 
 What follows was counted in 8.00.
 
