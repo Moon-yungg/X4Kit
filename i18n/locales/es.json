@@ -4625,7 +4625,6 @@
   "How clearly the pattern shows, from 0 %, not at all, to 100 %, in full. Empty: 100 %.": "Con qué claridad se ve el patrón, de 0 %, nada, a 100 %, del todo. Vacío: 100 %.",
   "100 % is the edge of the sector's core around gates and highways; more allows places farther out. Empty: the game's setting, 130 %.": "100 % es el borde del núcleo del sector, alrededor de puertas y autopistas; más permite lugares más alejados. Vacío: el ajuste del juego, 130 %.",
   "Mirror": "Simetría",
-  "What you move or turn here happens on the other side of the ship too, mirrored.": "Lo que muevas o gires aquí ocurre también, reflejado, en el otro lado de la nave.",
   "This cluster is not on the map of the main game.": "Este cúmulo no está en el mapa del juego principal.",
   "%1 is off the map. “My mod” puts it back with its gates and stations.": "%1 ya no está en el mapa. «Mi mod» lo devuelve con sus puertas y estaciones.",
   "Game starts that begin here": "Inicios de juego que empiezan aquí",
@@ -4933,5 +4932,8 @@
   "East to west": "De este a oeste",
   "North to south": "De norte a sur",
   "How far it reaches in this direction from one side to the other.": "Cuánto se extiende en esta dirección de un lado al otro.",
-  "How far it reaches from its middle, or from its path if it follows one.": "Hasta dónde llega desde su centro, o desde su trayecto si sigue uno."
+  "How far it reaches from its middle, or from its path if it follows one.": "Hasta dónde llega desde su centro, o desde su trayecto si sigue uno.",
+  "taken out": "quitado",
+  "What you move, turn or remove here happens on the other side of the ship too, mirrored.": "Lo que muevas, gires o quites aquí ocurre también, reflejado, al otro lado de la nave.",
+  "A ship needs a place for an engine: without one it cannot fly.": "Una nave necesita un lugar para un motor: sin él no puede volar."
 }

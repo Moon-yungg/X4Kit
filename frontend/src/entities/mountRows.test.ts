@@ -1,8 +1,8 @@
 import { describe, expect, it, test } from "vitest";
 import { byLabel, gunOf, slotLabels, type Slots } from "../equipment";
-import { alignedWith, groupsFor, grouped, likePlaces, mountKind, offersFor, oversized, partnerOf, placed, placedTogether, placesAt, sizesFor, tagsFor, takes, taking } from "./mountRows";
+import { alignedWith, broughtBack, canGo, goneRows, groupsFor, grouped, likePlaces, mountKind, offersFor, oversized, partnerOf, placed, placedTogether, placesAt, sizesFor, tagsFor, takes, taking, without } from "./mountRows";
 import { readAngles, rotate, rotationOf, standingOn } from "../angles";
-import type { Row } from "./model";
+import { textValue, type Row } from "./model";
 
 const row = (name: string, tags: string, x: string, y = "2", z = "30"): Row => ({ name: { text: name }, tags: { text: tags }, x: { text: x }, y: { text: y }, z: { text: z } });
 
@@ -182,4 +182,17 @@ describe("several places at once", () => {
     expect(next.map((r) => r.x.text)).toEqual(["11", "-11", "12", "-12", "0", "5", "-8"]);
     expect(likePlaces(own, own[0])).toHaveLength(7);
   });
+});
+
+test("the game's places go with their twin and come back in the game's order", () => {
+  const row = (name: string, tags: string, x: number): Row => ({ name: textValue(name), tags: textValue(tags), x: textValue(String(x)), y: textValue("0"), z: textValue("5") });
+  const game = [row("a", "turret medium", -4), row("e", "engine medium", 0), row("b", "turret medium", 4)], own = row("con_x4kit_c", "turret medium", 9);
+  const left = without([...game, own], game[0], true);
+  expect(left.map((r) => r.name.text)).toEqual(["e", "con_x4kit_c"]);
+  expect(goneRows(left, game).map((r) => r.name.text)).toEqual(["a", "b"]);
+  expect(broughtBack(left, game, game[2], false).map((r) => r.name.text)).toEqual(["e", "b", "con_x4kit_c"]);
+  expect(broughtBack(left, game, game[2], true)).toEqual([...game, own]);
+  expect(goneRows(left, undefined)).toEqual([]);
+  expect(canGo(game[1], game, true)).toBe(false);
+  expect(canGo(game[0], game, true)).toBe(true);
 });

@@ -3,6 +3,14 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.24]
+
+- **Weapon places, shields, engines and landing pads of the game's ships can be removed:** the bin beside each place takes it out, with its twin on the other side while "Mirror" is on, and it stays in the list to be put back.
+  Places for equipment go for all variants of the hull, landing pads for this ship only. The last engine stays.
+  Where a pad fills an opening of the hull (Behemoth), the opening shows once it is gone. Not tried in the running game yet.
+- **Fixed: a mod's own ship that another active mod patches could not be opened** ("no such file (or only patches for it)"), neither its page nor with `entity ship <id>` or `entity --audit`.
+- `entity --audit --all` names every example, not six a line.
+
 ## [0.9.23]
 
 - **Every page checked against the game:** each field against all values the game, its DLCs and a large mod have in it, and one or two pages of every kind by eye. What did not fit is fixed:

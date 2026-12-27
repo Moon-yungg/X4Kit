@@ -125,6 +125,8 @@ component. `EntityStore::pads_of` makes one document of both files, `edit_pads` 
   of the project uses any more leaves the component.
 - What can lie there: the dock areas some ship has and the mod's own (MODELS.md, "Landing pads"; `x4::load_pads`, host `model.pads`, `x4kit-cli model --pads`), never a station's.
 - With the first pad of a size the page also gives the ship a hangar of that size; with the last one it goes again.
+- The game's pads can be taken out as well, of this ship alone: what hangs there leaves its macro, the place stays in the hull its variants
+  share, and brought back the pad stands where that is by then. The hangar stays; the page says so when no pad of its size is left.
 - S ships: while one of the project has an own pad, `EntityStore::settle_docking` keeps `class.ship_s` in the destinations of the orders
   `DockAt` and `DockAndWait` (formats/docking.md). "My mod" does not list those two patches by themselves.
 - **Ways in and out** (`padRows.ts`, `Pads.tsx`): `line` (approach point, "todock"), `leave` (departure point, "launchpos") and `path` (the
@@ -166,9 +168,16 @@ where that is nearer (`frontend/src/firingRange.ts`: distances to the ship, look
 the top; the percentage is the free share of the solid angle. Not covered: that the pivot itself moves a little as the gun
 turns.
 
+**Places taken out.** The game's own places go for all variants of the hull and come back in the game's order, so nothing is left in the patch. A list
+says it by leaving out a row its `EntityChange::base` has; without a base (command line, `mcp`), a row's cell `"gone": "1"` says it, and a row that is
+merely missing changes nothing. 115 of the 3,590 places hold more than themselves (a turret's hatch, hull that others hang on): these stay as
+`con_x4kitgone_<name>` without tags and group. The same goes for a copy's places, where only the page's own list knows what they were.
+**Code** (9.00): where a loadout names a place the ship has not, `a2a980` writes a line into the log and those that ask skip the entry; the game's
+own loadouts and starts do it 37 times. A ship without engines is another matter ("has no engines!"): `edit` refuses to take the last. **Not tried in the game.**
+
 **New places.** `Field::own_rows` ("con_x4kit_") names the rows of `mounts` that are X4Kit's own: they are added at the end of
 `<connections>`, every column of them can be changed, and one that a change leaves out goes. The game's own places neither
-come, go nor get other tags. The page (`frontend/src/entities/mountRows.ts`) takes a click on the hull, stands the place on
+get other tags; `Field::can_go` lets them be taken out (below). The page (`frontend/src/entities/mountRows.ts`) takes a click on the hull, stands the place on
 the surface, and decides what the file needs:
 
 - `tags` say what fits. They come from the nearest place of the same kind and size, without what is about that place alone

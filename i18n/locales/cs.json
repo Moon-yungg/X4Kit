@@ -4625,7 +4625,6 @@
   "How clearly the pattern shows, from 0 %, not at all, to 100 %, in full. Empty: 100 %.": "Jak zřetelně je vzor vidět, od 0 %, vůbec, do 100 %, naplno. Prázdné: 100 %.",
   "100 % is the edge of the sector's core around gates and highways; more allows places farther out. Empty: the game's setting, 130 %.": "100 % je okraj jádra sektoru kolem bran a dálnic; více dovoluje místa dál od středu. Prázdné: nastavení hry, 130 %.",
   "Mirror": "Zrcadlit",
-  "What you move or turn here happens on the other side of the ship too, mirrored.": "Co tady posunete nebo otočíte, stane se zrcadlově i na druhé straně lodi.",
   "This cluster is not on the map of the main game.": "Tento klastr není na mapě hlavní hry.",
   "%1 is off the map. “My mod” puts it back with its gates and stations.": "%1 je pryč z mapy. „Můj mod“ ho vrátí i s bránami a stanicemi.",
   "Game starts that begin here": "Začátky hry, které začínají zde",
@@ -4933,5 +4932,8 @@
   "East to west": "Od východu na západ",
   "North to south": "Od severu na jih",
   "How far it reaches in this direction from one side to the other.": "Jak daleko sahá v tomto směru od jednoho okraje k druhému.",
-  "How far it reaches from its middle, or from its path if it follows one.": "Jak daleko sahá od svého středu nebo od své trasy, pokud nějakou sleduje."
+  "How far it reaches from its middle, or from its path if it follows one.": "Jak daleko sahá od svého středu nebo od své trasy, pokud nějakou sleduje.",
+  "taken out": "odebráno",
+  "What you move, turn or remove here happens on the other side of the ship too, mirrored.": "Co tu posuneš, otočíš nebo odebereš, stane se zrcadlově i na druhé straně lodi.",
+  "A ship needs a place for an engine: without one it cannot fly.": "Loď potřebuje místo pro motor: bez něj nemůže létat."
 }

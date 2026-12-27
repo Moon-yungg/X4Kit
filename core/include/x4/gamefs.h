@@ -177,6 +177,9 @@ public:
     // any spelling; normalized here. Also by the path an extension's index may give a file of its own that lies at
     // another's or the base game's path (`second_`)
     const VirtualFile* find(std::string_view path) const;
+    // whether there is an XML file to open by this path. `find` also answers where only patches are: the game without a project still has the ones
+    // other mods bring for the project's own files
+    bool opens(std::string_view path) const;
     std::vector<std::uint8_t> read(const FileRef& f) const;
 
     // the document the game sees at `path`: its base with every extension's patch applied in load order

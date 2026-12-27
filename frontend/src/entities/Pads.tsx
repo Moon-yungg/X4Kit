@@ -6,8 +6,8 @@ import { Glyph, glyph } from "../icons";
 import type { ModelScene } from "../modelScene";
 import { Button, Checkbox, cx, formatDecimal, IconButton, Picker, Select, Skeleton } from "../ui";
 import { FoldHead, useFold } from "./Fold";
-import { AngleFields, SpotFields } from "./Mounts";
-import { partnerOf, placed, type Point } from "./mountRows";
+import { AngleFields, GoneRow, SpotFields } from "./Mounts";
+import { broughtBack, goneRows, partnerOf, placed, without, type Point } from "./mountRows";
 import { sameValue, textValue, type Row, type Value } from "./model";
 import { baysOf, canPoint, forAll, hasOwnWays, hasSize, isOwnPad, kNewHangar, keyParts, lookOf, movedTo, padAt, padsAt, padsFor, padSizes, pointAdded, pointRemoved, slotOf, spacesOf, waysOf, withPath, withPathOf, withWays, type Pad, type PadSize, type PointKey, type Ways } from "./padRows";
 import { useViewState } from "../services/viewState";
@@ -187,9 +187,11 @@ export function Pads({ state: p, scene, onAdd }: { state: PadState; scene: Model
     t("All variants of the ship with the same hull share the spots of its own pads."),
     docks.small && t("The game's orders for docking leave out ships this small as a destination. X4Kit adds them to those orders in your mod.")].filter(Boolean).join("\n\n");
   const sizes = padSizes.filter((s) => padsFor(s, pads).length);
+  // each keeps its number, whichever of the game's is taken out
+  const game = docks.game?.rows, taken = goneRows(rows, game), all = [...(game ?? []).map((g) => rows.find((r) => nameOf(r) === nameOf(g)) ?? g), ...rows.filter((r) => !gameRow(r))];
   return (
     <div className="mounts" data-pads>
-      <FoldHead id="pads" title={t("Landing pads")} count={rows.length} changed={rows.some(changed)} open={open} help={help} onOpen={(to) => {
+      <FoldHead id="pads" title={t("Landing pads")} count={rows.length} changed={taken.length > 0 || rows.some(changed)} open={open} help={help} onOpen={(to) => {
         if (!to) p.setSelected(""), p.setAdding(null);
         setUnfolded(to);
       }}>
@@ -210,13 +212,15 @@ export function Pads({ state: p, scene, onAdd }: { state: PadState; scene: Model
           const { value, game } = docks.hangars[s], has = hasSize(rows, s, pads);
           if (has && !value.text && rows.some((r) => isOwnPad(r) && baysOf(padAt(r, pads), s)))
             return <Hint key={s} data-no-hangar={s}><span>{t("There is no hangar for %1 ships: they can only stay on the pads.", sizeName(s))}</span><Button onClick={() => docks.onChange(docks.value, { [s]: textValue(kNewHangar[s]) })}>{t("Add a hangar")}</Button></Hint>;
-          if (!has && value.text && game && !game.text) return <Hint key={s} data-no-pad={s}>{t("There is a hangar for %1 ships but no pad of that size, so none can get in.", sizeName(s))}</Hint>;
+          if (!has && value.text && game && (!game.text || hasSize(docks.game?.rows ?? [], s, pads))) return <Hint key={s} data-no-pad={s}>{t("There is a hangar for %1 ships but no pad of that size, so none can get in.", sizeName(s))}</Hint>;
           if (has && value.text && game && !game.text) return <p key={s} className="form-note" data-hangar={s}>{t("Hangar: %1 × %2", Number(value.text) === 0 ? "∞" : value.text, sizeName(s))}</p>;
           return null;
         })}
         <div className="mounts-lists">
-          {rows.map((r, i) => {
-            const name = nameOf(r), on = p.selected === name, pad = padAt(r, pads), high = reach.get(name) ?? 0;
+          {all.map((r, i) => {
+            const name = nameOf(r);
+            if (taken.includes(r)) return <GoneRow key={name} name={name} label={`${t("Landing pad")} ${i + 1}`} onBack={() => p.put(broughtBack(rows, game ?? [], r, both))} />;
+            const on = p.selected === name, pad = padAt(r, pads), high = reach.get(name) ?? 0;
             const toggle = () => p.setSelected(on ? "" : name);
             return (
               <div key={name} data-mount={name}>
@@ -229,17 +233,18 @@ export function Pads({ state: p, scene, onAdd }: { state: PadState; scene: Model
                   {high > kRises && <span className="ui-glyph mount-oversized" aria-hidden>{glyph(Glyph.Warning)}</span>}
                   {pad && !pad.seen && <span className="form-note" data-unseen title={t("This pad has no shape of its own, in the game neither: it belongs into an opening of the hull. In the 3D view of the ship a frame shows where ships stand.")}>{t("Invisible")}</span>}
                   <span className="form-note">{pad ? (pad.own ? `${inside(pad)}, ${padTitle(pad)}` : inside(pad)) : r.macro?.text}</span>
-                  {isOwnPad(r) && <IconButton icon={Glyph.Delete} label={t("Remove this place")} disabled={!pads.length} onClick={(e) => {
-                    e.stopPropagation();
-                    p.put(rows.filter((x) => x !== r));
-                    if (on) p.setSelected("");
-                  }} />}
                   {changed(r) && !isOwnPad(r) && <IconButton icon={Glyph.Reset} label={t("As in the game")} onClick={(e) => {
                     e.stopPropagation();
                     // (moved together, back together: the twin is the one it has in the game)
                     const g = gameRow(r)!, other = both ? partnerOf(g, docks.game?.rows ?? []) : undefined, back = new Set([nameOf(r), other && nameOf(other)]);
                     p.put(rows.map((x) => (back.has(nameOf(x)) ? gameRow(x) ?? x : x)));
                   }} />}
+                  <IconButton icon={Glyph.Delete} label={t("Remove this place")} disabled={!pads.length} onClick={(e) => {
+                    e.stopPropagation();
+                    const left = without(rows, r, both);
+                    p.put(left);
+                    if (p.selected && !left.some((x) => nameOf(x) === p.selected)) p.setSelected("");
+                  }} />
                 </div>
                 {high > kRises && (
                   <Hint data-inside><span>{t("The ship reaches %1 m into the space where others land.", formatDecimal(Math.round(high * 10) / 10))}</span>

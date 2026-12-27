@@ -236,6 +236,8 @@
 .pad-sign { display: inline-block; width: 20px; color: var(--text-dim); }
 .equipment-pick.pad-pick { width: auto; }
 .mount-changed > span:first-child { color: var(--accent); }
+.mount-gone { cursor: default; color: var(--text-dim); }
+.mount-gone > span:first-child { text-decoration: line-through; }
 .mount-angles { display: flex; flex-wrap: wrap; gap: var(--space-8); padding: var(--space-4) var(--space-8) var(--space-8); }
 .mount-angles label { display: grid; grid-template-columns: var(--angle-field) auto; align-items: center; gap: 0 var(--space-4); }
 .mount-angles label > .form-note { grid-column: 1 / -1; margin: 0; }

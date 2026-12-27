@@ -10,7 +10,7 @@ import { plainText } from "../ui/GameText";
 import { gameLanguage, t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { Button, Checkbox, cx, formatDecimal, IconButton, NumberField, Select, Skeleton } from "../ui";
-import { alignedWith, groupsFor, isOwnPlace, kOwnPlace, grouped, likePlaces, membersOf, mountKind, mountSize, needsGroup, offersFor, oversized, partnerOf, placed, placedTogether, placesAt, sizesFor, takes, taking, type Gear, type MountKind, type Offer, type Point } from "./mountRows";
+import { alignedWith, broughtBack, canGo, goneRows, groupsFor, without, isOwnPlace, kOwnPlace, grouped, likePlaces, membersOf, mountKind, mountSize, needsGroup, offersFor, oversized, partnerOf, placed, placedTogether, placesAt, sizesFor, takes, taking, type Gear, type MountKind, type Offer, type Point } from "./mountRows";
 import { FoldHead, useFold } from "./Fold";
 import { Motions, useMotions } from "./Motions";
 import { addedAt, Pads, usePads, type Docks } from "./Pads";
@@ -102,6 +102,15 @@ function PlaceFields({ row, rows, labels, gear, onTake, onGroup }: { row: Row; r
   );
 }
 
+// a place of the game's that was taken out
+export const GoneRow = ({ name, label, onBack }: { name: string; label: string; onBack: () => void }) => (
+  <div className="ship-point mount-gone" data-gone={name} title={name}>
+    <span>{label}</span>
+    <span className="form-note">{t("taken out")}</span>
+    <IconButton icon={Glyph.Undo} label={t("Put back")} onClick={onBack} />
+  </div>
+);
+
 // a place or a size made for larger ships: said, never forbidden
 const TooLarge = ({ size }: { size: string }) => (
   <span className="mount-oversized" data-oversized title={t("Size %1 is made for larger ships: on this one the model may stand out far. You can add it all the same.", sizeShort(size))}>
@@ -146,10 +155,12 @@ export function ShipView({ id, macro, group, value, game, onChange, play, motion
       live = false;
     };
   }, [macro]);
-  const labels = slotLabels(rows.map((r) => ({ name: nameOf(r), kind: mountKind(r), size: mountSize(r) })));
-  const groups = kinds.map((k) => [k, byLabel(rows.filter((r) => mountKind(r) === k).map((row) => ({ name: nameOf(row), row })), labels)] as const).filter(([, l]) => l.length);
+  const taken = useMemo(() => goneRows(rows, game?.rows), [rows, game]);  // (they keep their names, and the others theirs)
+  const labels = slotLabels([...rows, ...taken].map((r) => ({ name: nameOf(r), kind: mountKind(r), size: mountSize(r) })));
+  const groups = kinds.map((k) => [k, byLabel([...rows, ...taken].filter((r) => mountKind(r) === k).map((row) => ({ name: nameOf(row), row })), labels)] as const).filter(([, l]) => l.length);
   const pads = usePads(id, docks, both);
   const padRows = pads.rows, pad = pads.chosen;
+  const gone = useMemo(() => new Set([...taken, ...goneRows(padRows, docks?.game?.rows)].map((r) => nameOf(r).toLowerCase())), [taken, padRows, docks?.game]);
   const turns = useMemo(() => turnsOf([...rows, ...padRows]), [rows, padRows]);
   const chosen = rows.find((r) => nameOf(r) === selected);
   // the view shows them as they are here, saved or not
@@ -183,8 +194,10 @@ export function ShipView({ id, macro, group, value, game, onChange, play, motion
   const tooLarge = (kind: MountKind | "", size: string) => !!kind && oversized(kind, size, rows, group);
   const possible = kinds.filter((k) => sizesFor(k, rows, gear).length);
   const drop = (r: Row) => {
-    onChange({ ...value, rows: rows.filter((x) => x !== r) });
-    if (selected === nameOf(r)) select("");
+    const left = without(rows, r, both);
+    onChange({ ...value, rows: left });
+    if (selected && !left.some((x) => nameOf(x) === selected)) select("");
+    else setAlso(new Set([...also].filter((n) => left.some((x) => nameOf(x) === n))));
   };
   const held = pad ?? chosen;
   const padLook = useMemo(() => (pad ? padAt(pad, pads.pads) : undefined), [pad, pads.pads]);
@@ -229,7 +242,7 @@ export function ShipView({ id, macro, group, value, game, onChange, play, motion
   };
   return (
     <>
-      <div className="entity-model entity-model-ship"><Suspense fallback={<Skeleton />}><ModelView name={macro} panel={false} mount={mount} turns={turns} play={play} onScene={moving.onScene} onSpot={padSpot ?? onSpot} places={places} pads={onPads} marks={marks} flights={flights} onChoose={choose}
+      <div className="entity-model entity-model-ship"><Suspense fallback={<Skeleton />}><ModelView name={macro} panel={false} mount={mount} turns={turns} gone={gone} play={play} onScene={moving.onScene} onSpot={padSpot ?? onSpot} places={places} pads={onPads} marks={marks} flights={flights} onChoose={choose}
         onPlace={(name, to) => (pointAt(name) ? to.at && pads.put(movedSpot(pointAt(name)![1], to.at)) : isPad(name) ? pads.put(movedPad(name, to)) : onChange({ ...value, rows: gripped(name, to) }))} onDragged={(name, to) => {
           const key = pointAt(name)?.[1], next = key ? (to.at ? movedSpot(key, to.at) : padRows) : isPad(name) ? movedPad(name, to) : null;
           if (next) moving.scene?.setFlights(waysFor(next));  // (the lines go along)
@@ -238,11 +251,11 @@ export function ShipView({ id, macro, group, value, game, onChange, play, motion
       {motions && <Motions {...motions} scene={moving.scene} error={moving.error} />}
       {groups.length > 0 && (
         <div className="mounts">
-          <FoldHead id="mounts" title={t("Places for equipment")} count={groups.reduce((n, [, l]) => n + l.length, 0)} changed={rows.some(changed)} open={shownPlaces} onOpen={(to) => {
+          <FoldHead id="mounts" title={t("Places for equipment")} count={rows.length} changed={taken.length > 0 || rows.some(changed)} open={shownPlaces} onOpen={(to) => {
             if (!to) select(""), setAdding(null);  // (the gizmo of a place nobody sees would stay)
             setUnfolded(to);
           }}>
-            <Checkbox checked={both} onChange={setBoth} label={t("Mirror")} title={t("What you move or turn here happens on the other side of the ship too, mirrored.")} />
+            <Checkbox checked={both} onChange={setBoth} label={t("Mirror")} title={t("What you move, turn or remove here happens on the other side of the ship too, mirrored.")} />
             {!adding && <Button icon={Glyph.Add} data-add-place onClick={() => add("turret")}>{t("Add a place")}</Button>}
           </FoldHead>
           {shownPlaces && <>
@@ -277,6 +290,7 @@ export function ShipView({ id, macro, group, value, game, onChange, play, motion
               <div key={k} className="ship-point-group">
                 <div className="ship-point-kind"><span className="ship-dot" data-kind={k} />{kindLabel(k)}</div>
                 {list.map(({ name, row: r }) => {
+                  if (taken.includes(r)) return <GoneRow key={name} name={name} label={labels.get(name) ?? name} onBack={() => onChange({ ...value, rows: broughtBack(rows, game?.rows ?? [], r, both) })} />;
                   const on = selected === name;
                   const toggle = (e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => (e.ctrlKey || e.metaKey || e.shiftKey ? select(name, true) : select(on ? "" : name));
                   return (
@@ -290,18 +304,16 @@ export function ShipView({ id, macro, group, value, game, onChange, play, motion
                         <span>{labels.get(name)}</span>
                         {isOwnPlace(r) && tooLarge(mountKind(r), mountSize(r)) && <TooLarge size={mountSize(r)} />}
                         <span className="form-note">{shown(r)}</span>
-                        {isOwnPlace(r) && (
-                          <IconButton icon={Glyph.Delete} label={t("Remove this place")} onClick={(e) => {
-                            e.stopPropagation();
-                            drop(r);
-                          }} />
-                        )}
                         {changed(r) && !isOwnPlace(r) && (
                           <IconButton icon={Glyph.Reset} label={t("As in the game")} onClick={(e) => {
                             e.stopPropagation();
                             reset(r);
                           }} />
                         )}
+                        <IconButton icon={Glyph.Delete} label={canGo(r, rows, both) ? t("Remove this place") : t("A ship needs a place for an engine: without one it cannot fly.")} disabled={!canGo(r, rows, both)} onClick={(e) => {
+                          e.stopPropagation();
+                          drop(r);
+                        }} />
                       </div>
                       {on && <AngleFields value={readAngles(r.turn?.text)} onChange={turn} />}
                       {on && <SpotFields at={placeOf(r)} onMove={(at) => onChange({ ...value, rows: placedTogether(rows, r, also, { at }, both) })} />}

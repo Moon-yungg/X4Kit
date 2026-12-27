@@ -4625,7 +4625,6 @@
   "How clearly the pattern shows, from 0 %, not at all, to 100 %, in full. Empty: 100 %.": "Наскільки чітко видно візерунок: від 0 %, зовсім ні, до 100 %, повністю. Порожньо: 100 %.",
   "100 % is the edge of the sector's core around gates and highways; more allows places farther out. Empty: the game's setting, 130 %.": "100 % — край ядра сектора навколо брам і магістралей; більше дозволяє дальші місця. Порожньо: налаштування гри, 130 %.",
   "Mirror": "Дзеркально",
-  "What you move or turn here happens on the other side of the ship too, mirrored.": "Те, що ви тут пересуваєте чи повертаєте, дзеркально повторюється на іншому боці корабля.",
   "This cluster is not on the map of the main game.": "Цього кластера немає на карті основної гри.",
   "%1 is off the map. “My mod” puts it back with its gates and stations.": "%1 прибрано з карти. «Мій мод» поверне його разом із брамами та станціями.",
   "Game starts that begin here": "Ігрові старти, що починаються тут",
@@ -4933,5 +4932,8 @@
   "East to west": "Зі сходу на захід",
   "North to south": "З півночі на південь",
   "How far it reaches in this direction from one side to the other.": "Як далеко простягається в цьому напрямку від краю до краю.",
-  "How far it reaches from its middle, or from its path if it follows one.": "Як далеко він сягає від своєї середини або від своєї траєкторії, якщо йде вздовж неї."
+  "How far it reaches from its middle, or from its path if it follows one.": "Як далеко він сягає від своєї середини або від своєї траєкторії, якщо йде вздовж неї.",
+  "taken out": "прибрано",
+  "What you move, turn or remove here happens on the other side of the ship too, mirrored.": "Усе, що ви тут пересунете, повернете чи приберете, дзеркально станеться й на іншому боці корабля.",
+  "A ship needs a place for an engine: without one it cannot fly.": "Кораблю потрібне місце для двигуна: без нього він не може літати."
 }

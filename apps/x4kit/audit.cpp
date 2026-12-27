@@ -41,6 +41,7 @@ struct Audit {
     const EntityStore& store;
     const x4::GameFs& game;
     const EntityKind& kind;
+    bool all;  // --all: every example, whole
     Findings found;
     std::map<std::string, std::set<std::string>> ids;  // of the kinds referred to
     std::map<const Field*, std::vector<x4::FieldChoice>> choices;
@@ -48,7 +49,8 @@ struct Audit {
     void add(const std::string& field, const std::string& what, const std::string& example) {
         auto& f = found[{field, what}];
         ++f.count;
-        if (f.examples.size() < 6) f.examples.insert(example.substr(0, 70));
+        if (all) f.examples.insert(example);
+        else if (f.examples.size() < 6) f.examples.insert(example.substr(0, 70));
     }
     const std::set<std::string>& of(const std::string& ref) {
         auto [it, fresh] = ids.try_emplace(ref);
@@ -157,7 +159,7 @@ int cmd_audit(const CommandLine& a, const EntityStore& store, const x4::GameFs& 
     std::size_t fields = 0, problems = 0;
     for (auto& k : x4::entity_kinds()) {
         if ((a.pos.size() > 1 && k.id != a.pos[1]) || (a.pos.size() < 2 && k.lookup)) continue;
-        Audit audit{store, game, k, {}, {}, {}};
+        Audit audit{store, game, k, a.has("all"), {}, {}, {}};
         std::vector<std::string> ids;
         for (auto& e : store.list(k, x4::kEnglish)) ids.push_back(e.id);
         const auto step = std::max<std::size_t>(1, ids.size() / sample);

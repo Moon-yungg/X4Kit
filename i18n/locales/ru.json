@@ -4625,7 +4625,6 @@
   "How clearly the pattern shows, from 0 %, not at all, to 100 %, in full. Empty: 100 %.": "Насколько чётко виден узор: от 0 %, совсем не виден, до 100 %, полностью. Пусто: 100 %.",
   "100 % is the edge of the sector's core around gates and highways; more allows places farther out. Empty: the game's setting, 130 %.": "100 % — край ядра сектора вокруг врат и магистралей; больше допускает более далёкие места. Пусто: настройка игры, 130 %.",
   "Mirror": "Зеркально",
-  "What you move or turn here happens on the other side of the ship too, mirrored.": "То, что вы здесь сдвигаете или поворачиваете, зеркально повторяется на другой стороне корабля.",
   "This cluster is not on the map of the main game.": "Этого кластера нет на карте основной игры.",
   "%1 is off the map. “My mod” puts it back with its gates and stations.": "%1 убран с карты. «Мой мод» вернёт его вместе с вратами и станциями.",
   "Game starts that begin here": "Игровые старты, которые начинаются здесь",
@@ -4933,5 +4932,8 @@
   "East to west": "С востока на запад",
   "North to south": "С севера на юг",
   "How far it reaches in this direction from one side to the other.": "Насколько далеко тянется в этом направлении от края до края.",
-  "How far it reaches from its middle, or from its path if it follows one.": "Как далеко он простирается от своей середины или от своей траектории, если идёт вдоль неё."
+  "How far it reaches from its middle, or from its path if it follows one.": "Как далеко он простирается от своей середины или от своей траектории, если идёт вдоль неё.",
+  "taken out": "убрано",
+  "What you move, turn or remove here happens on the other side of the ship too, mirrored.": "Всё, что вы здесь сдвинете, повернёте или уберёте, зеркально произойдёт и на другой стороне корабля.",
+  "A ship needs a place for an engine: without one it cannot fly.": "Кораблю нужно место для двигателя: без него он не может летать."
 }

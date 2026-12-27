@@ -289,7 +289,7 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
         {"mounts", L("Places for equipment"), "mounts", {
             {.key = "mounts", .label = L("Places for equipment"), .type = FieldType::Rows, .path = "connections/connection", .part = 2,
              .help = L("Each place's turn, pitch and roll in degrees, and new places. All variants of the ship with the same hull share them."),
-             .fixed_rows = is_mount, .own_rows = "con_x4kit_",
+             .fixed_rows = is_mount, .own_rows = "con_x4kit_", .can_go = true,
              .columns = {{.key = "name", .label = L("Place"), .path = "@name", .readonly = true},
                          {.key = "tags", .label = L("Tags"), .path = "@tags", .readonly = true},
                          {.key = "group", .label = L("Group"), .path = "@group", .readonly = true},
@@ -300,7 +300,7 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
         {"pads", L("Landing pads"), "mounts", {
             {.key = "pads", .label = L("Landing pads"), .type = FieldType::Rows, .path = "pad", .part = 6,
              .help = L("Where ships land on this one: what lies there, its place, and turn, pitch and roll in degrees."),
-             .fixed_rows = [](const pugi::xml_node& p) { return static_cast<bool>(p.attribute("name")); }, .own_rows = "con_x4kitpad_",
+             .fixed_rows = [](const pugi::xml_node& p) { return static_cast<bool>(p.attribute("name")); }, .own_rows = "con_x4kitpad_", .can_go = true,
              .columns = {{.key = "name", .label = L("Place"), .path = "@name", .readonly = true},
                          {.key = "macro", .label = L("Landing pad"), .path = "@macro", .readonly = true},
                          mount_place("x", L("To the right")), mount_place("y", L("Height")), mount_place("z", L("To the front")),

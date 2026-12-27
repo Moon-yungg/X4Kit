@@ -1019,10 +1019,16 @@ export class ModelScene {
     this.walker?.dispose();
   }
 
+  // places taken out and not saved yet: what hangs there is not shown
+  setGone(gone: ReadonlySet<string>) {
+    this.takenOut = gone;
+  }
+  private takenOut: ReadonlySet<string> = new Set();
+
   show(hidden: ReadonlySet<number>, effects: boolean, wireframe: boolean, grid: boolean, textured: boolean) {
     // (the range asks what is in the way, which costs a look around: only when that changed)
     for (const [id, { part, mesh }] of this.meshes) {
-      const on = !hidden.has(id);
+      const on = !hidden.has(id) && !(part.slot && this.takenOut.has(part.slot.split("/")[0].toLowerCase()));
       if (on === mesh.visible) continue;
       mesh.visible = on;
       this.stale ||= !startsHidden(part);  // (light and stand-ins are in nobody's way)

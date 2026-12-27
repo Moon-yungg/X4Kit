@@ -428,11 +428,28 @@ TEST(entity_ship_gets_landing_pads) {
     const auto hung = w.store().document("assets/units/macros/ship_a_macro.xml");
     CHECK_EQ(std::string(hung->select_node("//connection[@ref='con_x4kitpad_a_01']/macro/@connection").attribute().value()), std::string("root"));
 
-    // a pad of the game's moves and cannot go
+    // a pad of the game's moves
     auto moved = pads("ship_b");
     moved.rows[0]["y"].text = "4";
     w.save(w.store().edit(kind("ship"), "ship_b", {{"pads", moved}}, 44));
     CHECK_EQ(pads("ship_b").rows.at(0)["y"].text, std::string("4"));
+
+    // ... and goes: from this ship alone, its place stays; it comes back where its variants have it, and without a trace of itself
+    const auto pad_there = pads("ship_b");
+    const auto changes_then = w.store().project_changes(44).size();
+    auto no_pad = pad_there;
+    no_pad.rows.clear();
+    w.save(w.store().edit(kind("ship"), "ship_b", {{"pads", no_pad}}, 44));  // (a list that names none, without a base, says nothing)
+    CHECK_EQ(pads("ship_b").rows.size(), std::size_t(1));
+    w.save(w.store().edit(kind("ship"), "ship_b", {{"pads", no_pad, pad_there}}, 44));
+    CHECK(pads("ship_b").rows.empty() && pads("ship_a").rows.size() == 1);
+    bool told_gone = false;
+    for (auto& c : w.store().project_changes(44)) told_gone |= c.id == "ship_b" && c.after.starts_with("- ");
+    CHECK(told_gone);
+    w.save(w.store().edit(kind("ship"), "ship_b", {{"pads", w.store().read(kind("ship"), "ship_b", 44)->game_values["pads"], no_pad}}, 44));
+    CHECK_EQ(pads("ship_b").rows.size(), std::size_t(1));
+    CHECK_EQ(pads("ship_b").rows.at(0)["y"].text, std::string("4"));
+    CHECK_EQ(w.store().project_changes(44).size(), changes_then);
 
     // another approach: a copy of the pad for this ship, or of its bay for all ships with it
     CHECK_EQ(list[0].bays[0].from[1] + list[0].bays[0].leave[1], 50.0f);
@@ -1891,7 +1908,7 @@ TEST(entity_ship_gets_new_places) {
     v.rows.pop_back();
     CHECK_EQ(save("ship_a", v), std::size_t(0));
     CHECK_EQ(rows("ship_a").rows.size(), std::size_t(2));
-    // the game's own neither go nor get other words; nor does anything else pass for a place
+    // the game's own go only where that is said, and get no other words; nor does anything else pass for a place
     v.rows.pop_back();
     save("ship_a", v);
     CHECK_EQ(rows("ship_a").rows.size(), std::size_t(2));
@@ -1908,6 +1925,69 @@ TEST(entity_ship_gets_new_places) {
     save("ship_b", with("ship_b", "con_x4kit_weapon_01", "weapon small", ""));
     CHECK_EQ(rows("ship_b").rows.size(), std::size_t(3));
     CHECK_EQ(rows("ship_a").rows.size(), std::size_t(2));
+}
+
+// The game's places can be taken out, for all variants of the hull, and come back as they were
+TEST(entity_ship_loses_places_of_the_game) {
+    World w;
+    add_turrets(w);
+    auto rows = [&](const char* ship) { return w.store().read(kind("ship"), ship, 44)->values.at("mounts"); };
+    auto names = [&](const char* ship) {
+        std::string out;
+        for (auto& r : rows(ship).rows) out += r.at("name").text + " ";
+        return out;
+    };
+    auto save = [&](const char* ship, const x4::EntityValue& v, const std::optional<x4::EntityValue>& from) { return w.save(w.store().edit(kind("ship"), ship, {{"mounts", v, from}}, 44)); };
+    const auto all = rows("ship_a");
+    for (std::size_t i : {std::size_t(0), std::size_t(1)}) {  // the first and the last: the order comes back, too
+        auto less = all;
+        less.rows.erase(less.rows.begin() + static_cast<std::ptrdiff_t>(i));
+        CHECK_EQ(save("ship_a", less, all), std::size_t(1));
+        CHECK_EQ(names("ship_a"), less.rows[0].at("name").text + " ");
+        const auto c = w.store().project_changes(44);
+        CHECK(c.size() == 1 && c[0].after == "- " + all.rows[i].at("name").text);
+        CHECK_EQ(save("ship_a", all, less), std::size_t(0));
+        CHECK(rows("ship_a") == all && w.store().project_changes(44).empty());
+    }
+    // by a word in the row, for one who sends no base; and all of it goes back with the game's list
+    auto said = all;
+    said.rows[1]["gone"] = val("1");
+    save("ship_a", said, {});
+    CHECK_EQ(names("ship_a"), all.rows[0].at("name").text + " ");
+    CHECK_EQ(save("ship_a", w.store().read(kind("ship"), "ship_a", 44)->game_values.at("mounts"), {}), std::size_t(0));
+    CHECK(rows("ship_a") == all);
+    // a copy's: there is no file of the game to ask, the page's own list brings it back
+    w.save(w.store().duplicate(kind("ship"), "ship_a", "ship_b", "Nova II", 44));
+    const auto copy = rows("ship_b");
+    auto less = copy;
+    less.rows.erase(less.rows.begin());
+    save("ship_b", less, copy);
+    CHECK(names("ship_b") == less.rows[0].at("name").text + " " && rows("ship_a") == all);
+    save("ship_b", copy, less);
+    CHECK(rows("ship_b") == copy);
+}
+
+// Another mod that patches a ship of this one: without the project there is that patch and no file it is for
+TEST(entity_ship_of_the_mod_patched_by_another_opens) {
+    World w;
+    add_turrets(w);
+    w.save(w.store().duplicate(kind("ship"), "ship_a", "ship_b", "Nova II", 44));
+    w.save(w.store().edit(kind("ship"), "ship_b", {{"mounts", turned(w.store(), "ship_b", "con_turret_01", "0 0 90")}}, 44));  // (its component is a file of its own now)
+    const auto before = w.store().read(kind("ship"), "ship_b", 44);
+    w.put("ext/f/content.xml", "<content id='f' enabled='1'/>");
+    w.put("ext/f/" + before->macro_path, "<diff><replace sel='/macros/macro/properties/hull/@max'>7</replace></diff>");
+    w.put("ext/f/" + before->component_path, "<diff><add sel='/components/component' type='@class'>x</add></diff>");
+    w.reload();
+    const auto changes = w.store().project_changes(44).size();
+    const auto now = w.store().read(kind("ship"), "ship_b", 44);
+    CHECK(now && now->values.at("hull").text == "3100" && now->values.at("mounts") == before->values.at("mounts"));  // (the mod's own words)
+    w.save(w.store().edit(kind("ship"), "ship_b", {{"hull", val("5000")}, {"mounts", turned(w.store(), "ship_b", "con_turret_01", "0 0 45")}}, 44));
+    CHECK_EQ(w.store().read(kind("ship"), "ship_b", 44)->values.at("hull").text, std::string("5000"));
+    CHECK_EQ(w.store().project_changes(44).size(), changes);
+    w.save(w.store().duplicate(kind("ship"), "ship_b", "ship_c", "Nova III", 44));
+    CHECK_EQ(w.store().read(kind("ship"), "ship_c", 44)->values.at("hull").text, std::string("5000"));
+    w.save(w.store().remove(kind("ship"), "ship_b"));
+    CHECK(!w.store().read(kind("ship"), "ship_b", 44));
 }
 
 // a small ship has no defence officer of its class, and without one its turrets get no targets
@@ -2881,6 +2961,14 @@ TEST(entity_values_are_read_like_the_game_reads_them) {
         }
     CHECK(sizes >= 1);
     CHECK_EQ(w.save(w.store().edit(job, "odd", same, 44)), std::size_t(0));
+    // a copy, which has nothing of the game's to go back to, keeps the words as well
+    w.save(w.store().duplicate(job, "odd", "odd2", "Odd", 44));
+    const auto file = w.root / "mod/libraries/jobs.xml";
+    auto words = [&] { std::ifstream in(file, std::ios::binary); return std::string((std::istreambuf_iterator<char>(in)), {}); };
+    const auto before = words();
+    CHECK(before.contains("\" 3 \""));
+    w.save(w.store().edit(job, "odd2", same, 44));
+    CHECK(words() == before);
 }
 
 // the list of a choice also offers what a mod brought, called as its own file calls it

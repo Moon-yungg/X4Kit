@@ -97,6 +97,9 @@ struct Field {
     // with fixed_rows: rows whose key starts with this are X4Kit's own (a new place for a turret). They come and go, and all
     // their columns can be changed
     std::string own_rows;
+    // with fixed_rows: the game's rows can be taken out as well, and come back as they were. A list says so by leaving out one its
+    // EntityChange::base has, or, without a base, by a cell "gone" in the row
+    bool can_go = false;
     bool zero_no_limit = false;  // 0 does not mean none: the game does not count then
     bool if_there = false;       // the page leaves it out for an entity whose file has no such place (a small ship's bridge)
     // before a new value is written: puts right what goes with it in `element`, or throws Error when it cannot be there

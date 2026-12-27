@@ -631,6 +631,11 @@ XmlDoc GameFs::patch_document(const FileRef& p, std::string& why) const {
     return nullptr;
 }
 
+bool GameFs::opens(std::string_view path) const {
+    const auto vf = find(path);
+    return (vf && vf->base) || own_file(path);
+}
+
 std::optional<FileRef> GameFs::own_file(std::string_view path) const {
     const std::string p = normalize_path(path);
     if (!p.starts_with("extensions/")) return std::nullopt;

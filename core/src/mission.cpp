@@ -1122,7 +1122,7 @@ MissionSummary MissionStore::summary(const std::string& path, const MissionScan&
 // game's are as they were. Any patch this does not see through counts as a change.
 bool MissionStore::only_new_pages(const std::string& file) const {
     auto vf = game_->find(file);
-    if (!vf || !base_->find(file)) return false;
+    if (!vf || !base_->opens(file)) return false;
     std::set<std::uint32_t> named;
     for (auto& p : vf->patches) {
         if (p.owner != project_) continue;

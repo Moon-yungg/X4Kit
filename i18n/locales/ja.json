@@ -4625,7 +4625,6 @@
   "How clearly the pattern shows, from 0 %, not at all, to 100 %, in full. Empty: 100 %.": "模様がどれだけはっきり見えるかです。0 %ではまったく見えず、100 %では完全に見えます。空の場合：100 %。",
   "100 % is the edge of the sector's core around gates and highways; more allows places farther out. Empty: the game's setting, 130 %.": "100 %は、ゲートとハイウェイを囲む宙域の中心部の端です。大きくすると、より遠い場所も許可されます。空の場合：ゲームの設定、130 %。",
   "Mirror": "ミラー",
-  "What you move or turn here happens on the other side of the ship too, mirrored.": "ここで動かしたり回したりした内容は、船の反対側にも左右対称に反映されます。",
   "This cluster is not on the map of the main game.": "このクラスターは本編のマップにありません。",
   "%1 is off the map. “My mod” puts it back with its gates and stations.": "%1 をマップから外しました。「マイMOD」でゲートとステーションごと元に戻せます。",
   "Game starts that begin here": "ここから始まるゲーム開始",
@@ -4933,5 +4932,8 @@
   "East to west": "東西",
   "North to south": "南北",
   "How far it reaches in this direction from one side to the other.": "この方向に端から端までどれだけ広がるか。",
-  "How far it reaches from its middle, or from its path if it follows one.": "中心からの広がりです。"
+  "How far it reaches from its middle, or from its path if it follows one.": "中心からの広がりです。",
+  "taken out": "取り外し済み",
+  "What you move, turn or remove here happens on the other side of the ship too, mirrored.": "ここで移動・回転・取り外したものは、船の反対側でも左右対称に行われます。",
+  "A ship needs a place for an engine: without one it cannot fly.": "船にはエンジンの取り付け場所が必要です。なければ飛べません。"
 }

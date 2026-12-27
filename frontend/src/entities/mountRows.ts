@@ -30,6 +30,25 @@ export function partnerOf(r: Row, rows: Row[]): Row | undefined {
   return best;
 }
 
+// The game's places that were taken out: none for a copy, whose places the game does not know
+export const goneRows = (rows: Row[], game: Row[] | undefined): Row[] => {
+  const there = new Set(rows.map((r) => r.name?.text));
+  return (game ?? []).filter((g) => !there.has(g.name?.text));
+};
+// a place and, with `both`, the one on the other side
+const withTwin = (r: Row, rows: Row[], both: boolean) => new Set([r, both ? partnerOf(r, rows) : undefined].map((x) => x?.name?.text));
+export function without(rows: Row[], row: Row, both: boolean): Row[] {
+  const go = withTwin(row, rows, both);
+  return rows.filter((r) => !go.has(r.name?.text));
+}
+// back in the game's order, so that nothing is left to save
+export function broughtBack(rows: Row[], game: Row[], row: Row, both: boolean): Row[] {
+  const back = withTwin(row, goneRows(rows, game), both), names = new Set(game.map((g) => g.name?.text));
+  return [...game.flatMap((g) => rows.find((r) => r.name?.text === g.name?.text) ?? (back.has(g.name?.text) ? [g] : [])), ...rows.filter((r) => !names.has(r.name?.text))];
+}
+// a ship flies with one engine at least
+export const canGo = (r: Row, rows: Row[], both: boolean) => mountKind(r) !== "engine" || without(rows, r, both).some((x) => mountKind(x) === "engine");
+
 // --- places of one's own (docs/ENTITIES.md, "New places")
 
 export const kOwnPlace = "con_x4kit_";  // Field::own_rows

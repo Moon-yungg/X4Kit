@@ -68,11 +68,15 @@ def read_key(path):
 
 
 def notes_of(version):
-    """the version's section of CHANGELOG.md, one line per entry, those of a list below it as well"""
+    """the version's section of CHANGELOG.md, one line per entry, those of a list below it as well; the page shows text as it is, so without
+    Markdown's marks"""
     found = re.search(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), re.M | re.S)
     if not found:
         sys.exit(f"CHANGELOG.md says nothing about {version}")
-    return "\n".join(" ".join(e.split()) for e in re.split(r"^ *- ", found[1], flags=re.M) if e.strip())
+    text = found[1]
+    for marked in (r"\*\*(.+?)\*\*", r"`([^`]+)`", r"\[([^\]]+)\]\(https?:[^)]+\)"):
+        text = re.sub(marked, r"\1", text, flags=re.S)
+    return "\n".join(" ".join(e.split()) for e in re.split(r"^ *- ", text, flags=re.M) if e.strip())
 
 
 def upload(api, archive):

@@ -76,6 +76,7 @@ export interface Mount {
 // a place that is not in the game, or not yet (host places_of)
 export interface OwnPlace extends Mount { tags: string; group: string }
 const kNoMarks: readonly OwnPlace[] = [];
+const kNoGone: ReadonlySet<string> = new Set();
 const kNoFlights: readonly Flight[] = [];
 
 const kNoTurns: Turns = new Map();
@@ -101,6 +102,7 @@ export interface ModelViewProps {
   range?: FiringRange | null;  // a gun's own page: how far it turns, with the unsaved changes; `at` comes from the host
   mount?: Mount | null;  // the place of a ship to show: which way it faces, how far its gun turns
   turns?: Turns;  // places turned by unsaved changes (memoized)
+  gone?: ReadonlySet<string>;  // places taken out by them, in lower case (memoized)
   onSpot?: ((at: [number, number, number], normal: [number, number, number]) => void) | null;  // asks for a spot on the hull (memoized)
   places?: readonly OwnPlace[];  // the ship's places of X4Kit's own, saved or not (memoized)
   onPlace?: (name: string, to: { at?: Mount["at"]; turn?: Quat }) => void;  // moved or turned with the grips; without it there are none
@@ -116,7 +118,7 @@ export interface ModelViewProps {
 }
 
 // Stands alone: it asks the host itself, and fills the box it is put in, which has to have a height
-export default function ModelView({ name, path, plan, generation = 0, inside = false, panel = true, pads, equip: given, wearing, range, mount, places, onPlace, onDragged, marks = kNoMarks, flights = kNoFlights, onChoose, play, onScene, onSpot = null, turns = kNoTurns }: ModelViewProps) {
+export default function ModelView({ name, path, plan, generation = 0, inside = false, panel = true, pads, equip: given, wearing, range, mount, gone = kNoGone, places, onPlace, onDragged, marks = kNoMarks, flights = kNoFlights, onChoose, play, onScene, onSpot = null, turns = kNoTurns }: ModelViewProps) {
   // an XML file may define several macros or components: the first unless another is picked
   const [picked, setPicked] = useState("");
   const [info, setInfo] = useState<Info | null>(null);
@@ -256,7 +258,8 @@ export default function ModelView({ name, path, plan, generation = 0, inside = f
       live = false;
     };
   }, [shownView, target, placesKey]);
-  const equipment = slots?.view === view && slots.data.slots.length ? slots.data : null;
+  const found = slots?.view === view && slots.data.slots.length ? slots.data : null;
+  const equipment = useMemo(() => (found && gone.size ? { ...found, slots: found.slots.filter((s) => !gone.has(s.name.toLowerCase())) } : found), [found, gone]);
 
   // a new place shows something at once, or there would be nothing to see of it
   useEffect(() => {
@@ -352,6 +355,7 @@ export default function ModelView({ name, path, plan, generation = 0, inside = f
     if (data && laid.current.key !== data.key) s.floor(data.parts);
     s.setLight(light);
     s.setOwner(paint, worn?.logo ?? "");
+    s.setGone(gone);
     s.show(hidden, effects, wireframe, grid, textured);
     if (data && laid.current.view !== data.view) {
       s.fit(true, data.front);  // the first look frames what is shown
@@ -363,7 +367,7 @@ export default function ModelView({ name, path, plan, generation = 0, inside = f
     s.setMarks(data && !playing ? marks : kNoMarks);
     s.setFlights(data && !playing ? flights : kNoFlights);
     s.setHandle(data && !playing && !onSpot && onPlace && mount ? mount : null);
-  }, [awake, data, triangles, hidden, effects, wireframe, grid, textured, light, worn, paint, turns, aim, playing, onSpot, marks, flights, mount, !onPlace]);
+  }, [awake, data, triangles, hidden, effects, wireframe, grid, textured, light, worn, paint, turns, gone, aim, playing, onSpot, marks, flights, mount, !onPlace]);
   useEffect(() => told.current?.(data ? scene.current : null), [awake, data, triangles]);
   const [painted, setPainted] = useState(1);  // how much of the model has its pictures
   // the shapes are there; their pictures follow, and finer ones when the view is large

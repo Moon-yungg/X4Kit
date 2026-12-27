@@ -4625,7 +4625,6 @@
   "How clearly the pattern shows, from 0 %, not at all, to 100 %, in full. Empty: 100 %.": "Desenin ne kadar belirgin göründüğü; hiç görünmeyen yüzde 0'dan tam görünen yüzde 100'e kadar. Boş: Yüzde 100.",
   "100 % is the edge of the sector's core around gates and highways; more allows places farther out. Empty: the game's setting, 130 %.": "Yüzde 100, sektörün geçitler ve otoyollar çevresindeki çekirdeğinin kenarıdır; fazlası daha dıştaki yerlere izin verir. Boş: oyunun ayarı, yüzde 130.",
   "Mirror": "Aynala",
-  "What you move or turn here happens on the other side of the ship too, mirrored.": "Burada taşıdığınız veya döndürdüğünüz şey, geminin öbür tarafında da aynalanmış olarak uygulanır.",
   "This cluster is not on the map of the main game.": "Bu küme ana oyunun haritasında değil.",
   "%1 is off the map. “My mod” puts it back with its gates and stations.": "%1 haritadan çıkarıldı. “Modum” onu geçitleri ve istasyonlarıyla geri getirir.",
   "Game starts that begin here": "Burada başlayan başlangıçlar",
@@ -4933,5 +4932,8 @@
   "East to west": "Doğudan batıya",
   "North to south": "Kuzeyden güneye",
   "How far it reaches in this direction from one side to the other.": "Bu yönde bir uçtan diğerine ne kadar uzandığı.",
-  "How far it reaches from its middle, or from its path if it follows one.": "Ortasından, bir yolu izliyorsa o yoldan ne kadar uzandığı."
+  "How far it reaches from its middle, or from its path if it follows one.": "Ortasından, bir yolu izliyorsa o yoldan ne kadar uzandığı.",
+  "taken out": "çıkarıldı",
+  "What you move, turn or remove here happens on the other side of the ship too, mirrored.": "Burada taşıdığın, döndürdüğün veya çıkardığın her şey geminin diğer tarafında da aynalanmış olarak olur.",
+  "A ship needs a place for an engine: without one it cannot fly.": "Bir geminin motor için bir yere ihtiyacı vardır: onsuz uçamaz."
 }

@@ -1525,7 +1525,7 @@ void remove_ship(const EntityStore& store, const GameFs& base, const std::filesy
                 if (macro_name != bridge_of(macro).attribute("ref").value()) return;
                 // the one the game has there; a ship of the mod's own: the template's
                 std::string back = like;
-                if (base.find(path)) back = bridge_of(macro_in(*store.document(path, false), ship)).attribute("ref").value();
+                if (base.opens(path)) back = bridge_of(macro_in(*store.document(path, false), ship)).attribute("ref").value();
                 auto b = bridge_of(macro_in(editable_document(files, documents, path), ship));
                 b.attribute("ref").set_value(back.c_str());
                 b.attribute("connection").set_value(bridge_connection(store.game(), store.index(), back).c_str());

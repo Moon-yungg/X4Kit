@@ -4625,7 +4625,6 @@
   "How clearly the pattern shows, from 0 %, not at all, to 100 %, in full. Empty: 100 %.": "圖案顯示的清楚程度，從 0 %（完全不顯示）到 100 %（完全顯示）。留空：100 %。",
   "100 % is the edge of the sector's core around gates and highways; more allows places farther out. Empty: the game's setting, 130 %.": "100 % 是圍繞星門與高速航線的星區核心的邊緣；越大，允許的地點越遠。留空：遊戲的設定，130 %。",
   "Mirror": "鏡像",
-  "What you move or turn here happens on the other side of the ship too, mirrored.": "您在這裡移動或旋轉的內容，會鏡像到飛船的另一側。",
   "This cluster is not on the map of the main game.": "此星團不在主遊戲的地圖上。",
   "%1 is off the map. “My mod” puts it back with its gates and stations.": "%1 已從地圖移除。「我的模組」可將其連同星門和太空站一起恢復。",
   "Game starts that begin here": "從這裡開始的遊戲開局",
@@ -4933,5 +4932,8 @@
   "East to west": "東西向",
   "North to south": "南北向",
   "How far it reaches in this direction from one side to the other.": "在這個方向上從一側到另一側的長度。",
-  "How far it reaches from its middle, or from its path if it follows one.": "它從中心延伸多遠；如果沿路徑分布，則為從路徑延伸多遠。"
+  "How far it reaches from its middle, or from its path if it follows one.": "它從中心延伸多遠；如果沿路徑分布，則為從路徑延伸多遠。",
+  "taken out": "已移除",
+  "What you move, turn or remove here happens on the other side of the ship too, mirrored.": "您在此移動、旋轉或移除的內容，也會鏡像作用於飛船的另一側。",
+  "A ship needs a place for an engine: without one it cannot fly.": "飛船需要一個引擎位置：沒有它就無法飛行。"
 }

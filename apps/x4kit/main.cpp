@@ -100,7 +100,7 @@ macros (index/macros.xml + index/components.xml merged: name -> file; docs/forma
 
 entities (wares, ships, factions ... as forms, docs/ENTITIES.md; --lang N names them, default English 44)
   entity --coverage [kind] [--all]   attributes of the game's rows (and macros) that no form field reaches, by rows
-  entity --audit [kind] [--sample N]   every field against the values the game itself has there and its schemas; saves N entities as they are
+  entity --audit [kind] [--sample N] [--all]   every field against the values the game itself has there and its schemas; saves N entities as they are; --all: every example, not six a line
   entity --kinds                     the kinds and the fields each has: key, name, type with its limits, place in the file, what it does
   entity <kind> [--find <text>]      every entity of a kind: id, name, group; * changed, + added by the project
   entity <kind> --table [<field>,...] [--sort [-]<field>]

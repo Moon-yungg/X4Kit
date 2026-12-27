@@ -154,7 +154,7 @@ struct Soak {
         }
         if (v.rows.empty()) return {};
         const auto at = pick(v.rows.size());
-        if (!f.fixed_rows && pick(3) == 0) return v.rows.erase(v.rows.begin() + static_cast<std::ptrdiff_t>(at)), v;
+        if ((!f.fixed_rows || f.can_go) && pick(3) == 0) return v.rows.erase(v.rows.begin() + static_cast<std::ptrdiff_t>(at)), v;
         for (std::size_t i = 0, n = pick(f.columns.size()); i < f.columns.size(); ++i) {
             const auto& c = f.columns[(i + n) % f.columns.size()];
             if (c.readonly || (c.type != FieldType::Number && c.type != FieldType::Integer)) continue;
@@ -258,7 +258,7 @@ struct Soak {
                 for (int t = 0; t < 20 && f->part < 2 && f->type != FieldType::Rows; ++t) f = fields[pick(fields.size())];
             if (std::any_of(changes.begin(), changes.end(), [&](auto& c) { return c.key == f->key; })) continue;
             if (auto v = another(kind, *f, *d)) {
-                changes.push_back({f->key, *v});
+                changes.push_back({f->key, *v, f->can_go ? std::optional(d->values.at(f->key)) : std::nullopt});
                 what += " " + f->key + "=" + flat(*v).substr(0, 60);
             }
         }
@@ -273,6 +273,7 @@ struct Soak {
         if (!k.there) return problem(kind.id + ": a change makes the entity go", what);
         for (auto& c : changes) {
             const auto f = x4::find_field(kind, c.key);
+            if (f->can_go && store->read(kind, k.id, kLang)->values.at(c.key).rows.size() != c.value.rows.size()) problem(kind.id + "." + c.key + ": a place does not come or go", what);
             if (f->type == FieldType::Rows || f->type == FieldType::Name) continue;
             const auto now = store->read(kind, k.id, kLang)->values.at(c.key);
             if (now.text != c.value.text) problem(kind.id + "." + c.key + ": the change does not arrive", what + "\n    reads " + now.text);
