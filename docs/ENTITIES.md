@@ -271,6 +271,9 @@ and its 39 scenarios, 40 tutorials (11 of them unfinished), the station designer
   clothing and the pilot of a playable start are used by no or one start of the game.
   Clothing and paint theme stand with the player: a start without a ship has them, too. The budget for money counts in
   credits (`customgame.lua`), the others in points.
+- **A new one** without a template (`EntityStore::create`, `EntityKind::blank`) is the game's `custom_creative` less what makes it the template of the game's
+  editor (`tags`, `budget`, `custom`), its description and its known sector. No script names it. Starts need none: the scripts of the game
+  only add to single ones. Not tried in the running game.
 - **A duplicate** is the whole element under a new id, plus:
   - its stations: `god.xml` builds some for one start only (`<quota gamestart="...">`: the trader's factory, the
     scientist's headquarters), and the copy gets a quota of its own (`EntityKind::companions`);

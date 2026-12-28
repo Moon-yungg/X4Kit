@@ -4935,5 +4935,14 @@
   "How far it reaches from its middle, or from its path if it follows one.": "中心からの広がりです。",
   "taken out": "取り外し済み",
   "What you move, turn or remove here happens on the other side of the ship too, mirrored.": "ここで移動・回転・取り外したものは、船の反対側でも左右対称に行われます。",
-  "A ship needs a place for an engine: without one it cannot fly.": "船にはエンジンの取り付け場所が必要です。なければ飛べません。"
+  "A ship needs a place for an engine: without one it cannot fly.": "船にはエンジンの取り付け場所が必要です。なければ飛べません。",
+  "Everything you save goes into this folder:": "保存した内容はすべてこのフォルダーに入ります:",
+  "Work on a copy": "コピーで作業する",
+  "Copies the whole mod into another folder and goes on there. The one you opened stays as it is.": "Mod 全体を別のフォルダーにコピーし、そちらで作業を続けます。開いた元の Mod はそのまま残ります。",
+  "Where should the copy go?": "コピーをどこに置きますか?",
+  "You now work in the copy: %1": "コピーで作業しています: %1",
+  "%1 is there already: choose another folder.": "%1 はすでにあります。別のフォルダーを選んでください。",
+  "New game start": "新しいゲーム開始",
+  "Template": "テンプレート",
+  "Without a template": "テンプレートなし"
 }

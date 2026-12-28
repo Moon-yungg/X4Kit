@@ -49,6 +49,7 @@ export interface Kind {
   area: string;
   glyph: keyof typeof Glyph;
   macro: boolean;
+  canCreate?: boolean;  // a plain new one is possible, without a template
   noCopy?: boolean;  // stands for something made elsewhere (a place on the map): no second one from here
   lookup?: boolean;  // only to name and pick references: no page of its own
   sections: Section[];

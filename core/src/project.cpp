@@ -228,15 +228,17 @@ bool load_after(const std::filesystem::path& project, const std::string& id) {
 static void fill_languages(std::vector<CatalogInput>& files, const std::filesystem::path& folder) {
     const std::string stem = "t/0001-l";
     std::vector<CatalogInput*> languages;
-    CatalogInput* english = nullptr;
+    CatalogInput *english = nullptr, *neutral = nullptr;
     for (auto& f : files) {
         const auto key = normalize_path(f.path);
-        if (key == "t/0001.xml") return;  // the author sees to it
+        if (key == "t/0001.xml") neutral = &f;
         if (!key.starts_with(stem) || !key.ends_with(".xml")) continue;
         languages.push_back(&f);
         if (key == stem + "044.xml") english = &f;
     }
     if (languages.empty()) return;
+    // The author's own file for all is not touched. What stands there and in no file of a language is hidden from that one (GameFs::any_language)
+    if (neutral) english = neutral;
     if (!english) english = languages.front();  // better in another language than not at all
     auto own_pages = [](const pugi::xml_document& doc) {
         std::vector<pugi::xml_node> pages;
@@ -244,9 +246,11 @@ static void fill_languages(std::vector<CatalogInput>& files, const std::filesyst
             for (auto add : doc.document_element().children("add"))
                 if (std::string_view(add.attribute("sel").value()) == "/language")
                     for (auto page : add.children("page")) pages.push_back(page);
+        if (std::string_view(doc.document_element().name()) == "language")
+            for (auto page : doc.document_element().children("page")) pages.push_back(page);
         return pages;
     };
-    const auto source = load_xml_file(english->source);
+    const auto source = neutral ? texts_alone(*load_xml_file(neutral->source)) : load_xml_file(english->source);
     const auto pages = own_pages(*source);
     if (pages.empty()) return;
     std::filesystem::create_directories(folder);
@@ -266,8 +270,12 @@ static void fill_languages(std::vector<CatalogInput>& files, const std::filesyst
             has.emplace(id, page);
             for (auto t : page.children("t")) ids.emplace(id, t.attribute("id").value());
         }
-        if (has.empty()) continue;  // written another way than X4Kit does
-        auto place = has.begin()->second.parent();
+        if (has.empty() && (!neutral || doc->select_node("//add//t"))) continue;  // written another way than X4Kit does
+        auto place = has.empty() ? pugi::xml_node() : has.begin()->second.parent();
+        if (!place) {
+            place = doc->document_element();
+            if (std::string_view(place.name()) == "diff") (place = place.append_child("add")).append_attribute("sel").set_value("/language");
+        }
         bool changed = false;
         for (auto page : pages) {
             const std::string id = page.attribute("id").value();
@@ -284,6 +292,7 @@ static void fill_languages(std::vector<CatalogInput>& files, const std::filesyst
         }
         if (changed) f->source = save(*doc, "l" + std::to_string(f - files.data()) + ".xml", f->source);
     }
+    if (neutral) return;
     pugi::xml_document all;
     auto add = all.append_child("diff").append_child("add");
     add.append_attribute("sel").set_value("/language");
@@ -453,6 +462,23 @@ static bool is_part_of(const std::filesystem::path& folder, const std::filesyste
     for (; at.has_relative_path() && is_inside(at, project) && !std::filesystem::equivalent(at, project, ec); at = at.parent_path())
         if (at.filename().native().starts_with(std::filesystem::path::value_type('.'))) return false;
     return true;
+}
+
+std::filesystem::path copy_project(const std::filesystem::path& project, const std::filesystem::path& parent) {
+    if (!std::filesystem::exists(project / "content.xml")) throw Error(project.string() + " has no content.xml");
+    const auto from = std::filesystem::canonical(project);
+    const auto dest = parent / from.filename();
+    if (is_inside(project, dest) || is_part_of(dest, project)) throw_same_folder(dest);
+    if (std::filesystem::exists(dest)) throw MessageError({L("%1 is there already: choose another folder."), {generic_utf8(dest)}});
+    std::filesystem::create_directories(parent);
+    const Building made(dest);
+    for (auto& f : files_below(from, [](auto& p) { return p.filename() == ".git" || p.filename() == ".svn"; })) {
+        const auto to = made.at / f.lexically_relative(from);
+        std::filesystem::create_directories(to.parent_path());
+        write_file(to, read_bytes(f));  // (a copy would be write-protected when the file is)
+    }
+    replace_folder(made.at, dest);
+    return dest;
 }
 
 PackResult pack_project(const std::filesystem::path& project, const std::filesystem::path& out, int game_version) {

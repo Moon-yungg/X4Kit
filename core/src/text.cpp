@@ -234,6 +234,14 @@ std::vector<int> TextDb::languages(const GameFs& fs) {
     return out;
 }
 
+XmlDoc texts_alone(const pugi::xml_document& file) {
+    auto out = std::make_unique<pugi::xml_document>();
+    out->append_child("language");
+    if (is_diff_document(file)) apply_diff(*out, file.document_element());
+    else append_whole(*out, file);
+    return out;
+}
+
 TextDb TextDb::load(const GameFs& fs, int lang) {
     auto path = path_for(lang);
     if (!fs.find(path)) throw Error("no text file " + path + " for language " + std::to_string(lang));
@@ -241,37 +249,21 @@ TextDb TextDb::load(const GameFs& fs, int lang) {
     TextDb db;
     db.add(*m.doc);
     db.merge_errors_ = m.errors();
-    // An extension without a file for this language has its t/0001.xml read instead: the mods' default language
-    // (fs_exp, the Star Wars mod ship English only so). Its texts fill what the language's files leave out.
-    {
-        // (the game has no t/0001.xml, so each extension's stands at extensions/<dir>/t/0001.xml in its own files)
-        std::set<std::string> has;
-        if (auto* own = fs.find(path)) {
-            if (own->base) has.insert(own->base->owner);
-            for (auto& p : own->patches) has.insert(p.owner);
-        }
+    // (an extension without a file for this language has its t/0001.xml among the patches: GameFs::any_language.) Beside a file for the
+    // language the game reads no t/0001.xml: for the open project what that leaves out is filled in, as its build gets it (fill_languages)
+    if (const auto* own = fs.find(path))
         for (auto& e : fs.load_order()) {
-            if (has.contains(e.id)) continue;
-            auto* neutral = fs.find("extensions/" + normalize_path(e.dir) + "/t/0001.xml");
+            if (!fs.is_project(e.id) || std::none_of(own->patches.begin(), own->patches.end(), [&](auto& p) { return p.owner == e.id && !GameFs::any_language(p); })) continue;
+            const auto* neutral = fs.find("extensions/" + normalize_path(e.dir) + "/t/0001.xml");
             if (!neutral || !neutral->base) continue;
             try {
-                auto bytes = fs.read(*neutral->base);
-                auto doc = parse_xml(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), "t/0001.xml");
-                if (is_diff_document(*doc)) {
-                    // a patch of the language file (the Star Wars mod's is <add sel="/language">): on top of it
-                    auto lang_doc = clone(*m.doc);
-                    apply_diff(*lang_doc, doc->document_element());
-                    db.add(*lang_doc);
-                    continue;
-                }
                 TextDb extra;
-                extra.add(*doc);
+                extra.add(*texts_alone(*parse_xml(fs.read(*neutral->base), "t/0001.xml")));
                 for (auto& [k, v] : extra.texts_) db.texts_.try_emplace(k, v);
                 db.voiced_.insert(extra.voiced_.begin(), extra.voiced_.end());
-            } catch (const Error&) {  // (an unreadable default file only leaves its texts out, as it would in the game)
+            } catch (const Error&) {  // (an unreadable one only leaves its texts out, as it would in the game)
             }
         }
-    }
     if (!db.language_) db.language_ = lang;
     return db;
 }

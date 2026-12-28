@@ -26,7 +26,7 @@ my_mod/
 
 Packing (`x4kit-cli pack my_mod out`) writes `out/my_mod/`: `content.xml`, `ext_01.cat/.dat` (everything else),
 `subst_01.cat/.dat` (from `subst/`, without that prefix), the loose UI files, and a `.x4kit-build` marker. A later pack
-replaces only a folder with that marker. When the project has texts and no `t/0001.xml`, the build gets one with the English
+replaces only a folder with that marker. The texts of a project's own `t/0001.xml` that a language file beside it lacks are put into that one. When the project has texts and no `t/0001.xml`, the build gets one with the English
 texts: the game reads it for every language the mod has no file for, and knows no other fallback ([text.md](formats/text.md)). Every XML file must parse, or nothing is built.
 
 `x4kit-cli pack my_mod out --zip` ("As ZIP" in My mod) writes the same build as `out/my_mod-1.05.zip` (`version="105"`) to hand on:

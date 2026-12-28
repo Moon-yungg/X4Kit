@@ -19,6 +19,7 @@ import { PaintPattern } from "./paint";
 import { RangeWidget } from "./RangeWidget";
 import { ShotWidget } from "./ShotWidget";
 import { TaskSettings } from "./tasks";
+import { sectorOf } from "./sectorOf";
 
 export interface WidgetProps {
   section: Section;
@@ -475,11 +476,6 @@ function PlaceWidget(props: WidgetProps) {
     </>
   );
 }
-// as core/src/entities/universe.cpp sector_of, in the case mapdefaults.xml mostly has
-const sectorOf = (macro: string) => {
-  const m = /cluster_(\w+?)_sector(\d+)_macro$/i.exec(macro);
-  return m ? `Cluster_${m[1]}_Sector${m[2]}_macro` : macro;
-};
 
 export const widgets: Record<string, ComponentType<WidgetProps>> = {
   price: PriceWidget,

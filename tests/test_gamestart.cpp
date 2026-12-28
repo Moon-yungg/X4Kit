@@ -363,3 +363,22 @@ TEST(tasks_and_their_settings) {
     CHECK_EQ(orders[0].params.size(), std::size_t(1));
     CHECK(orders[0].params[0].min == 1 && !orders[0].params[0].max);
 }
+
+// "New" without a template: the plain start of the game's editor, less what makes it the editor's
+TEST(gamestart_new_is_plain) {
+    World w;
+    auto s = w.store();
+    x4::EntityKind kind = start();
+    CHECK_EQ(kind.blank, std::string("custom_creative"));
+    kind.blank = "fight";  // (the test's world has no editor)
+    kind.blank_without = {"@description", "player/inventory", "cutscene", "nothing/here"};
+    w.save(s.create(kind, "mine", "My Start", 44));
+    auto doc = w.store().document("libraries/gamestarts.xml");
+    auto mine = doc->select_node("//gamestart[@id='mine']").node(), fight = doc->select_node("//gamestart[@id='fight']").node();
+    CHECK(mine && !mine.attribute("description") && !mine.child("player").child("inventory") && mine.child("player").child("ship") && !mine.child("cutscene"));
+    CHECK(fight.attribute("description") && fight.child("player").child("inventory"));
+    CHECK_THROWS(w.store().create(kind, "other", "", 44));
+    CHECK_THROWS(w.store().create(kind, "mine", "Again", 44));
+    w.save(w.store().remove(start(), "mine"));
+    CHECK(!w.patched());
+}

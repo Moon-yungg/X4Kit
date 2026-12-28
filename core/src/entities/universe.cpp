@@ -8,23 +8,25 @@ namespace x4 {
 
 namespace {
 
-// mapdefaults.xml also describes demo and scenario maps, some of them several times: those are not the galaxy
-bool part_of_galaxy(const pugi::xml_node& d, bool sector) {
-    std::string macro = d.attribute("macro").value();
-    for (auto& c : macro)
+std::string lower_name(std::string_view s) {
+    std::string out(s);
+    for (auto& c : out)
         if (c >= 'A' && c <= 'Z') c += 32;
-    if (macro.starts_with("demo_") || macro.starts_with("timelines_") || macro.find("cluster") == std::string::npos) return false;
-    return (macro.find("_sector") != std::string::npos) == sector;
+    return out;
 }
 
-// "Zone002_Cluster_37_Sector001_macro" stands for the sector it lies in; the libraries mix the case of these names
+// "Zone002_Cluster_37_Sector001_macro" stands for the sector it lies in; the libraries mix the case of these names. The X4 Sector Creator's:
+// pre_zo_c001_s001_z001_macro in pre_se_c001_s001_macro
 std::string sector_of(std::string_view macro) {
-    std::string s(macro);
-    for (auto& c : s)
-        if (c >= 'A' && c <= 'Z') c += 32;
+    auto s = lower_name(macro);
+    if (auto zone = s.find("_zo_c"); zone != std::string::npos) {
+        if (auto end = s.rfind("_z"); end > zone) s.replace(end, std::string::npos, "_macro");
+        return s.replace(zone, 4, "_se_");
+    }
     if (auto at = s.find("cluster_"); at != std::string::npos && s.find("_sector", at) != std::string::npos) s.erase(0, at);
     return s;
 }
+
 
 // the conditions of a place, with the limits of its schema (libraries.xsd): sunlight to 20 times the normal, the others a part of the whole
 Field sunlight(const char* help) {
@@ -54,6 +56,29 @@ EntityKind place(const char* id, const char* label, const char* plural, const ch
 
 }  // namespace
 
+MapPlace map_place_of(const pugi::xml_node& d) {
+    const auto macro = lower_name(d.attribute("macro").value());
+    if (macro.starts_with("demo_") || macro.starts_with("timelines_")) return MapPlace::None;
+    if (macro.find("_sector") != std::string::npos || macro.find("_se_c") != std::string::npos) return MapPlace::Sector;
+    if (macro.find("cluster") != std::string::npos || macro.find("_cl_c") != std::string::npos) return MapPlace::Cluster;
+    // named in a way of its own: only sectors have light, only the two of them a picture in the encyclopedia
+    const auto p = d.child("properties");
+    if (p.child("area").attribute("sunlight")) return MapPlace::Sector;
+    return p.child("identification").attribute("image") ? MapPlace::Cluster : MapPlace::None;
+}
+
+std::string cluster_of_sector(std::string_view macro) {
+    const auto s = lower_name(macro);
+    if (const auto at = s.find("_se_c"); at != std::string::npos) {  // (one in a cluster of the game: pre_se_cluster_01_s001_macro)
+        const auto end = s.rfind("_s");
+        if (end <= at + 4 || s.compare(at, 12, "_se_cluster_") == 0) return {};
+        const std::string name(macro);
+        return name.substr(0, at) + (name[at + 1] == 'S' ? "_CL_" : "_cl_") + name.substr(at + 4, end - at - 4) + "_macro";
+    }
+    const auto at = s.find("_sector");
+    return at == std::string::npos ? std::string() : std::string(macro.substr(0, at)) + "_macro";
+}
+
 // what the game's own sectors are tagged; the schema names none
 std::vector<FieldChoice> sector_tags() {
     return words({"allowrandomanomaly", "noaggressivespawn", "anarchy", "boronborder", "boroncore", "boronpirate"});
@@ -64,7 +89,7 @@ void add_universe_kinds(std::vector<EntityKind>& kinds) {
     const Field description{.key = "description", .label = L("Description"), .type = FieldType::Name, .path = "properties/identification/@description"};
 
     auto sector = place("sector", L("Sector"), L("Sectors"), "Planet");
-    sector.accept = [](const pugi::xml_node& d) { return part_of_galaxy(d, true); };
+    sector.accept = [](const pugi::xml_node& d) { return map_place_of(d) == MapPlace::Sector; };
     // since 9.00 what can be mined belongs to the sector; the id names all four sides of an area (regionyields.xml)
     const std::vector<FieldChoice> steps = {{"verylow", L("Very low")}, {"low", L("Low")}, {"medium", L("Medium")}, {"high", L("High")}, {"veryhigh", L("Very high")}};
     sector.sections = {
@@ -117,7 +142,7 @@ void add_universe_kinds(std::vector<EntityKind>& kinds) {
     kinds.push_back(sector);
 
     auto cluster = place("cluster", L("Cluster"), L("Clusters"), "Group");
-    cluster.accept = [](const pugi::xml_node& d) { return part_of_galaxy(d, false); };
+    cluster.accept = [](const pugi::xml_node& d) { return map_place_of(d) == MapPlace::Cluster; };
     // the picture of the encyclopedia: what one sees there (some have none, "enc_TODO")
     cluster.icon_of = [](const pugi::xml_node& d) {
         const std::string image = d.child("properties").child("identification").attribute("image").value();

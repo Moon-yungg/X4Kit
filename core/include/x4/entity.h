@@ -116,6 +116,12 @@ struct Section {
     int since = 0;           // as Field::since
 };
 
+// What an entry of libraries/mapdefaults.xml describes. Its macro's name tells (the game's way and the X4 Sector Creator's), else what it holds;
+// None: the galaxy, and the maps of demos and scenarios, some of them there several times
+enum class MapPlace { None, Cluster, Sector };
+MapPlace map_place_of(const pugi::xml_node& dataset);
+std::string cluster_of_sector(std::string_view macro);  // by the names, as they are written; empty: they do not tell
+
 struct EntityKind {
     std::string id;              // "ware"
     std::string label, plural;   // catalog keys: "Ware", "Wares"
@@ -141,6 +147,9 @@ struct EntityKind {
     bool lookup = false;
     // its rows stand for something made elsewhere (a place on the map, a place of the interface): a second one would be of nothing
     bool no_copy = false;
+    // "New" without a template: a copy of this plain one of the game less these children and attributes ("@tags"); empty: only copies
+    std::string blank;
+    std::vector<std::string> blank_without;
     int since = 0, until = 0;  // the game versions that have it: not offered in others
     // children of an element in the schema's order, by element name: where X4Kit puts one that is missing
     std::map<std::string, std::vector<std::string>> order;
@@ -249,7 +258,9 @@ DiffOptions project_diff_options(std::string_view path);  // how the patch of th
 // when there is none yet. Over a patch that is there it never writes the whole difference: when the additions would
 // not give `edited` (operations that miss in this game may still miss), it throws Error and nothing is written.
 // Empty `text`: nothing differs from the game any more. A mod's patches stay the author's: comments, order, `if`;
-// a patch X4Kit wrote itself (byte for byte what it would write now) is written anew as a whole.
+// a patch X4Kit wrote itself (byte for byte what it would write now) is written anew as a whole. A whole file of the
+// mod's (<index> instead of <diff>), which the game appends, becomes the patch that says the same, the author's text in it as it was.
+// Texts of a mod that has them in one t/0001.xml go there: a file for one language beside it would hide it (GameFs::any_language)
 struct ProjectPatch {
     std::string text;
     std::size_t ops = 0;   // of the whole patch
@@ -257,6 +268,7 @@ struct ProjectPatch {
     bool whole = false;
     std::string fresh;               // the operations this edit writes, as they stand in `text`
     std::vector<std::string> taken;  // operations of the mod's patch that this edit takes out or rewrites, as written
+    std::string file;                // where it belongs in the project
 };
 // the bytes of one operation of a patch parsed from `text` (offsets from that parse): from its '<' to the end of its
 // element, with the rest of its line when `whole_line` and the line held nothing else; nullopt when they do not match
@@ -321,6 +333,8 @@ public:
     // `without`: fields the copy does not take over (what unlocks a game start)
     EditedFiles duplicate(const EntityKind& kind, std::string_view from, std::string_view new_id, std::string_view name,
                           int lang, const std::vector<std::string>& without = {}) const;
+    // a plain new one (EntityKind::blank)
+    EditedFiles create(const EntityKind& kind, std::string_view new_id, std::string_view name, int lang) const;
     EditedFiles remove(const EntityKind& kind, std::string_view id) const;
 
     // after a reload: the documents `before` has read that are still the same (the game's own, and those the project

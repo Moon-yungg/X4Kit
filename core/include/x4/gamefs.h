@@ -193,6 +193,10 @@ public:
 
     // `extensions/<folder>/<rest>`: that extension's file at <rest>, a path of the base game or of another extension, by the
     // long name its index may give it (docs/formats/extensions.md, "Virtual paths")
+    // An extension without a file for a language has its t/0001.xml read there (14ce190: the one or the other, never both): it is among the
+    // patches of that t/0001-lNNN.xml, by its own path. Whether `f` is such a one
+    bool is_project(const std::string& id) const { return projects_.contains(normalize_path(id)); }
+    static bool any_language(const FileRef& f) { return f.path.starts_with("extensions/") && f.path.ends_with("/t/0001.xml"); }
     std::optional<FileRef> own_file(std::string_view path) const;
     // the document at such a path, with the patches other extensions have for it; throws Error when there is none
     MergeResult merge_own(std::string_view path, NonDiffMode mode = NonDiffMode::Append, bool overlaps = false) const;

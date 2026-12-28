@@ -4935,5 +4935,14 @@
   "How far it reaches from its middle, or from its path if it follows one.": "Ortasından, bir yolu izliyorsa o yoldan ne kadar uzandığı.",
   "taken out": "çıkarıldı",
   "What you move, turn or remove here happens on the other side of the ship too, mirrored.": "Burada taşıdığın, döndürdüğün veya çıkardığın her şey geminin diğer tarafında da aynalanmış olarak olur.",
-  "A ship needs a place for an engine: without one it cannot fly.": "Bir geminin motor için bir yere ihtiyacı vardır: onsuz uçamaz."
+  "A ship needs a place for an engine: without one it cannot fly.": "Bir geminin motor için bir yere ihtiyacı vardır: onsuz uçamaz.",
+  "Everything you save goes into this folder:": "Kaydettiğin her şey bu klasöre gider:",
+  "Work on a copy": "Kopya üzerinde çalış",
+  "Copies the whole mod into another folder and goes on there. The one you opened stays as it is.": "Modun tamamını başka bir klasöre kopyalar ve orada devam eder. Açtığın mod olduğu gibi kalır.",
+  "Where should the copy go?": "Kopya nereye konsun?",
+  "You now work in the copy: %1": "Artık kopyada çalışıyorsun: %1",
+  "%1 is there already: choose another folder.": "%1 zaten var: başka bir klasör seç.",
+  "New game start": "Yeni oyun başlangıcı",
+  "Template": "Şablon",
+  "Without a template": "Şablonsuz"
 }

@@ -99,7 +99,12 @@ export function basicEquipment(data: Slots): Values {
 }
 
 // "ship_arg_s_fighter_01_a_macro" -> "s"
-export const shipSize = (macro: string) => /^ship_[a-z0-9]+_(xs|s|m|l|xl)_/i.exec(macro)?.[1].toLowerCase() ?? "";
+// the thrusters a ship begins with: any of its size makes it steer, the plainest is the game's usual one
+export function basicThruster(data: Slots): Value {
+  const list = data.thrusters ?? [];
+  const one = list.find((x) => /allround_01_mk1/i.test(x.macro)) ?? list[0];
+  return one ? textValue(one.macro, one.name) : textValue("");
+}
 
 // the loadout model.slots took the equipment from, when it is one of libraries/loadouts.xml
 export const namedLoadout = (text: string) => /^(.+) \(libraries[\\/]loadouts\.xml\)$/.exec(text)?.[1] ?? "";

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Slot, Slots } from "../equipment";
-import { basicEquipment, equip, fromPoints, mergeRows, namedLoadout, shipSize, strayRows, toPoints, unitMacro, units, viewChoices, type Values } from "./loadout";
+import { basicEquipment, basicThruster, equip, fromPoints, mergeRows, namedLoadout, strayRows, toPoints, unitMacro, units, viewChoices, type Values } from "./loadout";
 import { textValue } from "./model";
 
 const slot = (name: string, kind: Slot["kind"], size: string, group = "", fits = 0): Slot => ({ name, kind, size, group, macro: "", fits });
@@ -55,7 +55,10 @@ describe("a ship's equipment", () => {
   it("reads names", () => {
     expect(namedLoadout("basic (libraries/loadouts.xml)")).toBe("basic");
     expect(namedLoadout("default (macro)")).toBe("");
-    expect(shipSize("ship_spl_xs_spacesuit_01_a_macro")).toBe("xs");
+    // by what the host found for the ship, whatever its name says
+    const jets = ["combat_01_mk1", "allround_01_mk1"].map((k) => ({ macro: `thruster_gen_m_${k}_macro`, name: k }));
+    expect(basicThruster({ ...data, macro: "my_ship_macro", thrusters: jets })).toEqual(textValue("thruster_gen_m_allround_01_mk1_macro", "allround_01_mk1"));
+    expect(basicThruster(data).text).toBe("");
     const more = { text: "", rows: [{ ware: textValue("a") }, { ware: textValue("b") }] };
     expect(mergeRows({ text: "", rows: [{ ware: textValue("A") }] }, more, "ware").rows).toHaveLength(2);
   });

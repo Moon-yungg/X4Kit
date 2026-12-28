@@ -146,7 +146,17 @@ TEST(pack_brings_the_texts_in_every_language) {
     CHECK_EQ(std::string(std::istreambuf_iterator<char>(in), {}), german);  // the project stays as it is
     CHECK(!std::filesystem::exists(proj / "t" / "0001.xml"));
     put(proj / "t" / "0001.xml", "<diff><add sel=\"/language\"><page id=\"900001\"><t id=\"1\">Mine</t></page></add></diff>");
-    CHECK_EQ(packed().first, std::string("900001,1=Mine "));  // the author's own wins
+    const auto [mine, filled] = packed();
+    CHECK_EQ(mine, std::string("900001,1=Mine "));  // the author's own wins
+    CHECK_EQ(filled, std::string("900001,1=Eins "));
+    // what only stands in the file for all is put into the one that hides it
+    put(proj / "t" / "0001.xml", "<language><page id=\"900001\"><t id=\"1\">Mine</t></page><page id=\"900003\"><t id=\"1\">Hidden</t></page></language>");
+    CHECK_EQ(packed().second, std::string("900001,1=Eins 900003,1=Hidden "));
+    // the whole mod somewhere else, under its name
+    const auto copy = x4::copy_project(proj, t.path / "elsewhere");
+    CHECK(copy.filename() == proj.filename() && std::filesystem::exists(copy / "t" / "0001-l049.xml"));
+    CHECK_THROWS(x4::copy_project(proj, t.path / "elsewhere"));
+    CHECK_THROWS(x4::copy_project(proj, proj));
 }
 
 TEST(install_and_uninstall_touch_only_their_own) {

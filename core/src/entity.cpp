@@ -100,10 +100,76 @@ std::optional<std::pair<std::size_t, std::size_t>> patch_op_span(std::string_vie
     return std::pair{from, to};
 }
 
+// "<index>…</index>" as "<diff><add sel="/index">…</add></diff>": the game appends the one's children as the other's
+static std::optional<std::string> as_patch(const std::string& text, pugi::xml_node root) {
+    const std::string name = root.name();
+    const auto from = static_cast<std::size_t>(root.offset_debug()) - 1, close = text.rfind("</" + name);
+    if (from >= text.size() || text[from] != '<') return std::nullopt;
+    if (!root.first_child()) return text.substr(0, from) + "<diff>\n</diff>\n";
+    auto end = from;
+    for (char quote = 0; end < text.size() && (quote || text[end] != '>'); ++end)
+        if (quote ? text[end] == quote : text[end] == '"' || text[end] == '\'') quote = quote ? 0 : text[end];
+    const auto after = close == std::string::npos ? close : text.find('>', close);
+    if (after == std::string::npos || end >= close) return std::nullopt;
+    return text.substr(0, from) + "<diff><add sel=\"/" + name + "\">" + text.substr(end + 1, close - end - 1) + "</add>\n</diff>" + text.substr(after + 1);
+}
+
+static ProjectPatch patch_in(const GameFs& base, const std::filesystem::path& project, const std::string& path, const std::string& file, const pugi::xml_document& edited);
+
+static const std::string kAnyLanguage = "t/0001.xml";
+
 ProjectPatch project_patch(const GameFs& base, const std::filesystem::path& project, const std::string& path,
                            const pugi::xml_document& edited) {
+    std::error_code ec;
+    const auto neutral = in_folder(project, safe_relative(kAnyLanguage));
+    if (!path.starts_with("t/0001-l") || !std::filesystem::is_regular_file(neutral, ec)) return patch_in(base, project, path, path, edited);
+    XmlDoc theirs;
+    try {
+        theirs = load_xml_file(neutral);
+    } catch (const Error&) {  // (the game skips it)
+        return patch_in(base, project, path, path, edited);
+    }
+    if (std::filesystem::is_regular_file(in_folder(project, safe_relative(path)), ec)) {
+        // the file for this language hides the one for all: it has to have every text itself
+        std::set<std::pair<std::string, std::string>> has;
+        for (auto p : edited.document_element().children("page"))
+            for (auto t : p.children("t")) has.emplace(p.attribute("id").value(), t.attribute("id").value());
+        XmlDoc filled;
+        for (auto p : texts_alone(*theirs)->document_element().children("page"))
+            for (auto t : p.children("t")) {
+                if (has.contains({p.attribute("id").value(), t.attribute("id").value()})) continue;
+                if (!filled) filled = clone(edited);
+                auto to = filled->document_element().find_child_by_attribute("page", "id", p.attribute("id").value());
+                if (!to) {
+                    to = filled->document_element().append_child("page");
+                    for (auto a : p.attributes()) to.append_copy(a);
+                }
+                to.append_copy(t);
+            }
+        return patch_in(base, project, path, path, filled ? *filled : edited);
+    }
+    const auto merged = read_index_file(base, path);
+    auto now = clone(*merged);
+    if (is_diff_document(*theirs)) apply_diff(*now, theirs->document_element());
+    else append_whole(*now, *theirs);
+    if (!make_diff(*now, edited, project_diff_options(path)).ops) return {};
+    // Only the mod's own texts, and in English: any other language says something else than the rest, and so does a changed text of the game
+    bool own = path == TextDb::path_for(kEnglish);
+    if (own) {
+        auto a = now->document_element().first_child(), b = edited.document_element().first_child();
+        for (auto c = merged->document_element().first_child(); c && own; c = c.next_sibling(), a = a.next_sibling(), b = b.next_sibling()) own = a && b && xml_equal(a, b);
+    }
+    if (own) try {
+            return patch_in(base, project, path, kAnyLanguage, edited);
+        } catch (const MessageError&) {  // (a patch of the author's that cannot take it)
+        }
+    return patch_in(base, project, path, path, edited);
+}
+
+static ProjectPatch patch_in(const GameFs& base, const std::filesystem::path& project, const std::string& path, const std::string& file, const pugi::xml_document& edited) {
+    auto p = [&]() -> ProjectPatch {
     const auto options = project_diff_options(path);
-    const auto dest = in_folder(project, safe_relative(path));
+    const auto dest = in_folder(project, safe_relative(file));
     std::error_code ec;
     const bool there = std::filesystem::is_regular_file(dest, ec);
     auto merged = read_index_file(base, path);
@@ -118,20 +184,26 @@ ProjectPatch project_patch(const GameFs& base, const std::filesystem::path& proj
     std::string text((std::istreambuf_iterator<char>(in)), {});
     XmlDoc mine;
     try {
-        mine = parse_xml(text, path);
+        mine = parse_xml(text, file);
         // (the game skips such a file, and so does `edited`: a patch from it would take back all the author wrote)
         if (!xml_fault(text).empty()) throw Error(path);
     } catch (const Error&) {
-        throw MessageError({L("%1 of the mod is not valid XML: X4Kit does not write over it. Put it right first."), {path}});
+        throw MessageError({L("%1 of the mod is not valid XML: X4Kit does not write over it. Put it right first."), {file}});
     }
-    if (!is_diff_document(*mine)) throw MessageError({L("The mod has a whole file %1, not a patch: X4Kit leaves it as it is."), {path}});
+    if (!is_diff_document(*mine)) {
+        const auto root = mine->document_element();
+        auto same = std::string_view(root.name()) == merged->document_element().name() ? as_patch(text, root) : std::nullopt;
+        if (!same) throw MessageError({L("The mod has a whole file %1, not a patch: X4Kit leaves it as it is."), {file}});
+        text = std::move(*same);
+        mine = parse_xml(text, file);
+    }
     // the game file as the mod's patch makes it, alone on top of the game: what this edit changes from
     auto now = clone(*merged);
     // operations that miss here (a DLC this game lacks) are the author's too: they stay, and the check below allows
     // exactly as many misses as before
     const auto misses = apply_diff(*now, mine->document_element()).errors();
     // never the whole difference over an author's patch: that would copy everything it changes into new operations
-    auto keep_out = [&] { return MessageError({L("X4Kit could not add this change to the mod's own patch %1 without changing what that does. Nothing was written."), {path}}); };
+    auto keep_out = [&] { return MessageError({L("X4Kit could not add this change to the mod's own patch %1 without changing what that does. Nothing was written."), {file}}); };
     // a patch X4Kit wrote itself (it would write the very same text) is simply written anew: nothing of an author's
     // to keep, and taking something back then shortens it instead of adding the opposite
     // (up to 0.9.15 it hung new entries on their neighbours: written anew, such a patch loses that)
@@ -264,7 +336,7 @@ ProjectPatch project_patch(const GameFs& base, const std::filesystem::path& proj
     // the result must be exactly the edit, with no more misses than before; otherwise nothing is written
     auto check = clone(*merged);
     try {
-        auto again = parse_xml(out, path);
+        auto again = parse_xml(out, file);
         if (apply_diff(*check, again->document_element()).errors() <= misses && !make_diff(*check, edited, options).ops)
             return {out, count + delta.ops - in_place, delta.ops, false, fresh, taken};
     } catch (const Error&) {
@@ -272,6 +344,9 @@ ProjectPatch project_patch(const GameFs& base, const std::filesystem::path& proj
     if (!in_place) break;
     }
     throw keep_out();
+    }();
+    p.file = file;
+    return p;
 }
 
 // Mods this one has to load after so that its new patches find what they change: what a mod brings that comes later in the game's
@@ -361,6 +436,17 @@ std::vector<WrittenPatch> write_project_files(const GameFs& base, const std::fil
         for (auto& e : failed)
             if (e) std::rethrow_exception(e);
     }
+    // (another language that says what the file for all says now needs none of its own)
+    const auto shared = std::find_if(patches.begin(), patches.end(), [](auto& p) { return p.second.file == kAnyLanguage; });
+    if (shared != patches.end()) {
+        const auto said = parse_xml(shared->second.text, kAnyLanguage);
+        for (auto& [path, p] : patches) {
+            if (p.file == kAnyLanguage || !path.starts_with("t/0001-l") || std::filesystem::exists(in_folder(project, safe_relative(path)))) continue;
+            auto doc = read_index_file(base, path);
+            apply_diff(*doc, said->document_element());
+            if (!make_diff(*doc, *files.at(path), project_diff_options(path)).ops) p = {};
+        }
+    }
     const auto after = brought_later(base, project, patches);
     std::vector<WrittenPatch> out;
     FileSet set;
@@ -373,10 +459,10 @@ std::vector<WrittenPatch> write_project_files(const GameFs& base, const std::fil
         out.push_back({path, doc ? std::size_t(1) : 0});
     }
     for (auto& [path, p] : patches) {
-        const auto dest = in_folder(project, safe_relative(path));
+        const auto dest = in_folder(project, safe_relative(p.file.empty() ? path : p.file));
         if (p.text.empty()) put.remove(dest);
         else if (p.added || p.whole || !p.taken.empty()) put.write(dest, p.text);  // (else it is there as it should be)
-        out.push_back({path, p.ops});
+        out.push_back({p.file.empty() ? path : p.file, p.ops});
     }
     for (auto& [file, bytes] : moved) {
         if (bytes.empty()) put.remove(file);
@@ -1685,6 +1771,9 @@ std::string EntityStore::set_name(EditedFiles& files, const std::string& current
         if (auto key = parse_text_ref(current))
             for (int other : TextDb::languages(*game_)) {
                 if (other == lang) continue;
+                // (a mod with one file for every language stays one: files for the others beside it would have to hold all its texts)
+                const auto* vf = game_->find(TextDb::path_for(other));
+                if (vf && std::any_of(vf->patches.begin(), vf->patches.end(), [&](auto& p) { return p.owner == project_ && GameFs::any_language(p); })) continue;
                 auto db = texts_(other);
                 if (const std::string* raw = db ? db->raw(*key) : nullptr; raw && !raw->empty())
                     write_project_text(files, source, project_, ref, *raw, other);
@@ -3348,6 +3437,23 @@ EditedFiles EntityStore::put_back(const EntityKind& kind, std::string_view id) c
     return files;
 }
 
+EditedFiles EntityStore::create(const EntityKind& kind, std::string_view new_id, std::string_view name, int lang) const {
+    if (kind.blank.empty()) throw Error("a new " + kind.id + " begins as a copy of another");
+    if (name.empty()) throw Error("a new " + kind.id + " needs a name");
+    auto files = duplicate(kind, kind.blank, new_id, name, lang, {"scripts"});
+    auto row = find_row(editable(files, *this, kind.file), kind, new_id);
+    for (auto& what : kind.blank_without) {
+        if (what.starts_with("@")) {
+            row.remove_attribute(what.c_str() + 1);
+            continue;
+        }
+        const auto slash = what.rfind('/');
+        auto parent = slash == std::string::npos ? row : row.first_element_by_path(what.substr(0, slash).c_str());
+        while (parent && parent.remove_child(what.substr(slash + 1).c_str())) {}
+    }
+    return files;
+}
+
 EditedFiles EntityStore::remove(const EntityKind& kind, std::string_view id) const {
     // places and gates hang together with other files
     if (kind.id == "gate") return remove_gate(*this, id);
@@ -3598,10 +3704,9 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
         if (data->summary.added) {
             // a new cluster says it for its place on the map and for its sectors
             bool told = kind.id == "clusterposition";
-            if (auto at = lower_ascii(id).find("_sector"); kind.id == "sector" && at != std::string::npos) {
+            if (const auto in = kind.id == "sector" ? cluster_of_sector(id) : std::string(); !in.empty()) {
                 auto cluster = find_entity_kind("cluster");
-                told = cluster && find_row(*document(cluster->file), *cluster, id.substr(0, at) + "_macro") &&
-                       !find_row(*document(cluster->file, false), *cluster, id.substr(0, at) + "_macro");
+                told = cluster && find_row(*document(cluster->file), *cluster, in) && !find_row(*document(cluster->file, false), *cluster, in);
             }
             if (part == 0 && !told) {
                 c.action = "added";

@@ -11,6 +11,7 @@ const std::vector<McpMethod>& mcp_methods() {
 
         {"project.open", "{path}", "opens a mod folder (content.xml)", true},
         {"project.new", "{path, id, name, author}", "makes a mod in an empty or new folder and opens it", true},
+        {"project.copy", "{to}", "copies the open mod into the folder `to`, under its own name, and opens the copy: the first stays as it is", true},
         {"project.close", "", "closes the open mod", true},
         {"project.unpack", "{from, to}", "a packed mod as an editable folder, then opened", true},
         {"project.changes", "{lang}", "everything the mod changes, in plain words"},
@@ -48,6 +49,7 @@ const std::vector<McpMethod>& mcp_methods() {
         {"entity.preview", "{kind, id, changes, lang}", "the patch a save would write"},
         {"entity.save", "{kind, id, changes: {field: {text} | {rows: [{column: {text}}]}}, lang}", "changes values", true},
         {"entity.saveMany", "{items: [{kind, id, changes}], lang}", "changes several entities at once, all or none", true},
+        {"entity.create", "{kind, newId, name, lang}", "a plain new entity, for the kinds with canCreate (gamestart); then entity.save sets its values", true},
         {"entity.duplicate", "{kind, id, newId, name, without?, lang}", "a new entity made from one there is", true},
         {"entity.motions", "{kind: ship, id, motions}", "how a ship's parts would go with these rows of its field motions, for a 3D view"},
         {"entity.remove", "{kind, id}", "takes an entity out of the game or the mod", true},

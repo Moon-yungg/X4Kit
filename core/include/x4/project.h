@@ -77,6 +77,10 @@ struct UnpackResult {
     std::vector<std::string> notes;  // what the source form cannot keep as it was
 };
 
+// The whole mod into `<parent>/<its folder's name>`, to work on there while the first stays as it is; returns that folder. The name stays, since
+// a mod's index may name its files by it (the X4 Sector Creator's does). Folders like .git stay behind. Throws Error where something is already
+std::filesystem::path copy_project(const std::filesystem::path& project, const std::filesystem::path& parent);
+
 // The source form of a packed extension (ext_NN.cat, subst_NN.cat, loose files beside them), as a project that
 // pack_project builds again: every file byte for byte at its path, a later catalog winning as in the game; subst files
 // under subst/. `out` must not exist or be empty. `progress(done, total)` in bytes; throws Error, also when the drive

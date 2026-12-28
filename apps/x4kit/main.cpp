@@ -109,6 +109,7 @@ entities (wares, ships, factions ... as forms, docs/ENTITIES.md; --lang N names 
   entity <kind> <id> <field>=<value> ...
                                      change them: writes the patches of the one --project
   entity <kind> <id> --duplicate <new id> [--name N] | --remove
+  entity gamestart --new <id> --name <name>   a plain new one
   entity <kind> <id> --uses          what names it, scripts included; breaks: loses something when it is removed
                                      a copy of its own (ships and modules with their own macro), or take it out
   entity --changes                   what the one --project changes, in plain words
@@ -337,6 +338,7 @@ projects (an extension in source form: content.xml + files at their game paths, 
                                      --for 8.00|9.00: collision shapes (.jcs) as that X4 reads them
   shapes <dir> [--for 8.00|9.00]     for which X4 a mod's collision shapes are, packed or not, with the names of the old ones;
                                      a folder of mods: of each; --for: write a project's anew for that one
+  copy <dir> --to <folder>           the whole mod into <folder>/<its name>, to work on there
   install <built> --to <folder>      copy a pack output into an extensions folder (replaces only its own)
   uninstall <id> --from <folder>     remove an extension install put there
 
@@ -763,7 +765,7 @@ int cmd_check(const Args& a) {
             else ++own;
         }
         auto mine = std::find_if(vf.patches.begin(), vf.patches.end(), [&](auto& p) { return p.owner == ext.id; });
-        if (mine == vf.patches.end()) continue;
+        if (mine == vf.patches.end() || (x4::GameFs::any_language(*mine) && path != "t/0001-l044.xml")) continue;  // (stands in for every language: told once)
         if (!vf.base) {
             const auto lost = fs.lost_patches(vf, [&] { return names.contains(path); });
             if (std::any_of(lost.begin(), lost.end(), [&](auto& p) { return p.owner == ext.id; })) {
@@ -929,6 +931,12 @@ int cmd_shapes(const Args& a) {
 }
 
 // install / uninstall write where the user says (--to/--from) and nowhere by default: the game folder is the user's
+int cmd_copy(const Args& a) {
+    if (a.pos.size() < 2 || !a.has("to")) throw x4::Error("usage: copy <dir> --to <folder>");
+    std::cout << x4::copy_project(x4::utf8_path(a.pos[1]), x4::utf8_path(a.get("to"))).string() << "\n";
+    return 0;
+}
+
 int cmd_install(const Args& a) {
     if (a.pos.size() < 2 || !a.has("to")) throw x4::Error("usage: install <built folder> --to <extensions folder>");
     auto written = x4::install_extension(x4::utf8_path(a.pos[1]), x4::utf8_path(a.get("to")));
@@ -2352,7 +2360,7 @@ int cmd_entity(const Args& a) {
         std::cerr << all.uses.size() << " entities, " << scripts.size() << " scripts\n";
         return 0;
     }
-    const bool changes = a.has("changes"), whole = a.has("duplicate") || a.has("remove"), save = a.pos.size() > 3 || whole;
+    const bool changes = a.has("changes"), whole = a.has("duplicate") || a.has("remove") || a.has("new"), save = a.pos.size() > 3 || whole;
     const auto projects = g_fs_options.extension_folders;
     if ((changes || save) && projects.size() != 1) throw x4::Error("this needs exactly one --project <dir>");
     int lang = static_cast<int>(number_opt(a, "lang", x4::kEnglish));
@@ -2372,6 +2380,7 @@ int cmd_entity(const Args& a) {
     auto kind = x4::find_entity_kind(a.pos[1]);
     if (!kind) throw x4::Error("no kind " + a.pos[1] + " (entity --kinds lists them)");
     if (a.has("table")) return entity_table(store, *kind, a, lang);
+    if (a.has("new")) return opened.write(store.create(*kind, a.get("new"), a.get("name"), lang));
     if (a.pos.size() == 2) {
         auto lower = [](std::string s) {
             for (auto& ch : s) if (ch >= 'A' && ch <= 'Z') ch += 32;
@@ -2801,7 +2810,7 @@ bool changes_project(const Args& a) {
     const std::string what = a.pos.size() > 1 ? a.pos[1] : "";
     const std::size_t n = a.pos.size();
     auto one_of = [&](std::initializer_list<std::string_view> words) { return std::find(words.begin(), words.end(), what) != words.end(); };
-    if (c == "entity") return n > 3 || a.has("duplicate") || a.has("remove");
+    if (c == "entity") return n > 3 || a.has("duplicate") || a.has("remove") || a.has("new");
     if (c == "pad") return n > 2 || a.has("reset");
     if (c == "motion") return is_animation_command(a) ? one_of({"import", "remove"}) && !a.has("dry-run") : n > 2 && !a.has("check");
     if (c == "mission") return n > 2 || a.has("revert");
@@ -2919,6 +2928,7 @@ int main(int argc, char** argv) {
         if (c == "pack") return cmd_pack(a);
         if (c == "shapes") return cmd_shapes(a);
         if (c == "unpack") return cmd_unpack(a);
+        if (c == "copy") return cmd_copy(a);
         if (c == "install") return cmd_install(a);
         if (c == "log") return cmd_log(a);
         if (c == "start") return cmd_start(a);

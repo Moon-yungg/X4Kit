@@ -12,7 +12,7 @@ import { showNumber } from "../entities/fields";
 import { gameLanguage, useGame, useGeneration } from "../game";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
-import { closeProject, installProject, packProject, pickFolder, unpackProject, zipProject } from "../project";
+import { closeProject, copyProject, installProject, packProject, pickFolder, unpackProject, zipProject } from "../project";
 import { NotLoadedNote } from "./NotLoadedNote";
 import { askVersion, ShapesNote, useShapes } from "./ShapesNote";
 import { Banner, Button, cx, EmptyState, EntityLink, IconButton, Skeleton, Spinner, toast } from "../ui";
@@ -257,6 +257,7 @@ export function ModNavigator() {
     if (out) toast(t("Built in %1", (await packProject(out, version)).folder), { severity: "success", duration: 0 });
   };
   const [zipping, setZipping] = useState(false);
+  const [copying, setCopying] = useState(false);
   const zip = async () => {
     const version = await askVersion();
     if (version === null) return;
@@ -267,6 +268,17 @@ export function ModNavigator() {
       toast(t("Ready to hand on: %1", (await zipProject(out, version)).file), { severity: "success", duration: 0 });
     } finally {
       setZipping(false);
+    }
+  };
+  const copy = async () => {
+    if (!(await guardDrafts())) return;
+    const to = await pickFolder(t("Where should the copy go?"));
+    if (!to) return;
+    setCopying(true);
+    try {
+      toast(t("You now work in the copy: %1", (await copyProject(to)).folder), { severity: "success", duration: 0 });
+    } finally {
+      setCopying(false);
     }
   };
   const install = async () => {
@@ -284,11 +296,13 @@ export function ModNavigator() {
     <div className="navigator">
       <div className="mod-head">
         <div className="mod-name">{project.name || project.id}</div>
+        <div className="mod-folder">{t("Everything you save goes into this folder:")} <span title={project.folder}>{project.folder}</span></div>
         <div className="mod-actions">
           <Button icon={Glyph.Install} onClick={() => void install().catch(fail)}>{t("Install")}</Button>
           <Button icon={Glyph.Archive} onClick={() => void pack().catch(fail)}>{t("Build")}</Button>
           <Button icon={Glyph.Archive} disabled={zipping} title={t("One file for Nexus, a forum or friends: unpacked into X4's extensions folder, the mod is installed.")} onClick={() => void zip().catch(fail)}>{zipping ? <Spinner /> : null}{t("As ZIP")}</Button>
           <Button icon={Glyph.CheckMark} onClick={() => openDocument("check")}>{t("Check")}</Button>
+          <Button icon={Glyph.Copy} disabled={copying} title={t("Copies the whole mod into another folder and goes on there. The one you opened stays as it is.")} onClick={() => void copy().catch(fail)}>{copying ? <Spinner /> : t("Work on a copy")}</Button>
           <IconButton icon={Glyph.Power} label={t("Close mod")} onClick={() => void guardDrafts().then((on) => on && closeProject()).catch(fail)} />
         </div>
       </div>

@@ -3,6 +3,16 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.25]
+
+- **Mods made with the X4 Sector Creator can be edited:**
+  - Fixed: after changing one name, all the others read `=ReadText...=`, in X4Kit and in the game. A mod this happened to heals with the next name you save, or when it is built.
+  - Their clusters and sectors are in the lists and can be chosen, for a game start for example. They were missing, and an own sector in a cluster of the game counted as a cluster.
+  - A mod with a whole `index/macros.xml` can be saved ("a whole file, not a patch"). Its entries stay as they are.
+- **New game start:** a button above the list makes one, plain or from a template. Then choose its sector, also one of your own. Not tried in the running game yet.
+- **Fixed: thrusters in a game start.** Another ship gets the ones of its size, also when it is your own or comes from a mod; the list to choose from was empty for those.
+- **My mod shows the folder your changes are saved in.** "Work on a copy" copies the whole mod into another folder and goes on there, so the one you opened stays as it is. Also `x4kit-cli copy <dir> --to <folder>`.
+
 ## [0.9.24]
 
 - **Weapon places, shields, engines and landing pads of the game's ships can be removed:** the bin beside each place takes it out, with its twin on the other side while "Mirror" is on, and it stays in the list to be put back.

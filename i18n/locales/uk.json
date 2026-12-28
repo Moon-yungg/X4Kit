@@ -4935,5 +4935,14 @@
   "How far it reaches from its middle, or from its path if it follows one.": "Як далеко він сягає від своєї середини або від своєї траєкторії, якщо йде вздовж неї.",
   "taken out": "прибрано",
   "What you move, turn or remove here happens on the other side of the ship too, mirrored.": "Усе, що ви тут пересунете, повернете чи приберете, дзеркально станеться й на іншому боці корабля.",
-  "A ship needs a place for an engine: without one it cannot fly.": "Кораблю потрібне місце для двигуна: без нього він не може літати."
+  "A ship needs a place for an engine: without one it cannot fly.": "Кораблю потрібне місце для двигуна: без нього він не може літати.",
+  "Everything you save goes into this folder:": "Усе, що ти зберігаєш, потрапляє до цієї папки:",
+  "Work on a copy": "Працювати з копією",
+  "Copies the whole mod into another folder and goes on there. The one you opened stays as it is.": "Копіює весь мод до іншої папки й продовжує там. Відкритий мод лишається як є.",
+  "Where should the copy go?": "Куди помістити копію?",
+  "You now work in the copy: %1": "Тепер ти працюєш у копії: %1",
+  "%1 is there already: choose another folder.": "%1 вже існує: вибери іншу папку.",
+  "New game start": "Новий ігровий старт",
+  "Template": "Шаблон",
+  "Without a template": "Без шаблону"
 }

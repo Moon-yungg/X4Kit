@@ -604,6 +604,15 @@ json Backend::handle(const std::string& method, const json& params) {
         });
         return open_project(to);
     }
+    if (method == "project.copy") {
+        std::filesystem::path from;
+        {
+            std::lock_guard lock(fs_mutex_);
+            if (!project_) throw x4::Error("no project is open");
+            from = project_->folder;
+        }
+        return open_project(x4::copy_project(from, x4::utf8_path(params.value("to", std::string()))));
+    }
     if (method == "project.close") {
         reload(true, [&] {
             project_.reset();
@@ -952,10 +961,10 @@ json Backend::handle(const std::string& method, const json& params) {
         // The mod's patch may be somebody's own work, and it can change under an open editor. A text made from another
         // state would take out what came since: the caller says what it was made from (`was`), and a patch file that came
         // or went since the game was read counts as changed too
-        const auto dest = x4::in_folder(project->folder, x4::safe_relative(vpath));
+        auto dest = x4::in_folder(project->folder, x4::safe_relative(vpath));
         if (!preview) {
             const auto seen = v.game->find(vpath);
-            const bool known = seen && std::any_of(seen->patches.begin(), seen->patches.end(), [&](auto& p) { return p.owner == project->id && p.source == x4::Source::Loose; });
+            const bool known = seen && std::any_of(seen->patches.begin(), seen->patches.end(), [&](auto& p) { return p.owner == project->id && p.source == x4::Source::Loose && !x4::GameFs::any_language(p); });
             std::error_code ec;
             const bool moved = known != std::filesystem::exists(dest, ec);
             if (moved) reload(false);
@@ -964,6 +973,7 @@ json Backend::handle(const std::string& method, const json& params) {
         }
         const auto p = x4::project_patch(*v.base, project->folder, vpath, *edited);
         if (preview) return {{"ops", p.ops}, {"diff", p.text}, {"taken", p.taken}};
+        if (!p.file.empty()) dest = x4::in_folder(project->folder, x4::safe_relative(p.file));
         if (!p.taken.empty() && !params.contains("was")) {
             std::string which;
             for (auto& o : p.taken) which += "\n" + o;
@@ -987,7 +997,8 @@ json Backend::handle(const std::string& method, const json& params) {
         for (auto& [path, vf] : fs.files()) {
             if (vf.base && vf.base->owner == project->id) ++own;
             bool mine = std::any_of(vf.patches.begin(), vf.patches.end(), [&](auto& p) { return p.owner == project->id; });
-            if (!mine) continue;
+            // (a t/0001.xml stands in for every language: told once)
+            if (!mine || (path != "t/0001-l044.xml" && std::any_of(vf.patches.begin(), vf.patches.end(), [&](auto& p) { return p.owner == project->id && x4::GameFs::any_language(p); }))) continue;
             if (!vf.base) {
                 problems.push_back({{"path", path}, {"problem", "missingBase"}});
                 continue;

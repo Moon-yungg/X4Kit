@@ -63,6 +63,7 @@ Wares, ships, factions ... as forms ([ENTITIES.md](ENTITIES.md)). `--lang N` nam
 | `entity <kind> <id>` | its values, with the game's own where the project differs |
 | `entity <kind> <id> <field>=<value> ...` | change them and write the patches of the one `--project`; lists (recipes, relations) only in the editor |
 | `entity <kind> <id> --uses` | what names it: `breaks` or `stays`, kind, id, name; the scripts, too |
+| `entity gamestart --new <id> --name <name>` | a plain new game start: one ship with its equipment, a pilot, money, a sector |
 | `entity <kind> <id> --duplicate <new id> [--name N]`, `--remove` | a copy with values of its own (ships and modules bring their own macro file); take an entity out |
 | `entity --changes` | what the one `--project` changes, in plain words |
 
@@ -311,6 +312,7 @@ your own mod out while authoring it).
 | `unpack <packed> <dir>` | the source form of a packed extension: every file of its `ext_` catalogs at its path, `subst_` files under `subst/`, loose files as they are; a later catalog wins as in the game. `pack` builds it again |
 | `pack <dir> <out> [--zip] [--for 8.00\|9.00]` | build `<out>/<id>/`: content.xml, ext_01 and subst_01 catalogs, loose UI files; `--zip`: one ZIP file of it to hand on; `--for`: collision shapes as that X4 reads them (formats/jcs.md) |
 | `shapes <dir> [--for 8.00\|9.00]` | for which X4 the collision shapes of a mod are, a project or an installed mod with catalogs, and the names of those for 8.00; for a folder of mods (the game's `extensions`) of each. One that no part of the mod's components that can be hit asks for is marked: the game never opens it (parts tagged `nocollision` or with a `ref` ask for none, a part's `wreck` does). `--for` writes a project's anew for that one; a packed mod is unpacked first |
+| `copy <dir> --to <folder>` | the whole mod into `<folder>/<its folder's name>`, to work on there while the first stays as it is |
 | `install <built> --to <folder>` | copy a pack output into an extensions folder; replaces only a folder X4Kit installed |
 | `uninstall <id> --from <folder>` | remove an extension X4Kit installed there (pack's marker), nothing else |
 

@@ -4935,5 +4935,14 @@
   "How far it reaches from its middle, or from its path if it follows one.": "Jak daleko sahá od svého středu nebo od své trasy, pokud nějakou sleduje.",
   "taken out": "odebráno",
   "What you move, turn or remove here happens on the other side of the ship too, mirrored.": "Co tu posuneš, otočíš nebo odebereš, stane se zrcadlově i na druhé straně lodi.",
-  "A ship needs a place for an engine: without one it cannot fly.": "Loď potřebuje místo pro motor: bez něj nemůže létat."
+  "A ship needs a place for an engine: without one it cannot fly.": "Loď potřebuje místo pro motor: bez něj nemůže létat.",
+  "Everything you save goes into this folder:": "Vše, co uložíš, jde do této složky:",
+  "Work on a copy": "Pracovat na kopii",
+  "Copies the whole mod into another folder and goes on there. The one you opened stays as it is.": "Zkopíruje celý mod do jiné složky a pokračuje tam. Ten, který jsi otevřel, zůstane beze změny.",
+  "Where should the copy go?": "Kam má kopie přijít?",
+  "You now work in the copy: %1": "Nyní pracuješ v kopii: %1",
+  "%1 is there already: choose another folder.": "%1 už existuje: vyber jinou složku.",
+  "New game start": "Nový začátek hry",
+  "Template": "Šablona",
+  "Without a template": "Bez šablony"
 }

@@ -360,7 +360,7 @@ struct Things {
         }
         if (prefix == "macro") {
             if (auto it = ware_of_macro.find(lower(id)); it != ware_of_macro.end()) return ware(it->second);
-            if (auto it = sector_of_macro.find(lower(id)); it != sector_of_macro.end() && has(lower(id), "_sector"))
+            if (auto it = sector_of_macro.find(lower(id)); it != sector_of_macro.end() && map_place_of(it->second) == MapPlace::Sector)
                 return Thing{"sector", it->second.attribute("macro").value(), it->second.child("properties").child("identification").attribute("name").value()};
         }
         return std::nullopt;

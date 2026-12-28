@@ -7,6 +7,7 @@ import { Glyph, glyph } from "../icons";
 import { useViewState } from "../services/viewState";
 import { notLoaded, showExtension, whyNotLoaded } from "../shell/notLoaded";
 import { useGame } from "../game";
+import { askForMod } from "../shell/ModDialogs";
 import { openDocument, pinDocument, useWorkbench } from "../shell/workbench";
 import { Button, cx, EmptyState, ErrorState, GameText, IconButton, SearchField, Skeleton, useRowHeight } from "../ui";
 import { groupHeading } from "../ui/groupHeading";
@@ -16,7 +17,7 @@ import { PadList } from "../ships/LandingPads";
 import { SkyList } from "../sky/Skies";
 import { columnsOf } from "./columns";
 import { entityDoc, isDirty, kResearchTree, tableDoc, useDraftVersion } from "./drafts";
-import { restore } from "./EntityDocument";
+import { NewEntityDialog, restore } from "./EntityDocument";
 import { EntityIcon } from "./EntityIcon";
 import { inSteps, kindGlyph, useEntities, useKinds, useRemoved, type Summary } from "./model";
 import { useGalaxyMembers } from "../map/galaxyChoice";
@@ -79,7 +80,8 @@ export function EntityNavigator({ area }: { area: string }) {
     }), ...last];
   }, [rows, removed, query, onlyMine, closed, kind]);
 
-  const { installed } = useGame();
+  const { installed, project } = useGame();
+  const [making, setMaking] = useState(false);
   const away = useMemo(() => (rows ? notLoaded(installed, query, !lines.length).slice(0, 3) : []), [installed, query, rows, lines]);
 
   const virtual = useVirtualizer({ count: lines.length, getScrollElement: () => box.current, estimateSize: () => height, overscan: 12 });
@@ -140,6 +142,8 @@ export function EntityNavigator({ area }: { area: string }) {
       </div>
       {landing ? <PadList /> : skies ? <SkyList /> : <>
       {kind.id === "research" && <div className="ship-new"><Button icon={Glyph.Routes} onClick={() => openDocument(kResearchTree)}>{t("Research tree")}</Button></div>}
+      {kind.canCreate && <div className="ship-new"><Button icon={Glyph.Add} variant="primary" data-new-entity onClick={async () => (project || (await askForMod())) && setMaking(true)}>{t("New game start")}</Button></div>}
+      {making && <NewEntityDialog kind={kind.id} onClose={() => setMaking(false)} />}
       <div className="nav-search">
         <SearchField value={query} onChange={setQuery} placeholder={t("Search %1", t(kind.plural))} list={box} />
         <button type="button" className={cx("nav-mine", onlyMine && "nav-mine-on")} aria-pressed={onlyMine} title={t("Only what your mod changes")} onClick={() => setOnlyMine(!onlyMine)}>

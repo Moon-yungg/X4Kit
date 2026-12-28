@@ -1,6 +1,6 @@
 // One entity as a page: who it is, then its sections as cards. The XML stays out of sight ("What gets written" shows
 // the patch for those who want it).
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { request } from "../bridge";
 import { gameLanguage, useGame, useGeneration } from "../game";
 import { ClusterRemoval } from "../map/ClusterRemoval";
@@ -17,6 +17,8 @@ import { closeDocument, openDocument, pinDocument } from "../shell/workbench";
 import { Button, Checkbox, cx, Dialog, EmptyState, ErrorState, GameText, IconButton, Picker, plainText, Section, Skeleton, Spinner, TextField, toast, Toolbar, ToolbarSpacer, ToolbarText } from "../ui";
 import { currentValue, discard, endStep, entityDoc, forgetSaved, isDirty, justSaved, redo, refusalOf, setField, setFields, undo, useDraft, useSaving } from "./drafts";
 import { EntityIcon } from "./EntityIcon";
+import { EntityPicker } from "./EntityPicker";
+import { idFrom } from "./newId";
 import { Refused } from "./fields";
 import { JobShips } from "./JobShips";
 import { EntityPlace } from "./Translations";
@@ -37,6 +39,7 @@ export function useEntity(kind: string, id: string) {
   const generation = useGeneration();
   const [state, setState] = useState<{ entity: Entity | null; error: string; missing: boolean }>({ entity: null, error: "", missing: false });
   useEffect(() => {
+    if (!id) return;  // (none chosen yet)
     let live = true;
     reading(entityDoc(kind, id), request<Entity | null>("entity.get", { kind, id, lang: gameLanguage() }).then((e) => plainEntity(e, kind))).then(
       (entity) => {
@@ -59,26 +62,49 @@ const fixedPlaces = new Set(["cluster", "sector"]);
 export const restore = (kind: string, id: string, name: string) =>
   untilReloaded(entityDoc(kind, id), () => request("entity.revert", { kind, id, lang: gameLanguage() })).then(() => void toast(t("%1 is back in the game", name), { severity: "success" }), fail);
 
-function DuplicateDialog({ kind, entity, onClose }: { kind: string; entity: Entity; onClose: () => void }) {
-  const [name, setName] = useState(t("%1 (copy)", entity.summary.name));
-  const [id, setId] = useState(entity.summary.id + "_copy");
+// a new one: plain, or like a template
+export function NewEntityDialog({ kind, onClose }: { kind: string; onClose: () => void }) {
+  const [like, setLike] = useState<{ id: string; name: string } | null>(null);
+  const [picking, setPicking] = useState(false);
+  const { entity, error } = useEntity(kind, like?.id ?? "");
+  const template = like && entity?.summary.id === like.id ? entity : null;
+  return (
+    <>
+      <MakeDialog kind={kind} entity={template} fresh waiting={!!like && !template && !error} onClose={onClose} row={(
+          <div className="form-row"><span className="form-label">{t("Template")}</span><div className="form-control new-template" data-new-template>
+            <Button variant="quiet" onClick={() => setPicking(true)}>{like ? like.name : t("Without a template")}</Button>
+            {like && <IconButton icon={Glyph.Cancel} label={t("Without a template")} onClick={() => setLike(null)} />}
+          </div></div>
+        )} />
+      {picking && <EntityPicker kind={kind} current={like?.id} title={t("Template")} onCancel={() => setPicking(false)} onPick={(id, name) => (setLike({ id, name }), setPicking(false))} />}
+    </>
+  );
+}
+
+function MakeDialog({ kind, entity, fresh = false, waiting = false, row, onClose }: { kind: string; entity: Entity | null; fresh?: boolean; waiting?: boolean; row?: ReactNode; onClose: () => void }) {
+  const { project } = useGame();
+  const [name, setName] = useState(fresh || !entity ? "" : t("%1 (copy)", entity.summary.name));
+  const [typed, setTyped] = useState(fresh || !entity ? "" : entity.summary.id + "_copy");
   const [busy, setBusy] = useState(false);
   const named = !!kindById(kind)?.sections.some((s) => s.fields.some((f) => f.key === "name"));
+  const { rows } = useEntities(kind), gone = useRemoved(kind);
+  const id = typed || (fresh ? idFrom(`${project?.id ?? ""} ${name}`, [...(rows ?? []), ...gone]) : "");
   // (macro names are read without regard to capitals: two ids that differ in them only would be one)
   const same = (r: { id: string }) => r.id.toLowerCase() === id.toLowerCase();
-  const { rows } = useEntities(kind), taken = !!rows?.some(same), removed = useRemoved(kind).some(same);
+  const taken = !!rows?.some(same), removed = gone.some(same);
   const badId = !id ? t("It needs an id.") : !/^[A-Za-z0-9_]+$/.test(id) ? t("Only the letters a to z, digits and _ are possible.")
     : taken ? t("The game or your mod already has something with this id.") : removed ? t("Your mod removed something with this id from the game. Choose another.") : "";
   const badName = named && !name.trim() ? t("It needs a name.") : "";
   const valid = !badId && !badName;
   // a game start: what the copy leaves out
-  const start = kind === "gamestart", locked = !!entity.values.unlock?.rows?.length;
+  const start = kind === "gamestart" && !!entity, locked = !!entity?.values.unlock?.rows?.length;
   const [open, setOpen] = useState(true);
-  const [scripts, setScripts] = useState(true);
+  const [scripts, setScripts] = useState(!fresh);  // (they expect the place and ship of the original)
   const without = start ? [...(locked && open ? ["unlock"] : []), ...(scripts ? [] : ["scripts"])] : [];
   const create = () => {
     setBusy(true);
-    untilReloaded(entityDoc(kind, id), () => request("entity.duplicate", { kind, id: entity.summary.id, newId: id, name: named ? name.trim() : "", without, lang: gameLanguage() })).then(
+    untilReloaded(entityDoc(kind, id), () => entity ? request("entity.duplicate", { kind, id: entity.summary.id, newId: id, name: named ? name.trim() : "", without, lang: gameLanguage() })
+      : request("entity.create", { kind, newId: id, name: name.trim(), lang: gameLanguage() })).then(
       () => {
         onClose();
         openDocument(entityDoc(kind, id));
@@ -90,11 +116,12 @@ function DuplicateDialog({ kind, entity, onClose }: { kind: string; entity: Enti
     );
   };
   return (
-    <Dialog title={t("Duplicate %1", entity.summary.name)} onClose={busy ? null : onClose} size="narrow"
-      footer={<><Button onClick={onClose} disabled={busy}>{t("Cancel")}</Button><Button variant="primary" onClick={create} disabled={!valid || busy}>{busy ? <><Spinner /> {t("Creating")}</> : t("Create")}</Button></>}>
+    <Dialog title={fresh || !entity ? t("New game start") : t("Duplicate %1", entity.summary.name)} onClose={busy ? null : onClose} size="narrow"
+      footer={<><Button onClick={onClose} disabled={busy}>{t("Cancel")}</Button><Button variant="primary" onClick={create} disabled={!valid || busy || waiting}>{busy ? <><Spinner /> {t("Creating")}</> : t("Create")}</Button></>}>
       {named && <div className="form-row"><span className="form-label">{t("Name")}</span><div className="form-control"><TextField value={name} onChange={setName} autoFocus invalid={!!badName} ariaLabel={t("Name")} /></div></div>}
-      {badName && <p className="form-warning" role="alert">{badName}</p>}
-      <div className="form-row"><span className="form-label">{t("Id")}</span><div className="form-control"><TextField value={id} onChange={setId} invalid={!!badId} ariaLabel={t("Id")} /></div></div>
+      {badName && !fresh && <p className="form-warning" role="alert">{badName}</p>}
+      {row}
+      <div className="form-row"><span className="form-label">{t("Id")}</span><div className="form-control"><TextField value={id} onChange={setTyped} invalid={!!badId} ariaLabel={t("Id")} /></div></div>
       {badId && <p className="form-warning" role="alert">{badId}</p>}
       <p className="form-note">{t("The id is the internal name; players never see it.")}</p>
       {start && locked && <Checkbox checked={open} onChange={setOpen} label={t("Open to all: the original has to be unlocked first")} />}
@@ -342,7 +369,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
       {dialog === "remove" && kindId === "cluster" && (
         <ClusterRemoval cluster={id} name={plainText(name)} doc={doc} onClose={() => setDialog("")} onDone={() => (discard(doc), closeDocument(doc))} />
       )}
-      {dialog === "duplicate" && <DuplicateDialog kind={kindId} entity={entity} onClose={() => setDialog("")} />}
+      {dialog === "duplicate" && <MakeDialog kind={kindId} entity={entity} onClose={() => setDialog("")} />}
       {dialog === "patch" && <PatchDialog kind={kindId} id={id} changes={draft.changes} base={draft.base} onClose={() => setDialog("")} />}
     </div>
   );

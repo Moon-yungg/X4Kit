@@ -814,6 +814,41 @@ json range_json(const x4::TurningRange& r) {
     return j;
 }
 
+// a macro's own element and class; null when there is none
+pugi::xml_node macro_node(const ModelContext& ctx, const std::string& name, std::shared_ptr<const pugi::xml_document>& keep, x4::MacroInfo* info = nullptr) {
+    auto m = x4::find_macro(*ctx.game, *ctx.index, name);
+    if (!m) return {};
+    keep = x4::read_index_file(*ctx.game, m->match.path);
+    if (info) *info = m->info;
+    auto root = keep->document_element();
+    if (std::string_view(root.name()) == "macro") return root;
+    const auto key = x4::normalize_path(m->info.name);
+    for (auto n : root.children("macro"))
+        if (x4::normalize_path(n.attribute("name").as_string()) == key) return n;
+    return {};
+}
+
+// Thrusters hang in no slot: the ship names their size, the macros' names tell theirs. A ship's own name need not (a mod's, a copy)
+std::vector<std::pair<std::string, std::string>> thrusters_for(const ModelContext& ctx, const pugi::xml_node& ship_properties) {
+    static const std::map<std::string, std::string> sizes = {{"extrasmall", "xs"}, {"small", "s"}, {"medium", "m"}, {"large", "l"}, {"extralarge", "xl"}};
+    std::vector<std::pair<std::string, std::string>> out;  // macro, its name
+    std::istringstream asked(ship_properties.child("thruster").attribute("tags").as_string());
+    for (std::string tag; asked >> tag;) {
+        const auto known = sizes.find(tag);
+        if (known == sizes.end()) continue;
+        std::set<std::string> seen;
+        for (auto& e : ctx.index->macros.entries()) {
+            const auto key = x4::normalize_path(e.name);
+            if (e.wildcard || !key.starts_with("thruster_") || key.find("_" + known->second + "_") == std::string::npos || !seen.insert(key).second || seen.size() > 60) continue;
+            const auto m = x4::find_macro(*ctx.game, *ctx.index, e.name);
+            if (!m) continue;
+            const auto& text = m->info.ident_name.empty() ? m->info.ident_basename : m->info.ident_name;
+            out.emplace_back(e.name, text.empty() ? e.name : ctx.resolve_text(text));
+        }
+    }
+    return out;
+}
+
 json slots_request(const ModelContext& ctx, const json& params) {
     auto t = read_target(ctx, params);
     json r = {{"macro", ""}, {"loadout", ""}, {"slots", json::array()}, {"fits", json::array()}, {"items", json::array()}};
@@ -821,6 +856,9 @@ json slots_request(const ModelContext& ctx, const json& params) {
     auto ship = x4::equipment_slots(*ctx.game, *ctx.index, t.name, {}, places_of(params));
     r["macro"] = ship.macro;
     r["loadout"] = ship.loadout;
+    std::shared_ptr<const pugi::xml_document> keep;
+    r["thrusters"] = json::array();
+    for (auto& [macro, name] : thrusters_for(ctx, macro_node(ctx, ship.macro.empty() ? t.name : ship.macro, keep).child("properties"))) r["thrusters"].push_back({{"macro", x4::normalize_path(macro)}, {"name", name}});
     if (ship.slots.empty()) return r;
     auto shared = shared_of(ctx.game);
     auto& all = equipment_of(*shared, ctx);
@@ -867,20 +905,6 @@ json pads_request(const ModelContext& ctx) {
 }
 
 // --- what flight and fire are worked out from (frontend/src/play.ts)
-
-// a macro's own element and class; null when there is none
-pugi::xml_node macro_node(const ModelContext& ctx, const std::string& name, std::shared_ptr<const pugi::xml_document>& keep, x4::MacroInfo* info = nullptr) {
-    auto m = x4::find_macro(*ctx.game, *ctx.index, name);
-    if (!m) return {};
-    keep = x4::read_index_file(*ctx.game, m->match.path);
-    if (info) *info = m->info;
-    auto root = keep->document_element();
-    if (std::string_view(root.name()) == "macro") return root;
-    const auto key = x4::normalize_path(m->info.name);
-    for (auto n : root.children("macro"))
-        if (x4::normalize_path(n.attribute("name").as_string()) == key) return n;
-    return {};
-}
 
 void take_number(json& to, const std::string& key, const pugi::xml_attribute& a) {
     double v = 0;
@@ -984,25 +1008,11 @@ json play_request(const ModelContext& ctx, const json& params) {
     std::size_t engines = 0;
     for (auto& s : x4::equipment_slots(*ctx.game, *ctx.index, info.name).slots) engines += s.kind == "engine";
     r["engines"] = engines;
-    // thrusters hang in no slot: the ship names their size, the macros' names tell theirs
-    const std::string size = ship.child("thruster").attribute("tags").as_string();
-    static const std::map<std::string, std::string> sizes = {{"extrasmall", "xs"}, {"small", "s"}, {"medium", "m"}, {"large", "l"}, {"extralarge", "xl"}};
-    std::istringstream asked(size);
-    for (std::string tag; asked >> tag;) {
-        auto known = sizes.find(tag);
-        if (known == sizes.end()) continue;
-        const auto& letter = known->second;
-        std::set<std::string> seen;
-        for (auto& e : ctx.index->macros.entries()) {
-            const auto key = x4::normalize_path(e.name);
-            if (e.wildcard || !key.starts_with("thruster_") || key.find("_" + letter + "_") == std::string::npos || !seen.insert(key).second || seen.size() > 60) continue;
-            auto j = item(e.name);
-            if (j.is_null()) continue;
-            auto m = x4::find_macro(*ctx.game, *ctx.index, e.name);
-            const auto& text = m->info.ident_name.empty() ? m->info.ident_basename : m->info.ident_name;
-            j["name"] = text.empty() ? e.name : ctx.resolve_text(text);
-            r["thrusters"].push_back(std::move(j));
-        }
+    for (auto& [macro, name] : thrusters_for(ctx, ship)) {
+        auto j = item(macro);
+        if (j.is_null()) continue;
+        j["name"] = name;
+        r["thrusters"].push_back(std::move(j));
     }
     return r;
 }

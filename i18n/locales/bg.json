@@ -4935,5 +4935,14 @@
   "How far it reaches from its middle, or from its path if it follows one.": "Докъде се простира от средата си или от пътя си, ако следва такъв.",
   "taken out": "премахнато",
   "What you move, turn or remove here happens on the other side of the ship too, mirrored.": "Каквото преместите, завъртите или премахнете тук, става огледално и от другата страна на кораба.",
-  "A ship needs a place for an engine: without one it cannot fly.": "Корабът се нуждае от място за двигател: без него не може да лети."
+  "A ship needs a place for an engine: without one it cannot fly.": "Корабът се нуждае от място за двигател: без него не може да лети.",
+  "Everything you save goes into this folder:": "Всичко, което запазиш, отива в тази папка:",
+  "Work on a copy": "Работи върху копие",
+  "Copies the whole mod into another folder and goes on there. The one you opened stays as it is.": "Копира целия мод в друга папка и продължава там. Отвореният остава какъвто е.",
+  "Where should the copy go?": "Къде да отиде копието?",
+  "You now work in the copy: %1": "Вече работиш в копието: %1",
+  "%1 is there already: choose another folder.": "%1 вече съществува: избери друга папка.",
+  "New game start": "Ново начало на игра",
+  "Template": "Шаблон",
+  "Without a template": "Без шаблон"
 }

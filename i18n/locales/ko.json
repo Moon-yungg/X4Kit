@@ -4935,5 +4935,14 @@
   "How far it reaches from its middle, or from its path if it follows one.": "중심에서, 또는 경로를 따라가면 경로에서부터 뻗은 거리입니다.",
   "taken out": "제거됨",
   "What you move, turn or remove here happens on the other side of the ship too, mirrored.": "여기서 옮기거나 돌리거나 제거하면 함선 반대쪽에도 대칭으로 적용됩니다.",
-  "A ship needs a place for an engine: without one it cannot fly.": "함선에는 엔진 자리가 필요합니다. 없으면 날 수 없습니다."
+  "A ship needs a place for an engine: without one it cannot fly.": "함선에는 엔진 자리가 필요합니다. 없으면 날 수 없습니다.",
+  "Everything you save goes into this folder:": "저장하는 모든 내용은 이 폴더에 들어갑니다:",
+  "Work on a copy": "복사본에서 작업",
+  "Copies the whole mod into another folder and goes on there. The one you opened stays as it is.": "모드 전체를 다른 폴더로 복사하고 그곳에서 계속합니다. 연 모드는 그대로 남습니다.",
+  "Where should the copy go?": "복사본을 어디에 둘까요?",
+  "You now work in the copy: %1": "이제 복사본에서 작업합니다: %1",
+  "%1 is there already: choose another folder.": "%1이(가) 이미 있습니다. 다른 폴더를 선택하세요.",
+  "New game start": "새 게임 시작",
+  "Template": "템플릿",
+  "Without a template": "템플릿 없음"
 }

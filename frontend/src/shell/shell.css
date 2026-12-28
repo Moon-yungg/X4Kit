@@ -89,6 +89,7 @@ button.status-item:hover { background: var(--hover); color: var(--text); }
 
 .mod-head { padding: var(--space-4) var(--space-12) var(--space-12); }
 .mod-name { font-size: var(--font-16); margin-bottom: var(--space-8); }
+.mod-folder { margin-bottom: var(--space-8); color: var(--text-dim); font-size: var(--font-12); overflow-wrap: anywhere; }
 .mod-actions { display: flex; flex-wrap: wrap; gap: var(--space-4); }
 .changes { flex: 1; min-height: 0; overflow: auto; padding: 0 var(--space-8) var(--space-12); }
 .change-item { position: absolute; left: 0; right: 0; top: 0; padding-bottom: var(--space-8); }

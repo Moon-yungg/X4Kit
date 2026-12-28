@@ -392,6 +392,8 @@ std::unique_ptr<GameFs> GameFs::open(const GameFsOptions& options, const GameFs*
     return fs;
 }
 
+static const std::string kLanguage = "t/0001-l";
+
 GameViews open_views(const GameFsOptions& options) {
     GameViews v;
     if (options.extension_folders.size() != 1) {
@@ -467,6 +469,16 @@ bool GameFs::lay_over(const GameFs& without) {
             else vf.base = r;
         }
     }
+    if (const auto neutral = files_.find(prefix + "t/0001.xml"); neutral != files_.end() && neutral->second.base) {
+        const FileRef ref = *neutral->second.base;
+        std::vector<std::string> languages;
+        for (auto it = files_.lower_bound(kLanguage); it != files_.end() && it->first.starts_with(kLanguage); ++it)
+            if (it->second.base && std::none_of(it->second.patches.begin(), it->second.patches.end(), [&](auto& p) { return p.owner == l.owner; })) languages.push_back(it->first);
+        for (auto& path : languages) {
+            auto& vf = files_.edit(path);
+            vf.patches.insert(std::find_if(vf.patches.begin(), vf.patches.end(), [&](auto& p) { return after.contains(p.owner); }), ref);
+        }
+    }
     l.loose.clear();
     layers_.push_back(std::move(l));
     return true;
@@ -533,6 +545,9 @@ void GameFs::build_index() {
                 else vf.base = r;
             }
         }
+        if (const auto neutral = files.find(prefix + "t/0001.xml"); neutral != files.end() && neutral->second.base)
+            for (auto it = files.lower_bound(kLanguage); it != files.end() && it->first.starts_with(kLanguage); ++it)
+                if (it->second.base && !own.contains(it->first)) it->second.patches.push_back(*neutral->second.base);
     }
     files_ = FileTable(std::move(files));
     for (auto& l : layers_) l.loose.clear(), l.subst_loose.clear();

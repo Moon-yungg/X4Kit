@@ -4935,5 +4935,14 @@
   "How far it reaches from its middle, or from its path if it follows one.": "Hasta dónde llega desde su centro, o desde su trayecto si sigue uno.",
   "taken out": "quitado",
   "What you move, turn or remove here happens on the other side of the ship too, mirrored.": "Lo que muevas, gires o quites aquí ocurre también, reflejado, al otro lado de la nave.",
-  "A ship needs a place for an engine: without one it cannot fly.": "Una nave necesita un lugar para un motor: sin él no puede volar."
+  "A ship needs a place for an engine: without one it cannot fly.": "Una nave necesita un lugar para un motor: sin él no puede volar.",
+  "Everything you save goes into this folder:": "Todo lo que guardas va a esta carpeta:",
+  "Work on a copy": "Trabajar en una copia",
+  "Copies the whole mod into another folder and goes on there. The one you opened stays as it is.": "Copia todo el mod a otra carpeta y continúa allí. El que abriste queda como está.",
+  "Where should the copy go?": "¿Dónde debe ir la copia?",
+  "You now work in the copy: %1": "Ahora trabajas en la copia: %1",
+  "%1 is there already: choose another folder.": "%1 ya existe: elige otra carpeta.",
+  "New game start": "Nuevo inicio de juego",
+  "Template": "Plantilla",
+  "Without a template": "Sin plantilla"
 }

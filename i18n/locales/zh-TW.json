@@ -4935,5 +4935,14 @@
   "How far it reaches from its middle, or from its path if it follows one.": "它從中心延伸多遠；如果沿路徑分布，則為從路徑延伸多遠。",
   "taken out": "已移除",
   "What you move, turn or remove here happens on the other side of the ship too, mirrored.": "您在此移動、旋轉或移除的內容，也會鏡像作用於飛船的另一側。",
-  "A ship needs a place for an engine: without one it cannot fly.": "飛船需要一個引擎位置：沒有它就無法飛行。"
+  "A ship needs a place for an engine: without one it cannot fly.": "飛船需要一個引擎位置：沒有它就無法飛行。",
+  "Everything you save goes into this folder:": "你儲存的所有內容都會寫入此資料夾：",
+  "Work on a copy": "在副本上繼續",
+  "Copies the whole mod into another folder and goes on there. The one you opened stays as it is.": "將整個模組複製到另一個資料夾並在那裡繼續。你開啟的模組保持不變。",
+  "Where should the copy go?": "副本要放在哪裡？",
+  "You now work in the copy: %1": "你現在在副本中工作：%1",
+  "%1 is there already: choose another folder.": "%1 已存在：請選擇其他資料夾。",
+  "New game start": "新的遊戲開局",
+  "Template": "範本",
+  "Without a template": "不使用範本"
 }

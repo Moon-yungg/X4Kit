@@ -15,9 +15,10 @@ import { EntityIcon } from "./EntityIcon";
 import { EntityPicker } from "./EntityPicker";
 import { FieldLabel, FieldRow, numberText, showNumber } from "./fields";
 import { mainGalaxy, useMainGalaxy } from "../map/galaxyChoice";
-import { basicEquipment, equip, equipGroups, fromPoints, itemsByMacro, loadoutKeys, mergeRows, namedLoadout, shipSize, slotKeys, strayRows, toPoints, unitMacro, units, viewChoices, type EquipGroup, type Unit, type Values } from "./loadout";
+import { basicEquipment, basicThruster, equip, equipGroups, fromPoints, itemsByMacro, loadoutKeys, mergeRows, namedLoadout, slotKeys, strayRows, toPoints, unitMacro, units, viewChoices, type EquipGroup, type Unit, type Values } from "./loadout";
 import { pageOf, plainEntity, sameValue, textValue, useSummary, type Entity, type Field, type Row, type Value } from "./model";
 import { PropertyShips, PropertyStations } from "./property";
+import { sectorOf } from "./sectorOf";
 import { PlainFields, RowsWidget, standing, type WidgetProps } from "./widgets";
 import "../EquipmentPanel.css";
 import "./starts.css";
@@ -116,8 +117,7 @@ function PlaceWidget(p: WidgetProps) {
   const [picking, setPicking] = useState<"" | "sector" | "station">("");
   const zone = value("zone"), sector = value("sector");
   const at = zone.text ? zone : sector;
-  // a zone's name ends in its sector's ("zone001_cluster_47_sector001_macro")
-  const row = useSummary("sector", at.text.slice(Math.max(0, at.text.toLowerCase().indexOf("cluster"))));
+  const row = useSummary("sector", sectorOf(at.text));
   // everything that puts the player aboard a station: the fields that belong to "aboard" (goes_with in the core)
   const station = p.section.fields.map((f) => f.key).filter((k) => k === "aboard" || k === "interior" || k.startsWith("at_"));
   const isAboard = (of: (key: string) => Value | undefined) => !!of("aboard")?.rows?.length || !!of("at_station")?.text || !!of("at_stationgodentry")?.text;
@@ -227,10 +227,10 @@ export async function equipmentFor(ship: string, now: (key: string) => Value): P
   const data = plainSlots(await request<Slots>("model.slots", { name: ship, lang: gameLanguage() }));
   const id = namedLoadout(data.loadout);
   const own = id ? await request<Entity | null>("entity.get", { kind: "loadout", id, lang: gameLanguage() }).then(plainEntity) : null;
-  const size = shipSize(ship);
   const values: Values = own
     ? { ...copyOf(own.values, [...slotKeys, "thruster", "drones"]), supplies: mergeRows(now("supplies"), own.values.supplies, "macro"), software: mergeRows(now("software"), own.values.software, "ware") }
-    : { ...basicEquipment(data), thruster: textValue(["s", "m", "l", "xl"].includes(size) ? `thruster_gen_${size}_allround_01_mk1_macro` : ""), drones: { text: "", rows: [] } };
+    : { ...basicEquipment(data), drones: { text: "", rows: [] } };
+  if (!values.thruster?.text) values.thruster = basicThruster(data);
   return { ...values, crew_service: empty, crew_marines: empty };
 }
 
@@ -326,6 +326,7 @@ export function ShipWidget(p: WidgetProps) {
   const list = useMemo(() => units(slots?.slots ?? [], values), [slots, content]);
   const groups = useMemo(() => (slots ? equipGroups(slots, list) : []), [slots, list]);
   const items = useMemo(() => itemsByMacro(slots), [slots]);
+  const thrusters = useMemo(() => new Set(slots?.thrusters?.map((x) => x.macro.toLowerCase())), [slots]);
   const choices = useMemo(() => (slots ? viewChoices(slots, list, values) : null), [slots, list, content]);
   const stray = slots?.slots.length ? strayRows(list, values) : [];
 
@@ -410,7 +411,7 @@ export function ShipWidget(p: WidgetProps) {
       )}
       {picking === "ship" && <EntityPicker kind="ship" onCancel={() => setPicking("")} onPick={(id, name, row) => void choose((row?.macro ?? id).toLowerCase(), name)} />}
       {picking === "thruster" && (
-        <EntityPicker kind="engine" filter={(r) => r.id.startsWith(`thruster_gen_${shipSize(ship.text)}_`)} onCancel={() => setPicking("")}
+        <EntityPicker kind="engine" filter={(r) => thrusters.has((r.macro ?? r.id).toLowerCase())} onCancel={() => setPicking("")}
           onPick={(id, name, row) => {
             setPicking("");
             onChange("thruster", textValue((row?.macro ?? id).toLowerCase(), name));

@@ -38,8 +38,9 @@
 (language names from the telephone country codes the ids follow; the files themselves carry only `<language id>`.)
 The game offers 13 of them: `libraries/languages.xml` has Turkish (90) and Ukrainian (380) commented out and no Bulgarian (359);
 these three are unfinished, parts of them still English.
-No `t/0001.xml` without a language suffix exists in the base game, the DLCs or the installed mods; X4Kit does not
-read one.
+No `t/0001.xml` without a language suffix exists in the base game or the DLCs. Mods have one: the X4 Sector Creator writes all its names there, as a whole
+`<language>` file. X4Kit reads it as the game does, for every language the mod has no file for (`GameFs::any_language`), and saves into it: a
+`t/0001-l044.xml` beside it would hide every text it lacks. Where X4Kit 0.9.24 or older made such a file, the next saved text puts the hidden ones into it, and so does `pack`.
 
 ```xml
 <language id="44">

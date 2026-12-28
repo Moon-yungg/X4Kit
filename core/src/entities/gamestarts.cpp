@@ -278,6 +278,10 @@ void add_gamestart_kinds(std::vector<EntityKind>& kinds) {
     start.icon = "@image";
     // (the stations the game builds for one start only: the trader's factory, the scientist's headquarters)
     start.companions = {{"libraries/god.xml", "//quota", "gamestart"}};
+    // The template of the game's own editor for starts: a ship with its equipment, a pilot, money, a sector, the common knowledge, and no script
+    // that names it. Without what makes it the editor's, it is an ordinary start of the group it shares the menu with
+    start.blank = "custom_creative";
+    start.blank_without = {"@tags", "@description", "budget", "custom", "player/knownspace"};
     start.join_scripts = join_start_scripts;
     start.leave_scripts = leave_start_scripts;
     start.group = "@group";

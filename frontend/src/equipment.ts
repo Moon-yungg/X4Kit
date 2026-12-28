@@ -26,10 +26,11 @@ export interface Slots {
   slots: Slot[];
   fits: number[][];  // indexes into items
   items: Item[];
+  thrusters?: { macro: string; name: string }[];  // those of the ship's size
 }
 
 // as the host gives them, with the names plain: a mod's colour codes stay out of the lists (ui/GameText.tsx)
-export const plainSlots = (d: Slots): Slots => ({ ...d, items: d.items.map((i) => ({ ...i, name: plainText(i.name ?? "") })) });
+export const plainSlots = (d: Slots): Slots => ({ ...d, items: d.items.map((i) => ({ ...i, name: plainText(i.name ?? "") })), thrusters: d.thrusters?.map((x) => ({ ...x, name: plainText(x.name) })) });
 
 // slot -> macro, "" for an empty slot; a slot not named keeps the game's own
 export type Choices = Readonly<Record<string, string>>;

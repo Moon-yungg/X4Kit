@@ -240,7 +240,7 @@ std::string change_project_text(EditedFiles& files, const DocumentSource& docume
         const auto path = TextDb::path_for(other);
         const auto* vf = other == lang ? nullptr : game.find(path);
         bool mine = false;
-        if (vf) each_own(*vf, project, [&](const FileRef&) { mine = true; });
+        if (vf) each_own(*vf, project, [&](const FileRef& f) { mine |= !GameFs::any_language(f); });
         if (!mine || !said(path, false).empty()) continue;  // (a text of the game: as before)
         if (const auto words = said(path, true); !words.empty()) write_project_text(files, document, project, ref, words, other, &game);
     }

@@ -83,6 +83,7 @@ json kind_json(const x4::EntityKind& k, int game, const x4::EntityStore& store, 
               {"macro", !k.macro_ref.empty()}, {"compare", k.compare}, {"sections", sections}};
     if (k.lookup) j["lookup"] = true;
     if (k.no_copy) j["noCopy"] = true;
+    if (!k.blank.empty()) j["canCreate"] = true;
     return j;
 }
 
@@ -377,6 +378,7 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
             else if (store.own_file(path) || store.project_folder().empty()) f["added"] = x4::to_string(*doc);
             else {
                 auto p = x4::project_patch(store.base(), store.project_folder(), path, *doc);
+                if (!p.file.empty()) f["path"] = p.file;
                 f["added"] = p.fresh;
                 f["taken"] = p.taken;
             }
@@ -392,6 +394,7 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
     if (method == "entity.duplicate")
         return write(store.duplicate(kind, id, params.value("newId", std::string()), params.value("name", std::string()), lang,
                                      params.value("without", std::vector<std::string>())));
+    if (method == "entity.create") return write(store.create(kind, params.value("newId", std::string()), params.value("name", std::string()), lang));
     if (method == "entity.remove") return write(store.remove(kind, id));
     if (method == "entity.revert") {
         // back to the game's own: the row (and the macro) as they are without the project

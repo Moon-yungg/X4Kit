@@ -12,6 +12,8 @@
 
 #include <pugixml.hpp>
 
+#include "x4/xml.h"
+
 namespace x4 {
 
 class GameFs;
@@ -65,6 +67,8 @@ struct ResolveOptions {
 
 // what the game shows for a missing text: "=ReadText<page>-<id>=" (the format string in X4.exe; research)
 std::string missing_text(TextKey k);
+// what a mod's text file brings by itself, a patch or a whole file: <language> with its pages
+XmlDoc texts_alone(const pugi::xml_document& file);
 
 // whether a text has forms by gender ("[mp:Herold|fp:Heroldin]")
 bool has_gender_forms(std::string_view raw);

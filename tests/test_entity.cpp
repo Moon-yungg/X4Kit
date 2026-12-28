@@ -1990,6 +1990,64 @@ TEST(entity_ship_of_the_mod_patched_by_another_opens) {
     CHECK(!w.store().read(kind("ship"), "ship_b", 44));
 }
 
+// What the X4 Sector Creator writes: whole files, and every name in one t/0001.xml. A file for one language beside it would hide it from the
+// game (14ce190), and all its names with it
+TEST(entity_mod_with_one_text_file_keeps_its_names) {
+    World w;
+    const std::string texts = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<language>\n  <page id=\"67890023\" title=\"Mine T Files\" descr=\"\" voice=\"yes\">\n"
+                              "    <t id=\"1\">Heretic's Rest</t>\n    <t id=\"2\">Far Gate</t>\n  </page>\n</language>";
+    const std::string index = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<index>\n  <!-- mine -->\n  <entry name=\"PRE_CL_*\" value=\"extensions\\my_mod\\maps\\x\\pre_clusters\" />\n</index>";
+    w.put("mod/t/0001.xml", texts);
+    w.put("mod/index/macros.xml", index);
+    w.put("mod/libraries/wares.xml", "<diff><add sel=\"/wares\"><ware id=\"w1\" name=\"{67890023,1}\" group=\"energy\" transport=\"container\" volume=\"1\"/>"
+                                     "<ware id=\"w2\" name=\"{67890023,2}\" group=\"energy\" transport=\"container\" volume=\"1\"/></add></diff>");
+    w.reload();
+    auto file = [&](const char* name) {
+        std::ifstream in(w.root / "mod" / name, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), {});
+    };
+    auto name = [&](const char* id, int lang) { return w.store().read(kind("ware"), id, lang)->values.at("name").display; };
+    auto alone = [&] { return !std::filesystem::exists(w.root / "mod/t/0001-l044.xml") && !std::filesystem::exists(w.root / "mod/t/0001-l049.xml"); };
+    CHECK(name("w1", 44) == "Heretic's Rest" && name("w2", 49) == "Far Gate");
+    // a name of the mod, and a new one of a copy: into that file, the others stay
+    w.save(w.store().edit(kind("ware"), "w1", {{"name", val("New Hope")}}, 44));
+    CHECK(alone());
+    CHECK(name("w1", 44) == "New Hope" && name("w2", 44) == "Far Gate" && name("w1", 49) == "New Hope");
+    w.save(w.store().duplicate(kind("ware"), "w1", "w3", "Third", 44));
+    CHECK(alone());
+    CHECK(name("w3", 44) == "Third" && name("w1", 44) == "New Hope" && name("w2", 49) == "Far Gate" && name("w3", 49) == "Third");
+    // a new name given in German is every language's, a changed one German only: that file then has all texts
+    w.save(w.store().duplicate(kind("ware"), "w1", "w4", "Vierte", 49));
+    CHECK(alone());
+    CHECK(name("w4", 49) == "Vierte" && name("w4", 44) == "Vierte");
+    w.save(w.store().edit(kind("ware"), "w2", {{"name", val("Fernes Tor")}}, 49));
+    CHECK(!std::filesystem::exists(w.root / "mod/t/0001-l044.xml") && file("t/0001-l049.xml").contains("New Hope"));
+    CHECK(name("w2", 49) == "Fernes Tor" && name("w2", 44) == "Far Gate" && name("w1", 49) == "New Hope" && name("w4", 49) == "Vierte");
+    // a text of the game's in English: its own file, with all of the mod's texts
+    w.save(w.store().edit(kind("ware"), "ice", {{"name", val("Snow")}}, 44));
+    CHECK(name("ice", 44) == "Snow" && name("w1", 44) == "New Hope" && name("w2", 44) == "Far Gate" && name("w2", 49) == "Fernes Tor");
+    // the whole index becomes a patch that says the same, the author's words in it
+    w.save(w.store().duplicate(kind("ship"), "ship_a", "ship_b", "Nova II", 44));
+    CHECK(file("index/macros.xml").contains("<diff><add sel=\"/index\">") && file("index/macros.xml").contains("<!-- mine -->"));
+    CHECK(file("index/macros.xml").contains("PRE_CL_*") && file("index/macros.xml").contains("ship_b_macro"));
+    CHECK(w.store().read(kind("ship"), "ship_b", 44)->values.at("hull").text == "3100" && name("w1", 44) == "New Hope");
+}
+
+// A mod to which an earlier X4Kit added a language file that hid the rest: it reads whole again, and the next name puts the texts in
+TEST(entity_mod_whose_texts_were_hidden_heals) {
+    World w;
+    w.put("mod/t/0001.xml", "<language><page id=\"67890023\"><t id=\"1\">Rest</t><t id=\"2\">Gate</t></page></language>");
+    w.put("mod/t/0001-l044.xml", "<diff><add sel=\"/language\"><page id=\"67890023\"><t id=\"2\">Door</t></page></add></diff>");
+    w.put("mod/libraries/wares.xml", "<diff><add sel=\"/wares\"><ware id=\"w1\" name=\"{67890023,1}\" transport=\"container\"/><ware id=\"w2\" name=\"{67890023,2}\" transport=\"container\"/></add></diff>");
+    w.reload();
+    auto name = [&](const char* id, int lang) { return w.store().read(kind("ware"), id, lang)->values.at("name").display; };
+    CHECK(name("w1", 44) == "Rest" && name("w2", 44) == "Door" && name("w2", 49) == "Gate");
+    w.save(w.store().edit(kind("ware"), "w2", {{"name", val("Portal")}}, 44));
+    CHECK(name("w1", 44) == "Rest" && name("w2", 44) == "Portal");
+    std::ifstream in(w.root / "mod/t/0001-l044.xml", std::ios::binary);
+    CHECK(std::string((std::istreambuf_iterator<char>(in)), {}).contains("Rest"));
+}
+
 // a small ship has no defence officer of its class, and without one its turrets get no targets
 TEST(entity_a_small_ship_with_a_turret_gets_an_officer) {
     World w;
@@ -3003,4 +3061,27 @@ TEST(entity_region_shows_the_size_of_its_shape) {
     CHECK_EQ(disc->values.at("height").text, std::string("30"));
     CHECK_EQ(w.save(w.store().edit(kind("region"), "disc", {{"height", val("50")}}, 44)), std::size_t(1));
     CHECK_EQ(w.store().read(kind("region"), "disc", 44)->values.at("height").text, std::string("50"));
+}
+
+// clusters and sectors by the names of the game and of the X4 Sector Creator, and what tells them where the name does not
+TEST(entity_places_of_every_making_are_known) {
+    auto place = [](const std::string& macro, const std::string& in = "") {
+        pugi::xml_document d;
+        d.load_string(("<dataset macro='" + macro + "'><properties>" + in + "</properties></dataset>").c_str());
+        return x4::map_place_of(d.document_element());
+    };
+    using Place = x4::MapPlace;
+    CHECK(place("Cluster_14_macro") == Place::Cluster && place("Cluster_14_Sector001_macro") == Place::Sector);
+    CHECK(place("dg_CL_c001_macro") == Place::Cluster && place("dg_SE_c001_s002_macro") == Place::Sector);
+    CHECK(place("dg_SE_Cluster_01_s001_macro") == Place::Sector);  // its own sector in a cluster of the game
+    CHECK(place("demo_cluster_01_macro") == Place::None && place("xu_ep2_universe_macro") == Place::None);
+    CHECK(place("tatooine_macro", "<identification image='x'/><area factionlogic='true'/>") == Place::Cluster);
+    CHECK(place("mos_eisley_macro", "<identification image='x'/><area sunlight='1'/>") == Place::Sector);
+    CHECK_EQ(x4::cluster_of_sector("Cluster_14_Sector001_macro"), std::string("Cluster_14_macro"));
+    CHECK_EQ(x4::cluster_of_sector("dg_SE_c001_s002_macro"), std::string("dg_CL_c001_macro"));
+    CHECK_EQ(x4::cluster_of_sector("dg_SE_Cluster_01_s001_macro"), std::string());
+    auto alias = x4::find_entity_kind("sector")->alias;
+    CHECK_EQ(alias("Zone002_Cluster_37_Sector001_macro"), std::string("cluster_37_sector001_macro"));
+    CHECK_EQ(alias("dg_ZO_c001_s002_z001_macro"), std::string("dg_se_c001_s002_macro"));
+    CHECK_EQ(alias("dg_SE_Cluster_01_s001_macro"), std::string("dg_se_cluster_01_s001_macro"));
 }
