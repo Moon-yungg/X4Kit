@@ -3,6 +3,11 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.27]
+
+- Fixed: X4Kit could crash or read wrong data in a few places: when saving texts of a mod that has a `t/0001.xml` beside files per language, in the lists of voices and of characters, and with a mission's texts.
+- Fixed: saving a sector's resources unchanged could add asteroid or gas fields to its cluster where the game has none.
+
 ## [0.9.26]
 
 - `entity --audit` and the editor know the yields, sizes and mining speeds a mod adds to `regionyields.xml`: they can be chosen for a sector's resources and are no longer reported.

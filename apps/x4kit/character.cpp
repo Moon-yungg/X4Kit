@@ -407,7 +407,8 @@ int show(const x4::GameFs& fs, const std::string& name) {
 
 int find(const x4::GameFs& fs, const std::string& text) {
     std::size_t n = 0;
-    for (auto m : fs.merge_xml("libraries/character_macros.xml").doc->document_element().children("macro"))
+    const auto macros = fs.merge_xml("libraries/character_macros.xml").doc;
+    for (auto m : macros->document_element().children("macro"))
         if (const std::string name = m.attribute("name").value(); name.find(text) != name.npos)
             std::cout << name << "\t" << m.child("component").attribute("ref").value() << "\n", ++n;
     std::cout << n << " character macros\n";

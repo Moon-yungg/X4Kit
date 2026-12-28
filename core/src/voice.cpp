@@ -87,7 +87,8 @@ std::vector<VoicePage> voice_pages(const GameFs& fs, int lang) {
     for (auto it = fs.files().lower_bound(prefix); it != fs.files().end() && it->first.starts_with(prefix); ++it)
         if (auto l = it->second.base ? line_of(it->first) : std::nullopt) pages[l->page].lines.push_back(l->id);
     if (pages.empty()) return {};
-    for (auto p : fs.merge_xml(TextDb::path_for(lang)).doc->child("language").children("page"))
+    const auto texts = fs.merge_xml(TextDb::path_for(lang)).doc;
+    for (auto p : texts->child("language").children("page"))
         if (auto it = pages.find(p.attribute("id").as_uint()); it != pages.end() && it->second.title.empty()) it->second.title = p.attribute("title").value();
     std::vector<VoicePage> out;
     for (auto& [id, p] : pages) {

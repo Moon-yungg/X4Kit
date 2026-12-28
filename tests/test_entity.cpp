@@ -771,6 +771,21 @@ TEST(entity_rows_without_a_key_keep_their_elements) {
 }
 
 // since 9.00 a sector holds its resources itself: "<size>_<ware>_<yield>_<speed>" as four columns
+TEST(resource_areas_saved_as_they_are_add_no_field) {
+    // some sectors of the game have resources and no field for them: only another list of areas brings one
+    World w;
+    w.put("version.dat", "900");
+    w.reload();
+    const char* sector = "Cluster_01_Sector001_macro";
+    const auto now = w.store().read(kind("sector"), sector, 49);
+    auto v = now->values.at("resourceareas");
+    v.rows.push_back({{"ware", val("ice")}});
+    w.save(w.store().edit(kind("sector"), sector, {{"resourceareas", v}}, 49));
+    const auto after = w.store().read(kind("sector"), sector, 49)->values.at("resourceareas");
+    CHECK_EQ(after.rows.size(), std::size_t(now->values.at("resourceareas").rows.size() + 1));
+    for (auto& [path, doc] : w.store().edit(kind("sector"), sector, {{"resourceareas", after}, {"bounds_x", val("")}}, 49)) CHECK(path.find("clusters") == std::string::npos);
+}
+
 TEST(resource_areas_offer_a_mods_own_steps) {
     // a mod adds steps to regionyields.xml and its sectors name them: they belong to the choices, after the game's
     World w;
@@ -1766,7 +1781,8 @@ TEST(entity_rows_with_the_same_key_stay_apart) {
     auto rows = [&] { return w.store().read(kind("faction"), "antigone", 44)->values["licences"]; };
     auto left = [&] {
         std::string out;
-        for (auto x : w.store().document("libraries/factions.xml")->select_nodes("//faction[@id='antigone']//licence"))
+        const auto doc = w.store().document("libraries/factions.xml");
+        for (auto x : doc->select_nodes("//faction[@id='antigone']//licence"))
             out += std::string(x.node().attribute("type").value()) + ":" + x.node().attribute("minrelation").value() + ":" +
                    x.node().attribute("precursor").value() + ":" + x.node().attribute("factions").value() + " ";
         return out;
@@ -1806,7 +1822,8 @@ TEST(entity_text_a_script_still_reads_stays) {
     for (const char* way : {"readtext.{P}.{I}", "'x' + {P, I}", ""}) {
         World w;
         w.save(w.store().edit(kind("ware"), "cells", {{"name", val("Batteries")}}, 44));
-        auto t = w.store().document("t/0001-l044.xml")->select_node("//t[text()='Batteries']").node();
+        const auto texts = w.store().document("t/0001-l044.xml");
+        auto t = texts->select_node("//t[text()='Batteries']").node();
         CHECK(t);
         std::string text = way;
         for (auto [mark, id] : {std::pair("P", t.parent()), std::pair("I", t)})
@@ -2357,7 +2374,8 @@ TEST(report_the_same_cluster_from_two_mods) {
         CHECK(x4::cluster_clashes(w.store(), 44).empty());
         CHECK_EQ(connections(w, "Cluster_70_connection"), 1);
         CHECK_EQ(connections(w, "aa_gate") + connections(w, "bb_gate"), 2);  // both still lead somewhere
-        const auto left = w.store().document("maps/xu_ep2_universe/galaxy.xml")->select_node("//connection[@name='Cluster_70_connection']/offset/position").node();
+        const auto galaxy = w.store().document("maps/xu_ep2_universe/galaxy.xml");
+        const auto left = galaxy->select_node("//connection[@name='Cluster_70_connection']/offset/position").node();
         CHECK_EQ(std::string(left.attribute("x").value()), std::string(nth ? "30000000" : "60000000"));
     }
 }
@@ -2731,7 +2749,8 @@ TEST(map_a_new_clusters_sector_has_a_name_of_its_own) {
     const auto made = x4::add_cluster(w.store(), {"Neuland", 0, 2 * x4::kClusterHeight, "Cluster_01_macro", 1}, 49);
     w.save(made.files);
     std::set<std::string> names;
-    for (auto n : w.store().document("libraries/mapdefaults.xml")->select_nodes("/defaults/dataset/properties/identification/@name"))
+    const auto defaults = w.store().document("libraries/mapdefaults.xml");
+    for (auto n : defaults->select_nodes("/defaults/dataset/properties/identification/@name"))
         if (std::string_view(n.parent().parent().parent().attribute("macro").value()).starts_with(made.id.substr(0, made.id.size() - 6))) names.insert(n.attribute().value());
     CHECK_EQ(names.size(), std::size_t(2));
     for (auto& n : names) CHECK_EQ(w.store().readable(n, 49), std::string("Neuland"));

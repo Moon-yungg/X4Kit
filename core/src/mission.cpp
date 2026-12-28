@@ -1147,7 +1147,8 @@ bool MissionStore::only_new_pages(const std::string& file) const {
     auto it = cache_->pages.find(file);
     if (it == cache_->pages.end()) {
         std::set<std::uint32_t> pages;
-        for (auto p : base_->merge_xml(file).doc->document_element().children("page")) pages.insert(p.attribute("id").as_uint());
+        const auto texts = base_->merge_xml(file).doc;
+        for (auto p : texts->document_element().children("page")) pages.insert(p.attribute("id").as_uint());
         it = cache_->pages.emplace(file, std::move(pages)).first;
     }
     return std::none_of(named.begin(), named.end(), [&](auto id) { return it->second.contains(id); });

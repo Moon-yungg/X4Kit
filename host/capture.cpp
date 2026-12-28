@@ -126,7 +126,8 @@ json Voices::faces(const VoiceContext& ctx, const json& params) {
     for (auto& id : params.value("prefer", json::array()))
         if (id.is_string()) order.push_back(id.get<std::string>());
     // then those the game picks for its crowds and stories (charactergroups.xml), then the rest: technical ones come last
-    for (auto g : ctx.game->merge_xml("libraries/charactergroups.xml").doc->document_element().children("character"))
+    const auto groups = ctx.game->merge_xml("libraries/charactergroups.xml").doc;
+    for (auto g : groups->document_element().children("character"))
         for (auto s : g.children("select"))
             if (auto m = s.attribute("macro")) order.emplace_back(m.value());
     for (auto m : (*macros)->document_element().children("macro")) order.emplace_back(m.attribute("name").value());

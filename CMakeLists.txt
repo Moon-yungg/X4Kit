@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.26)
-project(X4Kit VERSION 0.9.26 LANGUAGES C CXX)
+project(X4Kit VERSION 0.9.27 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -18,7 +18,8 @@ if(MSVC)
 else()
     set(X4K_WARNINGS -Wall -Wextra -Wno-missing-field-initializers -Wno-parentheses)
     # the loops here are written for C++23, where `for (auto& x : f().rows)` keeps what f() gave until the loop ends
-    # (P2718, as MSVC does): an older compiler would build them without a word and read freed memory
+    # (P2718): an older compiler would build them without a word and read freed memory. MSVC 19.51 keeps it only when the last call gives a
+    # reference; `for (auto n : parse_xml(t)->document_element().children())` reads a document that is gone: name the document first
     include(CheckCXXSourceCompiles)
     set(CMAKE_REQUIRED_FLAGS "-std=c++23")
     check_cxx_source_compiles("#if __cpp_range_based_for < 202211L\n#error\n#endif\nint main() {}" X4K_HAS_P2718)

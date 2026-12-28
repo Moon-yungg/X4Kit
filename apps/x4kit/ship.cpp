@@ -425,7 +425,8 @@ int cmd_ship(const CommandLine& a, const x4::GameFsOptions& options) {
     if (sub == "walk" && a.pos.size() > 2) {  // where people can walk, as the game reckons it (docs/MODELS.md, "Own floors")
         auto v = open_views(options, false);
         std::string macro = a.pos[2];
-        for (auto w : v.with->merge_xml("libraries/wares.xml").doc->document_element().children("ware"))
+        const auto wares = v.with->merge_xml("libraries/wares.xml").doc;
+        for (auto w : wares->document_element().children("ware"))
             if (macro == w.attribute("id").value()) macro = w.child("component").attribute("ref").value();
         const auto t0 = std::chrono::steady_clock::now();
         x4::ModelOptions with;

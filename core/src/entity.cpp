@@ -135,7 +135,8 @@ ProjectPatch project_patch(const GameFs& base, const std::filesystem::path& proj
         for (auto p : edited.document_element().children("page"))
             for (auto t : p.children("t")) has.emplace(p.attribute("id").value(), t.attribute("id").value());
         XmlDoc filled;
-        for (auto p : texts_alone(*theirs)->document_element().children("page"))
+        const auto shared = texts_alone(*theirs);
+        for (auto p : shared->document_element().children("page"))
             for (auto t : p.children("t")) {
                 if (has.contains({p.attribute("id").value(), t.attribute("id").value()})) continue;
                 if (!filled) filled = clone(edited);
@@ -2904,6 +2905,11 @@ static void check_cell(const EntityStore& store, const EditedFiles& files, const
 // resources of a sector want an asteroid or gas field that holds them
 void check_fields(const EntityStore& store, EditedFiles& files, const EntityKind& kind, std::string_view id, const std::vector<EntityChange>& changes) {
     if (kind.id != "sector" || std::none_of(changes.begin(), changes.end(), [](auto& c) { return c.key == "resourceareas" || c.key.starts_with("bounds_") || c.key.starts_with("centre_"); })) return;
+    // (one saved as it is keeps its map: some of the game's sectors have resources without a field, and that stays the game's choice)
+    if (const auto now = store.read(kind, id, kEnglish); now && std::all_of(changes.begin(), changes.end(), [&](auto& c) {
+            const auto v = now->values.find(c.key);
+            return !(c.key == "resourceareas" || c.key.starts_with("bounds_") || c.key.starts_with("centre_")) || (v != now->values.end() && v->second == c.value);
+        })) return;
     files = settle_fields(store, id, std::move(files));
 }
 

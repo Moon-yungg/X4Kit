@@ -15,6 +15,7 @@
 #include <iostream>
 #include <map>
 #include <random>
+#include <regex>
 #include <set>
 #include <sstream>
 #include <string>
@@ -329,7 +330,8 @@ struct Soak {
         if (k.there) problem(kind.id + ": is still there after it was removed", k.id);
         if (copy)
             for (auto& [path, text] : on_disk())
-                if ((path + text).contains(k.id)) problem(kind.id + ": a removed copy is still named in " + without_numbers(path.substr(0, path.find('/'))), path + "\n" + text.substr(0, 600));
+                // (a copy's hangar keeps the name its place had on the model it was copied from: only the copy's two files say it)
+                if (const auto at = std::regex_replace(path + "\n" + text, std::regex("con_x4kithangar_\\w+"), "").find(k.id); at != std::string::npos) problem(kind.id + ": a removed copy is still named in " + without_numbers(path.substr(0, path.find('/'))), path + "\n" + (path + "\n" + text).substr(at < 400 ? 0 : at - 400, 600));
         others(kind, all, &k, "removing");
         return true;
     }

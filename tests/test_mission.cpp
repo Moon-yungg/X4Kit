@@ -610,23 +610,23 @@ TEST(mission_briefing_follows_the_task) {
     x4::write_project_files(*w.base, w.root / "mod", w.store().create(m, 44));
     w.reload();
     const char* id = "extensions/my_mod/md/tour.xml";
-    auto words = [&](const char* xpath) { return w.store().document(id)->select_node(xpath).attribute(); };
+    auto words = [&](const char* xpath) { return std::string(w.store().document(id)->select_node(xpath).attribute().value()); };
     const char *task = "//set_value[@name='$Task']/@exact", *objective = "//briefing/objective/@customaction", *wait = "//set_objective[@action='objective.wait']/@text";
-    const std::string first = words(task).value();
+    const std::string first = words(task);
     w.save(id, {{"Step_1:actions[1]/set_value[1]@exact#0", "Wait now", {}}});
-    CHECK_EQ(std::string(words(task).value()), first);  // its own copies are no other use of the text
+    CHECK_EQ(words(task), first);  // its own copies are no other use of the text
     CHECK_EQ(find(*w.store().read(id, 44), "Step_1:actions[1]/set_value[1]@exact#0")->display, std::string("Wait now"));
     w.save(id, {{"Step_2:actions[1]/set_value[1]@exact#0", "Go now", {}}});
-    CHECK_EQ(std::string(words("//cue[@name='Step_2']//set_value[@name='$Task']/@exact").value()), std::string(words("//briefing/objective[2]/@customaction").value()));
-    CHECK_EQ(find(*w.store().read(id, 44), "Step_2:actions[1]/set_value[1]@exact#0")->text, std::string(words("//briefing/objective[2]/@customaction").value()));
+    CHECK_EQ(words("//cue[@name='Step_2']//set_value[@name='$Task']/@exact"), words("//briefing/objective[2]/@customaction"));
+    CHECK_EQ(find(*w.store().read(id, 44), "Step_2:actions[1]/set_value[1]@exact#0")->text, words("//briefing/objective[2]/@customaction"));
     CHECK(w.file("mod/t/0001-l044.xml").find(">Go<") == std::string::npos);
     // with a text of its own it takes them along
     w.put("mod/.x4kit/menus/shop.json", "{\"title\": \"" + first + "\"}");
     w.reload();
     w.save(id, {{"Step_1:actions[1]/set_value[1]@exact#0", "Later", {}}});
-    CHECK(std::string(words(task).value()) != first);
-    CHECK_EQ(std::string(words(objective).value()), std::string(words(task).value()));
-    CHECK_EQ(std::string(words(wait).value()), std::string(words(task).value()));
+    CHECK(words(task) != first);
+    CHECK_EQ(words(objective), words(task));
+    CHECK_EQ(words(wait), words(task));
     // a script formatted by hand is not written for words it has already
     CHECK(w.store().edit(id, std::vector<x4::MissionChange>{{"Step_1:actions[1]/set_value[1]@exact#0", "Later", {}}}, 44).empty());
 }
