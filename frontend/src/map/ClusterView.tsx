@@ -1,19 +1,22 @@
 // A cluster from above, on top of its page: its sectors and the superhighways between them. A superhighway is added and taken out here and
 // its course is drawn, saved with the page's other values as part of its draft ("places")
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { request } from "../bridge";
 import { entityDoc } from "../entities/drafts";
 import { gameLanguage, useGeneration } from "../game";
 import { t } from "../i18n";
 import { Glyph } from "../icons";
 import { openDocument } from "../shell/workbench";
-import { Button, cx, EntityLink, IconButton, NumberField, Picker, plainText } from "../ui";
+import { Button, cx, EntityLink, IconButton, NumberField, Picker, plainText, Skeleton } from "../ui";
 import { deletePoint, insertPoint, movePoint, nearestOn, pathOf, type WayPoint } from "./course";
 import type { Extent } from "./plan";
 import { LookFields } from "./LookFields";
 import { useLooks } from "./looks";
 import { usePlanBox } from "./planBox";
+import { useSolid } from "./solid";
 import { addWay, bendWay, clusterView, freePairs, parseWays, takeOutWay, waysOf, writeWays, type ClusterPlan, type Way } from "./ways";
+
+const Cluster3d = lazy(() => import("./Cluster3d"));
 
 // null: not known (yet), or no cluster
 export function useClusterPlan(cluster: string | null): ClusterPlan | null {
@@ -36,6 +39,7 @@ const kFar = 2_000_000_000;  // metres from the cluster's middle (core map_edit.
 
 export function ClusterView({ name, plan, value, onChange }: { name: string; plan: ClusterPlan; value: string; onChange: (text: string) => void }) {
   const [selected, setSelected] = useState("");
+  const [solid, setSolid] = useSolid(plan.cluster);  // seen in 3D
   const [point, setPoint] = useState(-1);
   const [bent, setBent] = useState<WayPoint[] | null>(null);  // the course while one drags
   const [adding, setAdding] = useState(false);
@@ -130,6 +134,7 @@ export function ClusterView({ name, plan, value, onChange }: { name: string; pla
 
   return (
     <div className="plan">
+      <div className="plan-view">
       <div ref={box} className="plan-box" tabIndex={0} aria-label={t("%1 from above", name)} onKeyDown={key} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onDoubleClick={addPoint}>
         <svg width={size.w} height={size.h} viewBox={viewBox}>
           {ways.map((w) => {
@@ -146,7 +151,12 @@ export function ClusterView({ name, plan, value, onChange }: { name: string; pla
           ))}
           {line && <g className="plan-course">{line.map((p, i) => inner(i) && <circle key={i} data-point={i} className={cx(i === point && "plan-course-chosen")} transform={`translate(${p.x / 1000} ${-p.z / 1000}) scale(${km / 1000})`} r={7} />)}</g>}
         </svg>
-        <div className="plan-whole" onPointerDown={(e) => e.stopPropagation()}><IconButton icon={Glyph.Map} label={t("Whole cluster")} onClick={() => setShown(null)} /></div>
+        <div className="plan-whole" onPointerDown={(e) => e.stopPropagation()}>
+          <Button icon={Glyph.Cube} data-3d="on" onClick={() => setSolid(true)}>{t("3D view")}</Button>
+          <IconButton icon={Glyph.Map} label={t("Whole cluster")} onClick={() => setShown(null)} />
+        </div>
+      </div>
+      {solid && <Suspense fallback={<div className="plan-3d"><Skeleton /></div>}><Cluster3d name={name} plan={plan} ways={ways} selected={selected} onSelect={setSelected} onBack={() => setSolid(false)} /></Suspense>}
       </div>
       <div className="plan-side">
         <Button icon={Glyph.Add} data-plan="way" disabled={!free.length} title={free.length ? undefined : t("All sectors are joined already.")} onClick={() => (free.length === 1 ? add("0") : setAdding(true))}>{t("Superhighway")}</Button>

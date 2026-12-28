@@ -22,3 +22,9 @@ export function valueStep(value: number, bounds: number[]): number {
   const at = bounds.findIndex((b) => value <= b);
   return at < 0 ? STEPS : at + 1;
 }
+
+// a game colour can be nearly black (they are made to glow): keep the hue, lift it to a visible brightness
+export function visible([r, g, b]: [number, number, number]): string {
+  const top = Math.max(r, g, b, 1), f = top < 190 ? 190 / top : 1;
+  return `rgb(${[r, g, b].map((v) => Math.min(255, Math.round(v * f + 18))).join(" ")})`;
+}

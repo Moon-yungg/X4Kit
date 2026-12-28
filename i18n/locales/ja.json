@@ -5053,5 +5053,11 @@
   "Things are drawn larger than they are.": "実際より大きく描かれています。",
   "comes back after %1 min": "%1分後に復活",
   "does not come back": "復活しない",
-  "no field holds it": "含むフィールドがない"
+  "no field holds it": "含むフィールドがない",
+  "Other stations": "その他のステーション",
+  "The game chooses its place in the sector.": "セクター内の場所はゲームが決めます。",
+  "What the height shows": "高さが示すもの",
+  "Height: %1": "高さ: %1",
+  "Flat, as in the game": "平ら（ゲームと同じ）",
+  "A double-click opens the place.": "ダブルクリックで場所を開きます。"
 }

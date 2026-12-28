@@ -5053,5 +5053,11 @@
   "Things are drawn larger than they are.": "Her şey olduğundan büyük çizilir.",
   "comes back after %1 min": "%1 dk sonra yenilenir",
   "does not come back": "yenilenmez",
-  "no field holds it": "hiçbir alanda yok"
+  "no field holds it": "hiçbir alanda yok",
+  "Other stations": "Diğer istasyonlar",
+  "The game chooses its place in the sector.": "Sektördeki yerini oyun seçer.",
+  "What the height shows": "Yüksekliğin gösterdiği",
+  "Height: %1": "Yükseklik: %1",
+  "Flat, as in the game": "Düz, oyundaki gibi",
+  "A double-click opens the place.": "Çift tıklama yeri açar."
 }

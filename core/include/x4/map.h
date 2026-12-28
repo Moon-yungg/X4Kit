@@ -28,6 +28,8 @@ struct MapResource {
 
 struct MapStation {
     std::string id, owner, type;  // id: of the "startstation" entity
+    bool placed = false;          // the game's files say where; else the game chooses when it starts
+    double x = 0, z = 0;          // metres from the sector's middle
 };
 
 struct MapSector {

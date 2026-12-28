@@ -1038,7 +1038,8 @@ TEST(map_of_the_galaxy) {
     auto& second = m.clusters[1].sectors.at(0);
     CHECK(second.sunlight == 1 && second.security == 0.75);      // what the sector leaves open its cluster says
     CHECK(second.owner.empty());                                 // ownerless and the player's own claim nothing
-    CHECK_EQ(second.stations.at(0).id, std::string("b"));
+    CHECK(second.stations.at(0).id == "b" && !second.stations[0].placed);  // (only a sector: the game chooses where)
+    CHECK(first.stations.at(0).placed);                          // in a zone
     CHECK_EQ(m.links.size(), std::size_t(1));
     CHECK_EQ(m.notes.size(), std::size_t(1));                    // the broken gate is told, not fatal
     CHECK_EQ(int(m.factions.at(0).b), 255);

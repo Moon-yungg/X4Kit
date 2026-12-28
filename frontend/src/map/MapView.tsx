@@ -1,6 +1,6 @@
 // The galaxy as a map: clusters on their hexagons, sectors coloured by owner or by what one asks for, gates and
 // superhighways. A click shows a sector, "Move clusters" drags them to free cells; saving goes through the drafts.
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 import { request } from "../bridge";
 import { discard, draftOf, draftsOf, entityDoc, forgetSaved, justSaved, kMap, redo, setTableField, tableSteps, undo, useDraftVersion, useSaving } from "../entities/drafts";
 import { textValue, useEntities, useKinds } from "../entities/model";
@@ -24,13 +24,18 @@ import { EntityPicker } from "../entities/EntityPicker";
 import { ClusterRemoval } from "./ClusterRemoval";
 import { SkyPicker } from "./SkyPicker";
 import { CopyPlaceDialog, NewPlaceDialog } from "./MapDialogs";
-import { Button, cx, ErrorState, SearchField, SelectField, Skeleton, IconButton, Toolbar, ToolbarSpacer, toast } from "../ui";
-import { limits, STEPS, stepColour, valueStep, yieldNames, yieldStep } from "./bands";
+import { Button, Checkbox, cx, ErrorState, SearchField, SelectField, Skeleton, IconButton, Toolbar, ToolbarSpacer, toast } from "../ui";
+import { limits, STEPS, stepColour, valueStep, visible, yieldNames, yieldStep } from "./bands";
 import { border, hexagon, placeSectors, RADIUS, sameCell, snap, toGame, toMap, type Point } from "./hex";
+import type { GalaxySeen } from "./galaxy3dScene";
+import { heightOf, heightText, type Height } from "./heights";
+import { askSolid } from "./solid";
+import { stationKinds, stationSpots } from "./mapStations";
 import { SectorSide, showShare, type Cluster, type Galaxy, type Placed, type Sector } from "./SectorSide";
 import { folded } from "../folded";
 import "./map.css";
 
+const Galaxy3d = lazy(() => import("./Galaxy3d"));
 const positionDoc = (c: Cluster) => entityDoc("clusterposition", c.connection);
 export const movedClusters = () => draftsOf(kMap);
 
@@ -54,12 +59,6 @@ function useGalaxy(wanted: string) {
     };
   }, [generation, ready, wanted]);
   return state;
-}
-
-// a game colour can be nearly black (they are made to glow): keep the hue, lift it to a visible brightness
-function visible([r, g, b]: [number, number, number]): string {
-  const top = Math.max(r, g, b, 1), f = top < 190 ? 190 / top : 1;
-  return `rgb(${[r, g, b].map((v) => Math.min(255, Math.round(v * f + 18))).join(" ")})`;
 }
 
 // gates, places and regions are made at once, not kept as drafts: "My mod" takes them back
@@ -88,11 +87,18 @@ export function MapView({ onSave }: { onSave: () => void }) {
   const [mode, setMode] = useState("owner");
   const [numbers, setNumbers] = useViewState<Shown>("mapNumbers", "");  // resource numbers in every sector
   const [hidden, setHidden] = useViewState<string[]>("mapWaresOff", []);
+  const [stations, setStations] = useViewState("mapStations", false);  // their symbols
+  const [noStations, setNoStations] = useViewState<string[]>("mapStationsOff", []);
   const [only, setOnly] = useState<number | null>(null);  // the step of the scale to pick out
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState("");
   const [tool, setTool] = useState<Tool>("");
   const moving = tool === "move";
+  const [in3d, setIn3d] = useViewState("mapSolid", false);
+  const solid = in3d && !moving && tool !== "cluster";  // (places are chosen on the flat map)
+  const [height, setHeight] = useViewState<Height>("mapHeight", "holds");
+  const [goTo, setGoTo] = useState<{ at: Point | null; nth: number }>({ at: null, nth: 0 });  // of the 3D view
+  const head = (at: Point | null) => setGoTo((g) => ({ at, nth: g.nth + 1 }));
   const [ghost, setGhost] = useState<Point | null>(null);  // the cell a new cluster would get
   const [like, setLike] = useState<{ macro: string; name: string } | null>(null);  // the next new cluster is a copy of it
   const [creating, setCreating] = useState<{ at: Point } | { cluster: Cluster } | null>(null);
@@ -110,7 +116,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
     const watch = new ResizeObserver(([e]) => setSize({ w: Math.max(1, e.contentRect.width), h: Math.max(1, e.contentRect.height) }));
     watch.observe(box.current);
     return () => watch.disconnect();
-  }, [galaxy !== null]);
+  }, [galaxy !== null, solid]);
 
   const yields = useMemo(() => {
     // (since 9.00 the sector has them itself, before it was the regions placed in it)
@@ -160,6 +166,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
     const at = places.get(c.connection)!;
     setSelected((c.sectors.find((s) => s.macro.toLowerCase() === focus.sector.toLowerCase()) ?? c.sectors[0])?.macro ?? "");
     setView({ x: at.x, y: at.y, scale: 7 });
+    head(at);
   }, [focus, galaxy, places]);
 
   if (error && !galaxy) return <ErrorState title={t("The map could not be read")} error={error} />;
@@ -207,6 +214,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
   const show = (p: Placed) => {
     setSelected(p.sector.macro);
     setView({ x: p.at.x, y: p.at.y, scale: Math.max(v.scale, 7) });
+    head(p.at);
   };
 
   const buildGate = async (from: string, to: string) => {
@@ -249,6 +257,22 @@ export function MapView({ onSave }: { onSave: () => void }) {
       setDrag({ cluster: p.cluster.connection, at, free });
     } else setView({ ...p.view, x: p.view.x - dx / p.view.scale, y: p.view.y - dy / p.view.scale });
   };
+  const choose = (macro: string) => {
+    if (tool === "gate" && selected) {
+      if (macro && macro !== selected) void buildGate(selected, macro);
+    } else if (tool === "system" && placed.get(selected)) {
+      const to = placed.get(selected)!.cluster, other = macro && placed.get(macro)?.cluster;
+      if (other && other !== to) void join(other, to);
+    } else setSelected(macro);
+  };
+  // its page in 3D: a cluster's shows how its sectors lie, one sector alone has that itself
+  const openIn3d = (macro: string) => {
+    const p = placed.get(macro);
+    if (!p || tool !== "") return;
+    const [kind, id] = p.cluster.sectors.length > 1 ? ["cluster", p.cluster.macro] : ["sector", macro];
+    askSolid(id);
+    openDocument(entityDoc(kind, id));
+  };
   const up = (e: ReactPointerEvent) => {
     const p = press.current;
     press.current = null;
@@ -259,12 +283,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
         const at = snap(mapPoint(e));
         if (cellFree(at)) setCreating({ at });
         else toast(t("There is a cluster already."), { severity: "warning" });
-      } else if (tool === "gate" && selected) {
-        if (macro && macro !== selected) void buildGate(selected, macro);
-      } else if (tool === "system" && placed.get(selected)) {
-        const to = placed.get(selected)!.cluster, other = macro && placed.get(macro)?.cluster;
-        if (other && other !== to) void join(other, to);
-      } else setSelected(macro ?? "");
+      } else choose(macro ?? "");
     }
     if (p?.cluster && drag) {
       if (drag.free) {
@@ -294,6 +313,34 @@ export function MapView({ onSave }: { onSave: () => void }) {
   const systems = new Map<number, Cluster[]>();
   for (const c of galaxy.clusters) if (c.system) systems.set(c.system, [...(systems.get(c.system) ?? []), c]);
   for (const [n, members] of systems) if (members.length < 2) systems.delete(n);
+  // a gate's place on the map
+  const gateAt = (p: Placed, at: { x: number; z: number }) => {
+    const k = (p.radius * 0.66) / (reach.get(p.sector.macro) ?? 200_000);
+    return { x: p.at.x + at.x * k, y: p.at.y - at.z * k };
+  };
+  const seen3d = (): GalaxySeen => {
+    const all = [...placed.values()], most = Math.max(...all.map((p) => heightOf(p.sector, height, ware)), 0);
+    return {
+      cells: [...places.values()],
+      borders: [...systems.values()].map((members) => border(members.map((c) => places.get(c.connection)!))),
+      columns: all.map((p) => {
+        const { color, strength } = paint(p.sector), n = heightOf(p.sector, height, ware);
+        return { key: p.sector.macro, name: p.sector.name, at: p.at, radius: p.radius, colour: color, faint: strength < 0.1, dim: (words.length > 0 && !hit(p)) || (only !== null && stepOf(p.sector) !== only), height: most ? n / most : 0, text: heightText(n, height) };
+      }),
+      bridges: galaxy.links.flatMap((l) => {
+        const a = placed.get(l.from), b = placed.get(l.to);
+        return a && b ? [{ from: l.from, to: l.to, fromAt: gateAt(a, l.fromAt), toAt: gateAt(b, l.toAt), colour: l.accelerator ? "var(--plan-accelerator)" : l.highway ? "var(--plan-lane)" : "var(--text)" }] : [];
+      }),
+    };
+  };
+  const hint = tool !== "" && (
+    <div className="map-hint">
+      {moving ? t("Drag a cluster to a free place. Its gates stay connected.")
+        : tool === "cluster" ? (like ? t("Click a free place for the new cluster like %1.", like.name) : t("Click a free place for the new cluster."))
+        : tool === "system" ? t("Click the cluster to add. It should lie beside the others, as in the game's systems.")
+        : t("Click the sector it leads to. Within a cluster it is a superhighway.")}
+    </div>
+  );
   return (
     <div className="map-page">
       <Toolbar label={t("Galaxy map")} className="entity-toolbar">
@@ -319,10 +366,17 @@ export function MapView({ onSave }: { onSave: () => void }) {
         <form className="map-search" onSubmit={(e) => { e.preventDefault(); if (hits[0]) show(hits[0]); }}>
           <SearchField value={query} onChange={setQuery} placeholder={t("Search the map")} />
         </form>
-        <Button variant="quiet" onClick={() => setView(null)}>{t("Whole galaxy")}</Button>
+        {!solid && <Button variant="quiet" onClick={() => setView(null)}>{t("Whole galaxy")}</Button>}
       </Toolbar>
       <div className="map-body">
-        <div ref={box} className={cx("map-box", moving && "map-moving", (tool === "cluster" || tool === "gate" || tool === "system") && "map-picking")} onPointerLeave={() => setGhost(null)} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onWheel={wheel}>
+        {solid ? (
+          <div className="map-box">
+            <Suspense fallback={<div className="plan-3d"><Skeleton /></div>}>
+              <Galaxy3d seen={seen3d()} selected={selected} height={height} onHeight={setHeight} goTo={goTo} onSelect={choose} onOpen={openIn3d} onBack={() => setIn3d(false)} />
+            </Suspense>
+            {hint}
+          </div>
+        ) : <div ref={box} className={cx("map-box", moving && "map-moving", (tool === "cluster" || tool === "gate" || tool === "system") && "map-picking")} onPointerLeave={() => setGhost(null)} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onWheel={wheel}>
           <svg width={size.w} height={size.h} viewBox={`${v.x - size.w / 2 / v.scale} ${v.y - size.h / 2 / v.scale} ${size.w / v.scale} ${size.h / v.scale}`} role="img" aria-label={t("Galaxy map")}>
             {galaxy.clusters.map((c) => {
               const at = drag?.cluster === c.connection ? drag.at : places.get(c.connection)!;
@@ -350,25 +404,34 @@ export function MapView({ onSave }: { onSave: () => void }) {
               const a = placed.get(l.from), b = placed.get(l.to);
               if (!a || !b) return null;
               const near = selected === l.from || selected === l.to;
-              const end = (p: Placed, at: { x: number; z: number }) => {
-                const k = (p.radius * 0.66) / (reach.get(p.sector.macro) ?? 200_000);
-                return { x: p.at.x + at.x * k, y: p.at.y - at.z * k };
-              };
-              const p = end(a, l.fromAt), q = end(b, l.toAt), dot = Math.min(4 / v.scale, 0.45);
+              const p = gateAt(a, l.fromAt), q = gateAt(b, l.toAt), dot = Math.min(4 / v.scale, 0.45);
               return (
                 <g key={i} className={cx("map-link", l.highway && "map-highway", near && "map-link-near")}>
                   <line x1={p.x} y1={p.y} x2={q.x} y2={q.y} /><circle cx={p.x} cy={p.y} r={dot} /><circle cx={q.x} cy={q.y} r={dot} />
                 </g>
               );
             })}
+            {stations && [...placed.values()].map((p) => {
+              const edge = Math.min(24, Math.max(10, v.scale * 2.4)), dim = (words.length > 0 && !hit(p)) || (only !== null && stepOf(p.sector) !== only);
+              return (
+                <g key={p.sector.macro} data-sector={p.sector.macro} data-cluster={p.cluster.connection} className={cx("map-stations", dim && "map-sector-dim")} transform={`translate(${p.at.x} ${p.at.y}) scale(${1 / v.scale})`}>
+                  {stationSpots(p.sector, reach.get(p.sector.macro) ?? 200_000, p.radius * v.scale, edge).filter((s) => !noStations.includes(s.kind.id)).map((s) => (
+                    <g key={s.id} transform={`translate(${s.x} ${s.y})`} opacity={s.sure ? undefined : 0.55}>
+                      <title>{`${t(s.kind.label)}: ${factions.get(s.owner)?.name ?? s.owner}${s.sure ? "" : `\n${t("The game chooses its place in the sector.")}`}`}</title>
+                      <foreignObject x={-edge / 2} y={-edge / 2} width={edge} height={edge}><EntityIcon kind="startstation" icon={s.kind.icon} size={edge} /></foreignObject>
+                    </g>
+                  ))}
+                </g>
+              );
+            })}
             {[...placed.values()].map((p) => {
               const dim = (words.length > 0 && !hit(p)) || (only !== null && stepOf(p.sector) !== only);
               const mine = numbers ? (held.get(p.sector.macro) ?? []).filter((h) => !hidden.includes(h.ware)) : [];
-              const radius = p.radius * 0.9 * v.scale, lines = names ? nameLines(bothNames.get(p.cluster.connection) ?? p.sector.name, radius, mine.length > 0) : [];
+              const top = mine.length > 0 || (stations && p.sector.stations.length > 0), radius = p.radius * 0.9 * v.scale, lines = names ? nameLines(bothNames.get(p.cluster.connection) ?? p.sector.name, radius, top) : [];
               return (
                 <g key={p.sector.macro} data-numbers={p.sector.macro} transform={`translate(${p.at.x} ${p.at.y})`} className={cx("map-over", dim && "map-sector-dim")}>
                   {mine.length > 0 && <Amounts held={mine} what={numbers} radius={radius} scale={v.scale} from={names ? nameTop(radius) + lines.length * 12.8 + 4 : null} wareName={wareName} />}
-                  {names && <SectorName lines={lines} radius={radius} scale={v.scale} top={mine.length > 0} />}
+                  {names && <SectorName lines={lines} radius={radius} scale={v.scale} top={top} />}
                 </g>
               );
             })}
@@ -384,10 +447,9 @@ export function MapView({ onSave }: { onSave: () => void }) {
               );
             })}
           </svg>
-          {heldWares.length > 0 && (
-            <div className="map-numbers" onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
-              <SelectField ariaLabel={t("Resource numbers")} value={numbers} onChange={(n) => setNumbers(n as Shown)} className="map-mode"
-                options={[{ value: "", label: t("No resource numbers") }, { value: "holds", label: t("Resources: amount") }, { value: "factor", label: t("Resources: mining speed") }, { value: "respawn", label: t("Resources: comes back after") }]} />
+          <div className="map-numbers" onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
+              {heldWares.length > 0 && <SelectField ariaLabel={t("Resource numbers")} value={numbers} onChange={(n) => setNumbers(n as Shown)} className="map-mode"
+                options={[{ value: "", label: t("No resource numbers") }, { value: "holds", label: t("Resources: amount") }, { value: "factor", label: t("Resources: mining speed") }, { value: "respawn", label: t("Resources: comes back after") }]} />}
               {numbers && heldWares.map((w) => {
                 const on = !hidden.includes(w);
                 return (
@@ -396,17 +458,22 @@ export function MapView({ onSave }: { onSave: () => void }) {
                   </button>
                 );
               })}
-            </div>
-          )}
-          {tool !== "" && (
-            <div className="map-hint">
-              {moving ? t("Drag a cluster to a free place. Its gates stay connected.")
-                : tool === "cluster" ? (like ? t("Click a free place for the new cluster like %1.", like.name) : t("Click a free place for the new cluster."))
-                : tool === "system" ? t("Click the cluster to add. It should lie beside the others, as in the game's systems.")
-                : t("Click the sector it leads to. Within a cluster it is a superhighway.")}
-            </div>
-          )}
-        </div>
+              <span className="map-numbers-break" />
+              <Checkbox checked={stations} label={t("Stations at the start")} onChange={setStations} />
+              {stations && stationKinds.map((k) => {
+                const on = !noStations.includes(k.id);
+                return (
+                  <button key={k.id} type="button" className={cx("map-legend", !on && "map-legend-off")} aria-pressed={on} data-station-kind={k.id} onClick={() => setNoStations(on ? [...noStations, k.id] : noStations.filter((x) => x !== k.id))}>
+                    <EntityIcon kind="startstation" icon={k.icon} size={16} /><span>{t(k.label)}</span>
+                  </button>
+                );
+              })}
+          </div>
+          <div className="plan-whole" onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
+            <Button icon={Glyph.Cube} data-3d="on" onClick={() => (setTool(""), setGoTo({ at: null, nth: 0 }), setIn3d(true))}>{t("3D view")}</Button>
+          </div>
+          {hint}
+        </div>}
         <aside className="map-side" inert={working}>
           {mode !== "owner" && (
             <div className="map-scale" role="group" aria-label={modeName(mode)}>

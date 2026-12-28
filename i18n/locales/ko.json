@@ -5053,5 +5053,11 @@
   "Things are drawn larger than they are.": "실제보다 크게 그려집니다.",
   "comes back after %1 min": "%1분 후 다시 생김",
   "does not come back": "다시 생기지 않음",
-  "no field holds it": "포함하는 필드 없음"
+  "no field holds it": "포함하는 필드 없음",
+  "Other stations": "기타 정거장",
+  "The game chooses its place in the sector.": "섹터 안의 위치는 게임이 정합니다.",
+  "What the height shows": "높이가 나타내는 것",
+  "Height: %1": "높이: %1",
+  "Flat, as in the game": "평평함(게임과 동일)",
+  "A double-click opens the place.": "두 번 클릭하면 장소가 열립니다."
 }

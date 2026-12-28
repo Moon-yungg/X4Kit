@@ -1,13 +1,11 @@
 // A sector as a picture in 3D, to look round in: what stands in it is drawn far larger than it is, else one would see nothing. Kilometres,
 // north away from the viewer. It changes nothing; a click chooses, as in the view from above (SectorView.tsx)
 import {
-  BoxGeometry, BufferGeometry, CanvasTexture, CircleGeometry, Color, CubicBezierCurve3, CurvePath, DirectionalLight, DoubleSide, EllipseCurve, Group, HemisphereLight,
-  IcosahedronGeometry, InstancedMesh, Line, LineBasicMaterial, LineDashedMaterial, LineLoop, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, Points, PointsMaterial,
-  Raycaster, Scene, Shape, ShapeGeometry, TorusGeometry, TubeGeometry, Vector2, Vector3, WebGLRenderer, type Material,
+  BoxGeometry, BufferGeometry, CircleGeometry, EllipseCurve, Group, IcosahedronGeometry, InstancedMesh, Line, LineBasicMaterial, LineDashedMaterial, LineLoop, Mesh, MeshStandardMaterial, Object3D, Points,
+  PointsMaterial, Shape, ShapeGeometry, TorusGeometry, TubeGeometry, Vector2, Vector3, type Color, type Material,
 } from "three";
-import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { wheelZoomsAlways } from "../orbitWheel";
 import type { WayPoint } from "./course";
+import { at, css, curveOf, Scene3d, shine, type Tag } from "./scene3d";
 
 export interface Seen {
   key: string;
@@ -24,17 +22,7 @@ export interface Seen {
 
 const mostRocks = 1500, mostPuffs = 600;  // of one field: only an impression of it, whatever its size
 const kSize: Partial<Record<Seen["kind"], number>> = { gate: 0.02, accelerator: 0.02, highway: 0.016, station: 0.014 };  // of the distance to the viewer
-const css = (colour: string) => new Color(colour.startsWith("var(") ? getComputedStyle(document.documentElement).getPropertyValue(colour.slice(4, -1)).trim() || "gray" : colour);
-const at = (x: number, y: number, z: number) => new Vector3(x / 1000, y / 1000, -z / 1000);
 const metal = (colour: string, rough = 0.5) => new MeshStandardMaterial({ color: css(colour), roughness: rough, metalness: rough < 0.9 ? 0.35 : 0, flatShading: rough >= 0.9 });
-const shine = (colour: Color, opacity = 1) => new MeshBasicMaterial({ color: colour, transparent: opacity < 1, opacity, depthWrite: opacity >= 1, side: DoubleSide });
-
-export function curveOf(way: WayPoint[], from = { x: 0, y: 0, z: 0 }) {
-  const path = new CurvePath<Vector3>();
-  const point = (p: WayPoint, far: number) => at(from.x + p.x + far * p.tx, from.y + p.y + far * p.ty, from.z + p.z + far * p.tz);
-  way.slice(1).forEach((b, i) => path.add(new CubicBezierCurve3(point(way[i], 0), point(way[i], way[i].after), point(b, -b.before), point(b, 0))));
-  return path;
-}
 // the same places each time: a field must not flicker while something else is edited
 function chance(text: string) {
   let seed = 7;
@@ -42,44 +30,15 @@ function chance(text: string) {
   return () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 }
 
-export class SectorScene {
-  onPick?: (key: string) => void;
-  onLost?: () => void;
-  private renderer = new WebGLRenderer({ antialias: true });
-  private camera = new PerspectiveCamera(42, 1, 1, 8000);
-  private controls: OrbitControls;
-  private scene = new Scene();
+export class SectorScene extends Scene3d {
   private parts = new Map<string, { group: Group; seen: string; body?: Object3D }>();
   private rings = new Group();
-  private tags: { element: HTMLElement; at: Vector3; key: string }[] = [];
-  private labels = document.createElement("div");
-  private frame = 0;
   private far = 0;
-  private gone = false;
   private puff = this.softDot();
-  private watch = new ResizeObserver(() => this.draw());
-  private pressed: { x: number; y: number } | null = null;
 
-  constructor(private host: HTMLElement) {
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.scene.background = css("var(--view)");
-    this.scene.add(new HemisphereLight(0xcfe0ff, 0x1a1c22, 1.6), this.rings);
-    const sun = new DirectionalLight(0xfff2dd, 2.6);
-    sun.position.set(3, 5, 2);
-    this.scene.add(sun);
-    this.labels.className = "plan-3d-tags";
-    host.append(this.renderer.domElement, this.labels);
-    const el = this.renderer.domElement;
-    this.controls = new OrbitControls(this.camera, el);
-    this.controls.maxPolarAngle = 1.55;  // (not from below)
-    this.controls.minDistance = 5;
-    this.controls.maxDistance = 4000;
-    wheelZoomsAlways(this.controls);
-    this.controls.addEventListener("change", this.draw);
-    el.addEventListener("pointerdown", (e) => (this.pressed = { x: e.clientX, y: e.clientY }));
-    el.addEventListener("pointerup", this.click);
-    el.addEventListener("webglcontextlost", () => !this.gone && this.onLost?.());
-    this.watch.observe(host);
+  constructor(host: HTMLElement) {
+    super(host, 4000, 5);
+    this.scene.add(this.rings);
   }
 
   // what is there now: only what changed is built anew
@@ -101,49 +60,39 @@ export class SectorScene {
       const first = !this.far;
       this.far = far;
       this.circles(far);
-      if (first) this.look(false);
+      if (first) this.look();
     }
     // names: the chosen one first, so that none hides it, then ways, stations, fields and distances
     const order = (s: Seen) => (s.key === selected ? 0 : s.kind === "station" ? 2 : s.kind === "field" ? 3 : 1);
-    this.labels.replaceChildren();
-    this.tags = [];
-    for (const s of [...list].sort((a, b) => order(a) - order(b))) if (s.label && !(s.kind === "field" && (s.way?.length ?? 0) > 1 && s.key !== selected)) this.tag(s.label, at(s.x, s.y, s.z), s.key, s.key === selected);
-    for (const r of this.rings.children) this.tag(`${r.userData.km as number} km`, new Vector3(0, 0, -(r.userData.km as number)), "", false);
+    const tags: Tag[] = [...list].sort((a, b) => order(a) - order(b)).filter((s) => s.label && !(s.kind === "field" && (s.way?.length ?? 0) > 1 && s.key !== selected))
+      .map((s) => ({ text: s.label, at: at(s.x, s.y, s.z), key: s.key, look: s.key === selected ? "plan-3d-chosen" : "", below: 20 }));
+    this.name([...tags, ...this.rings.children.map((r) => ({ text: `${r.userData.km as number} km`, at: new Vector3(0, 0, -(r.userData.km as number)), key: "", look: "plan-3d-far" }))]);
     this.draw();
   }
 
-  look(above: boolean) {
+  look() {
     const d = this.far;
     this.controls.target.set(0, 0, 0);
-    if (above) this.camera.position.set(0, d * 2.9, 0.01);
-    else this.camera.position.set(d * 0.5, d * 1.05, d * 1.95);
+    this.camera.position.set(d * 0.5, d * 1.05, d * 1.95);
     this.controls.update();
     this.draw();
   }
-
-  dispose() {
-    this.gone = true;
-    cancelAnimationFrame(this.frame);
-    this.watch.disconnect();
+  protected solid() {
+    return [...this.parts.values()].map((p) => p.group);
+  }
+  protected clear() {
     for (const [key, p] of this.parts) this.drop(key, p.group);
     this.free(this.rings);
     this.puff.dispose();
-    this.controls.dispose();
-    this.renderer.dispose();
-    this.renderer.forceContextLoss();
-    this.renderer.domElement.remove();
-    this.labels.remove();
+  }
+  protected beforeDraw() {
+    for (const { group, body } of this.parts.values()) {
+      if (!body) continue;
+      const kind = group.userData.kind as Seen["kind"];
+      body.scale.setScalar(Math.max(1.2, this.camera.position.distanceTo(body.position) * (kSize[kind] ?? 0.018)));
+    }
   }
 
-  private free(group: Group) {
-    group.traverse((o) => {
-      const m = o as Mesh;
-      m.geometry?.dispose();
-      for (const x of m.material ? ([] as Material[]).concat(m.material) : []) x.dispose();
-      if (o instanceof InstancedMesh) o.dispose();
-    });
-    group.clear();
-  }
   private drop(key: string, group: Group) {
     this.scene.remove(group);
     this.free(group);
@@ -260,63 +209,5 @@ export class SectorScene {
     }
     const size = belt ? r * 2.2 : wide ? 45 : r * 0.9;
     group.add(new Points(new BufferGeometry().setFromPoints(points.slice(0, belt ? mostPuffs : 160)), new PointsMaterial({ color: colour, size, map: this.puff, transparent: true, opacity: s.rock ? 0.06 : 0.13, depthWrite: false })));
-  }
-  private softDot() {
-    const c = document.createElement("canvas"), n = (c.width = c.height = 64), g = c.getContext("2d")!, fade = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-    fade.addColorStop(0, "white");
-    fade.addColorStop(1, "transparent");
-    g.fillStyle = fade;
-    g.fillRect(0, 0, n, n);
-    return new CanvasTexture(c);
-  }
-
-  private tag(text: string, where: Vector3, key: string, chosen: boolean) {
-    const element = document.createElement(key ? "button" : "span");
-    element.className = !key ? "plan-3d-far" : chosen ? "plan-3d-chosen" : "";
-    element.textContent = text;
-    if (key) element.addEventListener("click", () => this.onPick?.(key)), (element.dataset.tag = key);
-    this.labels.appendChild(element);
-    this.tags.push({ element, at: where, key });
-  }
-  private click = (e: PointerEvent) => {
-    const from = this.pressed;
-    this.pressed = null;
-    if (!from || e.button !== 0 || Math.hypot(e.clientX - from.x, e.clientY - from.y) > 4) return;
-    const b = this.renderer.domElement.getBoundingClientRect(), ray = new Raycaster();
-    ray.params.Points.threshold = 0;
-    ray.setFromCamera(new Vector2(((e.clientX - b.x) / b.width) * 2 - 1, 1 - ((e.clientY - b.y) / b.height) * 2), this.camera);
-    const hit = ray.intersectObjects([...this.parts.values()].map((p) => p.group), true).find((h) => !(h.object instanceof Points));
-    let o: Object3D | null = hit?.object ?? null;
-    while (o && !o.userData.key) o = o.parent;
-    this.onPick?.((o?.userData.key as string) ?? "");
-  };
-
-  private draw = () => {
-    this.frame ||= requestAnimationFrame(() => this.render());
-  };
-  private render() {
-    this.frame = 0;
-    const w = this.host.clientWidth, h = this.host.clientHeight;
-    if (!w || !h || this.gone) return;
-    const size = this.renderer.getSize(new Vector2());
-    if (size.x !== w || size.y !== h) this.renderer.setSize(w, h);
-    this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
-    for (const { group, body } of this.parts.values()) {
-      if (!body) continue;
-      const kind = group.userData.kind as Seen["kind"];
-      body.scale.setScalar(Math.max(1.2, this.camera.position.distanceTo(body.position) * (kSize[kind] ?? 0.018)));
-    }
-    this.renderer.render(this.scene, this.camera);
-    const taken: { x: number; y: number; wide: number }[] = [], p = new Vector3();
-    for (const { element, at: where, key } of this.tags) {
-      p.copy(where).project(this.camera);
-      const x = ((p.x + 1) / 2) * w, y = ((1 - p.y) / 2) * h + (key ? 20 : 0), wide = element.textContent!.length * 7;
-      const free = p.z < 1 && !taken.some((o) => Math.abs(o.x - x) < (o.wide + wide) / 2 && Math.abs(o.y - y) < 16);
-      element.hidden = !free;
-      if (!free) continue;
-      taken.push({ x, y, wide });
-      element.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
-    }
   }
 }

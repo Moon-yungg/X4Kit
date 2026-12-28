@@ -5053,5 +5053,11 @@
   "Things are drawn larger than they are.": "Objekty jsou nakresleny větší, než jsou.",
   "comes back after %1 min": "obnoví se za %1 min",
   "does not come back": "neobnoví se",
-  "no field holds it": "žádné pole ji neobsahuje"
+  "no field holds it": "žádné pole ji neobsahuje",
+  "Other stations": "Ostatní stanice",
+  "The game chooses its place in the sector.": "Její místo v sektoru vybírá hra.",
+  "What the height shows": "Co ukazuje výška",
+  "Height: %1": "Výška: %1",
+  "Flat, as in the game": "Plochá jako ve hře",
+  "A double-click opens the place.": "Dvojklik místo otevře."
 }

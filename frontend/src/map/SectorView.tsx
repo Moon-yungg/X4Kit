@@ -18,6 +18,7 @@ import { LookFields } from "./LookFields";
 import { highwayName, useAskedToShow, useLooks } from "./looks";
 import { usePlanBox } from "./planBox";
 import type { Seen } from "./sector3dScene";
+import { useSolid } from "./solid";
 import { SectorResources, startRow, type Values } from "./SectorResources";
 import { addItem, among, bringBack, chooseModel, copyField, depositsOf, fillField, grid, isAccelerator, itemsOf, limitOf, freePlace, goneFields, inCluster, leadsTo, leadTo, mainFirst, moveItem, parseChanges, rowsFor, takeOut, toMiddle, turnGate, view as viewOf, wayPlace, within, writeChanges, type Added, type Changes, type Extent, type Item, type Place, type Plan, type PlanField } from "./plan";
 import { stationType } from "./SectorSide";
@@ -89,7 +90,7 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
   const superLook = current?.kind === "highway" && current.spot && !changes.to[current.key] ? looks?.highways.find((h) => h.super && [h.sector, h.to].some((s) => s?.toLowerCase() === current.spot!.to?.toLowerCase())) : undefined;
   const setLook = (look: Changes["look"]) => onChange(writeChanges({ ...changes, look }));
   useAskedToShow(doc, setSelected);
-  const [solid, setSolid] = useState(false);  // seen in 3D
+  const [solid, setSolid] = useSolid(sector);  // seen in 3D
   const [turning, setTurning] = useState<number | null>(null);  // the gate chosen, while one drags its handle
   const yaw = turning ?? current?.yaw ?? 0;
   const belt = current?.field && current.field.way.length > 1 ? (bent ?? current.field.way) : null;

@@ -46,10 +46,17 @@ area and is changed on the map.
 **Resource numbers** (`amounts.ts`, since 9.00): count of a sector's areas times what one holds, `libraries/regionyields.xml` (`yield/ware/@yield`, `@respawndelay` in minutes, `gatherspeed/@factor`): amount, mining speed or minutes until a new area
 takes the place of an empty one, chosen on the map; from to, where areas differ. A ware without a field is faint. With names where there is room, else numbers, else a dot for each ware. The file's values, not measured in the running game.
 
+**Stations** (`mapStations.ts`, `MapStation::placed`): the start's stations of `libraries/god.xml` with the game's `mapob_*` symbols: zone and `<position>` say where. A sector alone says no place, the game chooses one: those stand faint in a row at the lower edge.
+
 **Lines** run from gate to gate (`MapLink::from_at`, `to_at`: the zone's place and the gate's in it); a sector's farthest gate, at least 200 km, comes near the edge of its hexagon.
 
 **A sector in 3D** (`Sector3d.tsx`, `sector3dScene.ts`): the same items as the view from above, unsaved changes included; a click chooses, editing stays with the page. Things keep their size on the screen, since a gate of 1 km would not be seen
 in 400 km; rocks and clouds are only an impression of a field, sector-wide ones flattened. A dashed line shows a height over 500 m: nearly everything of the game lies at 0.
+
+**The galaxy in 3D** (`Galaxy3d.tsx`, `galaxy3dScene.ts`): the same sectors, colours, search and choice as the flat map, which stays the place to edit: moving and adding clusters go back to it. All 127 clusters of the game lie at height 0, so the height
+tells a value (`heights.ts`), linear, the largest being the tallest; with the colours of one resource only that one counts. A second click on a sector opens its cluster in 3D, or the sector itself where the cluster has only one (`solid.ts`).
+
+**A cluster in 3D** (`Cluster3d.tsx`, `cluster3dScene.ts`): places and heights to scale (only Cluster_416 has a sector clearly above the other), sectors as discs of one size, inside them gates and stations as on the map. `scene3d.ts` and `Scene3dBox.tsx` hold what the three views share.
 
 Sectors inside a cluster are drawn evenly around its centre: their real distances differ by orders of magnitude.
 

@@ -304,7 +304,7 @@ json handle_map(const x4::EntityStore& store, const x4::AssetIndex& index, const
             for (auto& r : s.resources) resources.push_back({{"ware", r.ware}, {"yield", r.yield}, {"region", r.region}, {"connection", r.connection}, {"speed", r.speed}, {"amount", r.amount},
                                                                {"holds", r.holds}, {"factor", r.factor}, {"respawn", r.respawn}});
             json stations = json::array();
-            for (auto& p : s.stations) stations.push_back({{"id", p.id}, {"owner", p.owner}, {"type", p.type}});
+            for (auto& p : s.stations) stations.push_back({{"id", p.id}, {"owner", p.owner}, {"type", p.type}, {"at", p.placed ? json{{"x", p.x}, {"z", p.z}} : json()}});
             const auto without = bare.find(x4::normalize_path(s.macro));
             sectors.push_back({{"own", own(s.macro)}, {"macro", s.macro}, {"name", s.name}, {"x", s.x}, {"z", s.z}, {"sunlight", s.sunlight},
                                {"economy", s.economy}, {"security", s.security}, {"owner", s.owner}, {"stations", stations},

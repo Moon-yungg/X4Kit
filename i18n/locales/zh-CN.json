@@ -5053,5 +5053,11 @@
   "Things are drawn larger than they are.": "所有物体都画得比实际大。",
   "comes back after %1 min": "%1 分钟后再生",
   "does not come back": "不再生",
-  "no field holds it": "没有区域含有它"
+  "no field holds it": "没有区域含有它",
+  "Other stations": "其他空间站",
+  "The game chooses its place in the sector.": "它在星区中的位置由游戏决定。",
+  "What the height shows": "高度表示什么",
+  "Height: %1": "高度：%1",
+  "Flat, as in the game": "平面，与游戏一致",
+  "A double-click opens the place.": "双击可打开该地点。"
 }

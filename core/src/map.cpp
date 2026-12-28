@@ -155,7 +155,8 @@ private:
             places_[lower(s.macro)] = lower(s.macro);
             for (auto z : macro(s.macro).child("connections").children("connection"))
                 if (std::string_view(z.attribute("ref").value()) == "zones")
-                    places_[lower(z.child("macro").attribute("ref").value())] = lower(s.macro);
+                    places_[lower(z.child("macro").attribute("ref").value())] = lower(s.macro),
+                    zones_[lower(z.child("macro").attribute("ref").value())] = {position(z).attribute("x").as_double(), position(z).attribute("z").as_double()};
             cluster.sectors.push_back(std::move(s));
         }
         if (!cluster.sectors.empty()) places_[lower(cluster.macro)] = lower(cluster.sectors[0].macro);
@@ -239,9 +240,16 @@ private:
                 // most are of type "factory", shipyards as well: the tags of the wanted design say more
                 std::string_view tags = s.child("station").child("select").attribute("tags").value();
                 std::string type = s.attribute("type").value();
-                for (auto k : {"shipyard", "wharf", "defence", "tradestation", "piratebase"})
+                for (auto k : {"shipyard", "wharf", "equipmentdock", "defence", "tradestation", "piratebase"})
                     if (tags.contains(k)) type = std::string_view(k) == "tradestation" ? "tradingstation" : k;
-                placed[place->second].push_back({s.attribute("id").value(), owner, type});
+                MapStation station{s.attribute("id").value(), owner, type};
+                const auto zone = zones_.find(place->first);
+                if (const auto p = s.child("position"); p || zone != zones_.end()) {
+                    station.placed = true;
+                    station.x = p.attribute("x").as_double(), station.z = p.attribute("z").as_double();
+                    if (zone != zones_.end()) station.x += zone->second.x, station.z += zone->second.z;
+                }
+                placed[place->second].push_back(std::move(station));
                 if (owner == "ownerless" || owner == "civilian") continue;  // landmarks and the like claim nothing
                 weight[place->second][owner] += tags.contains("defence") ? 10 : 1;
             }
@@ -300,6 +308,7 @@ private:
     std::map<std::string, pugi::xml_node> defaults_, regions_;
     std::map<std::string, std::string> sector_by_connection_;  // "cluster connection/sector connection" -> macro
     std::map<std::string, std::string> places_;                // sector, zone or cluster macro -> sector macro
+    std::map<std::string, MapLink::End> zones_;                // zone macro -> its place in the sector
     std::set<std::pair<std::string, std::string>> highways_;
     std::map<std::string, std::pair<double, double>> holds_;  // "yield/ware" -> units of an area, minutes until the next
     std::map<std::string, double> speeds_;

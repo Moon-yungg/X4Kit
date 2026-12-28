@@ -3,6 +3,13 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.30]
+
+- **Stations on the galaxy map:** "Stations at the start" shows shipyards, wharfs, equipment docks, trading and defence stations, pirate bases and others with the game's symbols, where they stand. Each kind can be switched off; faint ones get their place from the game.
+- **The galaxy in 3D:** "3D view" on the galaxy map. The game's galaxy is flat, so the height tells something: resources, stations, sunlight, economy or security. A click chooses as on the map, a double-click opens the place in 3D.
+- **A cluster in 3D:** its sectors where they lie, with gates, stations and superhighways, also with changes that are not saved yet.
+- Equipment docks no longer count as factories in a sector's list.
+
 ## [0.9.29]
 
 - **Fixed: "Wireframe" could freeze the whole computer with large ships.** Every part of a model got a copy of all lines, many gigabytes for a carrier. All parts share one now, and dense models show as faint lines instead of a solid blot.

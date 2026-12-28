@@ -57,8 +57,10 @@
 .map-name { paint-order: stroke; stroke: var(--card); stroke-opacity: 0.6; stroke-width: 3px; stroke-linejoin: round; font-size: 11px; }
 .map-amounts text { fill: var(--text); }
 .map-amounts .map-amount { fill: var(--ware-ink); text-anchor: middle; font-variant-numeric: tabular-nums; }
-.map-numbers { position: absolute; top: var(--space-8); left: var(--space-8); max-width: calc(100% - 2 * var(--space-8)); display: flex; flex-wrap: wrap; padding: var(--space-4); border-radius: var(--radius-card); background: var(--card); cursor: default; }
+.map-numbers { position: absolute; top: var(--space-8); left: var(--space-8); max-width: calc(100% - 170px);  /* (beside it: 3D view) */ display: flex; flex-wrap: wrap; padding: var(--space-4); border-radius: var(--radius-card); background: var(--card); cursor: default; }
 .map-numbers .map-mode { flex: none; width: 210px; max-width: none; margin-right: var(--space-4); }
+.map-numbers-break { flex-basis: 100%; }
+.map-stations { cursor: pointer; }
 .map-legend-off { opacity: 0.45; }
 .map-sector { cursor: pointer; }
 .map-sector polygon { vector-effect: non-scaling-stroke; stroke-width: 1px; }
@@ -95,7 +97,6 @@
 /* a sector from above */
 .plan { display: flex; gap: var(--space-12); height: min(600px, 66vh); }
 .plan-view { flex: 1; min-width: 0; position: relative; }
-.plan > .plan-box { flex: 1; min-width: 0; height: auto; }  /* (without a 3D view beside it) */
 .plan-box { position: relative; height: 100%; overflow: hidden; background: var(--view); border-radius: var(--radius-card); cursor: grab; touch-action: none; user-select: none; }
 .plan-box:active { cursor: grabbing; }
 .plan-box svg { position: absolute; inset: 0; display: block; }
@@ -110,8 +111,9 @@
 .plan-3d-tags > * { position: absolute; left: 0; top: 0; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: var(--font-12); white-space: nowrap; text-shadow: 0 0 4px var(--view), 0 0 4px var(--view); pointer-events: auto; cursor: pointer; }
 .plan-3d-tags > [hidden] { display: none; }
 .plan-3d-tags > .plan-3d-far { color: var(--text-disabled); pointer-events: none; }
-.plan-3d-tags > .plan-3d-chosen { color: var(--accent); text-decoration: underline; }
+.plan-3d-tags > .plan-3d-chosen { text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 3px; }
 .plan-3d-look { position: absolute; top: var(--space-8); left: var(--space-8); z-index: 1; display: flex; align-items: center; gap: var(--space-8); }
+.plan-3d-look .map-mode { flex: none; width: 210px; max-width: none; }
 .plan-ring { fill: none; stroke: var(--border); stroke-width: 1px; pointer-events: none; }
 .plan-ring circle { vector-effect: non-scaling-stroke; }
 path.plan-ring { stroke: var(--text-dim); vector-effect: non-scaling-stroke; }

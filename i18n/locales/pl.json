@@ -5053,5 +5053,11 @@
   "Things are drawn larger than they are.": "Wszystko jest narysowane większe, niż jest.",
   "comes back after %1 min": "odnawia się po %1 min",
   "does not come back": "nie odnawia się",
-  "no field holds it": "żadne pole tego nie zawiera"
+  "no field holds it": "żadne pole tego nie zawiera",
+  "Other stations": "Inne stacje",
+  "The game chooses its place in the sector.": "Jej miejsce w sektorze wybiera gra.",
+  "What the height shows": "Co pokazuje wysokość",
+  "Height: %1": "Wysokość: %1",
+  "Flat, as in the game": "Płasko, jak w grze",
+  "A double-click opens the place.": "Podwójne kliknięcie otwiera miejsce."
 }

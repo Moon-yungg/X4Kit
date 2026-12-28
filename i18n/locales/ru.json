@@ -5053,5 +5053,11 @@
   "Things are drawn larger than they are.": "Всё нарисовано крупнее, чем на самом деле.",
   "comes back after %1 min": "появится снова через %1 мин",
   "does not come back": "не появится снова",
-  "no field holds it": "ни одно поле его не содержит"
+  "no field holds it": "ни одно поле его не содержит",
+  "Other stations": "Другие станции",
+  "The game chooses its place in the sector.": "Её место в секторе выбирает игра.",
+  "What the height shows": "Что показывает высота",
+  "Height: %1": "Высота: %1",
+  "Flat, as in the game": "Плоско, как в игре",
+  "A double-click opens the place.": "Двойной щелчок открывает место."
 }

@@ -5053,5 +5053,11 @@
   "Things are drawn larger than they are.": "Усе намальовано більшим, ніж насправді.",
   "comes back after %1 min": "з'явиться знову через %1 хв",
   "does not come back": "не з'явиться знову",
-  "no field holds it": "жодне поле його не містить"
+  "no field holds it": "жодне поле його не містить",
+  "Other stations": "Інші станції",
+  "The game chooses its place in the sector.": "Її місце в секторі обирає гра.",
+  "What the height shows": "Що показує висота",
+  "Height: %1": "Висота: %1",
+  "Flat, as in the game": "Пласко, як у грі",
+  "A double-click opens the place.": "Подвійне клацання відкриває місце."
 }

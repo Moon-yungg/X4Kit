@@ -16,7 +16,7 @@ export interface Sector {
   noField?: boolean;  // resources the mod gave it have no asteroid or gas field: nothing can be mined
   canAddFields?: boolean;  // the game has a ready field for one of them
   macro: string; name: string; x: number; z: number; sunlight: number; economy: number; security: number;
-  owner: string; stations: { id: string; owner: string; type: string }[]; resources: { ware: string; yield: string; region: string; connection: string; speed: string; amount: number; holds: number; factor: number; respawn: number }[];
+  owner: string; stations: { id: string; owner: string; type: string; at: { x: number; z: number } | null }[]; resources: { ware: string; yield: string; region: string; connection: string; speed: string; amount: number; holds: number; factor: number; respawn: number }[];
   bare?: string[];  // the wares that have no field
 }
 export interface Cluster { own: boolean; connection: string; macro: string; name: string; x: number; z: number; system: number; sectors: Sector[] }  // system: clusters with the same number are one star system, 0: none
