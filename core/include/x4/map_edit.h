@@ -115,6 +115,13 @@ struct GateModel {
     bool accelerator = false;
 };
 const std::vector<GateModel>& gate_models();  // the game's
+// what stands on highways: the signs along the road (advertising: a ring round it or a mast beside it), its entry and its exit
+struct HighwayModel {
+    std::string macro, label;
+    std::string part;                   // sign | entry | exit
+};
+const std::vector<HighwayModel>& highway_models();  // the game's
+std::vector<HighwayModel> own_highway_models(const EntityStore& store, int lang);
 // those imported from 3D models (x4/ship.h, OwnKind::Gate) by the project or an active mod; `label`: the name they were given
 std::vector<GateModel> own_gate_models(const EntityStore& store, int lang);
 struct SectorPlan {
@@ -144,6 +151,8 @@ struct SectorPlan {
         bool own = false;               // the project brought it
         bool moved = false;             // by the project, from:
         double was_x = 0, was_y = 0, was_z = 0;
+        double yaw = 0;                 // a gate: where its front looks from above, degrees: 0 north, 90 east. The game's look into their sector
+        std::optional<double> was_yaw = {};  // the project turned it
     };
     struct Design {                     // a station of the game to make another like it
         std::string station, owner, type;  // god.xml; type: the first of the tags its design is chosen by
@@ -190,6 +199,7 @@ struct SpotPlace {
     double x = 0, y = 0, z = 0;         // (of a new superhighway: between both directions)
     std::string lead = {};              // one that is there: the sector it leads to from now on; empty: as it is
     std::optional<std::string> model = {};  // a gate: one of gate_models; empty: gate or accelerator as the star systems ask for; none: as it is
+    std::optional<double> yaw = {};     // a gate: SectorPlan::Spot::yaw; none: as it is, a new one looks to the sector's middle
 };
 EditedFiles arrange_spots(const EntityStore& store, std::string_view sector, const std::vector<SpotPlace>& spots, EditedFiles start = {});
 
@@ -228,6 +238,48 @@ std::string ways_text(const EntityStore& store, std::string_view cluster, int la
 EditedFiles reset_ways(const EntityStore& store, std::string_view cluster, EditedFiles start = {});
 // a gate of the game as it is without the project: where it leads ("to"), its "model", or both (empty)
 EditedFiles reset_gate(const EntityStore& store, std::string_view connection, std::string_view field, EditedFiles start = {});
+// How a highway looks: the signs along its road, its entry and its exit. The game reads them from the configuration a highway's macro names
+// (libraries/highwayconfigurations.xml); one with another look gets a configuration of the project's own (docs/MAP.md, "How a highway looks")
+struct HighwayLook {
+    struct Parts {
+        std::string sign, entry, exit;  // macros; a superhighway has no signs
+        bool operator==(const Parts&) const = default;
+    };
+    std::string id;                     // its macro; of a superhighway the first direction's: both look alike
+    bool super = false;
+    std::string sector, name;           // where it lies; of a superhighway: where it begins
+    std::string to, to_name;            // of a superhighway: where it ends
+    int number = 1, of = 1;             // which one of its sector, by the file; a sector has up to four
+    Parts now, was;                     // was: without a choice of the project
+    bool own = false;                   // the project brought it
+    std::vector<WayPoint> way;          // its road from the sector's middle; none for a superhighway
+};
+// of one sector or cluster (macro), with the superhighways that touch it; empty: of the whole map
+std::vector<HighwayLook> highway_looks(const EntityStore& store, std::string_view place, int lang);
+struct HighwayChoice {
+    std::string id;
+    std::optional<std::string> sign = {}, entry = {}, exit = {};  // one of highway_models or own_highway_models; empty: as without a choice
+};
+// (one that is not there any more, as `start` took it out, is passed over)
+EditedFiles choose_highway_looks(const EntityStore& store, const std::vector<HighwayChoice>& choices, EditedFiles start = {});
+// "Grand Exchange I", "Grand Exchange I (2)", "Grand Exchange I - Grand Exchange III"
+std::string highway_name(const HighwayLook& look);
+// the highways that have `model`, by name
+std::vector<std::string> highways_that_look_like(const EntityStore& store, std::string_view model, int lang);
+// takes out what no highway of the map asks for any more
+void drop_highway_looks(const EntityStore& store, EditedFiles& files);
+
+// every gate of the map with what it looks like, for a model's own page
+struct GateEnd {
+    std::string id;                     // "<zone's macro>/<gate>"
+    std::string sector, name, to, to_name;  // macros and names: where it stands, where it leads
+    std::string model;
+    bool chosen = false;                // else it follows the star systems
+    bool accelerator = false;           // what it leads to asks for one
+};
+std::vector<GateEnd> gate_ends(const EntityStore& store, int lang);
+// `models`: by id; empty: as its target asks for
+EditedFiles choose_gate_models(const EntityStore& store, const std::map<std::string, std::string>& models, EditedFiles start = {});
 struct GateChange {
     std::string connection, zone, gate, before, after;  // models
 };

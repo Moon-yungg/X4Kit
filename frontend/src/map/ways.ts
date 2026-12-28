@@ -1,4 +1,5 @@
 import { sameWay, smoothWay, type WayPoint } from "./course";
+import type { LookChoices } from "./looks";
 import type { Extent } from "./plan";
 
 // What the view of a cluster from above counts with: its sectors and the superhighways between them, metres from its middle. A superhighway
@@ -8,9 +9,9 @@ export interface ClusterWay { id: string; from: string; to: string; way: WayPoin
 export interface ClusterPlan { cluster: string; sectors: ClusterSector[]; ways: ClusterWay[] }
 
 // What the page changes, as the host takes it (map.h, arrange_cluster). A draft holds it as text, "" for nothing
-export interface WayChanges { added: { key: string; from: string; to: string }[]; gone: string[]; ways: Record<string, WayPoint[]> }  // (no points: straight)
-export const parseWays = (text: string): WayChanges => ({ added: [], gone: [], ways: {}, ...(text ? (JSON.parse(text) as Partial<WayChanges>) : {}) });
-export const writeWays = (c: WayChanges) => (c.added.length || c.gone.length || Object.keys(c.ways).length ? JSON.stringify(c) : "");
+export interface WayChanges { added: { key: string; from: string; to: string }[]; gone: string[]; ways: Record<string, WayPoint[]>; look: LookChoices }  // (no points: straight)
+export const parseWays = (text: string): WayChanges => ({ added: [], gone: [], ways: {}, look: {}, ...(text ? (JSON.parse(text) as Partial<WayChanges>) : {}) });
+export const writeWays = (c: WayChanges) => (c.added.length || c.gone.length || Object.keys(c.ways).length || Object.keys(c.look).length ? JSON.stringify(c) : "");
 
 export interface Way { key: string; from: string; to: string; way: WayPoint[]; straight: boolean; saved?: ClusterWay }
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();

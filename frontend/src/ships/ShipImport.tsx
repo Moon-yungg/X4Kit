@@ -152,10 +152,10 @@ const words = (kind: OwnKind) => ({
     after: "",
   },
   gatemodel: {
-    title: t("Import a gate or accelerator"), search: t("Search gates and accelerators"), loading: t("Reading the gates"), example: t("e.g. Star Ring"), length: t("As wide as the template"),
+    title: t("Import a gate or highway model"), search: t("Search gates and highway models"), loading: t("Reading the gates"), example: t("e.g. Star Ring"), length: t("As wide as the template"),
     skeleton: t("its skeleton is not needed for a gate and left out"),
-    about: t("A model from Blender or any other 3D program becomes the frame of a jump gate or an accelerator. Afterwards you can choose it for each gate on a sector's page."),
-    like: t("The opening ships fly through and its effects come from this one of the game and keep their size; your model takes the place of the frame."),
+    about: t("A model from Blender or any other 3D program becomes the frame of a jump gate or an accelerator, or a sign, entrance or exit of highways. What it is for comes from the template. Afterwards you choose where it stands."),
+    like: t("The opening ships fly through, the effects and the places of advertising pictures come from this one of the game and keep their size; your model takes the place of the frame."),
     after: "",
   },
 })[kind];

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { heldBy, readParts, type MeshData, type Part } from "./modelScene";
+import { edgesOf, heldBy, readParts, type MeshData, type Part } from "./modelScene";
 
 const buffer = (a: Float32Array | Int8Array | Uint32Array) => a.buffer as ArrayBuffer;
 const box = (from: number, to: number) => ({ min: [from, 0, 0] as [number, number, number], max: [to, 1, 0] as [number, number, number] });
@@ -16,4 +16,13 @@ test("a repeated part draws the first one's range and costs no memory", () => {
   expect(parts[1].bounds).toEqual(box(10, 11));
   expect(heldBy(parts)).toBe(3);
   expect(heldBy([...parts, ...parts])).toBe(3);
+});
+
+test("a wireframe has each edge once, and one buffer for all parts", () => {
+  // two triangles with an edge in common, and a third apart; the first range is asked for twice (a repeated part)
+  const { index, ranges } = edgesOf([0, 1, 2, 2, 1, 3, 4, 5, 6], [{ first: 0, count: 6 }, { first: 6, count: 3 }, { first: 0, count: 6 }]);
+  expect(ranges.get("0/6")).toEqual([0, 10]);
+  expect(ranges.get("6/3")).toEqual([10, 6]);
+  expect([...index.array]).toEqual([0, 1, 0, 2, 1, 2, 1, 3, 2, 3, 4, 5, 4, 6, 5, 6]);
+  expect(edgesOf([0, 1, 2], [{ first: 2, count: 9 }]).index.count).toBe(0);
 });

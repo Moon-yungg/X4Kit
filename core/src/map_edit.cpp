@@ -1319,6 +1319,24 @@ struct Turn {
         return {at[0], at[1], at[2], to[0], to[1], to[2], p.before, p.after};
     }
 };
+// where the front of something looks from above that hangs in `outer` by `connection`; degrees, 0 north, 90 east
+double yaw_of(const pugi::xml_node& outer, const pugi::xml_node& connection) {
+    const auto v = Turn(outer).apply(Turn(connection).apply(Vec{0, 0, 1}));
+    const double yaw = std::atan2(v[0], v[2]) * 180 / std::numbers::pi;
+    return std::abs(yaw) < 1e-4 ? 0 : yaw;
+}
+double turned_by(double from, double to) { return std::remainder(to - from, 360); }
+// turned from above, with the tilt it has
+void turn_by(pugi::xml_node connection, double degrees) {
+    const Turn now(connection);
+    const double half = degrees * std::numbers::pi / 360, s = std::sin(half), c = std::cos(half);
+    const auto& q = now.q;
+    const std::array<std::pair<const char*, double>, 4> next = {{{"qx", c * q[0] + s * q[2]}, {"qy", c * q[1] + s * q[3]}, {"qz", c * q[2] - s * q[0]}, {"qw", c * q[3] - s * q[1]}}};
+    auto offset = connection.child("offset") ? connection.child("offset") : connection.prepend_child("offset");
+    offset.remove_child("rotation");
+    auto n = offset.child("quaternion") ? offset.child("quaternion") : offset.append_child("quaternion");
+    for (auto& [key, value] : next) (n.attribute(key) ? n.attribute(key) : n.append_attribute(key)).set_value(value);
+}
 WayPoint point_of(const pugi::xml_node& s) {
     auto n = [&](const char* key) { return s.attribute(key).as_double(); };
     return {n("x"), n("y"), n("z"), n("tx"), n("ty"), n("tz"), n("inlength"), n("outlength")};
@@ -1585,17 +1603,50 @@ const std::vector<GateModel>& gate_models() {
     return models;
 }
 
-std::vector<GateModel> own_gate_models(const EntityStore& store, int lang) {
-    std::vector<GateModel> out;
+const std::vector<HighwayModel>& highway_models() {
+    static const std::vector<HighwayModel> models = {
+        {"adsign_gen_signholder_02_macro", L("Ring"), "sign"},
+        {"adsign_gen_signholder_01_macro", L("Mast"), "sign"},
+        {"he_gen_localhighway_entrance_01_macro", L("Highway entrance, first design"), "entry"},
+        {"he_gen_localhighway_entrance_02_macro", L("Highway entrance, second design"), "entry"},
+        {"he_gen_localhighway_entrance_03_macro", L("Highway entrance, third design"), "entry"},
+        {"he_gen_superhighway_entrance_01_macro", L("Superhighway entrance"), "entry"},
+        {"he_gen_localhighway_exit_01_macro", L("Highway exit, first design"), "exit"},
+        {"he_gen_localhighway_exit_03_macro", L("Highway exit, second design"), "exit"},
+        {"he_gen_superhighway_exit_01_macro", L("Superhighway exit"), "exit"},
+    };
+    return models;
+}
+
+namespace {
+// those made of 3D models, by the words their ids begin with: `take`(entry's name, the name they were given, macro)
+void each_own_model(const EntityStore& store, int lang, std::initializer_list<const char*> words, const std::function<void(const std::string&, const std::string&, pugi::xml_node)>& take) {
     for (auto& e : store.index().macros.entries()) {
         const std::string name = lower(e.name);
-        if (e.wildcard || !e.exists || !(name.starts_with("gate_own_") || name.starts_with("accelerator_own_"))) continue;
+        if (e.wildcard || !e.exists || std::none_of(words.begin(), words.end(), [&](auto w) { return name.starts_with(w); })) continue;
         const auto doc = store.document(e.path);
         const auto m = doc->document_element().find_child([&](pugi::xml_node n) { return same(n.attribute("name").value(), name); });
-        if (std::string_view(m.attribute("class").value()) != "gate") continue;
-        std::string label = store.readable(m.child("properties").child("identification").attribute("name").value(), lang);
-        out.push_back({e.name, label.empty() ? e.name : label, m.child("properties").child("gate").attribute("accelerator").as_bool()});
+        const std::string label = store.readable(m.child("properties").child("identification").attribute("name").value(), lang);
+        take(e.name, label.empty() ? e.name : label, m);
     }
+}
+}  // namespace
+
+std::vector<GateModel> own_gate_models(const EntityStore& store, int lang) {
+    std::vector<GateModel> out;
+    each_own_model(store, lang, {"gate_own_", "accelerator_own_"}, [&](auto& name, auto& label, auto m) {
+        if (std::string_view(m.attribute("class").value()) == "gate") out.push_back({name, label, m.child("properties").child("gate").attribute("accelerator").as_bool()});
+    });
+    std::sort(out.begin(), out.end(), [](auto& a, auto& b) { return std::tie(a.label, a.macro) < std::tie(b.label, b.macro); });
+    return out;
+}
+std::vector<HighwayModel> own_highway_models(const EntityStore& store, int lang) {
+    std::vector<HighwayModel> out;
+    each_own_model(store, lang, {"highwaysign_own_", "highwayentry_own_", "highwayexit_own_"}, [&](auto& name, auto& label, auto m) {
+        const std::string_view cls = m.attribute("class").value();
+        const char* part = cls == "adsignobject" ? "sign" : cls == "highwayentrygate" ? "entry" : cls == "highwayexitgate" ? "exit" : "";
+        if (*part) out.push_back({name, label, part});
+    });
     std::sort(out.begin(), out.end(), [](auto& a, auto& b) { return std::tie(a.label, a.macro) < std::tie(b.label, b.macro); });
     return out;
 }
@@ -1714,7 +1765,11 @@ SectorPlan sector_plan(const EntityStore& store, std::string_view sector, int la
                 if (const std::string object = g.child("macro").attribute("ref").value(); !object.empty()) s.accelerator = e.look(object).child("properties").child("gate").attribute("accelerator").as_bool();
                 const auto z_before = named(connections_before, "connection", "name", zone), g_before = named(before(macro), "connection", "name", name);
                 s.own = !store.project().empty() && !(z_before && g_before);
-                if (z_before && g_before) was(s, {position_of(z_before).x + position_of(g_before).x, position_of(z_before).z + position_of(g_before).z}, height_of(z_before) + height_of(g_before));
+                s.yaw = yaw_of(z, g);
+                if (z_before && g_before) {
+                    was(s, {position_of(z_before).x + position_of(g_before).x, position_of(z_before).z + position_of(g_before).z}, height_of(z_before) + height_of(g_before));
+                    if (const double then = yaw_of(z_before, g_before); std::abs(turned_by(then, s.yaw)) >= 0.05) s.was_yaw = then;
+                }
                 out.spots.push_back(std::move(s));
             }
     }
@@ -1885,6 +1940,14 @@ EditedFiles arrange_fields(const EntityStore& store, std::string_view sector, co
 
 namespace {
 void lead_gate(const EntityStore& store, Editor& e, const SectorPlace& here, const SectorPlan::Spot& gate, const SectorPlace& to);
+// the object of the gate at the end of a path; empty: automatic, what the star systems ask for comes from fit_gate then
+void look_gate(Editor& e, const std::vector<std::string>& path, const std::string& to) {
+    const auto zone = e.zone_at(path);
+    if (!e.gate_at(zone, path[3])) throw Error("no gate at the end of its path: " + path[3]);
+    const auto now = lower(e.gate_at(zone, path[3]).child("macro").attribute("ref").value());
+    e.choose_gate(zone, path[3], !to.empty());
+    if (const std::string next = !to.empty() ? to : is_special(now) ? kGate : now; !same(next, now)) named(e.macro(zone).child("connections"), "connection", "name", path[3]).child("macro").attribute("ref").set_value(next.c_str());
+}
 void fit_gate(const EntityStore& store, Editor& e, const std::vector<std::string>& path);
 }  // namespace
 
@@ -2345,6 +2408,322 @@ std::string ways_text(const EntityStore& store, std::string_view cluster, int la
     return out;
 }
 
+// --- how highways look -----------------------------------------------------------------------------------------------------
+namespace {
+constexpr const char* kHighwayLooks = "libraries/highwayconfigurations.xml";
+
+pugi::xml_node looks_list(const pugi::xml_node& root, const char* what) { return root.child((std::string(what) + "s").c_str()); }
+pugi::xml_node look_of(const pugi::xml_node& root, const char* what, std::string_view id) { return named(looks_list(root, what), what, "id", id); }
+
+HighwayLook::Parts parts_of(const pugi::xml_node& root, std::string_view id, bool super) {
+    const auto c = look_of(root, "configuration", id);
+    const auto gates = look_of(root, "entryandexitgateconfiguration", c.child("entryandexitgateconfiguration").attribute("ref").value());
+    return {super ? "" : look_of(root, "tubeconfiguration", c.child("tubeconfiguration").attribute("ref").value()).attribute("adsignmacroname").value(),
+            gates.attribute("entrygate").value(), gates.attribute("exitgate").value()};
+}
+bool alike(const HighwayLook::Parts& a, const HighwayLook::Parts& b) { return same(a.sign, b.sign) && same(a.entry, b.entry) && same(a.exit, b.exit); }
+
+// Reads and gives highways their configuration. An own one is "<project>_highway<n>_<the one it was made of>": so the look without a choice is known
+class Looks {
+public:
+    Looks(const EntityStore& store, Editor& e) : store_(store), e_(e) {}
+
+    struct One {
+        HighwayLook look;
+        std::vector<std::string> macros;  // both directions
+    };
+    std::vector<One> all(std::string_view place, int lang) {
+        std::vector<One> out;
+        const auto defaults = store_.document(kDefaultsFile);
+        auto name = [&](const std::string& sector) {
+            const auto n = store_.readable(named(defaults->document_element(), "dataset", "macro", sector).child("properties").child("identification").attribute("name").value(), lang);
+            return n.empty() ? sector : n;
+        };
+        for (auto c : e_.galaxy_read().children("connection")) {
+            if (std::string_view(c.attribute("ref").value()) != "clusters") continue;
+            const std::string cluster = c.child("macro").attribute("ref").value();
+            const bool whole = place.empty() || same(cluster, place);
+            const auto list = e_.look(cluster).child("connections");
+            bool supers = whole;
+            for (auto s : list.children("connection")) {
+                if (std::string_view(s.attribute("ref").value()) != "sectors") continue;
+                const std::string sector = s.child("macro").attribute("ref").value();
+                if (!whole && !same(sector, place)) continue;
+                supers = true;
+                const auto first = out.size();
+                for (auto h : e_.look(sector).child("connections").children("connection")) {
+                    if (std::string_view(h.attribute("ref").value()) != "zonehighways") continue;
+                    One one;
+                    const std::string macro = h.child("macro").attribute("ref").value();
+                    if (!read(one.look, macro)) continue;
+                    one.macros = {macro};
+                    one.look.sector = sector, one.look.name = name(sector), one.look.number = static_cast<int>(out.size() - first) + 1;
+                    one.look.way = way_of(e_.look(macro).child("properties").child("boundaries").child("boundary"), Turn(h));
+                    for (auto& p : one.look.way) p.x += position_of(h).x, p.y += height_of(h), p.z += position_of(h).z;
+                    out.push_back(std::move(one));
+                }
+                for (auto i = first; i < out.size(); ++i) out[i].look.of = static_cast<int>(out.size() - first);
+            }
+            if (!supers) continue;
+            for (auto& w : Highways(e_, cluster).all()) {
+                const auto &from = w.first().from.sector_macro, &to = w.first().to.sector_macro;
+                if (!whole && !same(from, place) && !same(to, place)) continue;
+                One one;
+                one.look.super = true;
+                if (!read(one.look, w.first().macro)) continue;
+                for (auto& l : w.lanes) one.macros.push_back(l.macro);
+                one.look.sector = from, one.look.to = to, one.look.name = name(from), one.look.to_name = name(to);
+                out.push_back(std::move(one));
+            }
+        }
+        return out;
+    }
+
+    void give(const One& one, const HighwayLook::Parts& want) {
+        for (auto& macro : one.macros) {
+            const auto file = e_.file_of(macro);
+            const auto before = file.empty() || store_.own_file(file) ? pugi::xml_node() : named(held(file), "macro", "name", macro);
+            const auto base = base_of_look(macro, one.look.super);
+            const auto now = parts_of(root(), base, one.look.super);
+            if (same(now.sign, want.sign) && same(now.entry, want.entry) && same(now.exit, want.exit)) {
+                auto properties = e_.macro(macro).child("properties");
+                auto c = properties.child("configuration");
+                if (const auto was = before.child("properties").child("configuration"); before) {
+                    if (was.attribute("ref")) write(e_.macro(macro), base);
+                    else if (c) c.remove_attribute("ref");
+                    if (!was && c && !c.first_attribute()) properties.remove_child(c);
+                } else if (base == plain(one.look.super)) {
+                    if (c) c.remove_attribute("ref");
+                    if (c && !c.first_attribute()) properties.remove_child(c);
+                } else write(e_.macro(macro), base);
+                continue;
+            }
+            write(e_.macro(macro), configuration(base, want, one.look.super));
+        }
+    }
+
+    void tidy() {
+        const auto prefix = e_.mark() + "_highway";
+        auto ours = [&](pugi::xml_node n) { return lower(n.attribute("id").value()).starts_with(prefix); };
+        if (!store_.exists(kHighwayLooks) || !looks_list(root(), "configuration").find_child(ours)) return;
+        std::set<std::string> used, parts;
+        for (auto& one : all({}, kEnglish))
+            for (auto& m : one.macros) used.insert(lower(named_look(e_.look(m), one.look.super)));
+        auto r = e_.root(kHighwayLooks);
+        for (const char* what : {"configuration", "tubeconfiguration", "entryandexitgateconfiguration"}) {
+            auto list = looks_list(r, what);
+            for (auto c = list.child(what); c;) {
+                const auto next = c.next_sibling(what);
+                const auto id = lower(c.attribute("id").value());
+                if (ours(c) && !(std::string_view(what) == "configuration" ? used : parts).contains(id)) list.remove_child(c);
+                else for (auto p : c.children()) parts.insert(lower(p.attribute("ref").value()));
+                c = next;
+            }
+        }
+    }
+
+private:
+    static std::string plain(bool super) { return super ? "defaultsuperhighwayconfiguration" : "defaultlocalhighwayconfiguration"; }
+    static std::string named_look(const pugi::xml_node& macro, bool super) {
+        const std::string ref = macro.child("properties").child("configuration").attribute("ref").value();
+        return ref.empty() ? plain(super) : ref;
+    }
+    pugi::xml_node root() {
+        if (const auto it = e_.files.find(kHighwayLooks); it != e_.files.end() && it->second) return it->second->document_element();
+        if (!looks_) looks_ = store_.document(kHighwayLooks);
+        return looks_->document_element();
+    }
+    pugi::xml_node held(const std::string& file) {
+        auto& doc = held_[file];
+        if (!doc) doc = store_.document(file, false);
+        return doc->document_element();
+    }
+    // the configuration it has without a choice
+    std::string base_of_look(const std::string& macro, bool super) {
+        if (const auto file = e_.file_of(macro); !file.empty() && !store_.own_file(file) && !store_.project().empty())
+            if (const auto before = named(held(file), "macro", "name", macro)) return named_look(before, super);
+        const auto now = named_look(e_.look(macro), super), prefix = e_.mark() + "_highway";
+        if (!lower(now).starts_with(prefix)) return now;
+        const auto rest = now.find('_', prefix.size());
+        return rest == now.npos ? plain(super) : now.substr(rest + 1);
+    }
+    bool read(HighwayLook& look, const std::string& macro) {
+        const auto m = e_.look(macro);
+        if (!m || !store_.exists(kHighwayLooks)) return false;
+        look.id = macro;
+        look.now = parts_of(root(), named_look(m, look.super), look.super), look.was = parts_of(root(), base_of_look(macro, look.super), look.super);
+        look.own = !store_.project().empty() && e_.own_place(macro);
+        return true;
+    }
+    static void write(pugi::xml_node macro, const std::string& id) {
+        auto properties = macro.child("properties") ? macro.child("properties") : macro.append_child("properties");
+        auto c = properties.child("configuration") ? properties.child("configuration") : properties.append_child("configuration");
+        (c.attribute("ref") ? c.attribute("ref") : c.prepend_attribute("ref")).set_value(id.c_str());
+    }
+    // one of the project's own that looks like that, made when there is none
+    std::string configuration(const std::string& base, const HighwayLook::Parts& want, bool super) {
+        const auto prefix = e_.mark() + "_highway";
+        for (auto c : looks_list(root(), "configuration").children("configuration")) {
+            const std::string id = c.attribute("id").value();
+            const auto rest = lower(id).starts_with(prefix) ? id.find('_', prefix.size()) : id.npos;
+            if (rest != id.npos && same(id.substr(rest + 1), base) && alike(parts_of(root(), id, super), want)) return id;
+        }
+        auto r = e_.root(kHighwayLooks);
+        const auto from = look_of(r, "configuration", base);
+        if (!from) throw Error("the game has no highway configuration " + base);
+        const auto has = parts_of(r, base, super);
+        int n = 1;
+        auto taken = [&](int k) {
+            const auto id = prefix + std::to_string(k);
+            for (const char* what : {"configuration", "tubeconfiguration", "entryandexitgateconfiguration"})
+                for (auto c : looks_list(r, what).children(what))
+                    if (const auto other = lower(c.attribute("id").value()); other == id || other.starts_with(id + "_")) return true;
+            return false;
+        };
+        while (taken(n)) ++n;
+        const auto id = prefix + std::to_string(n);
+        auto copy = [&](const char* what, const std::string& name, pugi::xml_node of) {
+            auto c = looks_list(r, what).append_copy(of);
+            c.attribute("id").set_value(name.c_str());
+            return c;
+        };
+        auto c = copy("configuration", id + "_" + base, from);
+        auto part = [&](const char* what, const char* ending, const std::vector<std::pair<const char*, std::string>>& values) {
+            auto ref = c.child(what).attribute("ref");
+            const auto old = look_of(r, what, ref.value());
+            if (!old) throw Error("the highway configuration " + base + " has no " + what);
+            auto p = copy(what, id + ending, old);
+            for (auto& [key, value] : values) (p.attribute(key) ? p.attribute(key) : p.append_attribute(key)).set_value(value.c_str());
+            ref.set_value((id + ending).c_str());
+        };
+        if (!same(has.sign, want.sign)) part("tubeconfiguration", "_tube", {{"adsignmacroname", want.sign}});
+        if (!same(has.entry, want.entry) || !same(has.exit, want.exit)) part("entryandexitgateconfiguration", "_gates", {{"entrygate", want.entry}, {"exitgate", want.exit}});
+        return id + "_" + base;
+    }
+
+    const EntityStore& store_;
+    Editor& e_;
+    std::shared_ptr<const pugi::xml_document> looks_;
+    std::map<std::string, std::shared_ptr<const pugi::xml_document>> held_;
+};
+}  // namespace
+
+std::vector<HighwayLook> highway_looks(const EntityStore& store, std::string_view place, int lang) {
+    std::vector<HighwayLook> out;
+    if (!store.game().opens(kGalaxyFile)) return out;
+    Editor e(store, true);
+    for (auto& one : Looks(store, e).all(place, lang)) out.push_back(std::move(one.look));
+    return out;
+}
+
+EditedFiles choose_highway_looks(const EntityStore& store, const std::vector<HighwayChoice>& choices, EditedFiles start) {
+    Editor e(store);
+    e.files = std::move(start);
+    Looks looks(store, e);
+    std::map<std::string, const HighwayChoice*> by;
+    const auto own = own_highway_models(store, kEnglish);
+    auto known = [&](const std::optional<std::string>& macro, const char* part) {
+        if (!macro || macro->empty()) return;
+        for (auto* list : {&highway_models(), &own})
+            for (auto& m : *list)
+                if (same(m.macro, *macro) && m.part == part) return;
+        throw Error("no model for the " + std::string(part) + " of a highway: " + *macro);
+    };
+    for (auto& c : choices) {
+        known(c.sign, "sign"), known(c.entry, "entry"), known(c.exit, "exit");
+        by[lower(c.id)] = &c;
+    }
+    for (auto& one : looks.all({}, kEnglish)) {
+        const auto it = by.find(lower(one.look.id));
+        if (it == by.end()) continue;
+        const auto& c = *it->second;
+        if (one.look.super && c.sign && !c.sign->empty()) throw Error("a superhighway has no signs: " + c.id);
+        auto want = one.look.now;
+        for (auto [to, chosen, was] : {std::tuple{&want.sign, &c.sign, &one.look.was.sign}, {&want.entry, &c.entry, &one.look.was.entry}, {&want.exit, &c.exit, &one.look.was.exit}})
+            if (*chosen) *to = (*chosen)->empty() ? *was : **chosen;
+        if (!alike(want, one.look.now)) looks.give(one, want);
+    }
+    looks.tidy();
+    return std::move(e.files);
+}
+
+std::string highway_name(const HighwayLook& h) {
+    return h.super ? h.name + " - " + h.to_name : h.of > 1 ? h.name + " (" + std::to_string(h.number) + ")" : h.name;
+}
+
+std::vector<std::string> highways_that_look_like(const EntityStore& store, std::string_view model, int lang) {
+    std::vector<std::string> out;
+    for (auto& h : highway_looks(store, {}, lang))
+        if (same(h.now.sign, model) || same(h.now.entry, model) || same(h.now.exit, model)) out.push_back(highway_name(h));
+    return out;
+}
+
+void drop_highway_looks(const EntityStore& store, EditedFiles& files) {
+    if (!store.game().opens(kGalaxyFile)) return;
+    Editor e(store);
+    e.files = std::move(files);
+    Looks(store, e).tidy();
+    files = std::move(e.files);
+}
+
+std::vector<GateEnd> gate_ends(const EntityStore& store, int lang) {
+    std::vector<GateEnd> out;
+    if (!store.game().opens(kGalaxyFile)) return out;
+    Editor e(store, true);
+    const auto defaults = store.document(kDefaultsFile);
+    auto name = [&](const std::string& sector) {
+        const auto n = store.readable(named(defaults->document_element(), "dataset", "macro", sector).child("properties").child("identification").attribute("name").value(), lang);
+        return n.empty() ? sector : n;
+    };
+    const auto galaxy = e.galaxy_read();
+    auto place = [&](const std::vector<std::string>& path) {  // cluster, sector: macros
+        const std::string cluster = named(galaxy, "connection", "name", path[0]).child("macro").attribute("ref").value();
+        return std::pair(cluster, std::string(named(e.look(cluster).child("connections"), "connection", "name", path[1]).child("macro").attribute("ref").value()));
+    };
+    for (auto c : galaxy.children("connection")) {
+        if (std::string_view(c.attribute("ref").value()) != "destination") continue;
+        const auto a = path_names(c.attribute("path").value()), b = path_names(c.child("macro").attribute("path").value());
+        if (a.size() < 4 || b.size() < 4) continue;
+        const auto from = place(a), to = place(b);
+        const int system = e.system_of(from.first);
+        for (bool other : {false, true}) {
+            const auto& path = other ? b : a;
+            const auto zone = e.zone_at(path);
+            const auto gate = e.gate_at(zone, path[3]);
+            if (!gate) continue;
+            const auto &here = other ? to : from, &there = other ? from : to;
+            GateEnd g{lower(zone) + "/" + lower(path[3]), here.second, name(here.second), there.second, name(there.second), gate.child("macro").attribute("ref").value()};
+            g.chosen = is_special(g.model) || e.chosen_gate(zone, path[3]);
+            g.accelerator = system && system == e.system_of(to.first);
+            out.push_back(std::move(g));
+        }
+    }
+    return out;
+}
+
+EditedFiles choose_gate_models(const EntityStore& store, const std::map<std::string, std::string>& models, EditedFiles start) {
+    Editor e(store);
+    e.files = std::move(start);
+    const auto own = own_gate_models(store, kEnglish);
+    for (auto& [id, model] : models)
+        if (!model.empty() && std::none_of(gate_models().begin(), gate_models().end(), [&](auto& m) { return same(m.macro, model); }) && std::none_of(own.begin(), own.end(), [&](auto& m) { return same(m.macro, model); }))
+            throw Error("no model of a gate: " + model);
+    std::vector<std::pair<std::string, std::string>> todo;  // (the galaxy may change under a reading loop)
+    for (auto c : e.galaxy_read().children("connection")) {
+        if (std::string_view(c.attribute("ref").value()) != "destination") continue;
+        for (auto end : {c.attribute("path").value(), c.child("macro").attribute("path").value()})
+            if (const auto path = path_names(end); path.size() >= 4)
+                if (const auto it = models.find(lower(e.zone_at(path)) + "/" + lower(path[3])); it != models.end()) todo.emplace_back(end, it->second);
+    }
+    for (auto& [end, model] : todo) {
+        const auto path = path_names(end);
+        if (model.empty()) e.object_back(end);  // (one of the game's rare ones is that again)
+        else look_gate(e, path, model);
+        if (model.empty()) fit_gate(store, e, path);
+    }
+    return std::move(e.files);
+}
+
 EditedFiles reset_ways(const EntityStore& store, std::string_view cluster, EditedFiles start) {
     Editor e(store);
     e.files = std::move(start);
@@ -2397,6 +2776,7 @@ EditedFiles arrange_spots(const EntityStore& store, std::string_view sector, con
     std::set<std::string> wanted;
     for (auto& p : places) {
         if (p.kind != "gate" && p.kind != "station" && p.kind != "highway") throw Error("neither a gate nor a superhighway or station: " + p.kind);
+        if (p.yaw && (p.kind != "gate" || !std::isfinite(*p.yaw))) throw Error("only a gate is turned, by degrees");
         if (p.model && p.kind != "gate") throw Error("only a gate has a model to choose");
         if (p.model && !p.model->empty() && std::none_of(plan.models.begin(), plan.models.end(), [&](auto& m) { return same(m.macro, *p.model); })) throw Error("no model of a gate: " + *p.model);
         if (!p.lead.empty() && (p.kind == "station" || p.id.empty())) throw Error("only a gate or superhighway that is there can lead elsewhere");
@@ -2409,13 +2789,22 @@ EditedFiles arrange_spots(const EntityStore& store, std::string_view sector, con
     }
     e.files = std::move(start);
     Highways highways(e, here.cluster);
-    auto model = [&](const std::vector<std::string>& path, const std::string& to) {
-        const auto zone = e.zone_at(path);
-        if (!e.gate_at(zone, path[3])) throw Error("no gate at the end of its path: " + path[3]);
-        const auto now = lower(e.gate_at(zone, path[3]).child("macro").attribute("ref").value());
-        e.choose_gate(zone, path[3], !to.empty());
-        // (automatic: what the star systems ask for, below)
-        if (const std::string next = !to.empty() ? to : is_special(now) ? kGate : now; !same(next, now)) named(e.macro(zone).child("connections"), "connection", "name", path[3]).child("macro").attribute("ref").set_value(next.c_str());
+    auto model = [&](const std::vector<std::string>& path, const std::string& to) { look_gate(e, path, to); };
+    auto turn = [&](const std::string& zone, const std::string& gate, double yaw, std::optional<double> was) {
+        const auto z = named(e.look(here.sector).child("connections"), "connection", "name", zone);
+        const std::string macro = z.child("macro").attribute("ref").value();
+        auto g = named(e.macro(macro).child("connections"), "connection", "name", gate);
+        const auto file = e.file_of(macro);
+        if (was && std::abs(turned_by(*was, yaw)) < 0.05 && !file.empty()) {  // as it was: to the last digit, so that nothing is left to patch
+            const auto before = store.document(file, false);
+            const auto old = named(named(before->document_element(), "macro", "name", macro).child("connections"), "connection", "name", gate).child("offset");
+            auto offset = g.child("offset");
+            for (auto name : {"rotation", "quaternion"}) {
+                offset.remove_child(name);
+                if (old.child(name)) offset.append_copy(old.child(name));
+            }
+            if (!old && !offset.first_child()) g.remove_child(offset);
+        } else turn_by(g, turned_by(yaw_of(z, g), yaw));
     };
     auto station = [&](const std::string& id) {
         for (auto list : e.root(kGodFile).children("stations"))
@@ -2473,7 +2862,9 @@ EditedFiles arrange_spots(const EntityStore& store, std::string_view sector, con
         if (p.kind == "highway") continue;
         if (p.id.empty() && p.kind == "gate") {
             const auto name = join(e, here, e.find_sector(p.what), &at, p.y);
-            if (p.model) model(path_names(named(e.galaxy(), "connection", "name", name).attribute("path").value()), *p.model);
+            const auto path = path_names(named(e.galaxy(), "connection", "name", name).attribute("path").value());
+            if (p.model) model(path, *p.model);
+            if (p.yaw) turn(path[2], path[3], *p.yaw, {});
             continue;
         }
         if (p.id.empty()) {
@@ -2502,6 +2893,10 @@ EditedFiles arrange_spots(const EntityStore& store, std::string_view sector, con
             const std::vector<std::string> path = {here.cluster_connection, here.sector_connection, now.id.substr(0, slash), now.id.substr(slash + 1)};
             model(path, *p.model);
             if (p.model->empty()) fit_gate(store, e, path);
+        }
+        if (p.kind == "gate" && p.yaw && std::abs(turned_by(now.yaw, *p.yaw)) >= 0.05) {
+            const auto slash = now.id.find('/');
+            turn(now.id.substr(0, slash), now.id.substr(slash + 1), *p.yaw, now.was_yaw);
         }
         const Point by{p.x - now.x, p.z - now.z};
         const double up = p.y - now.y;
@@ -3493,6 +3888,18 @@ TakenOut take_out_cluster(const EntityStore& store, std::string_view connection,
 }
 
 bool only_map_additions(const EntityStore& store, const std::string& path, std::vector<MapAddition>& regions, std::vector<std::string>& skies) {
+    if (path == kHighwayLooks) {  // (an own look is told by the highways that have it)
+        auto doc = std::make_unique<pugi::xml_document>();
+        doc->reset(*store.document(path));
+        const auto prefix = Editor(store).mark() + "_highway";
+        for (auto list : doc->document_element().children())
+            for (auto c = list.first_child(); c;) {
+                const auto next = c.next_sibling();
+                if (lower(c.attribute("id").value()).starts_with(prefix)) list.remove_child(c);
+                c = next;
+            }
+        return xml_equal(doc->document_element(), store.document(path, false)->document_element());
+    }
     if (path.find("maps/") == std::string::npos || !store.exists(path)) return false;
     const std::string mark = Editor(store).mark();
     pugi::xml_document now;
@@ -3531,6 +3938,11 @@ bool only_map_additions(const EntityStore& store, const std::string& path, std::
         for (auto& w : other_ways(then, Highways(reader, cluster).all()))
             for (auto& l : w.lanes) ways.insert({lower(l.connection), lower(l.macro), lower(l.from.zone), lower(l.to.zone)});
     }
+    std::set<std::string> looked;
+    if (path.find("highways") != path.npos)
+        for (auto& one : Looks(store, reader).all({}, kEnglish))
+            if (!alike(one.look.now, one.look.was))
+                for (auto& m : one.macros) looked.insert(lower(m));
     const auto models = gates_with_other_model(store);
     // (a gate that leads elsewhere is told by its connection, too)
     std::set<std::string> led;
@@ -3547,7 +3959,9 @@ bool only_map_additions(const EntityStore& store, const std::string& path, std::
         if (std::string_view(m.attribute("class").value()) == "highway" && ways.contains(lower(m.attribute("name").value()))) {
             now.document_element().remove_child(named(now.document_element(), "macro", "name", m.attribute("name").value()));
             before.document_element().remove_child(m);
-        }
+        } else if (std::string_view(m.attribute("class").value()) == "highway")  // (what a highway looks like is told by itself)
+            if (auto other = named(now.document_element(), "macro", "name", m.attribute("name").value()); looked.contains(lower(m.attribute("name").value())))
+                for (auto x : {m, other}) x.child("properties").remove_child("configuration");
         m = next;
     }
     for (auto m : before.document_element().children("macro")) {

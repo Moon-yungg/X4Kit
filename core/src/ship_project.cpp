@@ -1536,8 +1536,11 @@ void remove_ship(const EntityStore& store, const GameFs& base, const std::filesy
     if (of == OwnKind::Gate) {
         const std::string macro = ware + "_macro";
         std::string on;
+        for (auto& h : highways_that_look_like(store, macro, lang)) on += (on.empty() ? "" : ", ") + h;
+        if (!on.empty()) throw MessageError({L("Highways still have this model: %1. Choose another model for them first."), {on}});
         for (auto& g : gates_that_look_like(store, macro, lang)) on += (on.empty() ? "" : ", ") + g;
         if (!on.empty()) throw MessageError({L("Gates on the map still have this model: %1. Choose another model for them first."), {on}});
+        drop_highway_looks(store, files);  // (left over from a highway that is gone, they would still name it)
         index_entry(editable_document(files, documents, kMacros).document_element(), macro, "");
         if (store.exists(own + macro_file(folder, ware))) files[own + macro_file(folder, ware)] = nullptr;
     }

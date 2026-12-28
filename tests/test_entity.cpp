@@ -98,6 +98,10 @@ struct World {
             "<macros><macro name='Cluster_01_Sector001_macro' class='sector'><connections><connection name='z' ref='zones'>"
             "<macro ref='Zone_A_macro'/></connection></connections></macro><macro name='Cluster_02_Sector001_macro' class='sector'/></macros>");
         add("maps/xu_ep2_universe/zones.xml", "<macros><macro name='Zone_A_macro' class='zone'><connections><connection name='g' ref='gates'/></connections></macro></macros>");
+        add("libraries/highwayconfigurations.xml",
+            "<highwayconfigurations><configurations><configuration id='ringlocal'><tubeconfiguration ref='tube'/><entryandexitgateconfiguration ref='ends'/></configuration></configurations>"
+            "<tubeconfigurations><tubeconfiguration id='tube' adsignmacroname='adsign_gen_signholder_02_macro'/></tubeconfigurations>"
+            "<entryandexitgateconfigurations><entryandexitgateconfiguration id='ends' entrygate='he_gen_localhighway_entrance_01_macro' exitgate='he_gen_localhighway_exit_01_macro'/></entryandexitgateconfigurations></highwayconfigurations>");
         add("libraries/icons.xml", "<icons><icon name='ship_*' texture='pics\\*.tga'/></icons>");
         add("pics/ship_a_macro.gz", "x");
         add("libraries/races.xml", "<races/>");
@@ -837,7 +841,15 @@ TEST(resource_areas_of_a_sector) {
     auto s = w.store();
     auto m = x4::load_map(x4::AssetIndex::load(*w.game), [&](const std::string& f) { return s.document(f); }, [&](std::string_view raw) { return s.readable(raw, 49); });
     auto& found = m.clusters[0].sectors.at(0).resources;
-    CHECK(std::any_of(found.begin(), found.end(), [](auto& x) { return x.region.empty() && x.yield == "veryhigh" && x.amount == 3; }));
+    CHECK(std::any_of(found.begin(), found.end(), [](auto& x) { return x.region.empty() && x.yield == "veryhigh" && x.amount == 3 && x.holds == 0; }));
+    // what an area holds, how fast it is mined and when the next one comes
+    w.put("ext/y/content.xml", "<content id='y' enabled='1'/>");
+    w.put("ext/y/libraries/regionyields.xml", "<diff><add sel='/regionyields/yields'><yield id='veryhigh'><ware id='ice' yield='2000000' respawndelay='180'/></yield></add><add sel='/regionyields/gatherspeeds/gatherspeed' type='@factor'>0.5</add></diff>");
+    w.reload();
+    auto rich = w.store();
+    const auto told = x4::load_map(x4::AssetIndex::load(*w.game), [&](const std::string& f) { return rich.document(f); }, [&](std::string_view raw) { return rich.readable(raw, 49); });
+    auto& ices = told.clusters[0].sectors.at(0).resources;
+    CHECK(std::any_of(ices.begin(), ices.end(), [](auto& x) { return x.yield == "veryhigh" && x.holds == 2000000 && x.respawn == 180 && x.factor == 0.5; }));
     CHECK_THROWS(x4::add_region(s, sector, "rocks"));
     // what no region of the sector holds gets a field of the game, and loses it with the last of its areas
     CHECK_EQ(x4::resources_without_field(w.store()).at("cluster_01_sector001_macro").size(), std::size_t(1));  // (the test's game has none for ice)
@@ -1791,6 +1803,72 @@ TEST(map_gates_and_stations_of_a_sector_by_hand) {
     w.save(x4::arrange_spots(w.store(), sector, all));
     const auto built = x4::sector_plan(w.store(), sector, 49).spots.back();
     CHECK(built.own && !built.link.empty() && built.x == 90000 && built.y == 700 && built.z == -5000);
+}
+
+TEST(map_gates_turn_and_take_models) {
+    World w;
+    const std::string sector = "Cluster_01_Sector001_macro";
+    auto at = [&] { return x4::sector_plan(w.store(), sector, 49).spots.at(0); };
+    auto turn = [&](double yaw) {
+        const auto s = at();
+        w.save(x4::arrange_spots(w.store(), sector, {{.kind = "gate", .id = s.id, .x = s.x, .y = s.y, .z = s.z, .yaw = yaw}}));
+    };
+    CHECK(at().yaw == 0 && !at().was_yaw);
+    turn(90);
+    CHECK(std::abs(at().yaw - 90) < 0.01 && at().was_yaw && *at().was_yaw == 0 && at().x == 0);
+    turn(-135);
+    CHECK(std::abs(at().yaw + 135) < 0.01 || std::abs(at().yaw - 225) < 0.01);
+    turn(0);  // (as the game has it: nothing of the mod is left)
+    CHECK(!at().was_yaw && !std::filesystem::exists(w.root / "mod/maps/xu_ep2_universe/zones.xml"));
+
+    w.put("ext/f/content.xml", "<content id='f' enabled='1'/>");
+    w.put("ext/f/maps/xu_ep2_universe/zones.xml", "<diff><add sel=\"//connection[@name='g']\"><macro ref='props_gates_anc_gate_macro' connection='space'/></add></diff>");
+    w.reload();
+    CHECK_EQ(x4::gate_ends(w.store(), 49).size(), std::size_t(1));  // (the other sector has none)
+    const auto end = x4::gate_ends(w.store(), 49).at(0);
+    const std::string other = end.model == "props_ter_gate_01_macro" ? "props_gates_anc_gate_macro" : "props_ter_gate_01_macro";
+    w.save(x4::choose_gate_models(w.store(), {{end.id, other}}));
+    CHECK(x4::gate_ends(w.store(), 49).at(0).model == other && x4::gate_ends(w.store(), 49).at(0).chosen);
+    w.save(x4::choose_gate_models(w.store(), {{end.id, ""}}));
+    CHECK(x4::gate_ends(w.store(), 49).at(0).model == end.model && !std::filesystem::exists(w.root / "mod/maps/xu_ep2_universe/zones.xml"));
+    CHECK(x4::choose_gate_models(w.store(), {{"none/none", other}}).empty());  // (one that is gone meanwhile)
+    CHECK_THROWS(x4::choose_gate_models(w.store(), {{end.id, "ship_a_macro"}}));
+}
+
+TEST(map_highways_take_a_look) {
+    World w;
+    const std::string maps = "ext/roads/maps/xu_ep2_universe/", sector = "Cluster_01_Sector001_macro";
+    w.put("ext/roads/content.xml", "<content id='roads' enabled='1'/>");
+    auto road = [](const std::string& name) {
+        return "<macro name='" + name + "' class='highway'><component ref='standardzonehighway'/><connections/><properties><boundaries><boundary class='splinetube'>"
+               "<splineposition x='0' y='0' z='0' tx='0' ty='0' tz='1' inlength='0' outlength='9'/><splineposition x='0' y='0' z='90000' tx='0' ty='0' tz='1' inlength='9' outlength='0'/>"
+               "</boundary></boundaries><configuration ref='ringlocal' ring='1'/></properties></macro>";
+    };
+    w.put(maps + "zonehighways.xml", "<macros>" + road("Road_1_macro") + road("Road_2_macro") + "</macros>");
+    w.put("ext/roads/index/macros.xml", "<diff><add sel='/index'><entry name='Road_1_macro' value='extensions\\roads\\maps\\xu_ep2_universe\\zonehighways'/>"
+                                        "<entry name='Road_2_macro' value='extensions\\roads\\maps\\xu_ep2_universe\\zonehighways'/></add></diff>");
+    w.put(maps + "sectors.xml", "<diff><add sel=\"/macros/macro[@name='" + sector + "']/connections\"><connection name='H1' ref='zonehighways'><macro ref='Road_1_macro' connection='sector'/></connection>"
+                                "<connection name='H2' ref='zonehighways'><macro ref='Road_2_macro' connection='sector'/></connection></add></diff>");
+    w.reload();
+    auto looks = [&] { return x4::highway_looks(w.store(), sector, 49); };
+    CHECK_EQ(looks().size(), std::size_t(2));
+    const auto one = looks().at(0).id, two = looks().at(1).id;
+    CHECK(!looks()[0].super && looks()[0].was.sign == "adsign_gen_signholder_02_macro" && looks()[0].of == 2);
+    const std::string mast = "adsign_gen_signholder_01_macro";
+    w.save(x4::choose_highway_looks(w.store(), {{.id = one, .sign = mast}, {.id = two, .sign = mast}}));
+    CHECK(looks()[0].now.sign == mast && looks()[1].now.sign == mast && looks()[0].now.entry == looks()[0].was.entry && looks()[0].was.sign != mast);
+    int told = 0;
+    for (auto& c : w.store().project_changes(49)) told += c.kind == "highway" && c.field == "sign" && c.target == sector;
+    CHECK_EQ(told, 2);
+    CHECK_EQ(x4::highways_that_look_like(w.store(), mast, 49).size(), std::size_t(2));
+    // one back: the other keeps its look; both back: nothing of the mod is left
+    w.save(x4::choose_highway_looks(w.store(), {{.id = one, .sign = ""}}));
+    CHECK(looks()[0].now.sign == looks()[0].was.sign && looks()[1].now.sign == mast);
+    w.save(x4::choose_highway_looks(w.store(), {{.id = two, .sign = ""}}));
+    std::size_t left = 0;
+    for (auto& f : std::filesystem::recursive_directory_iterator(w.root / "mod")) left += f.is_regular_file();
+    CHECK_EQ(left, std::size_t(1));  // content.xml
+    CHECK_THROWS(x4::choose_highway_looks(w.store(), {{.id = one, .sign = "he_gen_localhighway_exit_01_macro"}}));  // (an exit is no sign)
 }
 
 TEST(entity_names_no_longer_used_go) {

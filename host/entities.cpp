@@ -178,6 +178,7 @@ json changes_json(const std::vector<x4::ProjectChange>& changes) {
         json j = {{"kind", c.kind}, {"id", c.id}, {"name", c.name}, {"path", c.path}, {"field", c.field},
                   {"label", c.label}, {"action", c.action}, {"before", c.before}, {"after", c.after}};
         if (!c.where.empty()) j["where"] = c.where;
+        if (c.kind == "highway") j["target"] = c.target;  // (its sector: the page that shows it)
         out.push_back(std::move(j));
     }
     return out;

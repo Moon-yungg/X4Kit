@@ -336,6 +336,7 @@ export default function ModelView({ name, path, plan, generation = 0, inside = f
         scene.current.onLost = () => {
           drop.current();
           setAwake(false);
+          setWireframe(false);  // (what was too much is not tried again)
           if (++losses.current > kLosses) setError(t("The graphics card stopped the 3D view several times. Close and open this page to try again."));
           else setTimeout(() => root.current?.clientWidth && setAwake(true), 500);
         };

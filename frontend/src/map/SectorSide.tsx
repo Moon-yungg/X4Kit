@@ -5,6 +5,8 @@ import { showNumber } from "../entities/fields";
 import { t } from "../i18n";
 import { Glyph } from "../icons";
 import { openDocument } from "../shell/workbench";
+import { heldIn } from "./amounts";
+import { askToShow, highwayName, useLooks } from "./looks";
 import { Button, EntityLink, IconButton } from "../ui";
 import type { Clash } from "../reports/model";
 import type { Point } from "./hex";
@@ -14,12 +16,13 @@ export interface Sector {
   noField?: boolean;  // resources the mod gave it have no asteroid or gas field: nothing can be mined
   canAddFields?: boolean;  // the game has a ready field for one of them
   macro: string; name: string; x: number; z: number; sunlight: number; economy: number; security: number;
-  owner: string; stations: { id: string; owner: string; type: string }[]; resources: { ware: string; yield: string; region: string; connection: string; speed: string; amount: number }[];
+  owner: string; stations: { id: string; owner: string; type: string }[]; resources: { ware: string; yield: string; region: string; connection: string; speed: string; amount: number; holds: number; factor: number; respawn: number }[];
+  bare?: string[];  // the wares that have no field
 }
 export interface Cluster { own: boolean; connection: string; macro: string; name: string; x: number; z: number; system: number; sectors: Sector[] }  // system: clusters with the same number are one star system, 0: none
 export interface Galaxy {
   clusters: Cluster[];
-  links: { name: string; from: string; to: string; highway: boolean; accelerator: boolean }[];
+  links: { name: string; from: string; to: string; highway: boolean; accelerator: boolean; fromAt: { x: number; z: number }; toAt: { x: number; z: number } }[];  // (metres from the sector's middle)
   factions: { id: string; name: string; color: [number, number, number] }[];
   galaxy: string;  // the one shown: chosen, else the one most game starts use
   galaxies: { macro: string; starts: number }[];
@@ -60,6 +63,7 @@ export function SectorSide({ placed, galaxy, find, owner, wareName, yieldName, o
   onDelete: () => void;  // the whole cluster, which is not the mod's own
 }) {
   const s = placed.sector;
+  const looks = useLooks(s.macro), roads = looks?.highways.filter((h) => !h.super) ?? [];
   const neighbours = galaxy.links
     .filter((l) => l.from === s.macro || l.to === s.macro)
     .map((l) => ({ name: l.name, highway: l.highway, accelerator: l.accelerator, to: find(l.from === s.macro ? l.to : l.from) }))
@@ -75,6 +79,7 @@ export function SectorSide({ placed, galaxy, find, owner, wareName, yieldName, o
     a.yields.set(r.yield, (a.yields.get(r.yield) ?? 0) + r.amount);
     areas.set(r.ware, { ...a, amount: a.amount + r.amount });
   }
+  const held = new Map(heldIn(s).map((h) => [h.ware, h]));
   const { system } = placed.cluster;
   const members = system ? galaxy.clusters.filter((c) => c.system === system && c.connection !== placed.cluster.connection) : [];
   const facts: [string, string][] = [
@@ -113,7 +118,7 @@ export function SectorSide({ placed, galaxy, find, owner, wareName, yieldName, o
         <div key={key} className="map-row">
           <EntityIcon kind="ware" id={r.ware} />
           <EntityLink onClick={() => open("sector", s.macro)}>{wareName(r.ware)}</EntityLink>
-          <span className="map-count" title={[...r.yields].map(([y, n]) => `${yieldName(y)} \u00d7 ${n}`).join(", ")}>{t("Deposits: %1", r.amount)}</span>
+          <span className="map-count" title={[...r.yields].map(([y, n]) => `${yieldName(y)} \u00d7 ${n}`).join(", ")}>{held.has(r.ware) ? showNumber(held.get(r.ware)!.holds) : t("Deposits: %1", r.amount)}</span>
         </div>
       ))}
       {s.noField && <>
@@ -140,6 +145,15 @@ export function SectorSide({ placed, galaxy, find, owner, wareName, yieldName, o
         </div>
       ))}
       <Button variant={building ? "primary" : "quiet"} icon={Glyph.Add} className="map-add" aria-pressed={building} onClick={onGate}>{t("Add a connection")}</Button>
+      {roads.length > 0 && <>
+        <div className="section-title">{t("Highways")}</div>
+        {roads.map((h) => (
+          <div key={h.id} className="map-row">
+            <EntityLink title={t("Choose its signs, entrance and exit")} onClick={() => { open("sector", s.macro); askToShow(entityDoc("sector", s.macro), `road:${h.id}`); }}>{highwayName(h)}</EntityLink>
+            <span className="map-count">{t(looks!.models.find((m) => m.macro.toLowerCase() === h.now.sign.toLowerCase())?.label ?? "")}</span>
+          </div>
+        ))}
+      </>}
       <div className="map-side-title map-side-cluster" title={t("All sectors of this cluster share what follows.")}>{t("Cluster")}</div>
       <div className="map-row"><EntityLink onClick={() => open("cluster", placed.cluster.macro)}>{placed.cluster.name}</EntityLink><span className="map-count">{t("Sectors: %1", placed.cluster.sectors.length)}</span></div>
       <div className="map-side-buttons">

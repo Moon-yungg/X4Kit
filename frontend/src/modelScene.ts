@@ -2,7 +2,7 @@
 // Parts come and go one by one (a slot's equipment is exchanged); the camera stays where it is unless told to fit.
 import {
   BackSide, Box3, BufferAttribute, BufferGeometry, CanvasTexture, Color, DirectionalLight, DoubleSide, Float16BufferAttribute, GridHelper, HalfFloatType,
-  HemisphereLight, Matrix4, Mesh, MeshBasicMaterial,
+  HemisphereLight, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshBasicMaterial,
   MeshStandardMaterial, NeutralToneMapping, NoToneMapping, Object3D, PerspectiveCamera, PMREMGenerator, Quaternion, Raycaster, Scene, Sphere, SphereGeometry, Sprite, SpriteMaterial,
   Vector2, Vector3, WebGLRenderer, WebGLRenderTarget, type Material,
 } from "three";
@@ -88,7 +88,41 @@ export interface MeshData {
 class Buffers {
   users = 0;  // meshes in the scene
   readonly geometries: BufferGeometry[] = [];
-  constructor(readonly attributes: Record<string, BufferAttribute>, readonly index: BufferAttribute) {}
+  private lines?: { index: BufferAttribute; ranges: Map<string, [number, number]> };
+  constructor(readonly attributes: Record<string, BufferAttribute>, readonly index: BufferAttribute, private runs: { first: number; count: number }[]) {}
+  // The edges of all parts, in one buffer. Not three's `wireframe`: it makes its lines for each geometry from the whole
+  // index, which hundreds of parts share here: gigabytes for a large ship, more than a computer has
+  edges() {
+    return (this.lines ??= edgesOf(this.index.array, this.runs));
+  }
+}
+
+const rangeKey = (first: number, count: number) => `${first}/${count}`;
+// each edge once, also of a range asked for several times
+export function edgesOf(index: ArrayLike<number>, wanted: { first: number; count: number }[]) {
+  const ranges = new Map<string, [number, number]>(), found: Uint32Array[] = [];
+  let at = 0;
+  for (const { first, count } of wanted) {
+    const key = rangeKey(first, count), last = Math.min(first + count, index.length);
+    if (ranges.has(key) || last - first < 3) continue;
+    const triangles = Math.floor((last - first) / 3), keys = new Float64Array(triangles * 3);
+    for (let i = 0; i < triangles; ++i)
+      for (let e = 0; e < 3; ++e) {
+        const a = index[first + 3 * i + e], b = index[first + 3 * i + ((e + 1) % 3)];
+        keys[3 * i + e] = Math.min(a, b) * 0x1_0000_0000 + Math.max(a, b);
+      }
+    keys.sort();
+    const out = new Uint32Array(keys.length * 2);
+    let n = 0;
+    for (let i = 0; i < keys.length; ++i) if (!i || keys[i] !== keys[i - 1]) out[n++] = Math.floor(keys[i] / 0x1_0000_0000), out[n++] = keys[i] % 0x1_0000_0000;
+    found.push(out.slice(0, n));
+    ranges.set(key, [at, n]);
+    at += n;
+  }
+  const all = new Uint32Array(at);
+  let to = 0;
+  for (const f of found) all.set(f, to), (to += f.length);
+  return { index: new BufferAttribute(all, 1), ranges };
 }
 
 export interface ShownPart extends Part {
@@ -159,7 +193,7 @@ export function readParts(data: MeshData): ShownPart[] {
       attributes[`uvSky${set + 1}`] = new Float16BufferAttribute(own, 2);
     }
   }
-  const buffers = new Buffers(attributes, index);
+  const buffers = new Buffers(attributes, index, data.parts.flatMap((p) => p.groups));
   return data.parts.map((p) => ({ ...p, id: nextPart++, buffers, shape: p.like === undefined ? p.bounds : data.parts[p.like].bounds }));
 }
 
@@ -275,6 +309,8 @@ export class ModelScene {
   private waiting: MeshStandardMaterial;  // a part whose pictures are on their way
   private light: MeshStandardMaterial;  // the effect groups of mixed parts: invisible until switched on
   private none = new MeshStandardMaterial({ visible: false });
+  private edges = new LineBasicMaterial({ color: cssColor("--model-surface"), transparent: true, depthWrite: false });
+  private wireframe = false;  // the parts show as their edges
   private game: GameMaterials | null = null;
   private textured = false;
   private setting: LightSetting = "neutral";
@@ -416,6 +452,7 @@ export class ModelScene {
       this.turnPart(p, mesh);
       this.stale = true;
     }
+    this.thin();
     this.draw();
   }
 
@@ -793,7 +830,6 @@ export class ModelScene {
     this.game?.dispose();
     this.game = data ? new GameMaterials(data, this.owner.paint, this.owner.logo) : null;
     this.lighting();
-    this.game?.show(this.material.wireframe);
     this.dressAll();
   }
 
@@ -829,6 +865,7 @@ export class ModelScene {
 
   private dressAll() {
     for (const { part, mesh } of this.meshes.values()) this.dress(part, mesh);
+    this.thin();
     this.draw();
     this.move();
   }
@@ -836,6 +873,7 @@ export class ModelScene {
   // Plumes, holograms and screens move only while they are asked for ("Light effects"), textured, and to be seen; else
   // no frame is drawn that nothing asked for
   private moves(): boolean {
+    if (this.wireframe) return false;  // (edges show no texture)
     if (this.held !== null || !this.seen || document.hidden || !this.textured || !this.light.visible || !this.game) return false;
     for (const { part, mesh } of this.meshes.values())
       if (mesh.visible && part.groups.some((g) => g.count && this.game!.moving(g.material, part.moves))) return true;
@@ -863,6 +901,8 @@ export class ModelScene {
   // material
   private dress(p: ShownPart, mesh: Mesh<BufferGeometry, Material | Material[]>) {
     const effects = this.light.visible, split = mixed(p);
+    if (this.wireframe) return this.wire(p, mesh, effects);
+    if (mesh.children.length) mesh.children[0].visible = false;
     const materials: Material[] = [];
     const groups: { start: number; count: number; materialIndex: number }[] = [];
     for (const { material, first, count, effect } of p.groups) {
@@ -881,6 +921,32 @@ export class ModelScene {
     }
     mesh.geometry.groups = groups;
     mesh.material = materials;
+  }
+
+  // so many edges that they would fill the picture show faintly: where many lie, it is brighter
+  private thin() {
+    if (!this.wireframe) return;
+    let edges = 0;
+    for (const { mesh } of this.meshes.values()) if (mesh.visible) edges += (mesh.children[0] as LineSegments).geometry.groups.reduce((n, g) => n + g.count / 2, 0);
+    this.edges.opacity = Math.min(1, Math.max(0.05, (0.4 * this.host.clientWidth * this.host.clientHeight) / Math.max(edges, 1)));
+  }
+
+  // a part as its edges, in one colour: they hang at its mesh, which moves and hides them but draws nothing itself
+  private wire(p: ShownPart, mesh: Mesh<BufferGeometry, Material | Material[]>, effects: boolean) {
+    mesh.material = this.none;
+    if (!mesh.children.length) {
+      const { index } = p.buffers.edges(), g = new BufferGeometry().setIndex(index).setAttribute("position", p.buffers.attributes.position);
+      g.boundingBox = mesh.geometry.boundingBox;
+      g.boundingSphere = mesh.geometry.boundingSphere;
+      p.buffers.geometries.push(g);
+      mesh.add(new LineSegments(g, [this.edges, this.none]));
+    }
+    mesh.children[0].visible = true;
+    const g = (mesh.children[0] as LineSegments).geometry, split = mixed(p), { ranges } = p.buffers.edges();
+    g.groups = p.groups.flatMap(({ first, count, effect }) => {
+      const r = ranges.get(rangeKey(first, count));
+      return r ? [{ start: r[0], count: r[1], materialIndex: split && effect && !effects ? 1 : 0 }] : [];
+    });
   }
 
   // disposing one geometry frees the buffers it shares with its siblings, which would then draw from nothing: they
@@ -1033,14 +1099,14 @@ export class ModelScene {
       mesh.visible = on;
       this.stale ||= !startsHidden(part);  // (light and stand-ins are in nobody's way)
     }
-    this.material.wireframe = this.waiting.wireframe = this.light.wireframe = wireframe;
-    this.game?.show(wireframe);
+    const other = wireframe !== this.wireframe;
+    this.wireframe = wireframe;
     if (effects !== this.light.visible || textured !== this.textured) {
       this.light.visible = effects;
       this.textured = textured;
       this.lighting();
       this.dressAll();
-    }
+    } else if (other) this.dressAll();
     this.gridOn = grid;
     if (this.grid) this.grid.visible = grid && !this.playing;
     this.draw();
@@ -1175,6 +1241,7 @@ export class ModelScene {
     this.waiting.dispose();
     this.light.dispose();
     this.none.dispose();
+    this.edges.dispose();
     this.game?.dispose();
     for (const e of Object.values(this.environments)) e.dispose();
     this.dropComposer();

@@ -143,7 +143,7 @@ export function EntityNavigator({ area }: { area: string }) {
           {k.id === "cluster" && (
             <button type="button" role="tab" aria-selected={gates} data-kind={kGateModels} className={cx("nav-kind", gates && "nav-kind-active")} onClick={() => setChosen({ ...chosen, [area]: kGateModels })}>
               <span className="ui-glyph" aria-hidden="true">{glyph(Glyph.Routes)}</span>
-              {t("Gates and accelerators")}
+              {t("Gates and highways")}
             </button>
           )}
         </Fragment>))}

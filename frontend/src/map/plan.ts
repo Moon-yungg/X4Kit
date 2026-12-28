@@ -1,10 +1,11 @@
 import type { Row, Value } from "../entities/model";
 import { sameWay, type WayPoint } from "./course";
+import type { LookChoices } from "./looks";
 
 // What the view of a sector from above counts with: metres from the sector's middle, x to the east and z to the north
 export interface PlanField { id: string; region: string; wares: string[]; x: number; y: number; z: number; radius: number; way: WayPoint[]; own: boolean; round: boolean; was?: Place; shape?: { way: WayPoint[]; radius: number } }
 // (way: of a belt, else empty; round: its size can be changed; was, shape: the game's, where the mod has it otherwise)
-export interface PlanSpot { kind: "gate" | "highway" | "station"; id: string; name: string; owner: string; x: number; y: number; z: number; own: boolean; linked?: boolean; to?: string; accelerator?: boolean; model?: string; chosen?: boolean; away?: boolean; was?: Place }
+export interface PlanSpot { kind: "gate" | "highway" | "station"; id: string; name: string; owner: string; x: number; y: number; z: number; own: boolean; linked?: boolean; to?: string; accelerator?: boolean; yaw?: number; wasYaw?: number; model?: string; chosen?: boolean; away?: boolean; was?: Place }
 // (to: the sector it leads to; accelerator: gates between the clusters of one star system are; chosen: its model is, whatever it leads to;
 // away: a superhighway has two ends in a sector, and ships leave at this one)
 export interface GateModel { macro: string; label: string; accelerator: boolean }
@@ -34,15 +35,16 @@ export interface Place { x: number; y: number; z: number }
 export type Kind = "field" | "gate" | "highway" | "station";
 export interface Added extends Place { key: string; kind: Kind; what: string }
 export interface Made { wares?: string[]; radius?: number; way?: WayPoint[] }  // what a field is to hold, and nothing else; its size; its course
-export interface Changes { moved: Record<string, Place>; added: Added[]; gone: string[]; made: Record<string, Made>; to: Record<string, string>; model: Record<string, string> }
-// (to: the sector a gate or superhighway leads to from now on; model: of a gate, "": as its target asks for)
+export interface Changes { moved: Record<string, Place>; added: Added[]; gone: string[]; made: Record<string, Made>; to: Record<string, string>; model: Record<string, string>; turned: Record<string, number>; look: LookChoices }
+// (to: the sector a gate or superhighway leads to from now on; model: of a gate, "": as its target asks for;
+// turned: where a gate's front looks, degrees, 0 north, 90 east; look: what stands on a highway)
 export function parseChanges(text: string): Changes {
-  return { moved: {}, added: [], gone: [], made: {}, to: {}, model: {}, ...(text ? (JSON.parse(text) as Partial<Changes>) : {}) };
+  return { moved: {}, added: [], gone: [], made: {}, to: {}, model: {}, turned: {}, look: {}, ...(text ? (JSON.parse(text) as Partial<Changes>) : {}) };
 }
-export const writeChanges = (c: Changes) => ([c.moved, c.made, c.to, c.model].some((o) => Object.keys(o).length) || c.added.length || c.gone.length ? JSON.stringify(c) : "");
+export const writeChanges = (c: Changes) => ([c.moved, c.made, c.to, c.model, c.turned, c.look].some((o) => Object.keys(o).length) || c.added.length || c.gone.length ? JSON.stringify(c) : "");
 
 // one thing of the view that can be moved
-export interface Item extends Place { key: string; kind: Kind; field?: PlanField; spot?: PlanSpot; what?: string; to?: string; model?: string }  // (model: a chosen one)
+export interface Item extends Place { key: string; kind: Kind; field?: PlanField; spot?: PlanSpot; what?: string; to?: string; model?: string; yaw?: number }  // (model: a chosen one; yaw: of a gate)
 const fieldItem = (f: PlanField): Item => ({ key: `field:${f.id}`, kind: "field", field: f, x: f.x, y: f.y, z: f.z });
 const stands = (p: Plan): Item[] => [
   ...p.fields.map(fieldItem),
@@ -86,6 +88,14 @@ export function chooseModel(plan: Plan, c: Changes, key: string, model: string):
   const { [key]: _, ...rest } = c.model, spot = stands(plan).find((i) => i.key === key)?.spot;
   return { ...c, model: same(spot?.chosen ? spot.model! : "", model) ? rest : { ...rest, [key]: model } };
 }
+// Where a gate's front looks from above: the game's look into their sector, and a new one looks to its middle
+export const toMiddle = (at: { x: number; z: number }) => (Math.round(at.x) || Math.round(at.z) ? (Math.atan2(-at.x, -at.z) * 180) / Math.PI : 0);
+const turnedBy = (a: number, b: number) => Math.abs(((((b - a) % 360) + 540) % 360) - 180);
+export function turnGate(plan: Plan, c: Changes, key: string, yaw: number): Changes {
+  const { [key]: _, ...rest } = c.turned, spot = stands(plan).find((i) => i.key === key)?.spot;
+  const to = ((((Math.round(yaw * 10) / 10 + 180) % 360) + 360) % 360) - 180;
+  return { ...c, turned: spot && turnedBy(spot.yaw ?? 0, to) < 0.06 ? rest : { ...rest, [key]: to } };
+}
 // what a field added begins as: one of the ready ones, or a copy of one that is there
 const beginning = (plan: Plan, region: string) => plan.ready.find((r) => r.region === region) ?? [...plan.fields, ...plan.gone].find((f) => f.region === region);
 export function itemsOf(plan: Plan, c: Changes): Item[] {
@@ -93,7 +103,7 @@ export function itemsOf(plan: Plan, c: Changes): Item[] {
   const made = (i: Item): Item => {
     const m = i.field && c.made[i.key];
     if (i.kind === "gate" || i.kind === "highway")
-      return { ...i, to: together(plan, i.key).map((k) => c.to[k]).find(Boolean) ?? i.what ?? i.spot?.to, ...(i.kind === "gate" && { model: c.model[i.key] ?? (i.spot?.chosen ? i.spot.model : "") }) };
+      return { ...i, to: together(plan, i.key).map((k) => c.to[k]).find(Boolean) ?? i.what ?? i.spot?.to, ...(i.kind === "gate" && { model: c.model[i.key] ?? (i.spot?.chosen ? i.spot.model : ""), yaw: c.turned[i.key] ?? i.spot?.yaw ?? toMiddle(i) }) };
     return m ? { ...i, field: { ...i.field!, wares: m.wares ? mainFirst(m.wares) : i.field!.wares, radius: m.radius ?? i.field!.radius, way: m.way ?? i.field!.way } } : i;
   };
   return [
@@ -139,7 +149,7 @@ export function takeOut(plan: Plan, plain: Changes, key: string): Changes {
   return more.reduce(takeOne, takeOne(plain, first));
 }
 function takeOne(plain: Changes, key: string): Changes {
-  const { [key]: _made, ...made } = plain.made, { [key]: _to, ...to } = plain.to, { [key]: _model, ...model } = plain.model, c = { ...plain, made, to, model };
+  const { [key]: _made, ...made } = plain.made, { [key]: _to, ...to } = plain.to, { [key]: _model, ...model } = plain.model, { [key]: _turned, ...turned } = plain.turned, c = { ...plain, made, to, model, turned };
   if (c.added.some((a) => a.key === key)) return { ...c, added: c.added.filter((a) => a.key !== key) };
   const { [key]: _, ...moved } = c.moved;
   return { ...c, moved, gone: [...c.gone, key] };

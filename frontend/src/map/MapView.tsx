@@ -12,6 +12,9 @@ import { shortcutText } from "../shell/commands";
 import { fail } from "../shell/documents";
 import { openDocument } from "../shell/workbench";
 import { ClashCard, clashKey } from "../reports/ClashCard";
+import { heldIn, layOut, shownText, wareColour, wareOrder, type Held, type Shown } from "./amounts";
+import { useViewState } from "../services/viewState";
+import { showNumber } from "../entities/fields";
 import { useMapFocus } from "./mapFocus";
 import { galaxyOptions, setGalaxyChoice, useGalaxyChoice } from "./galaxyChoice";
 import { askForMod } from "../shell/ModDialogs";
@@ -83,6 +86,8 @@ export function MapView({ onSave }: { onSave: () => void }) {
   const wares = useEntities("ware").rows;
   const drafts = useDraftVersion(), saving = useSaving(), working = useWorking(kMap);
   const [mode, setMode] = useState("owner");
+  const [numbers, setNumbers] = useViewState<Shown>("mapNumbers", "");  // resource numbers in every sector
+  const [hidden, setHidden] = useViewState<string[]>("mapWaresOff", []);
   const [only, setOnly] = useState<number | null>(null);  // the step of the scale to pick out
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState("");
@@ -136,6 +141,16 @@ export function MapView({ onSave }: { onSave: () => void }) {
   const factions = useMemo(() => new Map((galaxy?.factions ?? []).map((f) => [f.id, { ...f, css: visible(f.color) }])), [galaxy]);
   const resourceWares = useMemo(() => [...new Set((galaxy?.clusters ?? []).flatMap((c) => c.sectors.flatMap((s) => s.resources.map((r) => r.ware))))], [galaxy]);
 
+  const held = useMemo(() => new Map((galaxy?.clusters ?? []).flatMap((c) => c.sectors.map((s) => [s.macro, heldIn(s)] as const))), [galaxy]);
+  const heldWares = useMemo(() => [...new Set([...held.values()].flatMap((l) => l.map((h) => h.ware)))].sort(wareOrder), [held]);
+  // a gate's place in the hexagon: true to scale within a sector, whose farthest gate comes near its edge
+  const reach = useMemo(() => {
+    const out = new Map<string, number>();
+    const far = (macro: string, p: { x: number; z: number }) => out.set(macro, Math.max(out.get(macro) ?? 200_000, Math.hypot(p.x, p.z)));
+    for (const l of galaxy?.links ?? []) far(l.from, l.fromAt), far(l.to, l.toAt);
+    return out;
+  }, [galaxy]);
+
   // another page wants a cluster shown
   const focus = useMapFocus(), focused = useRef(0);
   useEffect(() => {
@@ -172,6 +187,9 @@ export function MapView({ onSave }: { onSave: () => void }) {
     const n = stepOf(s);
     return { color: stepColour(n), strength: n ? 0.6 : 0.03 };
   };
+  // all there is to say of a sector's resources
+  const heldText = (s: Sector) => (held.get(s.macro) ?? []).map((h) => `\n${wareName(h.ware)}: ${showNumber(h.holds)} (${[t("Deposits: %1", h.areas), t("Mining speed: %1", shownText(h, "factor")),
+    h.respawn[0] < 0 ? t("does not come back") : t("comes back after %1 min", shownText(h, "respawn").slice(0, -1)), ...(h.bare ? [t("no field holds it")] : [])].join(", ")})`).join("");
   // a new cluster's sky: the nearest one's, until another is chosen
   const nearest = (at: Point) => {
     const c = [...galaxy.clusters].filter((x) => !x.own).sort((a, b) => {
@@ -317,21 +335,40 @@ export function MapView({ onSave }: { onSave: () => void }) {
               <path key={n} data-system={n} d={border(members.map((c) => (drag?.cluster === c.connection ? drag.at : places.get(c.connection)!)))} className={cx("map-system", current?.cluster.system === n && "map-system-near")} />
             ))}
             {tool === "cluster" && ghost && cellFree(ghost) && <polygon points={hexagon(RADIUS * 0.97)} transform={`translate(${ghost.x} ${ghost.y})`} className="map-ghost" />}
-            {galaxy.links.map((l, i) => {
-              const a = placed.get(l.from), b = placed.get(l.to);
-              if (!a || !b) return null;
-              const near = selected === l.from || selected === l.to;
-              return <line key={i} x1={a.at.x} y1={a.at.y} x2={b.at.x} y2={b.at.y} className={cx("map-link", l.highway && "map-highway", near && "map-link-near")} />;
-            })}
             {[...placed.values()].map((p) => {
               const { color, strength } = paint(p.sector);
               return (
                 <g key={p.sector.macro} data-sector={p.sector.macro} data-cluster={p.cluster.connection} transform={`translate(${p.at.x} ${p.at.y})`}
                   className={cx("map-sector", p.sector.macro === selected && "map-sector-selected", ((words.length > 0 && !hit(p)) || (only !== null && stepOf(p.sector) !== only)) && "map-sector-dim")}>
-                  <title>{mode === "owner" ? p.sector.name : `${p.sector.name}: ${ware ? stepName(stepOf(p.sector)) : showShare(amount(p.sector))}`}</title>
+                  <title>{(mode === "owner" ? p.sector.name : `${p.sector.name}: ${ware ? stepName(stepOf(p.sector)) : showShare(amount(p.sector))}`) + (numbers ? heldText(p.sector) : "")}</title>
                   <polygon className="map-sector-back" points={hexagon(p.radius * 0.9)} />
                   <polygon points={hexagon(p.radius * 0.9)} style={{ fill: color, fillOpacity: strength, stroke: color, strokeOpacity: strength < 0.05 ? 0.45 : 1 }} />
-                  {names && <SectorName name={bothNames.get(p.cluster.connection) ?? p.sector.name} radius={p.radius} scale={v.scale} />}
+                </g>
+              );
+            })}
+            {galaxy.links.map((l, i) => {
+              const a = placed.get(l.from), b = placed.get(l.to);
+              if (!a || !b) return null;
+              const near = selected === l.from || selected === l.to;
+              const end = (p: Placed, at: { x: number; z: number }) => {
+                const k = (p.radius * 0.66) / (reach.get(p.sector.macro) ?? 200_000);
+                return { x: p.at.x + at.x * k, y: p.at.y - at.z * k };
+              };
+              const p = end(a, l.fromAt), q = end(b, l.toAt), dot = Math.min(4 / v.scale, 0.45);
+              return (
+                <g key={i} className={cx("map-link", l.highway && "map-highway", near && "map-link-near")}>
+                  <line x1={p.x} y1={p.y} x2={q.x} y2={q.y} /><circle cx={p.x} cy={p.y} r={dot} /><circle cx={q.x} cy={q.y} r={dot} />
+                </g>
+              );
+            })}
+            {[...placed.values()].map((p) => {
+              const dim = (words.length > 0 && !hit(p)) || (only !== null && stepOf(p.sector) !== only);
+              const mine = numbers ? (held.get(p.sector.macro) ?? []).filter((h) => !hidden.includes(h.ware)) : [];
+              const radius = p.radius * 0.9 * v.scale, lines = names ? nameLines(bothNames.get(p.cluster.connection) ?? p.sector.name, radius, mine.length > 0) : [];
+              return (
+                <g key={p.sector.macro} data-numbers={p.sector.macro} transform={`translate(${p.at.x} ${p.at.y})`} className={cx("map-over", dim && "map-sector-dim")}>
+                  {mine.length > 0 && <Amounts held={mine} what={numbers} radius={radius} scale={v.scale} from={names ? nameTop(radius) + lines.length * 12.8 + 4 : null} wareName={wareName} />}
+                  {names && <SectorName lines={lines} radius={radius} scale={v.scale} top={mine.length > 0} />}
                 </g>
               );
             })}
@@ -347,6 +384,20 @@ export function MapView({ onSave }: { onSave: () => void }) {
               );
             })}
           </svg>
+          {heldWares.length > 0 && (
+            <div className="map-numbers" onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
+              <SelectField ariaLabel={t("Resource numbers")} value={numbers} onChange={(n) => setNumbers(n as Shown)} className="map-mode"
+                options={[{ value: "", label: t("No resource numbers") }, { value: "holds", label: t("Resources: amount") }, { value: "factor", label: t("Resources: mining speed") }, { value: "respawn", label: t("Resources: comes back after") }]} />
+              {numbers && heldWares.map((w) => {
+                const on = !hidden.includes(w);
+                return (
+                  <button key={w} type="button" className={cx("map-legend", !on && "map-legend-off")} aria-pressed={on} data-number-ware={w} onClick={() => setHidden(on ? [...hidden, w] : hidden.filter((x) => x !== w))}>
+                    <span className="map-step" style={{ background: wareColour(w) }} /><span>{wareName(w)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
           {tool !== "" && (
             <div className="map-hint">
               {moving ? t("Drag a cluster to a free place. Its gates stay connected.")
@@ -476,18 +527,39 @@ export function MapView({ onSave }: { onSave: () => void }) {
 }
 
 // a name in up to three lines, sized to the screen and not to the map
-function SectorName({ name, radius, scale }: { name: string; radius: number; scale: number }) {
-  const font = 11 / scale, fits = Math.max(6, Math.floor((radius * 1.5) / (font * 0.55)));
-  const lines: string[] = [];
+// the numbers of a sector, below its name
+function Amounts({ held, what, radius, scale, from, wareName }: { held: Held[]; what: Shown; radius: number; scale: number; from: number | null; wareName: (id: string) => string }) {
+  const texts = held.map((h) => shownText(h, what)), laid = layOut(texts, held.map((h) => wareName(h.ware)), radius, from);
+  if (!laid) return null;
+  return (
+    <g transform={`scale(${1 / scale})`} className="map-amounts" data-how={laid.how}>
+      {laid.pills.map((p) => (
+        <g key={p.i} transform={`translate(${p.x} ${p.y})`} opacity={held[p.i].bare ? 0.45 : undefined}>
+          {laid.how === "dots" ? <circle cx={2.5} r={2.5} style={{ fill: wareColour(held[p.i].ware) }} /> : <>
+            <rect y={-(laid.font + 3) / 2} width={p.w} height={laid.font + 3} rx={3} style={{ fill: wareColour(held[p.i].ware) }} />
+            <text x={p.w / 2} y={laid.font * 0.36} fontSize={laid.font} className="map-amount">{texts[p.i]}</text>
+            {laid.how === "names" && <text x={p.w + 5} y={laid.font * 0.36} fontSize={laid.font}>{wareName(held[p.i].ware)}</text>}
+          </>}
+        </g>
+      ))}
+    </g>
+  );
+}
+
+// a sector's name in lines, screen pixels; at its top it has less room
+function nameLines(name: string, radius: number, top: boolean): string[] {
+  const fits = Math.max(6, Math.floor((radius * (top ? 1.25 : 1.65)) / 6)), lines: string[] = [];
   for (const word of name.split(/\s+/)) {
     const last = lines[lines.length - 1];
     if (last !== undefined && last.length + word.length < fits) lines[lines.length - 1] = `${last} ${word}`;
     else lines.push(word);
   }
-  const shown = lines.slice(0, 3);
+  return lines.slice(0, 3);
+}
+const nameTop = (radius: number) => 4 - radius * 0.866;
+function SectorName({ lines, radius, scale, top }: { lines: string[]; radius: number; scale: number; top: boolean }) {
+  const first = top ? nameTop(radius) + 10 : (1 - lines.length) * 6.4 + 4;
   return (
-    <text className="map-name" fontSize={font}>
-      {shown.map((l, i) => <tspan key={i} x={0} dy={i === 0 ? `${(1 - shown.length) * 0.58 + 0.35}em` : "1.16em"}>{l}</tspan>)}
-    </text>
+    <g transform={`scale(${1 / scale})`}><text className="map-name">{lines.map((l, i) => <tspan key={i} x={0} y={first + i * 12.8}>{l}</tspan>)}</text></g>
   );
 }

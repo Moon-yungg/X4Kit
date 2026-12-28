@@ -128,6 +128,10 @@ and its lip sync (`.../lipsync/<id>.xpm`); the page is the voice (ANIMATIONS.md,
 | `map bend-way <cluster> <id> <"x,z[,y] x,z ..." or straight>` | its course through these points (km from the cluster's middle) |
 | `map lead <sector> <gate:.. or highway:..> <sector>` | leads a gate, accelerator or superhighway to another sector; the own end stays |
 | `map model <sector> gate:<zone/gate> <macro or auto>` | what this end looks like; `auto`: gate or accelerator as the star systems ask for |
+| `map gates`, `map gate-look <id or all> <macro or auto>` | every gate of the map with its model; gives one or all of them another |
+| `map turn <sector> gate:<zone/gate> <degrees, middle or original>` | where its front looks from above: 0 north, 90 east |
+| `map highways [<sector or cluster>]` | highways with their signs, entrance and exit, and how many signs the game would put up |
+| `map highway-look <highway or all> <sign, entry or exit> <macro or original>`, `... original` | other models for them |
 | `map gate-original <connection> [to or model]` | a gate of the game as it is without the mod |
 | `map region <sector> <region>`, `map own-region` / `no-region <cluster> <connection>` | resource regions: place one, give one place its own definition, take one out |
 | `map template <cluster or sector>` | what would come along if it were used as a template |

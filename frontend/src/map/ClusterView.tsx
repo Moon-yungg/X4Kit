@@ -10,6 +10,8 @@ import { openDocument } from "../shell/workbench";
 import { Button, cx, EntityLink, IconButton, NumberField, Picker, plainText } from "../ui";
 import { deletePoint, insertPoint, movePoint, nearestOn, pathOf, type WayPoint } from "./course";
 import type { Extent } from "./plan";
+import { LookFields } from "./LookFields";
+import { useLooks } from "./looks";
 import { usePlanBox } from "./planBox";
 import { addWay, bendWay, clusterView, freePairs, parseWays, takeOutWay, waysOf, writeWays, type ClusterPlan, type Way } from "./ways";
 
@@ -48,6 +50,9 @@ export function ClusterView({ name, plan, value, onChange }: { name: string; pla
   const chosen = line && inner(point) ? line[point] : null;
   useEffect(() => setPoint(-1), [selected]);
 
+  const looks = useLooks(plan.cluster), supers = looks?.highways.filter((h) => h.super) ?? [];
+  const joins = (h: { sector: string; to?: string }, a: string, b: string) => h.sector.toLowerCase() === a.toLowerCase() && h.to?.toLowerCase() === b.toLowerCase();
+  const look = current?.saved && supers.find((h) => joins(h, current.from, current.to) || joins(h, current.to, current.from));
   const free = freePairs(plan, ways), km = 1 / scale;
   const sector = (macro: string) => plan.sectors.find((s) => s.macro.toLowerCase() === macro.toLowerCase());
   const title = (w: Way) => `${sector(w.from)?.name ?? w.from} \u2013 ${sector(w.to)?.name ?? w.to}`;
@@ -141,7 +146,7 @@ export function ClusterView({ name, plan, value, onChange }: { name: string; pla
           ))}
           {line && <g className="plan-course">{line.map((p, i) => inner(i) && <circle key={i} data-point={i} className={cx(i === point && "plan-course-chosen")} transform={`translate(${p.x / 1000} ${-p.z / 1000}) scale(${km / 1000})`} r={7} />)}</g>}
         </svg>
-        <div className="plan-whole"><IconButton icon={Glyph.Map} label={t("Whole cluster")} onClick={() => setShown(null)} /></div>
+        <div className="plan-whole" onPointerDown={(e) => e.stopPropagation()}><IconButton icon={Glyph.Map} label={t("Whole cluster")} onClick={() => setShown(null)} /></div>
       </div>
       <div className="plan-side">
         <Button icon={Glyph.Add} data-plan="way" disabled={!free.length} title={free.length ? undefined : t("All sectors are joined already.")} onClick={() => (free.length === 1 ? add("0") : setAdding(true))}>{t("Superhighway")}</Button>
@@ -159,6 +164,7 @@ export function ClusterView({ name, plan, value, onChange }: { name: string; pla
               <p className="map-note">{t("Drag the points to bend it; both directions follow. A double-click on its line adds one.")}</p>
               {!current.straight && <Button icon={Glyph.Reset} className="map-add" data-plan="straight" onClick={() => course([])}>{t("Automatic course")}</Button>}
               {current.saved?.was && <Button icon={Glyph.Reset} className="map-add" data-plan="shape" onClick={() => course(current.saved!.was!.straight ? [] : current.saved!.was!.way)}>{t("Original shape")}</Button>}
+              {looks && look && <LookFields looks={looks} highway={look} choices={changes.look} all={supers} onChange={(next) => onChange(writeWays({ ...changes, look: next }))} />}
               <Button icon={Glyph.Delete} className="map-add" data-plan="remove" onClick={remove}>{t("Take out")}</Button>
               <p className="map-note">{t("Where it begins and ends is moved in the sectors:")} <EntityLink onClick={() => openDocument(entityDoc("sector", current.from))}>{sector(current.from)?.name ?? current.from}</EntityLink>, <EntityLink onClick={() => openDocument(entityDoc("sector", current.to))}>{sector(current.to)?.name ?? current.to}</EntityLink></p>
             </>}

@@ -81,6 +81,12 @@ bool on_skin(const ShipPoint& p, OwnKind of) {
     return on_skin(p.kind);
 }
 
+// (the mast of a highway stands beside the road, a ring round it)
+bool goes_round(const Bounds& b, const ShellZone& opening) {
+    const auto& at = opening.place.pos;
+    return b.min[0] < at[0] + opening.box.min[0] && b.max[0] > at[0] + opening.box.max[0] && b.min[1] < at[1] + opening.box.min[1] && b.max[1] > at[1] + opening.box.max[1];
+}
+
 // what the size of a model is taken by: a ship and a gun by their length, a module and a turret by their longest side
 float extent(const Bounds& b, const ShipTemplate& like) {
     if (like.kind == OwnKind::Gate) return std::max(b.max[0] - b.min[0], b.max[1] - b.min[1]);  // (its width: accelerators are up to 9 km long, a ring for one is not)
@@ -550,11 +556,16 @@ static std::vector<ShipChoice> pad_templates(const GameFs& fs, const AssetIndex&
     return out;
 }
 
-// the gates a map can have (gate_models); their names are the editor's words, since the game calls all gates alike
+// what stands on a highway by the class of its object: the word its size and an own one's id have
+static const std::map<std::string, const char*, std::less<>> kHighwayParts = {{"adsignobject", "highwaysign"}, {"highwayentrygate", "highwayentry"}, {"highwayexitgate", "highwayexit"}};
+
+// the gates a map can have (gate_models), and what stands on highways; their names are the editor's words, since the game calls all gates alike
 static std::vector<ShipChoice> gate_templates(const GameFs& fs, const AssetIndex& index) {
     std::vector<ShipChoice> out;
     for (auto& g : gate_models())
         if (const auto m = find_macro(fs, index, g.macro); m && m->component && m->component->exists) out.push_back({m->info.name, m->info.name, g.accelerator ? "accelerator" : "gate", g.label, m->info.cls});
+    for (auto& h : highway_models())
+        if (const auto m = find_macro(fs, index, h.macro); m && m->component && m->component->exists) out.push_back({m->info.name, m->info.name, kHighwayParts.at(m->info.cls), h.label, m->info.cls});
     return out;
 }
 
@@ -587,7 +598,7 @@ OwnKind own_kind_of(const GameFs& fs, const AssetIndex& index, std::string_view 
     const auto m = find_macro(fs, index, macro);
     if (!m || m->info.cls.starts_with("ship_")) return OwnKind::Ship;
     if (m->info.cls == "cockpit" || m->info.cls == "room") return OwnKind::Cockpit;
-    if (m->info.cls == "gate") return OwnKind::Gate;
+    if (m->info.cls == "gate" || kHighwayParts.contains(m->info.cls)) return OwnKind::Gate;
     if (m->info.cls == "dockarea" && !wares.doc->document_element().find_child([&](pugi::xml_node w) { return lower(w.child("component").attribute("ref").value()) == lower(macro); })) return OwnKind::Pad;
     return kWeapons.contains(m->info.cls) || m->info.cls == "bomblauncher" || m->info.cls == "mine" ? OwnKind::Weapon : OwnKind::Module;
 }
@@ -599,7 +610,7 @@ std::string own_ware_id(const ShipTemplate& like, std::string_view id) {
     return std::string(what) + "_own_" + like.size + "_" + std::string(id);
 }
 bool is_own_ware(std::string_view ware) {
-    for (auto p : {"ship_own_", "module_own_", "weapon_own_", "turret_own_", "bridge_own_", "cockpit_own_", "room_own_", "pad_own_", "gate_own_", "accelerator_own_"})
+    for (auto p : {"ship_own_", "module_own_", "weapon_own_", "turret_own_", "bridge_own_", "cockpit_own_", "room_own_", "pad_own_", "gate_own_", "accelerator_own_", "highwaysign_own_", "highwayentry_own_", "highwayexit_own_"})
         if (ware.starts_with(p)) return true;
     return false;
 }
@@ -640,7 +651,8 @@ ShipTemplate read_ship_template(const GameFs& fs, const AssetIndex& index, std::
     t.macro = m->info.name;
     t.cls = m->info.cls;
     if (pad && t.cls != "dockarea") throw MessageError({L("%1 is no landing pad."), {std::string(name)}});
-    if (gate && t.cls != "gate") throw MessageError({L("%1 is no gate."), {std::string(name)}});
+    const auto on_highway = kHighwayParts.find(t.cls);
+    if (gate && t.cls != "gate" && on_highway == kHighwayParts.end()) throw MessageError({L("%1 is no gate."), {std::string(name)}});
     if (ship && !t.cls.starts_with("ship_")) throw MessageError({L("%1 is no ship."), {std::string(name)}});
     if (module && (!kModules.contains(t.cls) || for_ventures(t.macro))) {
         if (t.cls == "ventureplatform" || for_ventures(t.macro)) throw MessageError({L("%1 cannot be a template: it is made for the game's online ventures."), {std::string(name)}});
@@ -652,7 +664,8 @@ ShipTemplate read_ship_template(const GameFs& fs, const AssetIndex& index, std::
     t.size = ship || (inside && small) ? t.cls.substr(5) : module ? kModules.find(t.cls)->second : t.cls == "room" ? "int" : inside ? (lower(t.macro).find("_xl_") != std::string::npos ? "xl" : "l") : "";
     t.component = m->info.component;
     t.around = inside || pad || gate || (module && kAround.contains(t.cls));
-    if (gate) {
+    if (gate && on_highway != kHighwayParts.end()) t.size = on_highway->second;
+    else if (gate) {
         const auto macros = read_index_file(fs, m->match.path);
         for (auto x : macros->document_element().children("macro"))
             if (lower(x.attribute("name").value()) == lower(t.macro)) t.size = x.child("properties").child("gate").attribute("accelerator").as_bool() ? "accelerator" : "gate";
@@ -1000,7 +1013,7 @@ ShipFit fit_ship(const GltfFile& model, const ShipTemplate& like, const ShipImpo
     const V3 mid = {(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2};
     V3 like_mid = {(lb.min[0] + lb.max[0]) / 2, (lb.min[1] + lb.max[1]) / 2, (lb.min[2] + lb.max[2]) / 2};
     for (auto& z : like.zones)  // (an accelerator reaches kilometres to one side of where ships vanish: a ring belongs round that)
-        if (z.kind == ShellZone::Kind::Opening) like_mid = z.place.pos;
+        if (z.kind == ShellZone::Kind::Opening && goes_round(lb, z)) like_mid = z.place.pos;
     if (o.centre && !fit.on_template) move = sub(like_mid, mul(mid, fit.scale));
     // (the ground of a pad's own platform where the template's lies: that is what is set down on a ship's hull)
     if (o.centre && !fit.on_template && bare)

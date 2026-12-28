@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <map>
 #include <set>
+#include <tuple>
 
 #include "x4/error.h"
 
@@ -48,7 +49,8 @@ public:
         for (auto c : root.child("connections").children("connection")) {
             if (std::string_view(c.attribute("ref").value()) != "destination") continue;
             auto a = gate_sector(c.attribute("path").value()), b = gate_sector(c.child("macro").attribute("path").value());
-            if (a && b) map_.links.push_back({c.attribute("name").value(), *a, *b, false, is_accelerator(*a, c.attribute("path").value())});
+            if (a && b) map_.links.push_back({c.attribute("name").value(), *a, *b, false, is_accelerator(*a, c.attribute("path").value()), end_at(*a, path_names(c.attribute("path").value()), 2),
+                                                    end_at(*b, path_names(c.child("macro").attribute("path").value()), 2)});
             else map_.notes.push_back(std::string("gate ") + c.attribute("name").value() + ": an end is not in a sector of the map");
         }
         read_owners();
@@ -86,6 +88,14 @@ private:
         defaults_doc_ = open_("libraries/mapdefaults.xml");
         for (auto d : defaults_doc_->document_element().children("dataset"))
             defaults_.emplace(lower(d.attribute("macro").value()), d.child("properties"));
+        try {  // (before 9.00 it says something else, and nothing of this)
+            const auto yields = open_("libraries/regionyields.xml");
+            for (auto y : yields->document_element().child("yields").children("yield"))
+                for (auto w : y.children("ware"))
+                    holds_[lower(y.attribute("id").value()) + "/" + lower(w.attribute("id").value())] = {w.attribute("yield").as_double(), w.attribute("respawndelay").as_double()};
+            for (auto g : yields->document_element().child("gatherspeeds").children("gatherspeed")) speeds_[lower(g.attribute("id").value())] = g.attribute("factor").as_double();
+        } catch (const Error&) {
+        }
         regions_doc_ = open_("libraries/region_definitions.xml");
         for (auto r : regions_doc_->document_element().children("region")) regions_.emplace(lower(r.attribute("name").value()), r);
     }
@@ -135,6 +145,8 @@ private:
                 for (auto r : it->second.child("resourceareas").children("resourcearea")) {
                     MapResource area_of{get_path(r, "@ref#1").value_or(""), get_path(r, "@ref#2").value_or(""), "", "", get_path(r, "@ref#3").value_or("")};
                     area_of.amount = r.attribute("amount").as_int(1);
+                    if (auto y = holds_.find(lower(area_of.yield) + "/" + lower(area_of.ware)); y != holds_.end()) std::tie(area_of.holds, area_of.respawn) = y->second;
+                    if (auto g = speeds_.find(lower(area_of.speed)); g != speeds_.end()) area_of.factor = g->second;
                     if (!area_of.ware.empty()) s.resources.push_back(std::move(area_of));
                 }
             }
@@ -160,15 +172,17 @@ private:
                 add_region(*near, n.child("macro").child("properties").child("region").attribute("ref").value(), n.attribute("name").value());
             } else if (ref == "sechighways") {
                 std::string from, to;
+                MapLink::End from_at, to_at;
                 for (auto e : n.child("macro").child("connections").children("connection")) {
                     auto names = path_names(e.child("macro").attribute("path").value());
                     auto it = names.empty() ? sector_by_connection_.end() : sector_by_connection_.find(connection + "/" + names[0]);
                     if (it == sector_by_connection_.end()) continue;
-                    (std::string_view(e.attribute("ref").value()) == "entrypoint" ? from : to) = it->second;
+                    const bool entry = std::string_view(e.attribute("ref").value()) == "entrypoint";
+                    (entry ? from : to) = it->second, (entry ? from_at : to_at) = end_at(it->second, names, 1);
                 }
                 // each direction is a highway of its own: one line for both
                 if (!from.empty() && !to.empty() && from != to && highways_.insert(std::minmax(from, to)).second)
-                    map_.links.push_back({n.attribute("name").value(), from, to, true});
+                    map_.links.push_back({n.attribute("name").value(), from, to, true, false, from_at, to_at});
             }
         }
         map_.clusters.push_back(std::move(cluster));
@@ -179,6 +193,23 @@ private:
         if (names.size() < 2) return std::nullopt;
         auto it = sector_by_connection_.find(names[0] + "/" + names[1]);
         return it == sector_by_connection_.end() ? std::nullopt : std::optional(it->second);
+    }
+
+    // where in its sector: the zone's place and the gate's in it (zones are not turned)
+    MapLink::End end_at(const std::string& sector, const std::vector<std::string>& names, std::size_t first) {
+        MapLink::End at;
+        auto in = macro(sector);
+        for (auto i = first; i < names.size() && i < first + 2 && in; ++i) {
+            const auto list = in.child("connections");
+            in = {};
+            for (auto c : list.children("connection")) {
+                if (lower(c.attribute("name").value()) != names[i]) continue;
+                at.x += position(c).attribute("x").as_double(), at.z += position(c).attribute("z").as_double();
+                if (i == first) in = macro(c.child("macro").attribute("ref").value());
+                break;
+            }
+        }
+        return at;
     }
 
     // the object at a gate's end; the game's own say it of themselves
@@ -270,6 +301,8 @@ private:
     std::map<std::string, std::string> sector_by_connection_;  // "cluster connection/sector connection" -> macro
     std::map<std::string, std::string> places_;                // sector, zone or cluster macro -> sector macro
     std::set<std::pair<std::string, std::string>> highways_;
+    std::map<std::string, std::pair<double, double>> holds_;  // "yield/ware" -> units of an area, minutes until the next
+    std::map<std::string, double> speeds_;
 };
 
 }  // namespace

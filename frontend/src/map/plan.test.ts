@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { addItem, bringBack, copyField, depositsOf, fillField, freePlace, goneFields, grid, isAccelerator, itemsOf, leadsTo, leadTo, chooseModel, limitOf, mainFirst, moveItem, parseChanges, rowsFor, takeOut, view, within, writeChanges, type Plan } from "./plan";
+import { addItem, bringBack, copyField, depositsOf, fillField, freePlace, goneFields, grid, isAccelerator, itemsOf, leadsTo, leadTo, chooseModel, limitOf, mainFirst, moveItem, parseChanges, rowsFor, takeOut, toMiddle, turnGate, view, within, writeChanges, type Plan } from "./plan";
 import { shortBelt, type WayPoint } from "./course";
+import { chooseLook, type HighwayLook } from "./looks";
 
 const plan: Plan = { fields: [], gone: [], spots: [], ready: [], bounds: { x: 0, z: 0, wide: 0, deep: 0 }, reach: 500_000, automatic: false, canPlace: true, everywhere: [], beside: [], inSystem: [], models: [], designs: [], planets: [], cluster: "", clusterName: "", loose: 0 };
 const field = { id: "a", region: "r", wares: [], x: 0, y: 0, z: 0, radius: 25_000, way: [] as WayPoint[], own: true, round: true };
@@ -19,6 +20,29 @@ describe("a sector from above", () => {
     expect(items.filter((i) => isAccelerator(p, i)).map((i) => i.spot?.id ?? i.what)).toEqual(["b", "next"]);
     expect(["twin", "far", "Near", "Next", "other", "free"].map(leadsTo(items, "here"))).toEqual([false, true, true, true, true, false]);
     expect(leadsTo(itemsOf(p, takeOut(p, parseChanges(""), "gate:a")), "here")("Far")).toBe(false);  // (taken out: another can be built)
+  });
+  it("turns gates, and a change back is none", () => {
+    const p: Plan = { ...plan, spots: [{ kind: "gate", id: "g", name: "", owner: "", x: 0, y: 0, z: 100, own: false, yaw: 180 }] };
+    const none = parseChanges(""), yaw = (c: ReturnType<typeof parseChanges>) => itemsOf(p, c)[0].yaw;
+    expect([toMiddle({ x: 0, z: 100 }), toMiddle({ x: -100, z: 0 }), toMiddle({ x: 0, z: 0 })]).toEqual([expect.closeTo(-180), 90, 0].map((v) => (typeof v === "number" ? v : expect.anything())));
+    const c = turnGate(p, none, "gate:g", 270);
+    expect(yaw(none)).toBe(180);
+    expect(yaw(c)).toBe(-90);
+    expect(writeChanges(turnGate(p, c, "gate:g", -180))).toBe("");
+    // a new one looks to the middle until it is turned
+    const made = addItem(none, { kind: "gate", what: "Far", x: -50, y: 0, z: 0 }), key = made.added[0].key;
+    expect(itemsOf(p, made).at(-1)!.yaw).toBe(90);
+    expect(itemsOf(p, turnGate(p, made, key, 10)).at(-1)!.yaw).toBe(10);
+    expect(writeChanges(takeOut(p, turnGate(p, made, key, 10), key))).toBe("");
+  });
+  it("chooses what stands on highways", () => {
+    const parts = (sign: string) => ({ sign, entry: "in", exit: "out" });
+    const h = (id: string, now: string, zuper = false): HighwayLook => ({ id, super: zuper, sector: "s", name: "", number: 1, of: 1, now: parts(now), was: parts("Ring"), way: [] });
+    const all = [h("a", "Ring"), h("b", "mast"), h("c", "", true)];
+    const c = chooseLook({}, all, "sign", "mast");
+    expect(c).toEqual({ a: { sign: "mast" } });  // (b has it already, a superhighway has no signs)
+    expect(chooseLook(c, all, "sign", "ring")).toEqual({ b: { sign: "" } });
+    expect(chooseLook(c, all, "sign", "")).toEqual({ b: { sign: "" } });
   });
   it("leads connections elsewhere and chooses how gates look", () => {
     const spot = { name: "", owner: "", x: 0, y: 0, z: 0, own: false };
@@ -48,7 +72,7 @@ describe("a sector from above", () => {
     let c = moveItem(p, none, "gate:z/g", { x: 1, y: 2, z: 3 });
     c = addItem(addItem(c, { kind: "field", what: "r", x: 0, y: 0, z: 0 }), { kind: "station", what: "s", x: 7, y: 0, z: 0 });
     c = moveItem(p, takeOut(p, takeOut(p, c, "field:a"), "new:1"), "new:2", { x: 8, y: 0, z: 0 });
-    expect(parseChanges(writeChanges(c))).toEqual({ moved: { "gate:z/g": { x: 1, y: 2, z: 3 } }, added: [{ key: "new:2", kind: "station", what: "s", x: 8, y: 0, z: 0 }], gone: ["field:a"], made: {}, to: {}, model: {} });
+    expect(parseChanges(writeChanges(c))).toEqual({ moved: { "gate:z/g": { x: 1, y: 2, z: 3 } }, added: [{ key: "new:2", kind: "station", what: "s", x: 8, y: 0, z: 0 }], gone: ["field:a"], made: {}, to: {}, model: {}, turned: {}, look: {} });
     // back where it was: nothing is left of it
     expect(writeChanges(moveItem(p, moveItem(p, none, "gate:z/g", { x: 1, y: 2, z: 3 }), "gate:z/g", gate))).toBe("");
   });

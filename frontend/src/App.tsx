@@ -51,7 +51,7 @@ registerCommands([
   { id: "importWeapon", label: "Import a weapon", glyph: Glyph.Import, run: () => openDocument("newweapon:new") },
   { id: "importCockpit", label: "Import a cockpit, bridge or room", glyph: Glyph.Import, run: () => openDocument("newcockpit:new") },
   { id: "newPad", label: "New landing pad", glyph: Glyph.Import, run: () => openDocument("newpad:new") },
-  { id: "newGateModel", label: "Import a gate or accelerator", glyph: Glyph.Import, run: () => openDocument("newgatemodel:new") },
+  { id: "newGateModel", label: "Import a gate or highway model", glyph: Glyph.Import, run: () => openDocument("newgatemodel:new") },
   { id: "interiors", label: "Look at cockpits and rooms", glyph: Glyph.Eye, run: () => openDocument("interiors") },
   { id: "newMod", label: "New mod", glyph: Glyph.Add, run: () => void newMod() },
   { id: "openMod", label: "Open mod", glyph: Glyph.Folder, run: () => void openMod().catch(fail) },

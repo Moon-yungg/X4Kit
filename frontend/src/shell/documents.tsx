@@ -218,7 +218,7 @@ const pages: Record<string, { glyph: number; label: string }> = {
   newcockpit: { glyph: Glyph.Import, label: "Import a cockpit, bridge or room" },
   newpad: { glyph: Glyph.Import, label: "Landing pad" },
   landingpad: { glyph: Glyph.Download, label: "Landing pad" },
-  newgatemodel: { glyph: Glyph.Import, label: "Import a gate or accelerator" },
+  newgatemodel: { glyph: Glyph.Import, label: "Import a gate or highway model" },
   gatemodel: { glyph: Glyph.Routes, label: "Gate model" },
   sky: { glyph: Glyph.Planet, label: "Sky" },
   interiors: { glyph: Glyph.Eye, label: "Cockpits and rooms" },

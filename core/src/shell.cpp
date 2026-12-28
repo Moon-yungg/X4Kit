@@ -287,6 +287,7 @@ std::vector<ShellPart> shell_parts(const pugi::xml_node& component, const Model&
             // indoors the old floor and walls stay to walk on: the game makes its walking map from collision meshes
             if (p.what == What::Skin) p.fate = inside && p.collides ? ShellFate::Solid : ShellFate::Drop;
             if (p.what == What::Paint) p.fate = ShellFate::Drop;
+            if (cls == "adsignobject" && name.find("lightcone") != name.npos) p.fate = ShellFate::Drop;  // (beams of the old lamps)
             if (cls == "gate" && p.what == What::Light && name.find("lights") != name.npos) p.fate = ShellFate::Drop;  // (signal lights on the old frame)
             out.push_back(std::move(p));
         }
@@ -380,6 +381,10 @@ std::vector<ShellZone> shell_zones(const GameFs& fs, const AssetIndex& index, co
             free({ShellZone::Kind::Opening, p.name, {{(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2}, {0, 0, 0, 1}}, {}},
                  [&](float s) { return box_of({-r * s, -r * s, -0.5f * r * s}, {r * s, r * s, 0.5f * r * s}); });
         }
+        if (like.cls != "gate")  // the road runs through the object's own middle (docs/MAP.md: 200 m to each side)
+            free({ShellZone::Kind::Opening, "road", {}, {}}, [&](float s) {
+                return box_of({-200 * s, -200 * s, std::min(-50.0f, like.bounds.min[2])}, {200 * s, 200 * s, std::max(50.0f, like.bounds.max[2])});
+            });
         return out;
     }
     // indoors: people's places and the pilot's eye
@@ -583,7 +588,7 @@ void build_shell(pugi::xml_node comp, const ShipTemplate& like, const ShipImport
             tags += std::string(t) + " ";
         }
     }
-    if (!solid.empty()) tags += "nocollision ";  // (people and things meet the old walls, which stand unseen where they were)
+    if (!solid.empty() || (like.kind == OwnKind::Gate && largest && !largest->collides)) tags += "nocollision ";  // (people and things meet the old walls, which stand unseen where they were)
     for (auto c : connections.children("connection"))
         for (auto p : c.child("parts").children("part"))
             if (solid.contains(p.attribute("name").value())) add_tags(c, {"collisiononly", "noshadowcaster"});

@@ -3,6 +3,18 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.29]
+
+- **Fixed: "Wireframe" could freeze the whole computer with large ships.** Every part of a model got a copy of all lines, many gigabytes for a carrier. All parts share one now, and dense models show as faint lines instead of a solid blot.
+- **Highways have a look to choose:** the signs along the road (ring or mast), entrance and exit, for each highway or all at once: on the pages of sectors and clusters, or on the model's page. The game puts up signs only near stations. Not tried in the running game yet.
+- **Own models for highways:** import signs, entrances and exits like gates, in "Gates and highways" (before: "Gates and accelerators"). Each model's page lists where it stands and gives it to gates or highways, one or all.
+- **Gates show where they look:** an arrow in the sector's view. Turn a gate by its handle, by a number or to the sector's middle.
+- **A sector in 3D:** "3D view" on a sector's page shows its gates, stations, fields and highways to turn round, with changes that are not saved yet. The page's view from above shows the highways too.
+- **Resources on the galaxy map:** numbers in every sector, one colour for each resource: how much there is, how fast it is mined, or after how many minutes it comes back. Single resources can be switched off, and pointing at a sector tells all of it.
+- The lines on the galaxy map run from gate to gate, where the gates lie in their sectors.
+- Fixed: "Whole sector" and "Whole cluster" on the views from above did nothing.
+- The command line has all of it: `map highways`, `highway-look`, `gates`, `gate-look`, `turn`; `map` says how much a sector's resources hold.
+
 ## [0.9.28]
 
 - **Star systems:** several clusters can be one system, like Second Contact. On the map, choose a sector and "Add a cluster to the system"; the cross beside a cluster takes it out again. The clusters share the name, the gates between them become accelerators, and the map draws a border around each system. Also `x4kit-cli map --systems` and `map system <cluster> <with>`. Not tried in the running game yet.

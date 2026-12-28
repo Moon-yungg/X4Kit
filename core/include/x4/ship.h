@@ -335,7 +335,7 @@ void remove_ship(const EntityStore& store, const GameFs& base, const std::filesy
 std::vector<ProjectChange> with_ship_changes(const std::filesystem::path& project, const std::string& mod, std::vector<ProjectChange> changes);
 // the ware id an import of `id` on `like` gets
 std::string ship_ware_id(std::string_view size, std::string_view id);
-// gate_own_<id>, accelerator_own_<id>; ship_own_s_<id>, module_own_stor_<id>, weapon_own_m_<id>, turret_own_l_<id>: size or kind of module is the third word,
+// gate_own_<id>, accelerator_own_<id>, highwaysign_own_<id>, highwayentry_own_<id>, highwayexit_own_<id>; ship_own_s_<id>, module_own_stor_<id>, weapon_own_m_<id>, turret_own_l_<id>: size or kind of module is the third word,
 // as in the game's ids, by which the lists group them
 std::string own_ware_id(const ShipTemplate& like, std::string_view id);
 bool is_own_ware(std::string_view ware);

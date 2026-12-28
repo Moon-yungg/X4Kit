@@ -350,6 +350,36 @@ TEST(collision_leaves_a_ring_open) {
     for (auto& q : pieces) CHECK(!across(q));
 }
 
+TEST(own_highway_sign) {
+    Yard y;
+    x4::ShipTemplate t;
+    t.kind = x4::OwnKind::Gate, t.cls = "adsignobject", t.size = "highwaysign", t.around = t.points_stay = true;
+    t.ware = t.macro = "old_sign_macro", t.component = "old_sign", t.component_file = "extensions/my_mod/assets/props/signs/old_sign.xml", t.folder = "assets/props/signs";
+    t.hull = x4::fit_ship(frame_scene(), box_template(), [] { x4::ShipImportOptions o; o.fit = o.centre = false; return o; }()).hull;
+    t.bounds = x4::bounds(t.hull);
+    x4::ShellPart frame;
+    frame.name = "part_main", frame.connection = "con_main", frame.fate = x4::ShellFate::Drop, frame.bounds = t.bounds;
+    t.shell = {frame};
+    x4::ShipImportOptions o;
+    o.id = "mast", o.like = t.ware, o.name = "Star Mast";
+    y.put("mod/assets/props/signs/old_sign.xml", "<components><component name='old_sign' class='adsignobject'><source geometry='assets\\old_sign_data'/><connections><connection name='space' tags='object '/>"
+          "<connection name='con_main' tags='part '><parts><part name='part_main'/></parts></connection><connection name='con_ad' tags='adspot '/></connections></component></components>");
+    y.put("mod/assets/props/signs/macros/old_sign_macro.xml", "<macros><macro name='old_sign_macro' class='adsignobject'><component ref='old_sign'/></macro></macros>");
+    y.put("mod/index/macros.xml", "<diff><add sel='/index'><entry name='old_sign_macro' value='extensions\\my_mod\\assets\\props\\signs\\macros\\old_sign_macro'/></add></diff>");
+    y.put("mod/index/components.xml", "<diff><add sel='/index'><entry name='old_sign' value='extensions\\my_mod\\assets\\props\\signs\\old_sign'/></add></diff>");
+    y.reload();
+    y.import(frame_scene(), t, o);
+    // where pictures hang stays; it is one of a highway's, and no gate
+    CHECK(static_cast<bool>(y.component("highwaysign_own_mast")->select_node("//connection[@name='con_ad']")));
+    const auto models = x4::own_highway_models(y.store(), 44);
+    CHECK_EQ(models.size(), std::size_t(1));
+    CHECK(models.at(0).macro == "highwaysign_own_mast_macro" && models[0].label == "Star Mast");
+    CHECK(x4::own_gate_models(y.store(), 44).empty());
+    x4::remove_ship(y.store(), *y.base, y.root / "mod", "mast", x4::OwnKind::Gate);
+    y.reload();
+    CHECK(x4::own_highway_models(y.store(), 44).empty() && std::filesystem::exists(y.root / "mod/assets/props/signs/old_sign.xml"));
+}
+
 TEST(own_gate_model) {
     Yard y;
     // a template by hand: a frame of 24 m whose sheet has 16, and lies 3 m before the frame's middle

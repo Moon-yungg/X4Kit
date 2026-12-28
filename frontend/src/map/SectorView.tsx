@@ -1,6 +1,6 @@
 // A sector from above, on top of its page: its gates, stations, asteroid and gas fields. They are dragged, added and taken out here, and
 // saved with the page's other values, as part of its draft ("places")
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { request } from "../bridge";
 import { entityDoc } from "../entities/drafts";
 import { EntityPicker } from "../entities/EntityPicker";
@@ -12,18 +12,31 @@ import { fail } from "../shell/documents";
 import { askQuestion } from "../shell/questions";
 import { untilReloaded } from "../shell/reload";
 import { openDocument } from "../shell/workbench";
-import { Button, Checkbox, cx, formatDecimal, IconButton, NumberField, Picker, plainText, SelectField, toast, ValueButton } from "../ui";
+import { Button, Checkbox, cx, formatDecimal, IconButton, NumberField, Picker, plainText, SelectField, Skeleton, toast, ValueButton } from "../ui";
 import { beyond, deletePoint, extendWay, insertPoint, isSmooth, mostPoints, movePoint, nearestOn, pathOf, pullHandle, shortBelt, smoothWay, type WayPoint } from "./course";
+import { LookFields } from "./LookFields";
+import { highwayName, useAskedToShow, useLooks } from "./looks";
 import { usePlanBox } from "./planBox";
+import type { Seen } from "./sector3dScene";
 import { SectorResources, startRow, type Values } from "./SectorResources";
-import { addItem, among, bringBack, chooseModel, copyField, depositsOf, fillField, grid, isAccelerator, itemsOf, limitOf, freePlace, goneFields, inCluster, leadsTo, leadTo, mainFirst, moveItem, parseChanges, rowsFor, takeOut, view as viewOf, wayPlace, within, writeChanges, type Added, type Changes, type Extent, type Item, type Place, type Plan, type PlanField } from "./plan";
+import { addItem, among, bringBack, chooseModel, copyField, depositsOf, fillField, grid, isAccelerator, itemsOf, limitOf, freePlace, goneFields, inCluster, leadsTo, leadTo, mainFirst, moveItem, parseChanges, rowsFor, takeOut, toMiddle, turnGate, view as viewOf, wayPlace, within, writeChanges, type Added, type Changes, type Extent, type Item, type Place, type Plan, type PlanField } from "./plan";
 import { stationType } from "./SectorSide";
+
+const Sector3d = lazy(() => import("./Sector3d"));
 
 const colour = (ware: string) => ["ice", "hydrogen", "helium", "methane"].includes(ware) ? ware : ware.startsWith("raw") ? "rawscrap" : "rock";
 const tint = (wares: string[]) => `var(--field-${new Set(wares.map(colour)).size > 1 ? "mixed" : colour(wares[0] ?? "")})`;  // no one ware's colour for a field of several
 
 // a way out of the sector, on the plan and in the list: a dot for a gate, a diamond for an accelerator, a ring for a superhighway
 const WayMark = ({ accelerator, highway }: { accelerator?: boolean; highway?: boolean }) => (highway ? <circle r={5} /> : accelerator ? <path className="plan-dot" d="M0 -8L8 0L0 8L-8 0Z" /> : <circle className="plan-dot" r={6} />);
+
+// at the end of a road, pointing on
+const laneEnd = (way: WayPoint[], km: number) => {
+  const p = way[way.length - 1];
+  return `translate(${p.x} ${-p.z}) scale(${km}) rotate(${(Math.atan2(p.tx, p.tz) * 180) / Math.PI})`;
+};
+// which way a gate stands: its frame across, an arrow where ships come out and go in, before its front
+const GateFront = ({ yaw }: { yaw: number }) => <path className="plan-front" transform={`rotate(${yaw})`} d="M-13 0H13M0 -9V-22M-4 -17L0 -22L4 -17" />;
 
 // undefined: not known yet; null: a sector that is on no map
 export function useSectorPlan(sector: string | null): Plan | null | undefined {
@@ -63,13 +76,22 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
   const [adding, setAdding] = useState<"" | "way" | "station" | "other">("");  // (other: the chosen connection's other end)
   const [ware, setWare] = useState("");  // its fields are lit
   const value = values("places").text, onChange = (text: string) => onValues({ places: { text } });
-  const press = useRef<{ x: number; y: number; view: Extent; item?: Item; on?: Item; bend?: { way: WayPoint[]; i: number; side?: "before" | "after"; fresh?: boolean }; moved: boolean } | null>(null);
+  const press = useRef<{ x: number; y: number; view: Extent; item?: Item; on?: Item; bend?: { way: WayPoint[]; i: number; side?: "before" | "after"; fresh?: boolean }; turn?: Item; road?: string; moved: boolean } | null>(null);
 
   const changes = useMemo(() => parseChanges(value), [value]);
   const items = useMemo(() => itemsOf(plan, changes), [plan, changes]);
   const whole = useMemo(() => viewOf(plan), [plan]);
   const { box, size, v, scale, setShown, under, viewBox } = usePlanBox(whole, 40_000, 4_000_000);
   const current = items.find((i) => i.key === selected);
+  // the roads for the fast way through the sector: they cannot be moved here, but have a look to choose
+  const looks = useLooks(sector), roads = looks?.highways.filter((h) => !h.super) ?? [];
+  const road = roads.find((h) => `road:${h.id}` === selected);
+  const superLook = current?.kind === "highway" && current.spot && !changes.to[current.key] ? looks?.highways.find((h) => h.super && [h.sector, h.to].some((s) => s?.toLowerCase() === current.spot!.to?.toLowerCase())) : undefined;
+  const setLook = (look: Changes["look"]) => onChange(writeChanges({ ...changes, look }));
+  useAskedToShow(doc, setSelected);
+  const [solid, setSolid] = useState(false);  // seen in 3D
+  const [turning, setTurning] = useState<number | null>(null);  // the gate chosen, while one drags its handle
+  const yaw = turning ?? current?.yaw ?? 0;
   const belt = current?.field && current.field.way.length > 1 ? (bent ?? current.field.way) : null;
   const chosen = belt && point >= 0 && point < belt.length ? belt[point] : null;
   useEffect(() => setPoint(-1), [selected]);
@@ -171,12 +193,16 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
       press.current = { x: e.clientX, y: e.clientY, view: v, bend: { way: belt, i, side }, moved: false };
       return;
     }
+    if ((e.target as Element).closest("[data-turn]") && current) {
+      press.current = { x: e.clientX, y: e.clientY, view: v, turn: current, moved: false };
+      return;
+    }
     const key = (e.target as Element).closest("[data-item]")?.getAttribute("data-item");
     const on = items.find((i) => i.key === key);
     // a field that fills the view is chosen by a click first: until then dragging on it moves the view
     const item = on && (!wide(on) || on.key === selected) ? on : undefined;
     if (item) setSelected(item.key);
-    press.current = { x: e.clientX, y: e.clientY, view: v, item, on, moved: false };
+    press.current = { x: e.clientX, y: e.clientY, view: v, item, on, road: (e.target as Element).closest("[data-road]")?.getAttribute("data-road") ?? undefined, moved: false };
   };
   const at = (e: ReactPointerEvent, p: { x: number; y: number }, i: Item) => within(Math.round(i.x + (e.clientX - p.x) / scale), Math.round(i.z - (e.clientY - p.y) / scale), plan.reach);
   const bend = (e: ReactPointerEvent, p: { x: number; y: number }, b: { way: WayPoint[]; i: number; side?: "before" | "after" }) => {
@@ -185,6 +211,11 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
     const sign = b.side === "after" ? 1 : -1;
     return pullHandle(b.way, b.i, b.side, sign * w.tx * w[b.side] + dx, sign * w.tz * w[b.side] + dz);
   };
+  // (in steps of 5 degrees; with Shift to one)
+  const aimed = (e: ReactPointerEvent, i: Item) => {
+    const to = under(e), step = e.shiftKey ? 1 : 5;
+    return Math.round((Math.atan2(to.x - i.x, to.z - i.z) * 180) / Math.PI / step) * step;
+  };
   const move = (e: ReactPointerEvent) => {
     const p = press.current;
     if (!p) return;
@@ -192,6 +223,7 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
     if (!p.moved && Math.hypot(dx, dy) < 4) return;
     p.moved = true;
     if (p.bend) setBent(bend(e, p, p.bend));
+    else if (p.turn) setTurning(aimed(e, p.turn));
     else if (p.item) setDragged({ key: p.item.key, ...at(e, p, p.item) });
     else setShown({ ...p.view, x: p.view.x - dx / scale, z: p.view.z + dy / scale });
   };
@@ -200,11 +232,13 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
     press.current = null;
     setDragged(null);
     setBent(null);
+    setTurning(null);
     if (!p) return;
+    if (p.turn) return p.moved && e.type !== "pointercancel" ? void change(turnGate(plan, changes, p.turn.key, aimed(e, p.turn))) : undefined;
     if (p.bend) return (p.moved || p.bend.fresh) && e.type !== "pointercancel" ? void course(bend(e, p, p.bend)) : undefined;
     if (!p.moved) setPoint(-1);
     if (p.item && p.moved && e.type !== "pointercancel") place(p.item, at(e, p, p.item));
-    else if (!p.item && !p.moved) setSelected(p.on?.key ?? "");
+    else if (!p.item && !p.moved) setSelected(p.on?.key ?? (p.road ? `road:${p.road}` : ""));
   };
   const key = (e: ReactKeyboardEvent) => {
     const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
@@ -266,10 +300,22 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
   const largest = (f: PlanField) => Math.max(200, Math.ceil((2 * (plan.fields.find((o) => o.id === f.id)?.radius ?? 0)) / 1000));
   // where the game has it, or where it is as long as the move is not saved
   const was = current && (current.spot?.was ?? current.field?.was ?? (changes.moved[current.key] && (current.spot ?? plan.fields.find((f) => `field:${f.id}` === current.key))));
-  const spotsChanged = Object.keys(changes.to).length > 0 || Object.keys(changes.model).length > 0 || changes.added.some((a) => a.kind !== "field") || [...changes.gone, ...Object.keys(changes.moved)].some((k) => !k.startsWith("field:"));
+  // the same in 3D
+  const seen = useMemo(() => !solid ? [] : [
+    ...items.map((i): Seen => {
+      const at = { key: i.key, x: i.x, y: i.y, z: i.z };
+      if (i.field) return { ...at, kind: "field", label: fieldName(i.field), colour: tint(i.field.wares), radius: i.field.radius, way: i.field.way, rock: i.field.wares.some((w) => colour(w) === "rock" || colour(w) === "ice" || colour(w) === "rawscrap") };
+      if (i.kind === "station") return { ...at, kind: "station", label: i.spot ? stationType(i.spot.name) : itemName(i), colour: "var(--text-dim)" };
+      const accelerator = isAccelerator(plan, i), way = i.kind === "highway";
+      return { ...at, kind: way ? "highway" : accelerator ? "accelerator" : "gate", label: connections.includes(i) ? wayLabel(i) : "", colour: accelerator ? "var(--plan-accelerator)" : "var(--accent)", ...(way ? { leaves: !i.spot || i.spot.away } : { yaw: i.yaw ?? 0 }) };
+    }),
+    ...roads.filter((h) => h.way.length > 1).map((h): Seen => ({ key: `road:${h.id}`, kind: "road", x: 0, y: 0, z: 0, way: h.way, label: "", colour: "var(--plan-lane)" })),
+  ], [solid, items, looks, wares, factions, sectors]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const spotsChanged = Object.keys(changes.to).length > 0 || Object.keys(changes.model).length > 0 || Object.keys(changes.turned).length > 0 || Object.keys(changes.look).length > 0 || changes.added.some((a) => a.kind !== "field") || [...changes.gone, ...Object.keys(changes.moved)].some((k) => !k.startsWith("field:"));
   const fieldsChanged = changes.added.some((a) => a.kind === "field") || [...changes.gone, ...Object.keys(changes.moved)].some((k) => k.startsWith("field:")) || Object.keys(changes.made).length > 0;
   return (
     <div className="plan">
+      <div className="plan-view">
       <div ref={box} className="plan-box" tabIndex={0} aria-label={t("%1 from above", name)} onKeyDown={key} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onDoubleClick={addPoint}>
         <svg width={size.w} height={size.h} viewBox={viewBox}>
           {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
@@ -284,12 +330,21 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
           )}
           {/* (the small ones on top of the wide ones) */}
           {items.filter((i) => i.field).sort((a, b) => b.field!.radius - a.field!.radius).map((i) => field(i.field!, placed(i), i))}
+          {roads.map((h) => h.way.length > 1 && (
+            <g key={h.id} data-road={h.id} className={cx("plan-road plan-lane", h === road && "plan-road-selected")}>
+              <title>{highwayName(h)}</title>
+              <path className="plan-grip" d={pathOf(h.way)} /><path d={pathOf(h.way)} />
+              <path className="plan-lane-end" transform={laneEnd(h.way, km)} d="M-5 4L0 -5L5 4Z" />
+            </g>
+          ))}
           {items.filter((i) => i.kind !== "field").map((i) => {
             const p = placed(i);
             return (
               <g key={i.key} data-item={i.key} className={cx("plan-spot", `plan-${i.kind}`, isAccelerator(plan, i) && "plan-accelerator", i.key === selected && "plan-spot-selected")} transform={`translate(${p.x} ${-p.z}) scale(${km})`}>
                 <title>{itemName(i)}</title>
                 <circle className="plan-grip" r={11} />
+                {i.kind === "gate" && <GateFront yaw={i.key === selected ? yaw : (i.yaw ?? 0)} />}
+                {i.kind === "gate" && i.key === selected && <g data-turn transform={`rotate(${yaw})`} className="plan-turn"><title>{t("Turn the gate")}</title><path d="M0 -24V-37" /><circle cy={-43} r={6} /></g>}
                 {i.kind === "station" ? <rect x={-5} y={-5} width={10} height={10} /> : <WayMark highway={i.kind === "highway"} accelerator={isAccelerator(plan, i)} />}
                 {connections.includes(i) && <text y={i.kind === "highway" ? 21 : -13}>{wayLabel(i)}</text>}
               </g>
@@ -313,7 +368,13 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
             </g>
           )}
         </svg>
-        <div className="plan-whole"><IconButton icon={Glyph.Map} label={t("Whole sector")} onClick={() => setShown(null)} /></div>
+        {/* (the plan takes the pointer for dragging: a button in it would get no click) */}
+        <div className="plan-whole" onPointerDown={(e) => e.stopPropagation()}>
+          <Button icon={Glyph.Cube} data-3d="on" onClick={() => setSolid(true)}>{t("3D view")}</Button>
+          <IconButton icon={Glyph.Map} label={t("Whole sector")} onClick={() => setShown(null)} />
+        </div>
+      </div>
+      {solid && <Suspense fallback={<div className="plan-3d"><Skeleton /></div>}><Sector3d name={name} seen={seen} selected={selected} onSelect={setSelected} onBack={() => setSolid(false)} /></Suspense>}
       </div>
       <div className="plan-side">
         <div className="plan-add">
@@ -362,6 +423,13 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
                 <NumberField value={Math.round(current[axis] / 100) / 10} step={1} min={axis === "y" ? -200 : undefined} max={axis === "y" ? 200 : undefined} ariaLabel={label} onCommit={(n) => place(current, { [axis]: Math.round(n * 1000) })} /><span className="form-unit">km</span>
               </div></div>
             ))}
+            {current.kind === "gate" && <>
+              <div className="form-row"><span className="form-label" title={t("Where its front looks from above: 0 is north, 90 east. Ships come out there.")}>{t("Direction")}</span><div className="form-control">
+                <NumberField value={Math.round(yaw * 10) / 10} step={5} min={-180} max={360} ariaLabel={t("Direction")} onCommit={(n) => change(turnGate(plan, changes, current.key, n))} /><span className="form-unit">{"\u00B0"}</span>
+              </div></div>
+              {Math.abs(Math.round(toMiddle(current)) - Math.round(yaw)) > 1 && <Button className="map-add" data-plan="to-middle" onClick={() => change(turnGate(plan, changes, current.key, toMiddle(current)))}>{t("Turn to the sector's middle")}</Button>}
+              {(current.spot?.wasYaw !== undefined || changes.turned[current.key] !== undefined) && current.spot && Math.abs((current.spot.wasYaw ?? current.spot.yaw ?? 0) - yaw) > 0.1 && <Button icon={Glyph.Reset} className="map-add" data-plan="yaw" onClick={() => change(turnGate(plan, changes, current.key, current.spot!.wasYaw ?? current.spot!.yaw ?? 0))}>{t("Original direction")}</Button>}
+            </>}
             {isWay(current) && (
               <div className="form-row"><span className="form-label">{t("Leads to")}</span><div className="form-control">
                 {current.kind === "gate" || plan.beside.some((b) => !taken(b.macro)) ? <ValueButton aria-label={t("Leads to")} data-plan="lead" onClick={() => setAdding("other")}>{wayLabel(current)}</ValueButton> : wayLabel(current)}
@@ -377,6 +445,7 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
             {current.kind === "highway" && <>
               <p className="map-note">{!current.spot ? t("Both directions begin and end here, side by side.") : current.spot.away ? t("Ships leave the sector here.") : t("Ships arrive in the sector here.")}</p>
               <Button icon={Glyph.Open} className="map-add" data-plan="course" onClick={() => openDocument(entityDoc("cluster", plan.cluster))}>{t("Course in the cluster")}</Button>
+              {looks && superLook && <LookFields looks={looks} highway={superLook} choices={changes.look} all={looks.highways.filter((h) => h.super)} onChange={setLook} />}
             </>}
             {belt && <p className="map-note">{t("Drag the points to bend the belt. A double-click on its line adds one.")}</p>}
             {first && <Button icon={Glyph.Reset} className="map-add" data-plan="shape" onClick={() => change(fillField(plan, changes, current.key, first))}>{t("Original shape")}</Button>}
@@ -387,8 +456,14 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
             {current.field && <Button icon={Glyph.Duplicate} className="map-add" data-plan="duplicate" onClick={() => duplicate(current)}>{t("Duplicate")}</Button>}
             {removable(current) && <Button icon={Glyph.Delete} className="map-add" data-plan="remove" onClick={remove}>{t("Take out")}</Button>}
           </>
+        ) : road && looks ? (
+          <>
+            <div className="section-title">{highwayName(road)}</div>
+            <LookFields looks={looks} highway={road} choices={changes.look} all={roads} onChange={setLook} />
+            <Button className="map-add" data-plan="no-road" onClick={() => setSelected("")}>{t("Whole sector")}</Button>
+          </>
         ) : <p className="map-note">{t("Drag connections, stations and fields to move them. Click a wide field first.")}</p>}
-        {!current && connections.length > 0 && <>
+        {!current && !road && connections.length > 0 && <>
           <div className="section-title">{t("Connections")}</div>
           <div>
             {connections.map((i) => {
@@ -402,7 +477,15 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
             })}
           </div>
         </>}
-        {!current && items.some((i) => i.field) && <>
+        {!current && !road && roads.length > 0 && <>
+          <div className="section-title">{t("Highways")}</div>
+          <div>{roads.map((h) => (
+            <button key={h.id} type="button" className="deposit-head" data-list={`road:${h.id}`} onClick={() => setSelected(`road:${h.id}`)}>
+              <svg className="plan-way plan-road plan-lane" viewBox="-9 -9 18 18" aria-hidden><path d="M-8 4C-3 -6 3 6 8 -4" /></svg><span className="deposit-name">{highwayName(h)}</span>
+            </button>
+          ))}</div>
+        </>}
+        {!current && !road && items.some((i) => i.field) && <>
           <div className="section-title">{t("Fields")}</div>
           <div>{items.filter((i) => i.field).map((i) => (
             <button key={i.key} type="button" className="deposit-head" data-list={i.key} onClick={() => setSelected(i.key)}>

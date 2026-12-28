@@ -20,6 +20,10 @@ struct MapResource {
     std::string connection;            // where its cluster places it; empty: by its name alone
     std::string speed;                 // of a sector's area: how fast it is mined
     int amount = 1;                    // likewise: how many of them
+    // of one such area (libraries/regionyields.xml); 0: the game does not say
+    double holds = 0;    // units of the ware
+    double factor = 0;   // of the mining speed, 1: average
+    double respawn = 0;  // minutes until a new one takes the place of one mined empty; -1: never
 };
 
 struct MapStation {
@@ -47,6 +51,8 @@ struct MapLink {
     std::string from, to;  // sector macros
     bool highway = false;  // a superhighway inside a cluster, else a pair of gates
     bool accelerator = false;  // the gates are accelerators, as between the clusters of a star system
+    struct End { double x = 0, z = 0; };  // metres from the sector's middle
+    End from_at, to_at;
 };
 
 struct MapFaction {

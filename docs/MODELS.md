@@ -323,9 +323,9 @@ The result is a dock area `pad_own_<size>_<id>_macro` without a ware, chosen on 
   It also draws each landing place as a frame, with the lines to its approach and departure point (`flightsIn`).
 - **Not tried in the game**: own and invisible pads of either size.
 
-## Gates and accelerators
+## Gates and highways
 
-"Gates and accelerators" in the universe area lists the game's six models (`gate_models`) and the mod's own; `newgatemodel:` is the import page with kind `gatemodel`
+"Gates and highways" in the universe area lists the game's six gates and accelerators (`gate_models`), its nine signs, entrances and exits of highways (`highway_models`) and the mod's own; `newgatemodel:` is the import page with kind `gatemodel`
 (`gate` is already the entity kind of a gate on the map). The result is a macro `gate_own_<id>_macro` or `accelerator_own_<id>_macro` without a ware, by what the
 template is. It is offered as "Model" for every end of a gate on a sector's page and by `map model` (MAP.md). Notes: `.x4kit/gatemodels/<id>.json`.
 
@@ -338,7 +338,10 @@ template is. It is offered as "Model" for every end of a gate on a sector's page
 - A model that gates on the map still have cannot be removed.
 - **Offline**: a ring imported like the jump gate and like the Terran accelerator, chosen for a gate of the game, set back and removed without leftovers; four of the
   game's models exported and imported again have the same size and no false check. **Not tried in the game**: flying through one, its collision, its look from afar.
-- The rings along a highway inside a sector are no gates (`libraries/highwayconfigurations.xml`); X4Kit has no own models for them.
+- **Highways**: a template of class `adsignobject`, `highwayentrygate` or `highwayexitgate` makes a `highwaysign_own_`, `highwayentry_own_` or `highwayexit_own_<id>_macro`. Signs stand along the road only near stations (MAP.md, "Superhighways").
+  What stays: the connections pictures hang at (`adspot`, `adsign`) and the effects; the light cones of signs go with the frame. The road, 200 m to each side of its line, is checked like an opening where the template goes round it.
+  Only a template whose frame collides gives a hull that collides. A model a highway still has cannot be removed.
+- A model's page lists where it stands and gives it to one, several or all gates or highways.
 
 ## Weapons
 

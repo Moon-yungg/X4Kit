@@ -43,11 +43,19 @@ forms. "Move clusters" drags a cluster to a free cell; the moves are drafts like
 entity kinds (`core/src/entities/universe.cpp`): `sector`, `cluster`, `region`, and `clusterposition`, which has no
 area and is changed on the map.
 
+**Resource numbers** (`amounts.ts`, since 9.00): count of a sector's areas times what one holds, `libraries/regionyields.xml` (`yield/ware/@yield`, `@respawndelay` in minutes, `gatherspeed/@factor`): amount, mining speed or minutes until a new area
+takes the place of an empty one, chosen on the map; from to, where areas differ. A ware without a field is faint. With names where there is room, else numbers, else a dot for each ware. The file's values, not measured in the running game.
+
+**Lines** run from gate to gate (`MapLink::from_at`, `to_at`: the zone's place and the gate's in it); a sector's farthest gate, at least 200 km, comes near the edge of its hexagon.
+
+**A sector in 3D** (`Sector3d.tsx`, `sector3dScene.ts`): the same items as the view from above, unsaved changes included; a click chooses, editing stays with the page. Things keep their size on the screen, since a gate of 1 km would not be seen
+in 400 km; rocks and clouds are only an impression of a field, sector-wide ones flattened. A dashed line shows a height over 500 m: nearly everything of the game lies at 0.
+
 Sectors inside a cluster are drawn evenly around its centre: their real distances differ by orders of magnitude.
 
 `map.addCluster | copyPlace | addSector | addGate | addRegion | ownRegion | removeRegion` change it (`entity.remove` takes out a
 `gate`, `sector` or `cluster`). `map.get {lang}` gives `{clusters:[{connection, macro, name, x, z, sectors:[{macro, name, x, z, sunlight, economy,
-security, owner, stations:[{id, owner, type}], resources:[{ware, yield, region}]}]}], links:[{from, to, highway}], factions:[{id, name,
+security, owner, stations:[{id, owner, type}], resources:[{ware, yield, region, holds, factor, respawn}], bare[]}]}], links:[{from, to, highway, fromAt, toAt}], factions:[{id, name,
 color}], notes[], clashes[]}`. `clashes`: clusters of mods on top of each other, marked on the map ([REPORTS.md](REPORTS.md)).
 
 ## Adding to the map
@@ -88,8 +96,10 @@ A gate is a zone with a gate object in both sectors and a `destination` connecti
 158 km from the sector's middle (median), 247 of 294 on the side of the other cluster, 266 of 294 turned to the middle;
 new ones follow that and keep 40 km from other gates. No gate of the game joins two sectors of one cluster, so X4Kit
 refuses it. "Leads to" on a sector's page leads a gate or accelerator to another sector (`lead_gate`): the own end keeps its place, the other one goes and
-is made anew. Each end's object can be chosen, one of six of the game's (`gate_models`) or an own 3D model (MODELS.md, "Gates and accelerators"; page "Model", CLI `map model`). Without a choice it is a gate or an
+is made anew. Each end's object can be chosen, one of six of the game's (`gate_models`) or an own 3D model (MODELS.md, "Gates and highways"; page "Model", CLI `map model`). Without a choice it is a gate or an
 accelerator by the star systems; a chosen one stays when these change. Which were chosen is noted in the project, `.x4kit/gates.xml`: it is not packed.
+**Direction**: the front (+z) of a gate is where ships come out; the sector's view draws it as an arrow, 0 north and 90 east, and turns it by its handle, by a number or to the sector's middle (`SpotPlace::yaw`, CLI `map turn`). All 178 gates of the base game carry a
+`<quaternion>`; a turn goes on top of it, and the game's own comes back to the last digit. A new gate looks to the middle, a moved one keeps its turn. Not tried in the running game.
 A further sector lies 60 000 km from its neighbours (the game: 20 000 to 176 000), three to a cluster at
 most, as in the game.
 
@@ -104,8 +114,21 @@ direction twice at the same ends (shown once, changed together), `Cluster_112` o
 - **Course** (`arrange_ways`), on the cluster's page (`frontend/src/map/ClusterView.tsx`, draft key `places`): straight by itself, or bent through points; both directions keep beside that line. Whether a longer one takes longer to fly is not known.
 - "My mod" lists changes of the game's with the cluster (field `ways`) and takes them back (`reset_ways`); taking out a sector or cluster takes its superhighways along.
 
-The rings of the highways *inside* a sector come from `libraries/highwayconfigurations.xml`: such a macro names its configuration (`<configuration ref="ringlocalhighwayconfiguration" ring="1"/>`). No superhighway of the game names one, they
-all use `defaultsuperhighwayconfiguration`. X4Kit changes neither.
+The highways *inside* a sector (`zonehighways.xml`) get their objects from `libraries/highwayconfigurations.xml`. X4Kit changes which ones, not the course. What the game does (X4.exe 9.00; **code**, not tried in the game):
+
+- Each highway macro names its own configuration (`<configuration ref="ringlocalhighwayconfiguration" ring="1"/>`), without one it is `defaultlocalhighwayconfiguration` or `defaultsuperhighwayconfiguration`.
+  No superhighway of the game names one. The base game's 41: 24 ring, 14 default, 3 Xenon (these also with the ring's sign holder).
+- The rings are advertising: `adsignmacroname` of the tube configuration, class `adsignobject`. `adsign_gen_signholder_02` stands round the road, 9.7 km long; the default one, `..._01`, is a mast beside it.
+- They have no fixed spacing. The game takes the sector's stations closer than 30 km to the road, leaves out those whose nearest point is less than 25 km from an end, puts stations within 25 km of each other
+  (along the road) on one sign, and sets it 5 km before the first of them. The pictures follow from the stations' owners and wares (`libraries/adsigns.xml`). So no station, no ring; a superhighway never has any.
+- Entry and exit are `entrygate` and `exitgate` of the configuration, one pair for all highways of the game inside sectors. The road itself is drawn along the course (`<mesh>`, `material`), it is no object.
+
+**Look** (`highway_looks`, `choose_highway_looks`): signs (highways inside a sector only), entrance and exit of every highway, the game's, a mod's and own ones, each the game's or an own model ([MODELS.md](MODELS.md), "Gates and highways").
+Chosen on the pages of sector and cluster (`LookFields.tsx`), on a model's page for one or all highways (`ModelUses.tsx`; host `map.looks`, `map.setLooks`) and with `map highway-look`. The galaxy map's side panel lists a sector's highways and leads there.
+
+- Written as a configuration of the mod, `<mod>_highway<n>_<the one it was made of>`, with a tube and a gate configuration beside it; highways with the same look share one, one without users goes. The `ring` flag stays as it is.
+- "My mod" lists each highway (kind `highway`; fields `sign`, `entry`, `exit`) and takes it back; without a choice left nothing of it stays in the mod.
+- Checked offline over all 81 highways of 9.00 and its DLCs, changed and taken back. **Not tried in the running game.**
 
 Swept over every cluster with several sectors (move an end, bend, straight, take out, add again, lead elsewhere, take all back): every path resolves and nothing stays behind. **Not tried in the running game.**
 
@@ -218,6 +241,6 @@ of the game are replaced by empty scripts.
 
 ## Not covered
 
-- The highways inside a sector, and moving a sector inside its cluster.
+- The course of the highways inside a sector, and moving a sector inside its cluster.
 - A new station at the start: duplicate one and move it.
 - The maps of scenarios (Timelines) and demos.

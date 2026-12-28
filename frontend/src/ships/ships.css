@@ -97,3 +97,7 @@ fieldset.ship-import { margin: 0; border: 0; min-width: 0; }
 .pad-page-body { flex: 1; min-height: 0; display: flex; }
 .pad-page-view { flex: 1; min-width: 0; min-height: 0; }
 .pad-page-side { min-height: 0; overflow: auto; padding: 0 var(--space-8) var(--space-8); }
+.model-uses { width: 340px; flex: none; min-height: 0; display: flex; flex-direction: column; gap: var(--space-8); padding: var(--space-8); }
+.model-use { display: flex; align-items: center; gap: var(--space-8); height: 100%; min-width: 0; }
+.model-use > :first-child { flex: 1; min-width: 0; }
+.model-use-head { border-bottom: 1px solid var(--border); }

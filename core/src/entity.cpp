@@ -4052,6 +4052,23 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
         c.before = ways_text(*this, cluster, lang, false), c.after = ways_text(*this, cluster, lang);
         out.push_back(std::move(c));
     }
+    if (game_->files().contains("libraries/highwayconfigurations.xml"))
+        for (auto& h : highway_looks(*this, {}, lang)) {
+            ProjectChange c;
+            c.kind = "highway", c.id = h.id, c.name = highway_name(h), c.action = "changed", c.path = "libraries/highwayconfigurations.xml";
+            auto label = [&](const std::string& macro) {
+                for (auto& m : highway_models())
+                    if (normalize_path(m.macro) == normalize_path(macro)) return m.label;
+                for (auto& m : own_highway_models(*this, lang))
+                    if (normalize_path(m.macro) == normalize_path(macro)) return m.label;
+                return macro;
+            };
+            for (auto [field, name, was, now] : {std::tuple{"sign", L("Signs"), h.was.sign, h.now.sign}, {"entry", L("Entrance"), h.was.entry, h.now.entry}, {"exit", L("Exit"), h.was.exit, h.now.exit}}) {
+                if (normalize_path(was) == normalize_path(now)) continue;
+                c.field = field, c.label = name, c.before = label(was), c.after = label(now), c.target = h.sector;
+                out.push_back(c);
+            }
+        }
     for (auto& g : gates_with_other_model(*this)) {
         ProjectChange c;
         c.kind = "gate", c.id = g.connection, c.action = "changed", c.path = "maps/xu_ep2_universe/zones.xml";

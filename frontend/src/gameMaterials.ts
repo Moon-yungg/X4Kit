@@ -576,7 +576,6 @@ export const useKey = (name: string, moves?: UvMove[]) => (moves?.length ? `${na
 export class GameMaterials {
   private made = new Map<string, Made>();
   private held = new Set<string>();  // keys of `kept`
-  private wireframe = false;
   private logo = "";
   private pattern = "";
   // shared by all: one value changes every material
@@ -710,11 +709,6 @@ export class GameMaterials {
     return changed;
   }
 
-  show(wireframe: boolean) {
-    this.wireframe = wireframe;
-    for (const { material } of this.made.values()) (material as MeshStandardMaterial).wireframe = wireframe;
-  }
-
   // does anything of this change with time?
   moving(name: string, moves?: UvMove[]): boolean {
     const m = this.data[name];
@@ -798,7 +792,6 @@ export class GameMaterials {
     }
     // distortion bends what is behind it, a logo needs an owner: nothing to draw
     material.visible = m.kind !== "distortion" && (m.kind !== "logo" || !!this.logo);
-    (material as MeshStandardMaterial).wireframe = this.wireframe;
     const made = { material, uniforms, moves };
     // where a loop begins, also while nothing moves
     for (const move of moves) if (move.set < 3) moveMatrix(move, this.shared.gTime.value, (move.set ? uniforms.gMove1 : uniforms.gMove0).value as Matrix3);

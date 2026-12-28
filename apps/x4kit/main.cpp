@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iostream>
+#include <numbers>
 #include <map>
 #include <set>
 #include <sstream>
@@ -203,6 +204,10 @@ map (the galaxy: clusters, sectors, gates; docs/MAP.md)
   map bend-way <cluster> <id> <"x,z[,y] x,z ..." | straight>   its course through these points (km from the cluster's middle)
   map lead <sector> <gate:.. | highway:..> <sector>   leads it to another sector, the own end stays
   map model <sector> gate:.. <macro | auto>           what this end of a gate or accelerator looks like
+  map turn <sector> gate:.. <degrees | middle | original>     where its front looks from above: 0 north, 90 east, or to the sector's middle
+  map gates                          every gate of the map with its model; map gate-look <id | all> <macro | auto> gives them one
+  map highways [<sector | cluster>]  highways with their signs, entry and exit (~ changed, * of the project)
+  map highway-look <highway | all> <sign | entry | exit> <macro | original>    what stands on it; map highway-look <highway | all> original
   map gate-original <connection> [to | model]         a gate of the game as it is without the mod
   map region <sector> <region>       a resource region there; own-region | no-region <cluster> <connection>
   map fields [<sector>]              sectors of the --project whose resources have no asteroid or gas field (since 9.00 nothing can
@@ -2515,6 +2520,39 @@ int map_edit(const Args& a, int lang) {
     if (what == "system") return opened.write(x4::set_system(store, arg(2), arg(3) == "none" ? "" : arg(3)));
     if (what == "gate") return made(x4::add_gate(store, arg(2), arg(3)));
     if (what == "way") return made(x4::add_way(store, arg(2), arg(3)));
+    if (what == "highways" || what == "gates") {
+        if (what == "gates")
+            for (auto& g : x4::gate_ends(store, lang)) std::cout << g.id << "\t" << g.name << "\t" << g.to_name << "\t" << g.model << (g.chosen ? "\tchosen" : "") << "\n";
+        else
+            for (auto& h : x4::highway_looks(store, a.pos.size() > 2 ? arg(2) : "", lang)) {
+                auto part = [](const std::string& now, const std::string& was) { return (x4::normalize_path(now) == x4::normalize_path(was) ? "" : "~ ") + (now.empty() ? "-" : now); };
+                std::cout << (h.own ? "* " : h.now == h.was ? "  " : "~ ") << h.id << "\t" << x4::highway_name(h) << "\t" << part(h.now.sign, h.was.sign) << "\t" << part(h.now.entry, h.was.entry) << "\t" << part(h.now.exit, h.was.exit) << "\t" << h.way.size() << "\n";
+            }
+        return 0;
+    }
+    if (what == "highway-look" || what == "gate-look") {  // "<id>" or "all" of them
+        const bool sign = arg(3) == "sign", entry = arg(3) == "entry", exit = arg(3) == "exit";
+        if (what == "gate-look") {
+            std::map<std::string, std::string> models;
+            for (auto& g : x4::gate_ends(store, lang))
+                if (arg(2) == "all" || g.id == x4::normalize_path(arg(2))) models[g.id] = arg(3) == "auto" ? "" : arg(3);
+            if (models.empty()) throw x4::Error("no gate " + arg(2));
+            return opened.write(x4::choose_gate_models(store, models));
+        }
+        if (!sign && !entry && !exit && arg(3) != "original") throw x4::Error("sign, entry, exit or original: " + arg(3));
+        const std::string model = arg(3) == "original" || arg(4) == "original" ? "" : arg(4);
+        std::vector<x4::HighwayChoice> choices;
+        for (auto& h : x4::highway_looks(store, {}, lang)) {
+            if (arg(2) != "all" && x4::normalize_path(h.id) != x4::normalize_path(arg(2))) continue;
+            if (h.super && sign && arg(2) == "all") continue;
+            auto& c = choices.emplace_back(x4::HighwayChoice{h.id});
+            if (sign || arg(3) == "original") c.sign = model;
+            if (entry || arg(3) == "original") c.entry = model;
+            if (exit || arg(3) == "original") c.exit = model;
+        }
+        if (choices.empty()) throw x4::Error("no highway " + arg(2));
+        return opened.write(x4::choose_highway_looks(store, choices));
+    }
     if (what == "ways") {
         const auto p = x4::cluster_plan(store, arg(2), lang);
         for (auto& w : p.ways) {
@@ -2540,7 +2578,7 @@ int map_edit(const Args& a, int lang) {
         }
         return opened.write(x4::arrange_ways(store, arg(2), {c}));
     }
-    if (what == "lead" || what == "model") {
+    if (what == "lead" || what == "model" || what == "turn") {
         std::vector<x4::SpotPlace> spots;
         bool found = false;
         for (auto& s : x4::sector_plan(store, arg(2), lang).spots) {
@@ -2548,6 +2586,7 @@ int map_edit(const Args& a, int lang) {
             if (x4::normalize_path(s.kind + ":" + s.id) != x4::normalize_path(arg(3))) continue;
             found = true;
             if (what == "lead") spots.back().lead = arg(4);
+            else if (what == "turn") spots.back().yaw = arg(4) == "original" ? s.was_yaw.value_or(s.yaw) : arg(4) == "middle" ? std::atan2(-s.x, -s.z) * 180 / std::numbers::pi : number(arg(4));
             else spots.back().model = arg(4) == "auto" ? "" : arg(4);
         }
         if (!found) throw x4::Error("not in this sector: " + arg(3));
@@ -2583,7 +2622,7 @@ int map_edit(const Args& a, int lang) {
             std::cout << "\n";
         }
         for (auto& f : p.gone) std::cout << "- " << f.id << "\t" << f.region << "\n";
-        for (auto& s : p.spots) std::cout << (s.accelerator ? "accelerator" : s.kind) << "\t" << s.id << "\t" << s.name << "\t" << km(s.x) << "\t" << km(s.z) << "\t" << km(s.y) << (s.own ? "\town" : s.moved ? "\tmoved" : "") << (s.model.empty() ? "" : "\t" + s.model + (s.chosen ? " (chosen)" : "")) << (s.kind == "highway" ? s.away ? "\tleaves" : "\tarrives" : "") << "\n";
+        for (auto& s : p.spots) std::cout << (s.accelerator ? "accelerator" : s.kind) << "\t" << s.id << "\t" << s.name << "\t" << km(s.x) << "\t" << km(s.z) << "\t" << km(s.y) << (s.own ? "\town" : s.moved ? "\tmoved" : "") << (s.model.empty() ? "" : "\t" + s.model + (s.chosen ? " (chosen)" : "")) << (s.kind == "highway" ? s.away ? "\tleaves" : "\tarrives" : "") << (s.kind == "gate" ? "\tlooks " + std::to_string(std::lround(s.yaw)) + (s.was_yaw ? " (was " + std::to_string(std::lround(*s.was_yaw)) + ")" : "") : "") << "\n";
         return 0;
     }
     if (what == "place-anew") return opened.write(x4::arrange_fields_anew(store, arg(2)));
@@ -2756,9 +2795,9 @@ int cmd_map(const Args& a) {
             for (auto& s : c.sectors) {
                 std::cout << std::format("  {}\t{}\t{}\t{} stations\tsun {:.2f}\teconomy {:.2f}\tsecurity {:.2f}", s.name, s.macro,
                                          s.owner.empty() ? "-" : owners[s.owner], s.stations.size(), s.sunlight, s.economy, s.security);
-                std::map<std::string, int> wares;
-                for (auto& r : s.resources) ++wares[r.ware];
-                for (auto& [w, n] : wares) std::cout << "\t" << w << " x" << n;
+                std::map<std::string, std::pair<int, double>> wares;  // how many, and what they hold together
+                for (auto& r : s.resources) wares[r.ware].first += r.amount, wares[r.ware].second += r.amount * r.holds;
+                for (auto& [w, n] : wares) std::cout << "\t" << w << " x" << n.first << (n.second > 0 ? std::format(" ({:.0f})", n.second) : "");
                 std::cout << "\n";
             }
         }
@@ -2896,7 +2935,7 @@ bool changes_project(const Args& a) {
     if (c == "motion") return is_animation_command(a) ? one_of({"import", "remove"}) && !a.has("dry-run") : n > 2 && !a.has("check");
     if (c == "mission") return n > 2 || a.has("revert");
     if (c == "script") return !a.has("check") && !a.has("references") && !a.has("describe") && !a.has("texts") && (n > 2 || a.has("revert") || a.has("from"));
-    if (c == "map") return what == "sky" ? n > 3 : what == "fields" ? n > 2 : one_of({"new-cluster", "copy", "new-sector", "system", "gate", "no-gate", "way", "no-way", "bend-way", "ways-original", "lead", "model", "gate-original", "region", "own-region", "no-region", "fill", "bend", "place", "unplace", "place-anew", "remove", "take-out", "put-back"});
+    if (c == "map") return what == "sky" ? n > 3 : what == "fields" ? n > 2 : one_of({"new-cluster", "copy", "new-sector", "system", "gate", "no-gate", "way", "no-way", "bend-way", "ways-original", "lead", "model", "turn", "highway-look", "gate-look", "gate-original", "region", "own-region", "no-region", "fill", "bend", "place", "unplace", "place-anew", "remove", "take-out", "put-back"});
     if (c == "sky") return one_of({"copy", "edit", "add", "remove"});
     if (c == "ui") return (what == "colour" && n > 3) || (what == "picture" && (n > 3 || a.has("reset"))) || (one_of({"menu", "panel", "hud"}) && (a.has("from") || a.has("remove")));
     if (c == "voice") return a.has("remove");

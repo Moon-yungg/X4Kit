@@ -1,19 +1,23 @@
 // What gates and accelerators look like, a category of its own in "Universe": the list in the side bar and a page for each. Own ones are
-// made of a 3D model (ShipImport.tsx, kind "gatemodel"; docs/MODELS.md) and chosen for a gate on a sector's page (map/SectorView.tsx)
+// made of a 3D model (ShipImport.tsx, kind "gatemodel"; docs/MODELS.md) and chosen here (ModelUses.tsx) or on a sector's page
+// (map/SectorView.tsx). So are the signs, entrances and exits of highways
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { openInBlender, readModelAgain } from "../blender";
 import { request } from "../bridge";
-import { discard } from "../entities/drafts";
+import { discard, isSaving, redo, undo, useDraft } from "../entities/drafts";
 import { folded } from "../folded";
 import { gameLanguage, useGame, useGeneration } from "../game";
 import { t } from "../i18n";
 import { glyph, Glyph } from "../icons";
-import { fail } from "../shell/documents";
+import { fail, saveDocument } from "../shell/documents";
 import { askRemoval } from "../shell/questions";
 import { closeDocument, openDocument, useWorkbench } from "../shell/workbench";
-import { Button, cx, EmptyState, ErrorState, SearchField, Skeleton, toast, Toolbar, ToolbarSpacer } from "../ui";
+import { Button, cx, EmptyState, ErrorState, IconButton, SearchField, Skeleton, toast, Toolbar, ToolbarSpacer } from "../ui";
 import { VirtualList } from "../VirtualList";
+import { ModelUses } from "./ModelUses";
 import { importDoc } from "./ShipImport";
+
+const kindName = (kind: string) => ({ gate: t("Jump gate"), accelerator: t("Accelerator"), highwaysign: t("Highway sign"), highwayentry: t("Highway entrance"), highwayexit: t("Highway exit") } as Record<string, string>)[kind] ?? kind;
 
 const ModelView = lazy(() => import("../ModelView"));
 
@@ -22,7 +26,7 @@ export const gateModelDoc = (macro: string) => `gatemodel:${macro}`;
 interface GateModel {
   macro: string;
   name: string;
-  accelerator: boolean;
+  kind: string;  // what it is for: gate, accelerator, highwaysign, highwayentry, highwayexit
   mine?: { id: string; source: string; state: "same" | "changed" | "missing" };
 }
 
@@ -38,8 +42,8 @@ function useGateModels() {
       request<{ macro: string; name: string; size: string }[]>("ship.templates", { kind: "gatemodel", lang: gameLanguage() }),
       project ? request<{ id: string; ware: string; source: string; state: "same" | "changed" | "missing"; options: { name: string } }[]>("ship.list", { kind: "gatemodel" }) : [],
     ]).then(([game, own]) => live && setModels([
-      ...own.map((s) => ({ macro: `${s.ware}_macro`, name: s.options.name || s.id, accelerator: s.ware.startsWith("accelerator_"), mine: { id: s.id, source: s.source, state: s.state } })),
-      ...game.map((g) => ({ macro: g.macro, name: t(g.name), accelerator: g.size === "accelerator" })),
+      ...own.map((s) => ({ macro: `${s.ware}_macro`, name: s.options.name || s.id, kind: s.ware.split("_")[0], mine: { id: s.id, source: s.source, state: s.state } })),
+      ...game.map((g) => ({ macro: g.macro, name: t(g.name), kind: g.size })),
     ]), (e: Error) => live && setError(e.message));
     return () => {
       live = false;
@@ -56,15 +60,16 @@ export function GateModelList() {
   const rows = useMemo(() => {
     const words = folded(query).split(/\s+/).filter(Boolean);
     const hits = (models ?? []).filter((m) => words.every((w) => folded(`${m.name} ${m.macro}`).includes(w)));
-    return [[t("Own"), hits.filter((m) => m.mine)] as const, [t("Gates"), hits.filter((m) => !m.mine && !m.accelerator)] as const, [t("Accelerators"), hits.filter((m) => !m.mine && m.accelerator)] as const]
+    const game = (...kinds: string[]) => hits.filter((m) => !m.mine && kinds.includes(m.kind));
+    return [[t("Own"), hits.filter((m) => m.mine)] as const, [t("Gates"), game("gate")] as const, [t("Accelerators"), game("accelerator")] as const, [t("Highway signs"), game("highwaysign")] as const, [t("Highway entrances and exits"), game("highwayentry", "highwayexit")] as const]
       .flatMap(([head, of]): ({ head: string; count: number } | GateModel)[] => (of.length ? [{ head, count: of.length }, ...of] : []));
   }, [models, query]);
   return (
     <div className="pad-list" ref={list} data-gate-list>
-      <div className="ship-new"><Button icon={Glyph.Import} variant="primary" onClick={() => openDocument(importDoc("gatemodel", "new"))}>{t("Import a gate or accelerator")}</Button></div>
-      <div className="nav-search"><SearchField value={query} onChange={setQuery} placeholder={t("Search gates and accelerators")} list={list} /></div>
+      <div className="ship-new"><Button icon={Glyph.Import} variant="primary" onClick={() => openDocument(importDoc("gatemodel", "new"))}>{t("Import a model")}</Button></div>
+      <div className="nav-search"><SearchField value={query} onChange={setQuery} placeholder={t("Search gates and highway models")} list={list} /></div>
       {error ? <ErrorState title={t("The list could not be read")} error={error} /> : !models ? <Skeleton /> : !rows.length ? <EmptyState title={t("Nothing found")} />
-        : <VirtualList label={t("Gates and accelerators")} items={rows} rowHeight={36} render={(r) => ("head" in r
+        : <VirtualList label={t("Gates and highways")} items={rows} rowHeight={36} render={(r) => ("head" in r
           ? <div className="interiors-head">{r.head}<span className="nav-count">{r.count}</span></div>
           : (
             <button type="button" className={cx("interiors-row pad-row", active === gateModelDoc(r.macro) && "interiors-row-active")} data-gatemodel={r.macro} title={r.macro} onClick={() => openDocument(gateModelDoc(r.macro), { preview: true })}>
@@ -80,6 +85,7 @@ export function GateModelPage({ macro }: { macro: string }) {
   const { models, error } = useGateModels();
   const generation = useGeneration();
   const [busy, setBusy] = useState(false);
+  const doc = gateModelDoc(macro), draft = useDraft(doc), dirty = Object.keys(draft.changes).length > 0;
   const model = models?.find((m) => m.macro.toLowerCase() === macro.toLowerCase());
   if (error) return <ErrorState title={t("The list could not be read")} error={error} />;
   if (!models) return <Skeleton />;
@@ -107,8 +113,12 @@ export function GateModelPage({ macro }: { macro: string }) {
   return (
     <div className="pad-page">
       <Toolbar label={name} className="entity-toolbar">
+        <Button icon={Glyph.Save} variant={dirty ? "primary" : "default"} disabled={!dirty || busy || isSaving()} onClick={() => void saveDocument(doc)}>{t("Save")}</Button>
+        <Button icon={Glyph.Discard} variant="quiet" disabled={!dirty} onClick={() => discard(doc)}>{t("Discard")}</Button>
+        <IconButton icon={Glyph.Undo} label={t("Undo")} disabled={!draft.past.length} onClick={() => undo(doc)} />
+        <IconButton icon={Glyph.Redo} label={t("Redo")} disabled={!draft.future.length} onClick={() => redo(doc)} />
         {mine ? <>
-          <Button icon={Glyph.Edit} variant="primary" disabled={busy} onClick={() => openDocument(importDoc("gatemodel", mine.id))}>{t("Edit")}</Button>
+          <Button icon={Glyph.Edit} disabled={busy} onClick={() => openDocument(importDoc("gatemodel", mine.id))}>{t("Edit")}</Button>
           {mine.state !== "missing" && <Button icon={Glyph.Cube} disabled={busy} onClick={() => void openInBlender(mine.source).catch(fail)}>{t("Open in Blender")}</Button>}
           {mine.state === "changed" && <Button icon={Glyph.Refresh} disabled={busy} onClick={() => {
             setBusy(true);
@@ -116,7 +126,7 @@ export function GateModelPage({ macro }: { macro: string }) {
           }}>{t("Read again")}</Button>}
           {mine.state === "missing" && <span className="form-note">{t("The file is gone")}</span>}
         </> : <>
-          <Button icon={Glyph.Add} variant="primary" onClick={() => openDocument(importDoc("gatemodel", `new@${model.macro}`))}>{t("Build one like it")}</Button>
+          <Button icon={Glyph.Add} onClick={() => openDocument(importDoc("gatemodel", `new@${model.macro}`))}>{t("Build one like it")}</Button>
           <Button icon={Glyph.Save} onClick={() => void save().catch(fail)}>{t("Save as a 3D model\u2026")}</Button>
         </>}
         <ToolbarSpacer />
@@ -124,10 +134,11 @@ export function GateModelPage({ macro }: { macro: string }) {
       </Toolbar>
       <header className="entity-head"><div className="entity-title">
         <h1>{name}</h1>
-        <div className="entity-sub">{`${model.accelerator ? t("Accelerator") : t("Jump gate")} \u00B7 ${t("Choose it on a sector's page: click a gate, then Model")}`}</div>
+        <div className="entity-sub">{kindName(model.kind)}</div>
       </div></header>
       <div className="pad-page-body">
         <div className="pad-page-view"><Suspense fallback={<Skeleton />}><ModelView name={model.macro} generation={mine ? generation : 0} panel={false} /></Suspense></div>
+        <ModelUses macro={model.macro} accelerator={model.kind === "accelerator"} />
       </div>
     </div>
   );
