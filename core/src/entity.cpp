@@ -19,6 +19,7 @@
 
 #include "entities/entities.h"
 #include "project_text.h"
+#include "x4/faction.h"
 #include "x4/film.h"
 #include "x4/icons.h"
 #include "x4/map_edit.h"
@@ -3524,6 +3525,8 @@ EditedFiles EntityStore::remove(const EntityKind& kind, std::string_view id) con
             if (kind.leave_scripts(script, *document(path, false), id)) editable(files, *this, path).reset(script);
         }
     row.parent().remove_child(row);
+    // one of the project's own takes its ships, stations and jobs along; what names one of the game's stays for its return
+    if (kind.id == "faction" && !find_row(*document(kind.file, false), kind, id)) drop_faction(*this, id, files);
     if (has_fields_in(kind, 6)) settle_docking(files);
     return files;
 }

@@ -50,6 +50,8 @@ const std::vector<McpMethod>& mcp_methods() {
         {"entity.save", "{kind, id, changes: {field: {text} | {rows: [{column: {text}}]}}, lang}", "changes values", true},
         {"entity.saveMany", "{items: [{kind, id, changes}], lang}", "changes several entities at once, all or none", true},
         {"entity.create", "{kind, newId, name, lang}", "a plain new entity, for the kinds with canCreate (gamestart); then entity.save sets its values", true},
+        {"entity.factionTemplates", "{lang}", "the factions entity.addFaction can make another after: stations, factories, jobs"},
+        {"entity.addFaction", "{newId, name, prefix, like, sectors: [macro], colour?: [r, g, b], strength?: 0.25, stations?: [{kind, sector}], description?, lang}", "a new faction that lives: ships, stations in these sectors (the first is its capital; stations: which kind stands where, defence or one of the template's kinds; without: a suggestion), factories, jobs, relations and its own logic after `like`; strength: of the template's ships and factories. entity.duplicate only copies the row", true},
         {"entity.duplicate", "{kind, id, newId, name, without?, lang}", "a new entity made from one there is", true},
         {"entity.motions", "{kind: ship, id, motions}", "how a ship's parts would go with these rows of its field motions, for a 3D view"},
         {"entity.remove", "{kind, id}", "takes an entity out of the game or the mod", true},

@@ -26,6 +26,7 @@
 #include "x4/blender.h"
 #include "x4/summary.h"
 #include "x4/entity.h"
+#include "x4/faction.h"
 #include "x4/error.h"
 #include "x4/gamefs.h"
 #include "x4/gamelog.h"
@@ -193,6 +194,9 @@ map (the galaxy: clusters, sectors, gates; docs/MAP.md)
   map template <cluster | sector>    what a copy of it would take along, and which stations are one of a kind and stay
   map copy <cluster | sector> <name> <column> <row> [--like <cluster>] [--no-conditions] [--no-resources] [--stations] [--jobs]
                                      a new cluster from it, sectors with zones and highways, but without gates
+  faction --templates                a new faction can be made after these
+  faction new <id> --name N --prefix ABC --like <faction> --sectors <macro>,<macro> [--colour r,g,b] [--strength 0.25] [--stations <kind>@<macro>,...] [--description D]
+                                     a faction of the --project's own with ships, stations in these sectors, jobs and its own logic
   map new-cluster <name> <column> <row> <like cluster>     a cluster of the --project's own with one sector; the sky
                                      comes from another cluster; new-sector <cluster> <name> adds to a cluster
   map sky <cluster> [<like>]         the cluster an own one has its sky from; or gives it another: a cluster's, or an own sky
@@ -2924,6 +2928,53 @@ bool is_animation_command(const Args& a) {
     return a.pos.size() > 1 && words.contains(a.pos[1]);
 }
 
+// faction --templates | faction new <id> --name N --prefix ABC --like <faction> --sectors a,b
+int cmd_faction(const Args& a) {
+    const int lang = static_cast<int>(number_opt(a, "lang", x4::kEnglish));
+    if (a.has("templates")) {
+        const ProjectStore opened;
+        for (auto& f : x4::faction_templates(*opened.store, lang)) {
+            std::cout << f.id << "\t" << f.name << "\t" << f.factories << " factories\t" << f.jobs << " jobs";
+            for (auto& s : f.stations) std::cout << "\t" << s;
+            std::cout << "\n";
+        }
+        return 0;
+    }
+    if (a.pos.size() != 3 || a.pos[1] != "new") throw x4::Error("usage: faction --templates | faction new <id> --name N --prefix ABC --like <faction> --sectors <macro>,<macro> [--colour r,g,b] [--strength 0.25] [--stations <kind>@<macro>,...] [--description D]");
+    if (g_fs_options.extension_folders.size() != 1) throw x4::Error("this needs exactly one --project <dir>");
+    auto parts = [](const std::string& text) {
+        std::vector<std::string> out;
+        std::istringstream in(text);
+        for (std::string s; std::getline(in, s, ',');) out.push_back(s);
+        return out;
+    };
+    auto number = [](const std::string& s) {
+        double v = 0;
+        auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
+        if (ec != std::errc() || p != s.data() + s.size()) throw x4::Error("'" + s + "' is not a number");
+        return v;
+    };
+    x4::NewFaction what{a.pos[2], a.get("name"), a.get("prefix"), a.get("description"), a.get("like"), parts(a.get("sectors"))};
+    if (a.has("colour")) {
+        const auto c = parts(a.get("colour"));
+        if (c.size() != 3) throw x4::Error("--colour is r,g,b");
+        what.r = static_cast<int>(number(c[0])), what.g = static_cast<int>(number(c[1])), what.b = static_cast<int>(number(c[2]));
+    }
+    if (a.has("strength")) what.strength = number(a.get("strength"));
+    if (a.has("stations")) {
+        what.stations.emplace();
+        for (auto& s : parts(a.get("stations"))) {
+            const auto at = s.find('@');
+            if (at == s.npos) throw x4::Error("--stations is <kind>@<sector macro>,... (kinds: defence and those of faction --templates)");
+            what.stations->push_back({s.substr(0, at), s.substr(at + 1)});
+        }
+    }
+    const ProjectStore opened;
+    auto made = x4::add_faction(*opened.store, what, lang);
+    std::cout << made.stations << " stations, " << made.factories << " sorts of factories, " << made.jobs << " jobs, " << made.ships << " kinds of ships\n";
+    return opened.write(std::move(made.files));
+}
+
 // whether this command line changes the --project. Here in one place: the commands write in ways of their own
 bool changes_project(const Args& a) {
     const std::string& c = a.pos[0];
@@ -2932,6 +2983,7 @@ bool changes_project(const Args& a) {
     auto one_of = [&](std::initializer_list<std::string_view> words) { return std::find(words.begin(), words.end(), what) != words.end(); };
     if (c == "entity") return n > 3 || a.has("duplicate") || a.has("remove") || a.has("new");
     if (c == "pad") return n > 2 || a.has("reset");
+    if (c == "faction") return what == "new";
     if (c == "motion") return is_animation_command(a) ? one_of({"import", "remove"}) && !a.has("dry-run") : n > 2 && !a.has("check");
     if (c == "mission") return n > 2 || a.has("revert");
     if (c == "script") return !a.has("check") && !a.has("references") && !a.has("describe") && !a.has("texts") && (n > 2 || a.has("revert") || a.has("from"));
@@ -2963,7 +3015,7 @@ int main(int argc, char** argv) {
             else if (s == "--user") g_fs_options.user_folder = x4::utf8_path(value());
             else if (s == "--no-user") g_no_user = true;
             else if (s == "--no-workshop") g_no_workshop = true;
-            else if (s == "--id" || s == "--sample" || s == "--name" || s == "--author" || s == "--description" || s == "--to" ||
+            else if (s == "--id" || s == "--strength" || s == "--colour" || s == "--sectors" || s == "--prefix" || s == "--sample" || s == "--name" || s == "--author" || s == "--description" || s == "--to" ||
                      s == "--from" || s == "--for")
                 a.opt[s.substr(2)] = value();
             else if (s == "--ext-dir") g_fs_options.extension_dirs.push_back(x4::utf8_path(value()));
@@ -3063,6 +3115,7 @@ int main(int argc, char** argv) {
         if (c == "mission") return cmd_mission({a.pos, a.opt, {}, {}}, g_fs_options);
         if (c == "script") return cmd_script({a.pos, a.opt, {}, {}}, g_fs_options);
         if (c == "map") return cmd_map(a);
+        if (c == "faction") return cmd_faction(a);
         if (c == "sky") return cmd_sky(a);
         if (c == "report") return cmd_report(a);
         if (c == "macro") return cmd_macro(a);

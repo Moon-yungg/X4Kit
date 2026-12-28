@@ -18,6 +18,7 @@ import { SkyList } from "../sky/Skies";
 import { columnsOf } from "./columns";
 import { entityDoc, isDirty, kMap, kResearchTree, tableDoc, useDraftVersion } from "./drafts";
 import { NewEntityDialog, restore } from "./EntityDocument";
+import { NewFactionDialog } from "./NewFaction";
 import { EntityIcon } from "./EntityIcon";
 import { inSteps, kindGlyph, useEntities, useKinds, useRemoved, type Summary } from "./model";
 import { useGalaxyMembers } from "../map/galaxyChoice";
@@ -157,7 +158,8 @@ export function EntityNavigator({ area }: { area: string }) {
       {landing ? <PadList /> : skies ? <SkyList /> : gates ? <GateModelList /> : <>
       {kind.id === "research" && <div className="ship-new"><Button icon={Glyph.Routes} onClick={() => openDocument(kResearchTree)}>{t("Research tree")}</Button></div>}
       {kind.canCreate && <div className="ship-new"><Button icon={Glyph.Add} variant="primary" data-new-entity onClick={() => setMaking(true)}>{t("New game start")}</Button></div>}
-      {making && <NewEntityDialog kind={kind.id} onClose={() => setMaking(false)} />}
+      {kind.id === "faction" && <div className="ship-new"><Button icon={Glyph.Add} variant="primary" data-new-faction onClick={() => setMaking(true)}>{t("New faction")}</Button></div>}
+      {making && (kind.id === "faction" ? <NewFactionDialog onClose={() => setMaking(false)} /> : <NewEntityDialog kind={kind.id} onClose={() => setMaking(false)} />)}
       <div className="nav-search">
         <SearchField value={query} onChange={setQuery} placeholder={t("Search %1", t(kind.plural))} list={box} />
         <button type="button" className={cx("nav-mine", onlyMine && "nav-mine-on")} aria-pressed={onlyMine} title={t("Only what your mod changes")} onClick={() => setOnlyMine(!onlyMine)}>

@@ -5,6 +5,7 @@
 
 #include "map.h"
 #include "models.h"
+#include "x4/faction.h"
 #include "x4/error.h"
 #include "x4/map_edit.h"
 #include "x4/model.h"
@@ -196,6 +197,23 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
         for (auto [key, to] : {std::pair("line", &p.line), std::pair("leave", &p.leave), std::pair("path", &p.path)})
             if (changes.contains(key)) *to = value_from(changes[key]).text;
         return write(store.edit_pad(pad, p));
+    }
+    if (method == "entity.factionTemplates") {
+        json out = json::array();
+        for (auto& f : x4::faction_templates(store, lang)) out.push_back({{"id", f.id}, {"name", f.name}, {"stations", f.stations}, {"factories", f.factories}, {"jobs", f.jobs}});
+        return out;
+    }
+    if (method == "entity.addFaction") {
+        x4::NewFaction what{params.value("newId", std::string()), params.value("name", std::string()), params.value("prefix", std::string()), params.value("description", std::string()),
+                            params.value("like", std::string()), params.value("sectors", std::vector<std::string>())};
+        if (const auto c = params.value("colour", std::vector<int>()); c.size() == 3) what.r = c[0], what.g = c[1], what.b = c[2];
+        what.strength = params.value("strength", what.strength);
+        if (const auto s = params.find("stations"); s != params.end()) {
+            what.stations.emplace();
+            for (auto& one : *s) what.stations->push_back({one.value("kind", std::string()), one.value("sector", std::string())});
+        }
+        const auto made = x4::add_faction(store, what, lang);
+        return {{"files", write(made.files)}, {"ships", made.ships}, {"stations", made.stations}, {"factories", made.factories}, {"jobs", made.jobs}};
     }
     if (method == "entity.kinds") {
         json out = json::array();

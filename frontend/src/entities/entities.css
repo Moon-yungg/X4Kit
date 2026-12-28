@@ -260,3 +260,12 @@
 .motion-part-head { display: flex; align-items: center; gap: var(--space-8); min-height: var(--height-field); overflow-wrap: anywhere; }
 .range-box { flex-wrap: wrap; }
 .range-box > .ui-input { flex: 0 1 var(--angle-field); width: var(--angle-field); }
+
+/* a new faction's home sectors, one under the other (NewFaction.tsx) */
+.faction-homes { flex-direction: column; align-items: stretch; }
+.faction-home { display: flex; align-items: center; gap: var(--space-8); }
+.faction-home > .form-unit { margin-left: auto; }
+.faction-colour > .ui-color { flex: none; width: 64px; }
+.faction-station { flex: 0 0 170px; }
+.faction-home > .ui-select { flex: 1 1 0; width: auto; min-width: 0; }
+.faction-home > .ui-icon-button { margin-left: auto; }

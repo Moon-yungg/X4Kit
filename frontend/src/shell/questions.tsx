@@ -23,10 +23,10 @@ export const askQuestion = (q: Omit<Question, "done">) =>
   });
 
 // Something of one's own goes for good: the game has nothing to put in its place
-export const askRemoval = async (name: string, thing?: Thing): Promise<boolean> =>
+export const askRemoval = async (name: string, thing?: Thing, along = ""): Promise<boolean> =>
   !!(await askQuestion({
     title: t("Delete %1?", name),
-    text: t("It exists only in your mod. Deleted, it is gone for good."),
+    text: [t("It exists only in your mod. Deleted, it is gone for good."), along].filter(Boolean).join(" "),
     choices: [{ id: "delete", label: t("Delete"), variant: "danger" }],
     thing,
   }));

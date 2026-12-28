@@ -17,6 +17,7 @@
 #include "x4/mission.h"
 #include "x4/model.h"
 #include "x4/project.h"
+#include "x4/faction.h"
 #include "x4/report.h"
 #include "x4/ship.h"
 #include "x4/sky.h"
@@ -161,6 +162,102 @@ x4::EntityValue val(std::string text) {
 const x4::EntityKind& kind(const char* id) { return *x4::find_entity_kind(id); }
 
 }  // namespace
+
+TEST(entity_makes_a_faction_that_lives_and_takes_it_out_again) {
+    World w;
+    std::vector<x4::CatalogInput> in;
+    auto add = [&](const char* path, const char* text) {
+        const auto src = "more/" + std::to_string(in.size());
+        w.put(src, text);
+        in.push_back({path, w.root / src});
+    };
+    add("libraries/factions.xml", "<factions><faction id='argon' name='{20203,1}' policefaction='argon'><color ref='f'/><licences><licence type='ship' factions='teladi'/></licences>"
+                                  "<relations><relation faction='teladi' relation='0.2'/></relations></faction>"
+                                  "<faction id='teladi' name='{20203,1}'><licences><licence type='ship' factions='argon'/></licences><relations><relation faction='argon' relation='0.2'/></relations></faction>"
+                                  "<faction id='argonaut' name='{20203,1}'/></factions>");
+    add("libraries/ships.xml", "<ships><ship id='argon_miner' group='g'><category faction='[argon, teladi]' size='ship_m'/></ship><ship id='tel_x'><category faction='argonaut'/></ship></ships>");
+    add("libraries/god.xml",
+        "<god><stations><station id='def' owner='argon'><quotas><quota galaxy='1' zone='1'/></quotas><location class='zone' macro='zone_a_macro'/><station><select faction='argon' tags='[defence]'/></station></station>"
+        "<station id='yard_argon' owner='argon'><quotas><quota galaxy='1'/></quotas><location class='sector' macro='cluster_01_sector001_macro'/><position x='1' y='2' z='3'/>"
+        "<station><select faction='argon' tags='[shipyard]'/></station></station></stations>"
+        "<products><product id='arg_ice' ware='ice' owner='argon'><quotas><quota galaxy='5'/></quotas><location class='galaxy' macro='g' faction='argon'/><module><select ware='ice' faction='argon'/></module></product></products></god>");
+    add("libraries/jobs.xml",
+        "<jobs><job id='argon_guard'><category faction='argon' tags='[military]'/><quota galaxy='10' maxgalaxy='0'/><location class='galaxy' faction='[argon, teladi]'/>"
+        "<subordinates><subordinate job='argon_wing'/></subordinates><ship><select faction='argon'/><owner exact='argon'/></ship></job>"
+        "<job id='argon_wing' startactive='false'><category faction='argon'/><quota wing='2'/><location class='galaxy'/><ship><select faction='argon'/><owner exact='argon'/></ship></job>"
+        "<job id='argon_story' startactive='false'><category faction='argon'/><location class='galaxy'/></job>"
+        "<job id='argon_there'><category faction='argon'/><location class='sector' macro='cluster_01_sector001_macro'/></job></jobs>");
+    add("md/factionlogic.xml", "<mdscript name='FactionLogic'><cues><cue name='All'><cues><cue name='ArgonLogic'><cues><cue name='ArgonManager' ref='Manager'><param name='Faction' value='faction.argon'/>"
+                               "<param name='PreferredHQSpaceMacro' value='macro.cluster_01_macro' comment='Home'/><param name='ExcludedSectorMacros' value='[macro.x]'/></cue></cues></cue></cues></cue></cues></mdscript>");
+    x4::write_catalog(w.root / "02.cat", in);
+    w.reload();
+    const auto kind = x4::find_entity_kind("faction");
+    {
+        auto s = w.store();
+        const auto all = x4::faction_templates(s, 44);
+        CHECK(all.size() == 1 && all[0].id == "argon" && all[0].jobs == 2 && all[0].factories == 1 && all[0].stations == std::vector<std::string>{"shipyard"});
+        x4::NewFaction what{"guild", "Free Guild", "FRG", "", "argon", {"Cluster_02_Sector001_macro"}, 200, 100, 0, 0.25};
+        for (auto wrong : {"Guild", "1st", "gu ild", ""}) {
+            auto bad = what;
+            bad.id = wrong;
+            CHECK_THROWS(x4::add_faction(s, bad, 44));
+        }
+        auto nowhere = what, twice = what, other = what;
+        nowhere.sectors = {"no_such_macro"}, twice.sectors.push_back("cluster_02_sector001_macro"), other.like = "teladi";
+        CHECK_THROWS(x4::add_faction(s, nowhere, 44));
+        CHECK_THROWS(x4::add_faction(s, twice, 44));
+        CHECK_THROWS(x4::add_faction(s, other, 44));
+        auto chosen = what, elsewhere = what, unknown = what;
+        using Start = x4::StartStation;
+        chosen.stations = std::vector{Start{"shipyard", "cluster_02_sector001_macro"}, Start{"shipyard", "Cluster_02_Sector001_macro"}};
+        elsewhere.stations = std::vector{Start{"defence", "cluster_01_sector001_macro"}}, unknown.stations = std::vector{Start{"wharf", "Cluster_02_Sector001_macro"}};
+        CHECK_THROWS(x4::add_faction(s, elsewhere, 44));
+        CHECK_THROWS(x4::add_faction(s, unknown, 44));
+        {
+            const auto two = x4::add_faction(s, chosen, 44);
+            const auto& god = two.files.at("libraries/god.xml");
+            CHECK(two.stations == 2 && god->select_node("//station[@id='guild_shipyard_1']") && god->select_node("//station[@id='guild_shipyard_1_2']") && !god->select_node("//station[contains(@id, 'guild_defence')]"));
+        }
+        const auto split = x4::suggested_stations({"x", "X", {"shipyard", "wharf", "equipmentdock"}}, {"a", "b"});
+        CHECK(split.size() == 5 && split[1].kind == "defence" && split[1].sector == "b" && split[3].kind == "wharf" && split[3].sector == "b" && split[4].sector == "a");
+        const auto made = x4::add_faction(s, what, 44);
+        CHECK(made.stations == 2 && made.factories == 1 && made.jobs == 2 && made.ships == 1);
+        w.save(made.files);
+    }
+    auto s = w.store();
+    auto row = [&](const char* file, const char* path) { return s.document(file)->select_node(path).node(); };
+    auto value = [&](const char* file, const char* path) { return std::string(s.document(file)->select_node(path).attribute().value()); };
+    CHECK(value("libraries/factions.xml", "//faction[@id='guild']/@policefaction") == "guild");
+    CHECK(value("libraries/factions.xml", "//faction[@id='guild']/color/@ref") == "faction_guild");
+    CHECK(value("libraries/colors.xml", "//mapping[@id='faction_guild']/@ref") == "guild_colour" && value("libraries/colors.xml", "//color[@id='guild_colour']/@g") == "100");
+    // relations on both sides, with the same number
+    CHECK(value("libraries/factions.xml", "//faction[@id='teladi']/relations/relation[@faction='guild']/@relation") == "0.2");
+    CHECK(value("libraries/factions.xml", "//faction[@id='argon']/relations/relation[@faction='guild']/@relation") == value("libraries/factions.xml", "//faction[@id='guild']/relations/relation[@faction='argon']/@relation"));
+    CHECK(row("libraries/factions.xml", "//faction[@id='teladi']/licences/licence[@factions='guild']"));
+    CHECK(value("libraries/ships.xml", "//ship[@id='guild_miner']/category/@faction") == "guild" && value("libraries/ships.xml", "//ship[@id='argon_miner']/category/@faction") == "[argon, teladi]");
+    CHECK(row("libraries/wares.xml", "//ware[@id='cells']/owner[@faction='guild']") && !row("libraries/wares.xml", "//ware[@id='ice']/owner"));
+    CHECK(row("libraries/modules.xml", "//module[@id='prod_a']/category/extension[@faction='guild']"));
+    CHECK(value("libraries/god.xml", "//station[@id='guild_shipyard_1']/location/@macro") == "Cluster_02_Sector001_macro" && value("libraries/god.xml", "//station[@id='guild_defence_1']/station/select/@faction") == "guild");
+    CHECK(row("libraries/god.xml", "//station[@id='guild_shipyard_1']/position") && value("libraries/god.xml", "//station[@id='guild_shipyard_1']/location/@matchextension") == "false");
+    CHECK(value("libraries/god.xml", "//product[@id='guild_arg_ice']/quotas/quota/@galaxy") == "2" && value("libraries/god.xml", "//product[@id='guild_arg_ice']/module/select/@faction") == "argon");
+    CHECK(value("libraries/jobs.xml", "//job[@id='guild_guard']/quota/@galaxy") == "3" && value("libraries/jobs.xml", "//job[@id='guild_guard']/quota/@maxgalaxy") == "0");
+    CHECK(value("libraries/jobs.xml", "//job[@id='guild_guard']/location/@faction") == "guild" && value("libraries/jobs.xml", "//job[@id='guild_guard']/subordinates/subordinate/@job") == "guild_wing");
+    CHECK(value("libraries/jobs.xml", "//job[@id='guild_wing']/ship/owner/@exact") == "guild" && !row("libraries/jobs.xml", "//job[@id='guild_story' or @id='guild_there']"));
+    const std::string manager = "//cue[@name='guild_FactionLogic_Manager']";
+    CHECK(value("md/factionlogic.xml", (manager + "/param[@name='Faction']/@value").c_str()) == "faction.guild" && !row("md/factionlogic.xml", (manager + "/param[@name='ExcludedSectorMacros']").c_str()));
+    CHECK(value("md/factionlogic.xml", (manager + "/param[@name='PreferredHQSpaceMacro']/@value").c_str()) == "macro.cluster_02_sector001_macro");
+    // another list of the mod that names it besides others keeps those; then nothing is left
+    {
+        auto files = s.edit(*x4::find_entity_kind("job"), "argon_guard", {{"location_faction", val("argon guild teladi")}}, 44);
+        w.save(files);
+    }
+    w.save(w.store().remove(*kind, "guild"));
+    auto left = w.store();
+    auto after = [&](const char* file, const char* path) { return left.document(file)->select_node(path).node(); };
+    CHECK(!after("libraries/jobs.xml", "//job[contains(@id, 'guild')]") && !after("libraries/god.xml", "//*[@owner='guild']") && !after("md/factionlogic.xml", "//cue[contains(@name, 'guild')]"));
+    for (auto& [path, f] : w.game->files())
+        if (path.starts_with("libraries/") && path.ends_with(".xml") && !f.patches.empty()) CHECK(!left.document(path)->select_node("//@*[contains(., 'guild')]"));
+}
 
 TEST(entity_reads_a_ware_as_a_form) {
     World w;

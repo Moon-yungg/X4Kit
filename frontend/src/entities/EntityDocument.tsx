@@ -256,7 +256,9 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
   const labelOf = (key: string) => kind.sections.flatMap((s) => s.fields).find((f) => f.key === key)?.label ?? key;
   // "entity.revert" takes back every change; of a copy or a new item nothing is left then, so that asks first
   const remove = async () => {
-    if (added && !(await askRemoval(name, { kind: kindId, id }))) return;
+    // (what names a faction goes with it, core: drop_faction: nothing to warn of)
+    const faction = kindId === "faction";
+    if (added && !(await askRemoval(name, faction ? undefined : { kind: kindId, id }, faction ? t("Its ships, stations and jobs go with it.") : ""))) return;
     try {
       await untilReloaded(doc, () => request("entity.revert", { kind: kindId, id, lang: gameLanguage() }));
     } catch (e) {

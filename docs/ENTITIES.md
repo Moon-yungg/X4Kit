@@ -327,6 +327,29 @@ libraries and the macro files once (about a second), is kept, and takes over the
 What the game does with a name that leads nowhere is mostly to log it and leave the entry out (messages in the exe); not tried in the
 running game.
 
+## A new faction
+
+`entity.duplicate` copies a faction's row and nothing else: the copy is known, but owns nothing. `add_faction` (`x4/faction.h`, "New faction" in the
+page, `x4kit-cli faction new`, `entity.addFaction`) makes one that lives, after a faction that has stations with a defence, jobs and a logic of its own
+(`faction_templates`). It writes rows beside the template's, never into a list that is there, as the DLCs do; only `ware/@illegal` is one attribute.
+
+| File | What the new one gets |
+| --- | --- |
+| `factions.xml` | its row; the relations of the template, on both sides (the game's always stand on both, with the same number); what others are granted by the template |
+| `colors.xml` | a colour and the mapping `faction_<id>` |
+| `ships.xml`, `stations.xml`, `characters.xml` | copies of the template's rows, for it alone |
+| `modules.xml`, `wares.xml`, `themes.xml`, `loadoutrules.xml`, `diplomacy.xml` | an entry beside the template's: `extension`, `owner`, `group`, `macro`, gift |
+| `god.xml` | the stations chosen; suggested are a defence in each home sector (without one the sector is not its own) and shipyard, wharf, equipment dock, trading station and pirate base as the template has them, one after the other over the sectors; factories |
+| `jobs.xml` | the template's that work anywhere from the start, with their escorts, and its police; not those for one sector, or that a story wakes up |
+| `md/factionlogic.xml` | a cue with the game's `Manager`, beside the others: headquarters, goals, new stations, wars |
+
+`strength` scales the quotas for the whole galaxy of jobs and factories, rounded up. Stations get a place clear of gates and other stations; in a sector with
+a local highway the game finds one. Deleting the faction takes all of this out again (`drop_faction`).
+
+Lists in the game's scripts that name factions one by one do not know it: the faction does not build another shipyard when it loses its own
+(`md/factionlogic_stations.xml`), takes no part in diplomacy events (`md/diplomacy.xml`) and has no story missions. Offline only: unit test, all
+templates of 9.00 with `verify --roundtrip`; not tried in the running game.
+
 ## Adding a kind
 
 Kinds are data in `core/src/entities/*.cpp` (`x4/entity.h` explains each member): file, row XPath, name, icon, group

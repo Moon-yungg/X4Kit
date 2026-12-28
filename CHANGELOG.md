@@ -3,6 +3,11 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.31]
+
+- **New factions:** "New faction" on the faction page makes one that lives. Give it a name, a ship prefix, a colour and its home sectors, and choose a faction of the game as the template. It gets ships, start stations, factories, jobs, crew, relations and a logic of its own, and all of it can be changed afterwards. Which station stands in which sector is suggested, and yours to change. Deleting it takes everything along. It appears in a new game; not tried in the running game yet.
+- "Duplicate" on a faction still copies only the faction itself.
+
 ## [0.9.30]
 
 - **Stations on the galaxy map:** "Stations at the start" shows shipyards, wharfs, equipment docks, trading and defence stations, pirate bases and others with the game's symbols, where they stand. Each kind can be switched off; faint ones get their place from the game.

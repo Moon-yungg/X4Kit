@@ -22,6 +22,7 @@ add_library(x4_core STATIC
     src/entities/universe.cpp
     src/map.cpp
     src/map_edit.cpp
+    src/faction.cpp
     src/sky.cpp
     src/sky_json.cpp
     src/extension.cpp

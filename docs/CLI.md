@@ -118,6 +118,8 @@ and its lip sync (`.../lipsync/<id>.xpm`); the page is the voice (ANIMATIONS.md,
 | --- | --- |
 | `map [--lang N]` | clusters with their grid position and their sectors: owner at the start, stations, sunlight, economy, security, resources ([MAP.md](MAP.md)) |
 | `map --links` | gates, accelerators and superhighways: connection and sector names |
+| `faction --templates` | factions a new one can be made after: sorts of factories, jobs, kinds of start stations |
+| `faction new <id> --name N --prefix ABC --like <faction> --sectors <macro>,<macro> [--colour r,g,b] [--strength 0.25] [--stations <kind>@<macro>,...] [--description D]` | a faction of the `--project`'s own with ships, stations in these sectors (the first is its capital; `--stations`: which kind stands where, `defence` or a kind of the template), jobs and its own logic ([ENTITIES.md](ENTITIES.md), "A new faction") |
 | `map new-cluster <name> <column> <row> <like>` | a cluster of the `--project`'s own on a free cell, with one sector and the sky of the cluster `<like>`; `map new-sector <cluster> <name>` adds a sector |
 | `map sky <cluster> [<like>]` | the cluster whose sky it shows; with `<like>`: gives it the sky that one has in the game, or an own sky (`sky_own_...`); with itself a cluster of the game gets its own back |
 | `map --systems` | the star systems: name, number, clusters |
