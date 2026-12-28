@@ -3,6 +3,10 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.32]
+
+- **Game starts:** further ships have a pilot now, with race, name and skills, as the first ship has.
+
 ## [0.9.31]
 
 - **New factions:** "New faction" on the faction page makes one that lives. Give it a name, a ship prefix, a colour and its home sectors, and choose a faction of the game as the template. It gets ships, start stations, factories, jobs, crew, relations and a logic of its own, and all of it can be changed afterwards. Which station stands in which sector is suggested, and yours to change. Deleting it takes everything along. It appears in a new game; not tried in the running game yet.

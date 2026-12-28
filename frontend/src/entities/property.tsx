@@ -14,6 +14,7 @@ import type { WidgetProps } from "./widgets";
 
 const empty: Value = { text: "" };
 const place = ["sector", "x", "y", "z"];
+const pilot = ["pilot_race", "pilot_name", "skill_piloting", "skill_morale", "skill_management", "skill_engineering", "skill_boarding"];
 
 // the sector the start itself is in: where a new ship is likely wanted
 function homeSector(value: WidgetProps["value"]): Value {
@@ -97,6 +98,10 @@ export function PropertyShips(p: WidgetProps) {
             </div>
             <ShipWidget {...p} section={{ ...p.section, fields: field.columns! }} value={(k) => r[k] ?? empty} game={() => undefined} dirty={() => false}
               onChange={(k, v) => change(i, { [k]: v })} onChanges={(cells) => change(i, cells)} />
+            <div className="property-fields">
+              <div className="start-slot-title">{t("Pilot of the ship")}</div>
+              {pilot.map((k) => <FieldRow key={k} field={column(k)} value={r[k] ?? empty} dirty={false} onChange={(v) => change(i, { [k]: v })} />)}
+            </div>
           </Card>
         );
       })}

@@ -880,7 +880,7 @@
  L("The modification this ship begins with, as from a workbench. Empty: none.")},
 {"gamestart.clothing",
  L("What the player character wears. Empty: the clothing of the character.")},
-{"gamestart.pilot_name",
+{"gamestart.pilot_name gamestart.property_ships/pilot_name",
  L("Empty: the game makes up a name.")},
 {"gamestart.property_stations/name",
  L("Empty: the station's usual name.")},

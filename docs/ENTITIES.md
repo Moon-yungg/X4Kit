@@ -262,7 +262,7 @@ and its 39 scenarios, 40 tutorials (11 of them unfinished), the station designer
   (`<groups>`), as in all 237 loadouts. Rows for slots the ship does not have are listed and can be removed.
 - **Relations** are shown in the menu's points, -30 to 30, by the table the game keeps in `custom_budgeted`
   (`<budget><relations><parameters>`): 0.01 is 10, 0.1 is 20, 1 is 30.
-- **Further ships and stations** (`player/property`): each ship with number, place and equipment, stations by a plan of
+- **Further ships and stations** (`player/property`): each ship with number, place, equipment, crew and pilot, stations by a plan of
   `constructionplans.xml`. No start of the game has any, but the maker of a new game reads them for every start, and
   the game's own editor for starts writes the same (**code**, X4.exe 9.00 `ab9930`, `abbab0`). An unknown sector becomes the
   player's, an unknown station a random one, no free dock means in space. An unknown sector or ship of the player ends the start.

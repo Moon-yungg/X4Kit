@@ -312,13 +312,18 @@ TEST(gamestart_further_ships_and_modifications) {
     World w;
     auto engines = rows({{{"slot", val("../con_engine_01")}, {"macro", val("engine_a_macro")}}});
     w.save(w.store().edit(start(), "fight", {
-        {"property_ships", rows({{{"id", val("ship_1")}, {"ship", val("ship_a_macro")}, {"count", val("2")}, {"engines", engines}, {"sector", val("cluster_01_sector001_macro")}, {"x", val("5")}}})},
+        {"property_ships", rows({{{"id", val("ship_1")}, {"ship", val("ship_a_macro")}, {"count", val("2")}, {"engines", engines}, {"sector", val("cluster_01_sector001_macro")}, {"x", val("5")},
+                                  {"pilot_race", val("argon")}, {"pilot_name", val("Ada")}, {"skill_piloting", val("12")}, {"people", val("crew")}}})},
         {"property_stations", rows({{{"id", val("station_1")}, {"macro", val("s_macro")}, {"plan", val("wharf")}}})},
         {"paint", val("blue")}, {"mod_ship", val("m")}, {"mod_weapon", val("n")}, {"skill_piloting", val("9")}}, 44));
     auto doc = w.store().document("libraries/gamestarts.xml");
     auto ship = doc->select_node("//gamestart[@id='fight']/player/property/ship").node();
     CHECK_EQ(std::string(ship.first_child().name()), std::string("location"));  // the schema's order
-    CHECK_EQ(std::string(ship.last_child().name()), std::string("loadout"));
+    CHECK_EQ(std::string(ship.last_child().name()), std::string("people"));
+    auto pilot = ship.child("pilot");  // a further ship has its own, as the first one
+    CHECK_EQ(std::string(pilot.next_sibling().name()), std::string("people"));
+    CHECK_EQ(std::string(pilot.attribute("race").value()) + "/" + pilot.attribute("name").value(), std::string("argon/{917464,1}"));
+    CHECK_EQ(std::string(pilot.select_node("skills/skill[@type='piloting']/@value").attribute().value()), std::string("12"));
     CHECK_EQ(std::string(ship.previous_sibling().name()), std::string("station"));
     auto own = doc->select_node("//gamestart[@id='fight']/player/ship").node();
     CHECK_EQ(std::string(own.child("modification").child("equipment").first_child().name()), std::string("weapon"));

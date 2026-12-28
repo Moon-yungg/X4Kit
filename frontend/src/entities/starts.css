@@ -34,6 +34,7 @@
 .property-head { display: flex; align-items: center; gap: var(--space-8); }
 .property-title { flex: 1; min-width: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .property-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); padding: var(--space-8) 0; }
+.property-fields > .start-slot-title { grid-column: 1 / -1; }
 .twins { padding-left: var(--space-8); }
 .task-settings { padding-bottom: var(--space-8); }
 .task-settings .task-label { width: var(--task-label-width); }

@@ -140,9 +140,20 @@ Field modification(const char* key, const char* label, const char* path, const c
     return {.key = key, .label = label, .type = FieldType::Ref, .path = path, .ref = kind, .optional = true};
 }
 
-Field skill(const char* key, const char* label, const char* type) {
-    return {.key = key, .label = label, .type = FieldType::Integer, .path = std::string("player/ship/pilot/skills/skill[@type='") + type + "']/@value",
-            .help = L("From 0 to 15; three make a star."), .fallback = "0", .min = 0, .max = 15, .bar = true};
+// who flies a ship of the start, the player's own or a further one: the same element in both (gamestartperson)
+std::vector<Field> pilot_fields(const std::string& at) {
+    auto skill = [&](const char* key, const char* label, const char* type) {
+        return Field{.key = key, .label = label, .type = FieldType::Integer, .path = at + "skills/skill[@type='" + type + "']/@value",
+                     .help = L("From 0 to 15; three make a star."), .fallback = "0", .min = 0, .max = 15, .bar = true};
+    };
+    return {{.key = "pilot_race", .label = L("Race of the pilot"), .type = FieldType::Ref, .path = at + "@race", .ref = "race",
+             .help = L("Who flies the ship when the player does not."), .optional = true},
+            {.key = "pilot_name", .label = L("Name of the pilot"), .type = FieldType::Name, .path = at + "@name", .optional = true},
+            skill("skill_piloting", L("Piloting"), "piloting"),
+            skill("skill_morale", L("Morale"), "morale"),
+            skill("skill_management", L("Management"), "management"),
+            skill("skill_engineering", L("Engineering"), "engineering"),
+            skill("skill_boarding", L("Boarding"), "boarding")};
 }
 
 // A budget of the custom editor: what the player did in earlier games fills it. The one for money counts in credits (customgame.lua)
@@ -337,6 +348,7 @@ void add_gamestart_kinds(std::vector<EntityKind>& kinds) {
     for (auto& f : loadout_fields("loadout/")) ships.columns.push_back(std::move(f));
     ships.columns.push_back({.key = "people", .label = L("Crew template"), .type = FieldType::Ref, .path = "people/@people", .ref = "people", .optional = true});
     ships.columns.push_back(crew_fill("people/@fillpercent"));
+    for (auto& f : pilot_fields("pilot/")) ships.columns.push_back(std::move(f));
     Field stations{.key = "property_stations", .label = L("Own stations"), .type = FieldType::Rows, .path = "player/property/station",
                    .help = L("Stations the player owns from the start, built by one of the game's plans."),
                    .columns = {{.key = "id", .label = L("Id"), .path = "@id"},
@@ -415,16 +427,7 @@ void add_gamestart_kinds(std::vector<EntityKind>& kinds) {
             modification("mod_shield", L("Shield modification"), "player/ship/modification/equipment/shield/@ware", "shieldmod"),
             modification("mod_weapon", L("Weapon modification"), "player/ship/modification/equipment/weapon/@ware", "weaponmod"),
         }},
-        {"pilot", L("Pilot of the ship"), "startmods", {
-            {.key = "pilot_race", .label = L("Race of the pilot"), .type = FieldType::Ref, .path = "player/ship/pilot/@race", .ref = "race",
-             .help = L("Who flies the ship when the player does not."), .optional = true},
-            {.key = "pilot_name", .label = L("Name of the pilot"), .type = FieldType::Name, .path = "player/ship/pilot/@name", .optional = true},
-            skill("skill_piloting", L("Piloting"), "piloting"),
-            skill("skill_morale", L("Morale"), "morale"),
-            skill("skill_management", L("Management"), "management"),
-            skill("skill_engineering", L("Engineering"), "engineering"),
-            skill("skill_boarding", L("Boarding"), "boarding"),
-        }},
+        {"pilot", L("Pilot of the ship"), "startmods", pilot_fields("player/ship/pilot/")},
         {"property_ships", L("Further ships"), "startships", {ships}},
         {"property_stations", L("Own stations"), "startstations", {stations}},
         {"inventory", L("Inventory"), "warechips", {
