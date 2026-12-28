@@ -216,6 +216,27 @@ TEST(gamefs_a_mods_default_texts_fill_other_languages) {
     CHECK(de.raw({7, 2}) && *de.raw({7, 2}) == "w2");  // no German file: the default
 }
 
+TEST(gamefs_text_pages_of_two_mods_stay_two_until_they_are_read) {
+    // as in the game (123b6e0, 125bb70): the file holds the page twice, so a selector for it is ambiguous, silent or not; the texts are one page
+    FakeGame g;
+    g.base("01.cat", {{"t/0001-l044.xml", "<language id='44'><page id='1'><t id='1'>game</t></page></language>"}});
+    g.ext("a", "", {{"t/0001-l044.xml", "<diff><add sel='/language'><page id='9'><t id='2'>a2</t><t id='4'>a4</t></page></add></diff>"}});
+    g.ext("b", "", {{"t/0001-l044.xml", "<language id='44'><page id='9'><t id='3'>b3</t><t id='4'>b4</t></page></language>"}});
+    g.ext("c", "", {{"t/0001-l044.xml", "<diff><add sel=\"/language/page[@id='9'][not(t[@id='1'])]\" silent='true'><t id='1'>c1</t></add></diff>"}});
+    x4::GameFsOptions o;
+    o.game = g.root;
+    auto fs = x4::GameFs::open(o);
+    const auto m = fs->merge_xml("t/0001-l044.xml");
+    CHECK_EQ(m.doc->select_nodes("/language/page[@id='9']").size(), std::size_t(2));
+    CHECK(m.steps.back().report.ops.at(0).status == x4::OpStatus::Ambiguous);
+    CHECK(m.steps.back().report.ops.at(0).silent);
+    const auto en = x4::TextDb::load(*fs, 44);
+    CHECK(en.raw({9, 2}) && *en.raw({9, 2}) == "a2");
+    CHECK(en.raw({9, 3}) && *en.raw({9, 3}) == "b3");
+    CHECK(en.raw({9, 4}) && *en.raw({9, 4}) == "b4");
+    CHECK(!en.raw({9, 1}));
+}
+
 TEST(gamefs_an_extension_is_known_by_its_folder) {
     // id="SW Interworlds" in the folder starwarsmod_m1: its own files are extensions/starwarsmod_m1/...
     FakeGame g;

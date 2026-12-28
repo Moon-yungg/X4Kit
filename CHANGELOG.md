@@ -3,6 +3,12 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.26]
+
+- `entity --audit` and the editor know the yields, sizes and mining speeds a mod adds to `regionyields.xml`: they can be chosen for a sector's resources and are no longer reported.
+- `verify` tells what is wrong in a mod's `t/0001.xml` once, with the languages it stands in for, not once per language.
+- `verify` says when an ambiguous patch is `silent`: the game skips it as well, but its log does not mention it.
+
 ## [0.9.25]
 
 - **Mods made with the X4 Sector Creator can be edited:**

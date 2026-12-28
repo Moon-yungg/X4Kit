@@ -405,15 +405,16 @@ x4::XmlDoc load_doc(const std::string& spec) {
     return x4::load_xml_file(x4::utf8_path(spec));
 }
 
-void print_report(const x4::PatchReport& rep, const std::string& label, std::string_view source_text = {}) {
+void print_report(const x4::PatchReport& rep, const std::string& label, std::string_view source_text = {}, std::ostream& out = std::cerr) {
     for (auto& o : rep.ops) {
         if (o.status == x4::OpStatus::Applied || o.status == x4::OpStatus::SkippedByIf) continue;
         if (o.status == x4::OpStatus::NotFound && o.silent) continue;
-        std::cerr << label;
-        if (!source_text.empty() && o.offset >= 0) std::cerr << ":" << x4::line_col(source_text, o.offset).first;
-        std::cerr << ": " << x4::to_string(o.kind) << " sel=\"" << o.sel << "\": " << x4::to_string(o.status);
-        if (!o.message.empty()) std::cerr << " (" << o.message << ")";
-        std::cerr << "\n";
+        out << label;
+        if (!source_text.empty() && o.offset >= 0) out << ":" << x4::line_col(source_text, o.offset).first;
+        out << ": " << x4::to_string(o.kind) << " sel=\"" << o.sel << "\": " << x4::to_string(o.status);
+        if (!o.message.empty()) out << " (" << o.message << ")";
+        if (o.silent && o.status == x4::OpStatus::Ambiguous) out << "; silent: the game skips it, too, but does not log it";
+        out << "\n";
     }
 }
 
@@ -614,6 +615,7 @@ int cmd_verify(const Args& a) {
     auto t0 = std::chrono::steady_clock::now();
     struct Stat { std::size_t files = 0, applied = 0, skipped = 0, silent = 0, errors = 0, ignored = 0, appended = 0; };
     std::map<std::string, Stat> per_ext;
+    std::map<std::string, std::vector<std::string>> neutral;  // what goes wrong in a t/0001.xml, which stands in for many languages -> those
     std::size_t merged = 0, failures = 0, rt_ok = 0, rt_fail = 0, rt_ops = 0, rt_pos = 0, rt_rel = 0;
     for (auto& [path, vf] : fs.files()) {
         if (vf.patches.empty() || !path.ends_with(".xml")) continue;
@@ -645,8 +647,18 @@ int cmd_verify(const Args& a) {
                 st.applied += s.report.count(x4::OpStatus::Applied);
                 st.skipped += s.report.count(x4::OpStatus::SkippedByIf);
                 for (auto& o : s.report.ops) st.silent += o.status == x4::OpStatus::NotFound && o.silent;
-                st.errors += s.report.errors();
-                if (s.report.errors()) {
+                if (s.report.errors() && x4::GameFs::any_language(s.file)) {
+                    auto text = fs.read(s.file);
+                    std::ostringstream lines;
+                    print_report(s.report, s.file.origin() + ":t/0001.xml", std::string_view(reinterpret_cast<const char*>(text.data()), text.size()), lines);
+                    std::istringstream each(lines.str());
+                    for (std::string line; std::getline(each, line);) {
+                        auto& in = neutral[line];
+                        st.errors += in.empty();
+                        in.push_back(path.substr(8, 3));  // t/0001-l044.xml
+                    }
+                } else if (s.report.errors()) {
+                    st.errors += s.report.errors();
                     auto text = fs.read(s.file);
                     print_report(s.report, s.file.origin() + ":" + path,
                                  std::string_view(reinterpret_cast<const char*>(text.data()), text.size()));
@@ -670,6 +682,11 @@ int cmd_verify(const Args& a) {
             ++failures;
             std::cerr << path << ": " << e.what() << "\n";
         }
+    }
+    for (auto& [line, languages] : neutral) {
+        std::cerr << line << " [languages";
+        for (auto& l : languages) std::cerr << " " << l;
+        std::cerr << "]\n";
     }
     std::size_t errors = failures;
     std::cout << merged << " patched XML files merged\n";

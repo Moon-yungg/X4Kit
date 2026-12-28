@@ -101,6 +101,7 @@ struct World {
         add("libraries/icons.xml", "<icons><icon name='ship_*' texture='pics\\*.tga'/></icons>");
         add("pics/ship_a_macro.gz", "x");
         add("libraries/races.xml", "<races/>");
+        add("libraries/regionyields.xml", "<regionyields><boundaries><boundary id='sphere_tiny'/></boundaries><yields><yield id='low'/></yields><gatherspeeds><gatherspeed id='slow'/></gatherspeeds></regionyields>");
         add("index/macros.xml", "<index><entry name='ship_a_macro' value='assets\\ship_a_macro'/><entry name='xu_ep2_universe_macro' value='maps\\xu_ep2_universe\\galaxy'/>"
             "<entry name='cluster_01_sector*' value='maps\\xu_ep2_universe\\sectors'/><entry name='cluster_02_sector*' value='maps\\xu_ep2_universe\\sectors'/><entry name='zone_*' value='maps\\xu_ep2_universe\\zones'/><entry name='cluster_*' value='maps\\xu_ep2_universe\\clusters'/></index>");
         add("index/components.xml", "<index/>");
@@ -770,6 +771,29 @@ TEST(entity_rows_without_a_key_keep_their_elements) {
 }
 
 // since 9.00 a sector holds its resources itself: "<size>_<ware>_<yield>_<speed>" as four columns
+TEST(resource_areas_offer_a_mods_own_steps) {
+    // a mod adds steps to regionyields.xml and its sectors name them: they belong to the choices, after the game's
+    World w;
+    w.put("version.dat", "900");
+    w.put("ext/f/content.xml", "<content id='f' enabled='1'/>");
+    w.put("ext/f/libraries/regionyields.xml", "<diff><add sel='/regionyields/boundaries'><boundary id='sphere_giant'/></add><add sel='/regionyields/yields'><yield id='ore17d40'/></add>"
+                                              "<add sel='/regionyields/gatherspeeds'><gatherspeed id='instant'/></add></diff>");
+    w.reload();
+    std::size_t seen = 0;
+    for (auto& s : kind("sector").sections)
+        for (auto& f : s.fields)
+            if (f.key == "resourceareas")
+                for (auto& c : f.columns) {
+                    const std::string own = c.key == "yield" ? "ore17d40" : c.key == "size" ? "sphere_giant" : c.key == "speed" ? "instant" : "";
+                    if (own.empty()) continue;
+                    ++seen;
+                    const auto offered = w.store().choices(c, 49);
+                    CHECK_EQ(offered.size(), std::size_t(6));  // the five of the game, each once
+                    CHECK_EQ(offered.back().value, own);
+                }
+    CHECK_EQ(seen, std::size_t(3));
+}
+
 TEST(resource_areas_of_a_sector) {
     World w;
     w.put("version.dat", "900");

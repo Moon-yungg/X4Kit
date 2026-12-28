@@ -99,7 +99,7 @@ would lose DLC content, so the game must merge them.
 
 The game (**code**; X4Kit's default, `--nondiff append`): when both roots have the same name (case ignored), the file's root
 attributes and root children, without comments, are appended to the merged document's root. An attribute that is there keeps its
-value. Nothing below the root is merged, so camerasettings then has two `<follow>`. With another root name the file is skipped
+value. Nothing below the root is merged, so camerasettings then has two `<follow>` and a text page two mods add stands there twice (formats/text.md). With another root name the file is skipped
 ("Root node name ..."). This fits what was seen before:
 
 - DLCs: with "ignore", 4 of their `silent="true"` ops find nothing (1 in boron, 3 in terran); with "append" they apply.

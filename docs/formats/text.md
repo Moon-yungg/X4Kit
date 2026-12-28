@@ -10,8 +10,7 @@
 - Comments `(...)`, escapes, unmatched brackets: **code** (`XLib::TextDB::ConvertTextDBString` in X4.exe 9.00,
   `scripts/re/exe/`), and the patterns below hold across all files. Not watched in the running game.
 - Missing text shown as `=ReadText<page>-<id>=`: **code**; not seen on screen.
-- How DLC and mod texts combine: **offline** for what the installed DLCs do (see below); later-page-wins per `{page,id}`
-  when pages repeat is **research** (no repeated page in the data).
+- How DLC and mod texts combine: **code** (`125bd50`, `125bb70`, `125b680`, `125b060`, see below); no repeated page in the installed game's data.
 - Fallback language: the game has **none** (**code**): it reads the file of the language set, for each extension
   `t/0001-lNNN.xml`, else `t/0001.xml`, never both (`14ce190`). The numbers are fixed (`1223e50`, `125bd50`): `t/0002` before the extensions, `t/0001`,
   then `t/0000` if there; a file with another number is never read, and another `<language id>` inside is only logged. A mod with only `t/0001-l044.xml` shows `=ReadText...=` to everybody who does not play in
@@ -59,7 +58,12 @@ every ship). Only `ego_dlc_ventures` ships `t/0001-lNNN.xml` for all 16 language
 the base. `GameFs::merge_xml` appends their pages (non-diff files at base paths, formats/extensions.md), and
 `TextDb::add` reads pages in document order, so a page or text an extension repeats would replace the base's. A mod
 can add texts the same way, or with a `<diff>` (`<add sel="/language">`, `<replace sel="//page[@id='S']/t[@id='S']">`);
-both go through the merge. No installed mod here ships texts, so this path is untested against real mod data.
+both go through the merge.
+
+A page id that comes twice (**code**, 9.00): language files take the way of every other XML file (`125bd50` calls `123b6e0`), so patches see the pages
+of two mods side by side. A selector for that page is ambiguous, the op is skipped with "Multiple matching nodes", or without a word when it is
+`silent`. Only when the finished file is read (`125bb70`, page by page) do pages with one id become one: `125b060` adds the texts that are new and
+gives a known id the later content. So a mod that wants to add to a page others may add, too, brings its own `<page>` instead of patching theirs.
 
 ## Resolving a text
 
