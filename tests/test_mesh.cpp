@@ -464,8 +464,8 @@ TEST(model_connected_macros_and_loadout) {
     CHECK(near(dir[0], 0) && near(dir[2], 1));
     // a macro naming another connection of the child still joins by the one tagged "component"
     CHECK(g.at(m, "con_named") && near(g.at(m, "con_named")->world.apply({0, 0, 5})[2], 0));
-    // no count: the group's slots whose tags fit; the large one stays empty
-    CHECK(g.at(m, "con_t1") && g.at(m, "con_t2") && !g.at(m, "con_big"));
+    // no count: one of the group's slots whose tags fit, as in the game
+    CHECK(g.at(m, "con_t1") && !g.at(m, "con_t2") && !g.at(m, "con_big"));
     // a macro connection the component lacks is reported, a dock inside itself ends
     CHECK(g.at(m, "con_gone") && !g.at(m, "con_gone")->error.empty());
     CHECK(g.at(m, "con_dock/in") && g.at(m, "con_dock/in")->parts == 2);

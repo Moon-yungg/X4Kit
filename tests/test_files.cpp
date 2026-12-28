@@ -1,5 +1,6 @@
 // writing files whole or not at all, and paths that must stay in their folder (x4/files.h)
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -364,4 +365,24 @@ TEST(blender_files_never_overwrite_the_source) {
     }
     CHECK(x4::find_blender(root) == root / "Blender 4.10" / program);
     std::filesystem::remove_all(root);
+}
+
+TEST(collision_a_tree_whose_words_overlap_is_refused) {
+    // a block of triangles that begins on a node's word: read alone it fits, in the other layout that word is another
+    std::vector<std::uint8_t> tree(200, 0);
+    auto word = [&](std::size_t at, std::uint32_t v) { std::memcpy(tree.data() + at, &v, 4); };
+    const std::uint32_t none = 15u << 28;
+    word(24, 13);  // the root: four children at byte 52
+    word(100, 32), word(104, none), word(108, none), word(112, 1u << 28 | 25);
+    for (std::size_t at : {176, 180, 184, 188}) word(at, none);
+    std::vector<std::uint8_t> file(4 + 1 + 8, 0);
+    file[4] = 12;  // a mesh
+    auto size = [&](std::uint64_t v) {
+        for (int i = 0; i < 8; ++i) file.push_back(static_cast<std::uint8_t>(v >> 8 * i));
+    };
+    size(tree.size());
+    file.insert(file.end(), tree.begin(), tree.end());
+    size(0), size(0);
+    CHECK_EQ(x4::jcs_layout(file), 800);
+    CHECK_THROWS(x4::jcs_for(file, 900));
 }

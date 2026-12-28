@@ -33,6 +33,7 @@ inline double number_of(const std::string& s, const char* option, double min, do
 }
 
 int cmd_audit(const CommandLine& a, const x4::EntityStore& store, const x4::GameFs& game);  // audit.cpp
+int cmd_coverage(const CommandLine& a, const x4::EntityStore& store, const x4::GameFs& game);  // audit.cpp
 int cmd_character(const CommandLine& a, x4::GameFs& fs);  // character.cpp
 int cmd_motion(const CommandLine& a, x4::GameFs& fs);     // motion.cpp
 int ani_rewrite(const x4::GameFs& fs, const std::string& filter);

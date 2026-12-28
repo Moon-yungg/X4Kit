@@ -29,6 +29,9 @@ struct DiffOptions {
     // instead of `pos="after"` a neighbour, and moved entries are not re-inserted. The self-check then compares those
     // entries in any order (and in any order to their parent's other children); everything else stays ordered.
     bool append_new = false;
+    // with append_new: new entries put before every other entry of an unordered list go in with pos="prepend"
+    // (libraries/icons.xml, where the first entry of a name counts)
+    bool front_first = false;
     // elements without a key that changed only in values stay the same element: where a run of them stands between equal
     // neighbours on both sides, with the same shape, they pair by position and only their attributes are patched. For
     // scripts (md, aiscripts): one number inside the third of five <do_if> is one op, not the block removed and re-added.

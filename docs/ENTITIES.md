@@ -391,8 +391,13 @@ modifications, paints, ship selections, crews, roles, posts, kinds of rooms and 
 of its topic; the area `basics` holds only what belongs to none. `rows` may end in `/*/*` where the file names its rows
 after what they do (`equipmentmods.xml`); a list may end in `/*` and have the row's own name as a column, `name()` (the extra
 effects of a modification, `bonus/*`). A choice with a `group` is offered only for entities of that group (`group_of`): the game's
-file has every extra effect under one of weapon, engine, shield and ship only. Not covered: loot written
-straight into a drop, `diplomacy.xml`, `terraforming.xml`, `experiences.xml`, `parameters.xml`.
+file has every extra effect under one of weapon, engine, shield and ship only. Not covered: `diplomacy.xml`,
+`terraforming.xml`, `experiences.xml`, `parameters.xml`.
+
+Left out on purpose, after going through `entity --coverage` (2026-12, 9.00): effects, sounds and icons of single parts,
+short names and names of factories, `dismantlefactor`, the ware a module is researched with, licences only one threshold of a ware's use names,
+the prestige and threat score a handful of ships have, several drawn wares in one entry of a loot content (22 entries),
+known objects and entries of the encyclopedia in a game start, moons, and everything only a schema knows. They stay as they are when the entity is saved.
 
 ## Versions of the game
 

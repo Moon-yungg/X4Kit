@@ -3,6 +3,18 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.33]
+
+- **Game starts:** cargo for the player's ship, further ships and own stations; a manager and a heading for own stations; the factions the player knows from the start.
+- **Wares:** recipes show the extra output with a full workforce, and their tags.
+- **Loot lists:** a box can hold one ware directly, without a loot content of its own.
+- **Systems and sectors:** sun, surroundings and what the encyclopedia says about each planet (kind, surface, atmosphere, settlements); the licence needed to enter a sector.
+- **Mines** have their damage, trigger and pursuit distances, ships whether they can be boarded, licences up to which level scanning is allowed.
+- Turrets and shields of a loadout without a number: one is shown per group, as the game does, not a full group.
+- **Pictures of the interface:** a picture of your own for a ship, module or upgrade shows. Until now the entry stood behind the game's pattern for these pictures, so the game kept its own. Replace such a picture once more in an older mod.
+- A damaged collision shape in a mod no longer ends X4Kit.
+- `entity gamestart --new` of the command line works.
+
 ## [0.9.32]
 
 - **Game starts:** further ships have a pilot now, with race, name and skills, as the first ship has.

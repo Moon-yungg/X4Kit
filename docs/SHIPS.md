@@ -67,7 +67,7 @@ Minimum that is known to work: the Star Wars total conversion's `hyena` (S, read
 `container`; no chair, no airlock, no animation, no lights. 186 of its 190 ship data folders bring `.jcs` files; two
 carriers without them exist in a released version. X4.exe names a missing one ("Missing collision hull shape file: %s",
 "Missing collision mesh shape file: %s") and then builds shapes from the collision mesh (strings and their uses read in
-the executable): **research**: whether that fallback holds in the game is not tried; X4Kit writes the files anyway.
+the executable): **code**: a mesh shape from it and one convex hull round the whole part (`c8a30`), so a hollow hull would be closed; X4Kit writes the files.
 
 ## The way
 

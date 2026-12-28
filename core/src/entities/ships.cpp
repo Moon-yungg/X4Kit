@@ -226,6 +226,7 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
         {"stats", L("Hull and crew"), "stats", {
             stat("hull", L("Hull"), "hull/@max", L("MJ"), L("Damage the ship takes before it is destroyed.")),
             whole("people", L("Crew capacity"), "people/@capacity"),
+            {.key = "capture", .label = L("Can be boarded"), .type = FieldType::Bool, .path = "properties/capture/@allow", .part = 1, .fallback = "true"},
             whole("missiles", L("Missile storage"), "storage/@missile"),
             whole("units", L("Drone storage"), "storage/@unit"),
             hangar("hangar_s", L("Hangar: S ships"), "dock_s"),
@@ -334,6 +335,11 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
     auto weapon = ware_with_macro("weapon", L("Weapon"), L("Weapons and turrets"), "Target");
     weapon.accept = [](const pugi::xml_node& w) { return id_starts(w, "weapon_") || id_starts(w, "turret_"); };
     weapon.icon_prefix = "upgrade_";  // (their macros name no icon; the menus go by the macro's name)
+    const auto mine = [](Field f) {  // only the macros of mines have these
+        f.part = 1, f.if_there = true;
+        if (f.type == FieldType::Number) f.min = 0;
+        return f;
+    };
     weapon.sections = {
         general(equipment_fields()),
         {"stats", L("Weapon"), "stats", {
@@ -395,6 +401,13 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
              .help = L("Looks for another target when its own is gone."), .fallback = "false"},
             {.key = "missile_resilience", .label = L("Resists countermeasures"), .type = FieldType::Number, .path = "properties/countermeasure/@resilience", .part = 3,
              .help = L("The chance that a flare does not lead it astray."), .fallback = "0.9", .min = 0, .max = 1, .percent = true},
+        }},
+        {"mine", L("Mine"), "stats", {
+            mine({.key = "mine_damage", .label = L("Explosion damage"), .type = FieldType::Number, .path = "properties/explosiondamage/@value", .unit = L("MJ")}),
+            mine({.key = "mine_trigger", .label = L("Goes off within"), .type = FieldType::Number, .path = "properties/range/@trigger", .unit = L("m")}),
+            mine({.key = "mine_follow", .label = L("Follows within"), .type = FieldType::Number, .path = "properties/range/@follow", .unit = L("m")}),
+            mine({.key = "mine_abort", .label = L("Gives up beyond"), .type = FieldType::Number, .path = "properties/range/@abort", .unit = L("m")}),
+            mine({.key = "mine_friendfoe", .label = L("Spares friends"), .type = FieldType::Bool, .path = "properties/trigger/@friendfoe"}),
         }},
         {"range", L("Firing angle"), "range", {
             turning("turns", L("Turns sideways"), "rotation_y"), turning("tilts", L("Tilts up and down"), "rotation_x"),

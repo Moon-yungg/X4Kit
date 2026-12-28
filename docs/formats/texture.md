@@ -8,7 +8,8 @@ Game 8.00 (version.dat 800), the 7 Egosoft DLCs active, 2026-12-21.
   files with no error (checksums included, first and last picture of each file; 6.9 GB, 14.6 GB unpacked, about 6 s).
 - Icon names: **offline**. `x4kit-cli icon --check`: 3248 names, 3174 have a file and decode, 74 name a texture that does
   not exist (below). A ware, ship class, faction, race, ship and weapon icon were exported and looked at.
-- Which duplicate name wins, and that names ignore case: **research** (no live case in the data).
+- Names ignore case, the first definition of a name wins, and a pattern (`ship_*`) takes the names of all files it covers at its place in the
+  file, so an exact entry behind it loses: **code** (`f55820`, `f56080`; no live case in the data).
 - Not checked against the game's own rendering (sRGB handling, BC4 channel use). Signed formats and BC6H are not
   decoded: the data has none.
 

@@ -740,8 +740,8 @@ struct Loader {
             auto& em = macro(name);
             auto* ec = em.found ? component(em.found->info.component) : nullptr;
             auto* mate = ec ? component_connection(*ec) : nullptr;
-            // research: without a count the group is filled; a range takes its upper end
-            unsigned left = e.attribute("exact").as_uint(e.attribute("max").as_uint(~0u));
+            // without a count it is one (5abd40 presets 1 to 1 before the entry is read); a range takes its upper end
+            unsigned left = e.attribute("exact").as_uint(e.attribute("max").as_uint(1));
             for (auto& s : c.connections) {
                 if (!left || !mate) break;
                 const auto groups = words(s.node.attribute("group").as_string());

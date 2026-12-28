@@ -396,7 +396,10 @@ std::vector<std::uint8_t> jcs_for(std::span<const std::uint8_t> file, int game_v
     if (!layout) throw Error("collision shape: not a file of 8.00 or 9.00");
     const bool now = layout >= 900, want = game_version >= 900;
     if (now == want) return {file.begin(), file.end()};
-    return *relayout(file, now, want);
+    // (a tree whose words overlap reads as it is, but no longer once one of them is changed)
+    auto out = relayout(file, now, want);
+    if (!out) throw Error("collision shape: a damaged tree");
+    return std::move(*out);
 }
 
 JcsInfo read_trusted_jcs(std::span<const std::uint8_t> any) {

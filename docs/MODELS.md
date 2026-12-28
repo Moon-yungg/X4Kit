@@ -254,8 +254,8 @@ The numbers are the game's, from `libraries/parameters.xml` `<playerfirstperson>
 | steps | slope up to 60 degrees; 0.41 m is `maxclimb` of `<navmesh>` |
 | turning | 7 rad/s sideways, 5 up and down |
 
-Guesses: `width` is the radius, `eyeoffset` counts from the top of the head, and the turning values are upper limits (how far a mouse
-turns is a setting of the player's). Space jumps, C crouches. Walking is X4Kit's own on what is drawn, not the game's (which has collision
+**Code** (`60ee00`, `d82870`, `d7f1e0`): `width` is the radius of a capsule, `eyeoffset` counts from the top of the head, also when crouched,
+and the turning values limit the rate (in one mode the raw movement of the mouse comes on top, without a limit). Space jumps, C crouches. Walking is X4Kit's own on what is drawn, not the game's (which has collision
 meshes of its own).
 
 Doors open (`x4::ModelDoor`, `model <macro> --doors` lists them; `frontend/src/doors.ts`). **Data**: a door is a part with a track in its
@@ -270,7 +270,9 @@ ships are `interiors_arg_airlock_01_body`) or of another part of its connection 
 | `doors_opening` | - | by itself (cabins of lifts) |
 | `cockpit_opening`, `dockingbay_opening` | - | with E: cockpit doors, canopies, ramps, hatches. The game opens them by itself; when, was not read |
 
-Guesses: how near is measured from the box of the shut door, and shutting is opening backwards. Shut doors are walls, open ones none, but a
+**Code**: how near is measured from the box of the parts tagged `trigger_nearby` or `trigger_interact`, 2 m sideways and 0.25 m in height by
+default (`739f50`); shutting is a track of its own, `deactivating` (`73ab00`). The view plays the opening backwards instead: the same within
+5 % for 124 of 141 tracks, plainly different for the bridge of the L terraformer, the Teladi manager's office and the coffee machine. Shut doors are walls, open ones none, but a
 ramp let down is ground. Behind many doors is nothing to walk on: the game puts rooms there while it runs.
 
 ### How the game lights rooms

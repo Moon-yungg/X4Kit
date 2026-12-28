@@ -133,22 +133,30 @@ std::vector<Field> property_place() {
     return {{.key = "sector", .label = L("Sector"), .type = FieldType::Ref, .path = "location/@sector", .ref = "sector", .optional = true},
             coordinate("x", L("East"), "location/position/@x"),
             coordinate("y", L("Height"), "location/position/@y"),
-            coordinate("z", L("North"), "location/position/@z")};
+            coordinate("z", L("North"), "location/position/@z"),
+            angle("yaw", L("Heading"), "location/rotation/@yaw")};
 }
 
 Field modification(const char* key, const char* label, const char* path, const char* kind) {
     return {.key = key, .label = label, .type = FieldType::Ref, .path = path, .ref = kind, .optional = true};
 }
 
-// who flies a ship of the start, the player's own or a further one: the same element in both (gamestartperson)
-std::vector<Field> pilot_fields(const std::string& at) {
+// what a ship or a station of the start has in its storage
+Field cargo(const char* path) {
+    return {.key = "cargo", .label = L("Cargo"), .type = FieldType::Rows, .path = path, .help = L("What it has in its storage from the start."),
+            .columns = {ware_ref("ware", L("Ware"), "ware"), {.key = "amount", .label = L("Amount"), .type = FieldType::Integer, .path = "@amount", .fallback = "1", .min = 0}}};
+}
+
+// who flies a ship of the start, the player's own or a further one, or runs a station: the same element everywhere (gamestartperson)
+std::vector<Field> pilot_fields(const std::string& at, bool manager = false) {
     auto skill = [&](const char* key, const char* label, const char* type) {
         return Field{.key = key, .label = label, .type = FieldType::Integer, .path = at + "skills/skill[@type='" + type + "']/@value",
                      .help = L("From 0 to 15; three make a star."), .fallback = "0", .min = 0, .max = 15, .bar = true};
     };
-    return {{.key = "pilot_race", .label = L("Race of the pilot"), .type = FieldType::Ref, .path = at + "@race", .ref = "race",
-             .help = L("Who flies the ship when the player does not."), .optional = true},
-            {.key = "pilot_name", .label = L("Name of the pilot"), .type = FieldType::Name, .path = at + "@name", .optional = true},
+    return {{.key = manager ? "manager_race" : "pilot_race", .label = manager ? L("Race of the manager") : L("Race of the pilot"), .type = FieldType::Ref, .path = at + "@race",
+             .ref = "race", .help = manager ? "" : L("Who flies the ship when the player does not."), .optional = true},
+            {.key = manager ? "manager_name" : "pilot_name", .label = manager ? L("Name of the manager") : L("Name of the pilot"), .type = FieldType::Name, .path = at + "@name",
+             .optional = true},
             skill("skill_piloting", L("Piloting"), "piloting"),
             skill("skill_morale", L("Morale"), "morale"),
             skill("skill_management", L("Management"), "management"),
@@ -334,6 +342,7 @@ void add_gamestart_kinds(std::vector<EntityKind>& kinds) {
     ship.fields.push_back({.key = "people", .label = L("Crew template"), .type = FieldType::Ref, .path = "player/ship/people/@people", .ref = "people",
                            .help = L("Who the crew is made of: their people, trade and experience. With it, the numbers of the crew above do not count."), .optional = true});
     ship.fields.push_back(crew_fill("player/ship/people/@fillpercent"));
+    ship.fields.push_back(cargo("player/ship/cargo/ware"));
     Field ships{.key = "property_ships", .label = L("Further ships"), .type = FieldType::Rows, .path = "player/property/ship",
                 .help = L("Ships the player owns from the start."),
                 .columns = {{.key = "id", .label = L("Id"), .path = "@id"}, macro_ref("ship", L("Ship"), "ship"),
@@ -349,6 +358,7 @@ void add_gamestart_kinds(std::vector<EntityKind>& kinds) {
     ships.columns.push_back({.key = "people", .label = L("Crew template"), .type = FieldType::Ref, .path = "people/@people", .ref = "people", .optional = true});
     ships.columns.push_back(crew_fill("people/@fillpercent"));
     for (auto& f : pilot_fields("pilot/")) ships.columns.push_back(std::move(f));
+    ships.columns.push_back(cargo("cargo/ware"));
     Field stations{.key = "property_stations", .label = L("Own stations"), .type = FieldType::Rows, .path = "player/property/station",
                    .help = L("Stations the player owns from the start, built by one of the game's plans."),
                    .columns = {{.key = "id", .label = L("Id"), .path = "@id"},
@@ -356,6 +366,8 @@ void add_gamestart_kinds(std::vector<EntityKind>& kinds) {
                                {.key = "macro", .label = L("Kind of station"), .path = "@macro"},
                                {.key = "plan", .label = L("Station plan"), .type = FieldType::Ref, .path = "construction/@ref", .ref = "stationplan"}}};
     for (auto& f : property_place()) stations.columns.push_back(std::move(f));
+    for (auto& f : pilot_fields("manager/", true)) stations.columns.push_back(std::move(f));
+    stations.columns.push_back(cargo("cargo/ware"));
     start.sections = {
         {"general", L("In the New Game menu"), "", {
             {.key = "name", .label = L("Name"), .type = FieldType::Name, .path = "@name"},
@@ -440,6 +452,11 @@ void add_gamestart_kinds(std::vector<EntityKind>& kinds) {
             {.key = "knownspace", .label = L("Known sectors"), .type = FieldType::Rows, .path = "player/knownspace/space",
              .help = L("Sectors the player's map shows from the start, besides what the game's scripts uncover."),
              .columns = {ware_ref("sector", L("Sector"), "sector", "@sector")}},
+        }},
+        {"knownfactions", L("Known factions"), "warechips", {
+            {.key = "knownfactions", .label = L("Known factions"), .type = FieldType::Rows, .path = "player/knownfactions/faction",
+             .help = L("Factions the player knows from the start."),
+             .columns = {ware_ref("faction", L("Faction"), "faction", "@faction")}},
         }},
         {"relations", L("Relations"), "startrelations", {
             {.key = "relations", .label = L("Relations"), .type = FieldType::Rows, .path = "universe/factions/relations/relation",

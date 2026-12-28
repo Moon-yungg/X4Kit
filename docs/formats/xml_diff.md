@@ -139,6 +139,9 @@ as the game sees it, let X4Kit write the `<diff>`.
   `pos="after"` its preceding sibling, or `pos="before"` the following one when that selector has fewer positions
   (`pos="prepend"` when first). A changed key attribute is a new entity (remove + add), not an attribute replace.
   Unkeyed elements are matched by content, so a changed `set_value` is a remove + add as well.
+- `DiffOptions::front_first` (on for `libraries/icons.xml`, with `append_new`): new entries before every other entry of an
+  unordered list are one `add pos="prepend"`; there the first entry of a name counts, so a picture has to stand before
+  the pattern (`ship_*`) that covers its name.
 - `DiffOptions::pair_in_place` (default off; on for `md/` files the editor and the entity/mission commands write):
   unkeyed elements that differ in values only stay the same element. A list whose elements kept number, order and shape
   pairs by position, else each run between two matched neighbours does; a key that turns up elsewhere on the other side

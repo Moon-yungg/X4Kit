@@ -148,7 +148,7 @@ value. Nothing below the root is merged, so camerasettings then has two `<follow
 - **No longer subscribed**, `sync` on: the item is switched off in the player's content.xml; its files stay.
 - **Dependencies.** The game does not subscribe to a missing `<dependency id="ws_M">`. It makes a folder `extensions\ws_M` whose
   content.xml holds only id, name and `error="6"`, so that the menu can show what is missing. Not for one marked `personal`;
-  whether `optional` matters was not seen.
+  `optional` does not matter: only id, name, `personal` and version are read there (`14ab40`).
 - **Folder names.** An item is unpacked to `extensions\ws_<item>` (`ws_<item>_1` ... when that is taken) and then renamed to the
   author's folder. A name that starts with `ego_` is refused. When the folder is taken by something local, by an item with
   `sync` off or by another subscribed item, that one is left alone, and the new one stays in `ws_<item>` with `error="7"` and

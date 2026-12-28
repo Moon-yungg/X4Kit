@@ -76,6 +76,10 @@ static void add_loot(std::vector<EntityKind>& kinds) {
         {.key = "drops", .label = L("What can be left behind"), .type = FieldType::Rows, .path = "drop", .repeats = true,  // (three crystals, each with a chance of its own)
          .columns = {{.key = "macro", .label = L("Container"), .type = FieldType::Ref, .path = "@macro", .ref = "container"},
                      {.key = "basket", .label = L("Contents"), .type = FieldType::Ref, .path = "collectable/wares/@ref", .ref = "lootbasket", .optional = true},
+                     {.key = "ware", .label = L("Ware inside"), .type = FieldType::Ref, .path = "collectable/wares/ware/@ware", .ref = "item", .help = L("One ware instead of drawn contents."), .optional = true},
+                     {.key = "ware_min", .label = L("Pieces, at least"), .type = FieldType::Integer, .path = "collectable/wares/ware/@min", .min = 0},
+                     {.key = "ware_max", .label = L("Pieces, at most"), .type = FieldType::Integer, .path = "collectable/wares/ware/@max", .min = 1},
+                     {.key = "ware_amount", .label = L("Pieces, exactly"), .type = FieldType::Integer, .path = "collectable/wares/ware/@amount", .min = 1},
                      {.key = "ammo", .label = L("Ammunition"), .type = FieldType::Ref, .path = "collectable/ammo/@macro", .ref = "supply", .ref_by = "component/@ref", .help = L("Missiles or mines instead of wares."), .optional = true},
                      {.key = "chance", .label = L("Chance"), .type = FieldType::Number, .path = "@chance", .unit = "%", .fallback = "100", .min = 0, .max = 100},
                      {.key = "min", .label = L("At least"), .type = FieldType::Integer, .path = "@min", .fallback = "1", .min = 0},
@@ -201,6 +205,7 @@ static void add_crews(std::vector<EntityKind>& kinds) {
     people.name = "";
     people.sections = {
         {"general", L("General"), "", {
+            {.key = "name", .label = L("Name"), .type = FieldType::Name, .path = "@name"},
             {.key = "fill_min", .label = L("Filled, at least"), .type = FieldType::Number, .path = "fillpercent/@min", .unit = "%", .min = 0, .max = 100, .bar = true},
             {.key = "fill_max", .label = L("Filled, at most"), .type = FieldType::Number, .path = "fillpercent/@max", .unit = "%", .min = 0, .max = 100, .bar = true},
             {.key = "fill", .label = L("Filled exactly"), .type = FieldType::Number, .path = "fillpercent/@exact", .unit = "%", .min = 0, .max = 100, .bar = true},

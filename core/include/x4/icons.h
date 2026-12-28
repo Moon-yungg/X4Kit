@@ -50,7 +50,7 @@ public:
 private:
     std::vector<IconEntry> entries_;
     std::unordered_map<std::string, std::size_t> exact_;  // lower-cased name -> entry
-    std::vector<std::size_t> patterns_;                   // longest first
+    std::vector<std::size_t> patterns_;                   // in the order of the file
     std::function<bool(const std::string&)> exists_;
 };
 

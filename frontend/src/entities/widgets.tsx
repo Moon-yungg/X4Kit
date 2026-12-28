@@ -229,6 +229,8 @@ function RecipesWidget({ section, value, onChange }: WidgetProps) {
               <div>
                 {columns.amount && <FieldRow field={columns.amount} value={r.amount ?? { text: "" }} dirty={false} onChange={(v) => update(i, { amount: v })} />}
                 {columns.time && <FieldRow field={columns.time} value={r.time ?? { text: "" }} dirty={false} onChange={(v) => update(i, { time: v })} />}
+                {columns.workforce && <FieldRow field={columns.workforce} value={r.workforce ?? { text: "" }} dirty={false} onChange={(v) => update(i, { workforce: v })} />}
+                {columns.tags && <FieldRow field={columns.tags} value={r.tags ?? { text: "" }} dirty={false} onChange={(v) => update(i, { tags: v })} />}
               </div>
             </div>
             {adding === i && (

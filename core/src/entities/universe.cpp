@@ -132,6 +132,7 @@ void add_universe_kinds(std::vector<EntityKind>& kinds) {
             {.key = "factionlogic", .label = L("Factions fight over it"), .type = FieldType::Bool, .path = "properties/area/@factionlogic", .fallback = "true"},
             {.key = "own_jobs", .label = L("Only its own NPC ships"), .type = FieldType::Bool, .path = "properties/area/@extensionexclusivejobs",
              .help = L("Only jobs of the mod or DLC the sector comes from send ships here."), .fallback = "false"},
+            {.key = "access", .label = L("Licence to enter"), .type = FieldType::Choice, .path = "properties/access/@licence", .choices = {{"", L("none")}}, .found_in = kLicencesIn},
         }},
         {"worlds", L("Workers from planets"), "rows", {
             {.key = "worlds", .label = L("Workers from planets"), .type = FieldType::Rows, .path = "properties/worlds/world",
@@ -151,9 +152,16 @@ void add_universe_kinds(std::vector<EntityKind>& kinds) {
         const std::string image = d.child("properties").child("identification").attribute("image").value();
         return image == "enc_TODO" ? std::string() : image;
     };
+    // what the encyclopedia says about a system: ready texts of the game, any other can be written there as well
+    const auto word = [](const char* key, const char* label) {
+        const std::string at = "@" + std::string(key);
+        return Field{.key = key, .label = label, .type = FieldType::Choice, .path = at, .found_in = "libraries/mapdefaults.xml|/defaults/dataset/properties/system//planet/" + at};
+    };
     cluster.sections = {
         {"general", L("General"), "", {name, description,
             {.key = "music", .label = L("Music"), .type = FieldType::Ref, .path = "properties/sounds/music/@ref", .ref = "music", .optional = true},
+            {.key = "sun", .label = L("Sun"), .type = FieldType::Choice, .path = "properties/system/suns/sun/@class", .found_in = "libraries/mapdefaults.xml|//suns/sun/@class"},
+            {.key = "environment", .label = L("Surroundings"), .type = FieldType::Choice, .path = "properties/system/space/@environment", .found_in = "libraries/mapdefaults.xml|//system/space/@environment"},
         }},
         {"area", L("Conditions of all its sectors"), "", {
             sunlight(L("For each sector without a value of its own: how much energy solar power plants make; 100 % is normal.")),
@@ -164,6 +172,7 @@ void add_universe_kinds(std::vector<EntityKind>& kinds) {
             {.key = "planets", .label = L("Planets"), .type = FieldType::Rows, .path = "properties/system/planets/planet",
              .columns = {{.key = "name", .label = L("Name"), .type = FieldType::Name, .path = "@name"},
                          {.key = "part", .label = L("Internal name"), .path = "@part", .help = L("By this name a sector says that the planet is its own.")},
+                         word("class", L("Kind")), word("geology", L("Surface")), word("atmosphere", L("Atmosphere")), word("settlements", L("Settlements")),
                          {.key = "maxpopulation", .label = L("Population"), .type = FieldType::Integer, .path = "@maxpopulation", .min = 0}}},
         }},
     };

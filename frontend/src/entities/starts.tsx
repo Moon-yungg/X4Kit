@@ -394,7 +394,7 @@ export function ShipWidget(p: WidgetProps) {
           </div>
           <div>
             {has("ship_name") && <Plain p={p} field="ship_name" />}
-            {["software", "supplies", "drones"].map((key) => (
+            {["software", "supplies", "drones", "cargo"].filter(has).map((key) => (
               <div key={key} className={cx("form-row", !readonly && p.game(key) && !sameValue(value(key), p.game(key)) && "form-row-changed", p.dirty(key) && "form-row-dirty")} data-field={key}>
                 <FieldLabel field={fieldOf(p, key)} />
                 <div className="form-control">
@@ -428,7 +428,7 @@ const RemoveButton = ({ name, onClick }: { name: string; onClick: () => void }) 
 );
 
 // each row a chip: the thing (first column) and, where the list has one, its amount
-function WareChips({ section, value, onChange, readonly }: WidgetProps & { readonly?: boolean }) {
+export function WareChips({ section, value, onChange, readonly }: WidgetProps & { readonly?: boolean }) {
   const field = section.fields[0];
   const [first, amount] = field.columns as [Field, Field | undefined];
   const [adding, setAdding] = useState(false);

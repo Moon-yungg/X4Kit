@@ -75,6 +75,8 @@ Section ware_recipes_section() {
         {.key = "ingredients", .label = L("Ingredients"), .type = FieldType::Rows, .path = "primary/ware",
          .columns = {{.key = "ware", .label = L("Ware"), .type = FieldType::Ref, .path = "@ware", .ref = "ware"},
                      {.key = "amount", .label = L("Amount"), .type = FieldType::Integer, .path = "@amount", .min = 0}}},
+        {.key = "workforce", .label = L("Extra output with a full workforce"), .type = FieldType::Number, .path = "effects/effect[@type='work']/@product", .fallback = "0", .min = 0, .percent = true},
+        {.key = "tags", .label = L("Tags"), .type = FieldType::Tags, .path = "@tags"},
     };
     s.fields = {f};
     return s;
@@ -136,7 +138,9 @@ void add_economy_kinds(std::vector<EntityKind>& kinds) {
     item.accept = [](const pugi::xml_node& w) { return ware_is(w, {"inventory"}); };
     std::erase_if(item.sections[0].fields, [](auto& f) { return f.key == "transport"; });
     for (auto& s : item.sections)
-        if (s.id == "recipes") s.fields[0].columns.back().columns[0].ref = "item";  // items are crafted from items
+        if (s.id == "recipes")
+            for (auto& c : s.fields[0].columns)
+                if (c.key == "ingredients") c.columns[0].ref = "item";  // items are crafted from items
     item.compare = {"volume", "price_min", "price_average", "price_max"};
     kinds.push_back(item);
 

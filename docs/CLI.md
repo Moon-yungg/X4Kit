@@ -56,7 +56,7 @@ Wares, ships, factions ... as forms ([ENTITIES.md](ENTITIES.md)). `--lang N` nam
 | Command | |
 | --- | --- |
 | `entity --kinds` | the kinds and their fields: key, label, type (with its limits, `percent`: 1 in the file is 100 %, `bar`: with a slider), path and what the game does with it; a list's columns as `list/column` |
-| `entity --coverage [<kind>] [--all]` | which attributes of the game's rows and macros no form field reaches, by how many rows have one |
+| `entity --coverage [<kind>] [--all]` | which attributes of the game's rows and macros, and of its schemas (0 rows: used nowhere), no form field reaches |
 | `entity --audit [<kind>] [--sample <n>] [--all]` | (a line names six examples; `--all` names every one, uncut) does each field fit what the game, its DLCs and the mods have in it: values outside its limits or its list, names that lead nowhere, text in a number field, and pages that would change something although nobody edited them. `--sample` looks at that many of each kind |
 | `entity <kind> [--find <text>]` | every entity: id, name, group; `*` changed, `+` added by the project |
 | `entity <kind> --table [<field>,...] [--sort [-]<field>]` | all of a kind side by side, tab-separated: names for references, `""` for the usual fields, `-` sorts down; what has no value stands last |

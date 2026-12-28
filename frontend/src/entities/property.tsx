@@ -7,14 +7,14 @@ import { fail } from "../shell/documents";
 import { Button, cx, IconButton } from "../ui";
 import { EntityIcon } from "./EntityIcon";
 import { EntityPicker } from "./EntityPicker";
-import { FieldRow } from "./fields";
+import { FieldLabel, FieldRow } from "./fields";
 import { sameValue, textValue, type Field, type Row, type Value } from "./model";
-import { equipmentFor, ShipWidget } from "./starts";
+import { equipmentFor, ShipWidget, WareChips } from "./starts";
 import type { WidgetProps } from "./widgets";
 
 const empty: Value = { text: "" };
-const place = ["sector", "x", "y", "z"];
-const pilot = ["pilot_race", "pilot_name", "skill_piloting", "skill_morale", "skill_management", "skill_engineering", "skill_boarding"];
+const place = ["sector", "x", "y", "z", "yaw"];
+const skills = ["skill_piloting", "skill_morale", "skill_management", "skill_engineering", "skill_boarding"];
 
 // the sector the start itself is in: where a new ship is likely wanted
 function homeSector(value: WidgetProps["value"]): Value {
@@ -50,6 +50,16 @@ function Card({ title, icon, changed, open, onToggle, onRemove, children }: { ti
         <IconButton icon={Glyph.Delete} label={t("Remove %1", title)} onClick={onRemove} />
       </div>
       {open && children}
+    </div>
+  );
+}
+
+// who flies the ship or runs the station
+function Person({ title, keys, column, row, onChange }: { title: string; keys: string[]; column: (key: string) => Field; row: Row; onChange: (cells: Record<string, Value>) => void }) {
+  return (
+    <div className="property-fields">
+      <div className="start-slot-title">{title}</div>
+      {[...keys, ...skills].map((k) => <FieldRow key={k} field={column(k)} value={row[k] ?? empty} dirty={false} onChange={(v) => onChange({ [k]: v })} />)}
     </div>
   );
 }
@@ -98,10 +108,7 @@ export function PropertyShips(p: WidgetProps) {
             </div>
             <ShipWidget {...p} section={{ ...p.section, fields: field.columns! }} value={(k) => r[k] ?? empty} game={() => undefined} dirty={() => false}
               onChange={(k, v) => change(i, { [k]: v })} onChanges={(cells) => change(i, cells)} />
-            <div className="property-fields">
-              <div className="start-slot-title">{t("Pilot of the ship")}</div>
-              {pilot.map((k) => <FieldRow key={k} field={column(k)} value={r[k] ?? empty} dirty={false} onChange={(v) => change(i, { [k]: v })} />)}
-            </div>
+            <Person title={t("Pilot of the ship")} keys={["pilot_race", "pilot_name"]} column={column} row={r} onChange={(cells) => change(i, cells)} />
           </Card>
         );
       })}
@@ -129,6 +136,11 @@ export function PropertyStations(p: WidgetProps) {
               {["name", "plan", ...place].map((k) => (
                 <FieldRow key={k} field={column(k)} value={r[k] ?? empty} dirty={false} onChange={(v) => change(i, { [k]: cell(column(k), v) })} />
               ))}
+            </div>
+            <Person title={t("Manager of the station")} keys={["manager_race", "manager_name"]} column={column} row={r} onChange={(cells) => change(i, cells)} />
+            <div className="form-row" data-field="cargo">
+              <FieldLabel field={column("cargo")} />
+              <div className="form-control"><WareChips {...p} section={{ ...p.section, fields: [column("cargo")] }} value={(k) => r[k] ?? empty} onChange={(k, v) => change(i, { [k]: v })} /></div>
             </div>
           </Card>
         );

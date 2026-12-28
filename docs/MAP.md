@@ -175,7 +175,8 @@ what was moved, added and taken out, so that what came into the sector meanwhile
 - **Stations** with a place in `god.xml`, the game's too. A new one is a copy of the game's first with the same faction and design tag, in a `location` of class sector, with `matchextension="false"` where the
   sector is not the mod's. Stations without a position are only counted: the game finds a place for them.
 
-`god.xml` is read when a new game begins. Whether a saved game takes over a moved gate is not known; the page says to look at it in a new game.
+`god.xml` is read when a new game begins. A saved game very likely takes over a moved gate (**data**: one save holds no place for any of its 322
+gates, only that it is the default one); it was not watched; the page says to look at it in a new game.
 
 ### What a field holds
 

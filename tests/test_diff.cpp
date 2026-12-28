@@ -271,3 +271,14 @@ TEST(diff_ignores_text_beside_elements) {
     auto r2 = diff("<m><t>x</t></m>", "<m><t>y<i/></t></m>");  // text that becomes container text is dropped
     CHECK_EQ(r2.ops, std::size_t(2));
 }
+
+TEST(diff_front_first_puts_leading_entries_in_front) {
+    x4::DiffOptions o;
+    o.append_new = o.front_first = true;
+    o.unordered_lists = {"/icons/icon"};
+    auto r = diff("<icons><icon name='ship_*'/><icon name='b'/></icons>",
+                  "<icons><icon name='n1'/><icon name='n2'/><icon name='ship_*'/><icon name='m'/><icon name='b'/></icons>", o);
+    CHECK_EQ(ops(r), std::string("add /icons pos=prepend\nadd /icons\n"));
+    o.front_first = false;
+    CHECK_EQ(ops(diff("<icons><icon name='a'/></icons>", "<icons><icon name='n'/><icon name='a'/></icons>", o)), std::string("add /icons\n"));
+}

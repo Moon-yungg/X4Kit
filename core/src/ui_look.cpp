@@ -205,8 +205,11 @@ UiPictureFiles replace_picture(const EntityStore& store, std::string_view name, 
     out.bytes = interface_texture(fitted(picture, width, height));
     auto& icons = editable_document(out.documents, documents_of(store), kIcons);
     auto row = icon_row(icons, target);
+    // behind a pattern that covers the name ("ship_*") the game would pass it over: it goes to the front
+    const bool covered = shown.entry && shown.entry->wildcard;
+    if (covered && row) row.parent().remove_child(row), row = {};
     if (!row) {
-        row = icons.document_element().append_child("icon");
+        row = covered ? icons.document_element().prepend_child("icon") : icons.document_element().append_child("icon");
         row.append_attribute("name") = target.c_str();
         row.append_attribute("texture") = "";
         row.append_attribute("height") = shown.entry && shown.entry->height ? shown.entry->height : height;

@@ -46,6 +46,7 @@ void add_faction_kinds(std::vector<EntityKind>& kinds) {
             {.key = "behaviourset", .label = L("Flight behaviour"), .type = FieldType::Choice, .path = "@behaviourset",
              .choices = {{"default", L("Usual")}, {"khaak", L("Kha'ak")}, {"xenon", L("Xenon")}}},
             {.key = "active", .label = L("Active from the start"), .type = FieldType::Bool, .path = "@active", .fallback = "true"},
+            {.key = "known", .label = L("Known from the start"), .type = FieldType::Bool, .path = "@known", .fallback = "true"},
             {.key = "relations_locked", .label = L("Relations never change"), .type = FieldType::Bool, .path = "relations/@locked"},
             {.key = "money", .label = L("Money"), .type = FieldType::Integer, .path = "account/@amount", .unit = L("Cr"),
              .help = L("What it has at the start of a game. Empty: it never has to count its money."), .min = 0},
@@ -84,7 +85,8 @@ void add_faction_kinds(std::vector<EntityKind>& kinds) {
                          {.key = "description", .label = L("Description"), .type = FieldType::Name, .path = "@description",
                           .help = L("What players read about the licence.")},
                          {.key = "precursor", .label = L("Needs before it"), .type = FieldType::Choice, .path = "@precursor", .help = L("The licence one must have to get this one."),
-                          .choices = licences({"ceremony"}), .found_in = kLicencesIn}}},
+                          .choices = licences({"ceremony"}), .found_in = kLicencesIn},
+                         {.key = "scan", .label = L("Scanning allowed up to level"), .type = FieldType::Integer, .path = "@maxlegalscan", .min = 0}}},
         }},
     };
     faction.compare = {"shortname", "prefixname", "race", "police"};

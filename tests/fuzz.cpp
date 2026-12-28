@@ -3,11 +3,14 @@
 // allocation or a run of seconds (CLAUDE.md). Deterministic: --seed N reproduces a run; a crashing input is written
 // to x4kit-fuzz-crash.bin beside the working folder before the process dies.
 //
-//   x4kit-fuzz [--seconds 10] [--seed 1] [--game <folder>] [--synthetic]
+//   x4kit-fuzz [--seconds 10] [--seed 1] [--game <folder>] [--synthetic] [--keep]
+//   --keep: every input goes to x4kit-fuzz-last.bin (its parser: .txt) before it is tried, for a death no handler sees (0xC0000409)
+//   --input <parser> <file>: that one input alone
 //   without a game (or with --synthetic) only the built-in seeds are used (ctest runs that for a few seconds)
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -49,7 +52,6 @@
 #include <windows.h>
 #include <psapi.h>
 #else
-#include <csignal>
 #include <sys/resource.h>
 #endif
 
@@ -69,18 +71,19 @@ const Bytes* g_current = nullptr;
 const char* g_target = "";
 
 #ifdef _WIN32
-LONG WINAPI on_crash(EXCEPTION_POINTERS* e) {
+[[noreturn]] void died(unsigned long code) {
     std::FILE* f = nullptr;
     if (fopen_s(&f, "x4kit-fuzz-crash.bin", "wb") == 0 && f) {
         if (g_current && !g_current->empty()) std::fwrite(g_current->data(), 1, g_current->size(), f);
         std::fclose(f);
     }
     std::fprintf(stderr, "CRASH 0x%08lx in %s (%zu bytes): input saved to x4kit-fuzz-crash.bin\n",
-                 e->ExceptionRecord->ExceptionCode, g_target, g_current ? g_current->size() : 0);
+                 code, g_target, g_current ? g_current->size() : 0);
     std::fflush(stderr);
     TerminateProcess(GetCurrentProcess(), 3);
-    return EXCEPTION_EXECUTE_HANDLER;
+    std::abort();
 }
+LONG WINAPI on_crash(EXCEPTION_POINTERS* e) { died(e->ExceptionRecord->ExceptionCode); }
 
 std::size_t peak_memory() {
     PROCESS_MEMORY_COUNTERS c{};
@@ -384,17 +387,23 @@ void game_seeds(std::vector<Target>& t, const x4::GameFs& fs, std::mt19937_64& r
 int main(int argc, char** argv) {
     double seconds = 10;
     std::uint64_t seed = 1;
-    bool synthetic = false;
+    bool synthetic = false, keep = false;
+    std::string only, input_file;
     x4::GameFsOptions options;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--synthetic") synthetic = true;
+        else if (a == "--keep") keep = true;
+        else if (i + 2 < argc && a == "--input") only = argv[++i], input_file = argv[++i];
         else if (i + 1 < argc && a == "--seconds") seconds = std::atof(argv[++i]);
         else if (i + 1 < argc && a == "--seed") seed = std::strtoull(argv[++i], nullptr, 10);
         else if (i + 1 < argc && a == "--game") options.game = x4::utf8_path(argv[++i]);
     }
 #ifdef _WIN32
     SetUnhandledExceptionFilter(on_crash);
+    // abort() and the runtime's own checks end the process past that filter (0xC0000409)
+    std::signal(SIGABRT, [](int) { died(SIGABRT); });
+    _set_invalid_parameter_handler([](const wchar_t*, const wchar_t*, const wchar_t*, unsigned, std::uintptr_t) { died(STATUS_INVALID_PARAMETER); });
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
 #else
     for (int s : {SIGSEGV, SIGABRT, SIGFPE, SIGBUS, SIGILL}) std::signal(s, on_crash);
@@ -575,6 +584,18 @@ int main(int argc, char** argv) {
                            x4::compare_versions(s, s, {});
                        }});
 
+    if (!only.empty()) {
+        std::ifstream f(x4::utf8_path(input_file), std::ios::binary);
+        const Bytes b((std::istreambuf_iterator<char>(f)), {});
+        for (auto& t : targets)
+            if (only == t.name) try {
+                    t.run(b);
+                    std::cout << only << ": read\n";
+                } catch (const x4::Error& e) {
+                    std::cout << only << ": rejected: " << e.what() << "\n";
+                }
+        return 0;
+    }
     synthetic_seeds(targets);
     {
         const float places[] = {0, 0, 0, 0, 0, 9, 9, 0, 9, 9, 3, 0, 9, 1, 20, 2, 0, 5};
@@ -603,6 +624,11 @@ int main(int argc, char** argv) {
             Bytes input = mutate(t.seeds[rng() % t.seeds.size()], rng);
             g_current = &input;
             g_target = t.name;
+            if (keep) {
+                std::ofstream f("x4kit-fuzz-last.bin", std::ios::binary);
+                f.write(reinterpret_cast<const char*>(input.data()), static_cast<std::streamsize>(input.size()));
+                std::ofstream("x4kit-fuzz-last.txt") << t.name << "\n";
+            }
             auto start = std::chrono::steady_clock::now();
             ++t.runs;
             ++total;

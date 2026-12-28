@@ -9,19 +9,21 @@ Game 8.00 (version.dat 800), the 7 Egosoft DLCs active, 2026-12-21, `x4kit-cli m
 - Header, buffer descriptors, vertex elements, zlib buffers, material ranges: **offline**. All 63 146 `.xmf` files
   the game has parse, decompress (126 292 buffers, Adler-32 checked) and triangulate: 415 million vertices,
   337 million triangles, 6.75 GB read; no error, no note (no size that disagrees, no trailing byte).
-- Normals and tangents as signed bytes in a D3DCOLOR (x = byte 2, y = byte 1, z = byte 0): **research, strong**. The
+- Normals and tangents as signed bytes in a D3DCOLOR (x = byte 2, y = byte 1, z = byte 0): **code** (`104bfe0` maps D3DCOLOR to B8G8R8A8_UNORM; the shader does v * 2 - 1). The
   Argon fighter canopy's normals are unit length within 0.35 % on average this way; with that order 7482 of 7482
   triangles agree with their normals, reading x from byte 0 instead only 2192 (5290 disagree).
 - Left-handed (Direct3D) space, clockwise front faces, y up, z forward: **research, strong**. Mirrored (z negated) and
   written in file order, 99.9-100 % of faces wind counter-clockwise around their normals in every export checked
   (Argon fighter 70 744 of 70 774, Boron fighter, a character face, a muzzle flash, a debris hull); ships face +z.
-- Placement of parts (`model`): connection offsets composed parent * child, `v' = q v q* + p`: **research, strong**
+- Placement of parts (`model`): connection offsets composed parent * child, `v' = q v q* + p`: **code** (`d1fb0`)
   (below: the inverse rotation visibly scatters the Terran protein paste station's hub parts; the standard one does
   not). Part LOD files by name: **offline** for the ships tried (Argon fighter 42 of 42 parts, Boron fighter 79 of 79).
 - What is attached to a macro (`model`, "Connected macros" below): the macro's own connections: **offline**, all 1762
   on ship macros resolve. Joint placement by the `component`-tagged connection: **research, strong** (a room's window
-  lands in the window of its platform, a launch tube in its hull opening). Loadouts' slots and tags: **offline**; what
-  a group entry without a count means: **research**.
+  lands in the window of its platform, a launch tube in its hull opening). The game itself links the connection that the child
+  `<macro connection=...>` names (**code**, `a28650`, `a24c90`); that is the same one for 3643 attachments, and most others have equal
+  offsets. Where they differ, which one places the child is **open**: to be looked at in the game. Loadouts' slots and tags: **offline**; a
+  group entry without a count is one piece (**code**: `5abd40` presets 1 to 1 before the entry is read).
 - `culling_cw`, the byte after it, the "optimization" word, the bounding box: the game copies them from the file, and what builds the
   drawable mesh takes the primitive type and the two buffers' item counts, none of them (`fa5bb0`, `1033cb0`; **code**). The flags
   do not change the winding: a `culling_cw = 1` face mesh winds like the rest. The same goes for the smallest and largest value in
@@ -114,7 +116,7 @@ Types seen: FLOAT2, FLOAT3, D3DCOLOR, FLOAT16_2, FLOAT16_4; up to four TEXCOORD 
 file each.
 
 Decoding: FLOAT16 is IEEE half. D3DCOLOR normal/tangent: `c = byte / 127.5 - 1` per channel, x from byte 2, y from
-byte 1, z from byte 0, w (byte 3, the tangent's handedness) 0 or 255. UV v runs down (Direct3D).
+byte 1, z from byte 0, w (byte 3 of the NORMAL: the sign of the binormal, cross(N, T) * sign(w), in the game's `common_vert.glsl`) 0 or 255. UV v runs down (Direct3D).
 
 File names: a component's `<source geometry="...\ship_arg_s_fighter_01_data">` folder holds
 `<part>-lod<N>.xmf` (35 073 files), `<part>-collision[N].xmf` (28 072), plus `.jcs` collision hulls and an `.ani`
@@ -203,7 +205,7 @@ door and landing gears tried first were inconclusive (symmetric shapes).
 A loadout's `<macros>` entries name one slot (`path="../con_engine_01"`: the last segment is the ship component's
 connection). `<groups>` entries (`<turrets macro group="group_mid_top" exact="2"/>`) name the `group` attribute shared by
 several connections: they fill the group's free slots that offer every tag the item asks for, in file order, up to
-`exact` (or `max`); without a count all of them. Tag rule, evidence: the item's connection tags (less `component`)
+`exact` (or `max`); without a count one. Tag rule, evidence: the item's connection tags (less `component`)
 are contained in the slot's in 1724 of the 1728 single-slot entries; the 4 others are missile turrets on slots without
 the `missile` tag. `<virtualmacros>` (thrusters) name no connection: a ship's visible thrusters are its own parts.
 

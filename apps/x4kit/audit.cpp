@@ -152,10 +152,22 @@ struct Audit {
 };
 }  // namespace
 
+// the schema of a kind's file, where it says more than "libraries.xsd" (whose types are partly out of date); null: none
+static std::shared_ptr<const x4::Schema> schema_of(const x4::GameFs& game, const EntityKind& k, bool any = false) {
+    static const std::set<std::string> own = {"factions", "races", "colors", "gamestarts", "region_definitions", "regionyields"};
+    static const std::map<std::string, std::string> others = {{"drops", "drops"}, {"people", "people"}, {"sound_library", "sound_library"}, {"unlocks", "unlocks"},
+        {"voicesequences", "voicesequences"}, {"god", "libraries"}, {"jobs", "libraries"}, {"modules", "libraries"}, {"modulesets", "libraries"},
+        {"rooms", "libraries"}, {"ships", "libraries"}, {"wares", "libraries"}, {"waregroups", "libraries"}, {"baskets", "libraries"}, {"loadouts", "libraries"},
+        {"shipgroups", "libraries"}, {"constructionplans", "libraries"}, {"equipmentmods", "libraries"}, {"roles", "libraries"}, {"posts", "libraries"}};
+    if (!k.file.starts_with("libraries/")) return nullptr;
+    const std::string name = k.file.substr(10, k.file.size() - 14);
+    std::string file = own.contains(name) ? name : "";
+    if (const auto x = others.find(name); file.empty() && any && x != others.end()) file = x->second;
+    return file.empty() ? nullptr : x4::Schema::load(game, "libraries/" + file + ".xsd");
+}
+
 int cmd_audit(const CommandLine& a, const EntityStore& store, const x4::GameFs& game) {
     const std::size_t sample = a.has("sample") ? static_cast<std::size_t>(number_of(a.get("sample"), "--sample", 1, 1e6)) : 12;
-    const std::map<std::string, std::string> schemas = {{"libraries/factions.xml", "factions"}, {"libraries/races.xml", "races"}, {"libraries/colors.xml", "colors"},
-        {"libraries/gamestarts.xml", "gamestarts"}, {"libraries/region_definitions.xml", "region_definitions"}, {"libraries/regionyields.xml", "regionyields"}};
     std::size_t fields = 0, problems = 0;
     for (auto& k : x4::entity_kinds()) {
         if ((a.pos.size() > 1 && k.id != a.pos[1]) || (a.pos.size() < 2 && k.lookup)) continue;
@@ -171,8 +183,7 @@ int cmd_audit(const CommandLine& a, const EntityStore& store, const x4::GameFs& 
                         if (const auto v = e->values.find(f.key); v != e->values.end()) audit.value(f, f.key, v->second, ids[i]);
         }
         for (auto& s : k.sections) fields += s.fields.size();
-        if (const auto x = schemas.find(k.file); x != schemas.end()) {
-            const auto s = x4::Schema::load(game, "libraries/" + x->second + ".xsd");
+        if (const auto s = schema_of(game, k)) {
             for (auto& section : k.sections)
                 for (auto& f : section.fields)
                     if (!f.part) audit.schema(*s, names_of(k.rows), f, f.key);
@@ -185,5 +196,109 @@ int cmd_audit(const CommandLine& a, const EntityStore& store, const x4::GameFs& 
         }
     }
     std::cout << fields << " fields checked, " << problems << " findings\n";
+    return 0;
+}
+
+// What no form field reaches: attributes the game's own rows (and their macros) have, and those only its schema knows. The second sort
+// is what the game can do but uses nowhere, as the pilot of a further ship in a start.
+int cmd_coverage(const CommandLine& a, const EntityStore& store, const x4::GameFs& game) {
+    struct Reached {
+        std::set<std::string> paths, patterns;
+        std::vector<std::string> whole;  // rows without columns: everything below them
+        void add(const std::string& path) {
+            std::string out, inner;  // "crew[@role='x']/@exact" reaches crew/@exact and crew/@role
+            for (std::size_t i = 0, depth = 0; i < path.size(); ++i) {
+                const char c = path[i];
+                if (c == '[') { ++depth; continue; }
+                if (c == ']') { --depth; continue; }
+                if (!depth) { out += c; continue; }
+                if (c != '@') continue;
+                inner.clear();
+                while (i + 1 < path.size() && (std::isalnum(static_cast<unsigned char>(path[i + 1])) || path[i + 1] == '_')) inner += path[++i];
+                paths.insert(out + "/@" + inner);
+            }
+            if (const auto part = out.find('#'); part != std::string::npos) out.resize(part);
+            (out.find('*') == std::string::npos ? paths : patterns).insert(out);
+        }
+        // "bonus/*/@min": any one element for the star
+        static bool fits(std::string_view pattern, std::string_view path) {
+            for (;;) {
+                const auto a = pattern.substr(0, pattern.find('/')), b = path.substr(0, path.find('/'));
+                if (a != b && !(a == "*" && !b.starts_with('@'))) return false;
+                if (a.size() == pattern.size() || b.size() == path.size()) return a.size() == pattern.size() && b.size() == path.size();
+                pattern.remove_prefix(a.size() + 1), path.remove_prefix(b.size() + 1);
+            }
+        }
+        void add(const Field& f, const std::string& at) {
+            const std::string path = at.empty() ? f.path : f.path.empty() || f.path == "." ? at : at + "/" + f.path;
+            add(path);
+            if (f.type != FieldType::Rows) return;
+            for (auto& c : f.columns) add(c, path);
+            if (f.columns.empty()) whole.push_back(path);
+        }
+        bool has(const std::string& path) const {
+            return paths.contains(path) || std::any_of(whole.begin(), whole.end(), [&](auto& w) { return path.starts_with(w + "/"); }) ||
+                   std::any_of(patterns.begin(), patterns.end(), [&](auto& p) { return fits(p, path); });
+        }
+    };
+    struct Missing { int rows = 0; std::string note; };
+    const std::string only = a.pos.size() > 1 ? a.pos[1] : "";
+    for (auto& k : x4::entity_kinds()) {
+        if (only.empty() ? k.lookup : k.id != only) continue;
+        const auto doc = store.document(k.file);
+        if (!doc) continue;
+        std::map<int, Reached> reached;
+        for (auto& p : {"@" + k.id_attribute, k.name, k.description, k.group, k.macro_ref}) if (!p.empty()) reached[0].add(p);
+        if (!k.icon.empty()) reached[k.icon_part].add(k.icon);
+        for (auto& s : k.sections)
+            for (auto& f : s.fields) reached[f.part].add(f, "");
+        std::map<std::string, Missing> missing[2];
+        std::size_t rows = 0;
+        const std::function<void(const pugi::xml_node&, const std::string&, std::set<std::string>&)> walk = [&](auto& n, auto& at, auto& here) {
+            for (auto attr : n.attributes()) here.insert((at.empty() ? "" : at + "/") + "@" + attr.name());
+            for (auto c : n.children())
+                if (c.type() == pugi::node_element) walk(c, (at.empty() ? "" : at + "/") + c.name(), here);
+        };
+        auto count = [&](const pugi::xml_node& n, int part) {
+            std::set<std::string> here;
+            walk(n, "", here);
+            for (auto& path : here)
+                if (!reached[part].has(path) && !(part && (path == "@name" || path == "@class" || path.starts_with("component/")))) ++missing[part][path].rows;
+        };
+        for (auto x : doc->select_nodes(k.rows.c_str())) {
+            const auto row = x.node();
+            if (k.accept && !k.accept(row)) continue;
+            ++rows;
+            count(row, 0);
+            if (k.macro_ref.empty()) continue;
+            const auto e = store.read(k, row.attribute(k.id_attribute.c_str()).value(), x4::kEnglish);
+            if (!e || e->macro_path.empty()) continue;
+            if (const auto macro = store.document(e->macro_path)) count(macro->select_node("/macros/macro").node(), 1);
+        }
+        if (const auto schema = schema_of(game, k, true)) {
+            const std::function<void(std::vector<std::string>, const std::string&)> look = [&](auto element, auto& at) {
+                const auto e = schema->describe(element);
+                if (!e || element.size() > 9) return;
+                for (auto& x : e->attributes) {
+                    const std::string path = (at.empty() ? "" : at + "/") + "@" + x.name;
+                    if (x.name != "comment" && !reached[0].has(path)) missing[0][path].note = "\t" + x.type + "\t" + x.help;
+                }
+                for (auto& c : e->children) {
+                    if (std::find(element.begin(), element.end(), c.name) != element.end()) continue;  // (elements that hold themselves)
+                    auto next = element;
+                    next.push_back(c.name);
+                    look(std::move(next), (at.empty() ? "" : at + "/") + c.name);
+                }
+            };
+            look(names_of(k.rows), "");
+        }
+        std::cout << k.id << "\t" << rows << " rows\t" << missing[0].size() + missing[1].size() << " without a field\n";
+        for (int part : {0, 1}) {
+            std::vector<std::pair<std::string, Missing>> list(missing[part].begin(), missing[part].end());
+            std::stable_sort(list.begin(), list.end(), [](auto& x, auto& y) { return x.second.rows > y.second.rows; });
+            if (!a.has("all") && list.size() > 12) list.resize(12);
+            for (auto& [path, m] : list) std::cout << "    " << m.rows << "\t" << (part ? "macro: " : "") << path << m.note << "\n";
+        }
+    }
     return 0;
 }

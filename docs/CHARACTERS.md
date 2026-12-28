@@ -80,7 +80,7 @@ assets/characters/**.gz         the textures (formats/texture.md)
   harm: 410 of 455 macros with `<facemods>` name some of them, 18 only such. A shape that `<facemods>` sets stays as it is:
   emotions and speech skip it from then on (`12a4960`, `15cc190`; **code**).
 - `<bonemods>` scale bones ("Bip01 Head" by 0.9), evenly, in the rest pose of that one character (`12a4790`; **code**). Both
-  eyes get their rest position times (1 + x, 1 + y, 1 + z) (`37aac0`, `12a4870`; **code**); that these are the x, y, z of `<eyepositions>` is a **guess**.
+  eyes get their rest position times (1 + x, 1 + y, 1 + z) (`37aac0`, `12a4870`, read from `<eyepositions>` by `3758d0`; **code**).
 
 ## The way
 

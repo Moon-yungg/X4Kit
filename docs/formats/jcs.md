@@ -66,7 +66,8 @@ keeps its own. "Convert" in My mod and the check, or
 extension `jcs`, logs "Missing collision hull shape file: %s" / "Missing collision mesh shape file: %s", and has its own
 path that builds shapes from the collision mesh ("Error creating collision mesh shape for %s"). Two carriers of a released
 total conversion ship no `.jcs`. The order in 9.00 (**code**): both `.jcs`, each only logged when missing, then `<part>-collision1.xmf`,
-else `<part>-collision.xmf`. Whether that fallback works in the running game is not tried; X4Kit writes both files.
+else `<part>-collision.xmf`. From the .xmf comes a mesh shape and ONE convex hull of all points, a box if that fails
+(`c8a30`, **code**); with neither there is no shape. X4Kit writes both files.
 
 ## Reading is for trusted files only
 

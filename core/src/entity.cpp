@@ -69,6 +69,8 @@ DiffOptions project_diff_options(std::string_view path) {
     DiffOptions o;
     o.append_new = true;
     o.unordered_lists = lists_by_name();
+    // the first entry or pattern that gives a name keeps it (docs/formats/texture.md)
+    o.front_first = path == "libraries/icons.xml";
     // scripts are long lists of elements without a key: a changed value must not replace the block around it
     o.pair_in_place = path.starts_with("md/") || path.find("/md/") != std::string_view::npos || path.starts_with("aiscripts/") || path.find("/aiscripts/") != std::string_view::npos;
     // an NPC with another look: whole, so that it also fits after another mod that exchanged its parts
@@ -1210,7 +1212,7 @@ std::vector<FieldChoice> EntityStore::choices(const Field& f, int lang) const {
         const std::string name = readable(n.parent().attribute("name").value(), lang);
         if (auto [it, fresh] = found.emplace(value, name); !fresh && it->second != name) it->second.clear();
     }
-    for (auto& [value, name] : found) out.push_back({value, name.empty() ? value : name});
+    for (auto& [value, name] : found) out.push_back({value, !name.empty() ? name : value.find('{') != std::string::npos ? readable(value, lang) : value});
     return out;
 }
 

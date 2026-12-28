@@ -181,4 +181,4 @@ Read in X4.exe 9.00 and the game's Lua files; run against stand-ins, **not tried
 
 A changed colour needs a **restart** of the game (**code**): `libraries/colors.xml` is read at the start (`1223e50`, `12361a0`) and again
 when the player changes the colour-blind mode, its strength or a colour profile, but not by `reloadui` (`ab1d60`). Whether that second
-reading sees a file changed meanwhile probably depends on its being loose (**guess**).
+reading sees a file changed meanwhile depends on its being loose: catalogs are read once at the start (**code**, `12361a0`, `14d4a00`).

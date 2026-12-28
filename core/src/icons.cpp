@@ -48,8 +48,6 @@ IconIndex IconIndex::build(const pugi::xml_document& icons, std::function<bool(c
         else x.exact_.try_emplace(lower(e.name), i);  // the first of a name given twice, as in index/macros.xml
         x.entries_.push_back(std::move(e));
     }
-    std::stable_sort(x.patterns_.begin(), x.patterns_.end(),
-                     [&](auto a, auto b) { return x.entries_[a].name.size() > x.entries_[b].name.size(); });
     return x;
 }
 
@@ -66,9 +64,36 @@ std::string IconIndex::texture_file(std::string_view texture) const {
 IconMatch IconIndex::find(std::string_view name) const {
     std::string key = lower(name);
     IconMatch m;
+    // The game goes through the file once: a pattern stands for every file it covers, and the first to give a name keeps it (f55820, f56080)
+    const auto by_pattern = [&](std::size_t before) {
+        for (std::size_t i : patterns_) {
+            if (i >= before) return false;
+            const IconEntry& e = entries_[i];
+            const std::string pattern = lower(e.name);
+            const auto star = pattern.find('*');
+            const std::string head = pattern.substr(0, star), tail = pattern.substr(star + 1);
+            if (key.size() <= head.size() + tail.size() || !key.starts_with(head) || !key.ends_with(tail)) continue;
+            const std::string part = key.substr(head.size(), key.size() - head.size() - tail.size());
+            if (part.find_first_of("/\\:") != part.npos) continue;  // a name cannot leave the pattern's folder
+            std::string path = stem(normalize_path(e.texture));     // ("logos\*.*" loses its second '*' here)
+            const auto at = path.find('*');
+            if (at == path.npos) continue;
+            path.replace(at, 1, part);
+            std::string file;
+            for (const char* ext : {".gz", ".dds"})
+                if (file.empty() && exists_(path + ext)) file = path + ext;
+            if (file.empty()) continue;
+            m.entry = &e;
+            m.wanted = std::move(path);
+            m.file = std::move(file);
+            return true;
+        }
+        return false;
+    };
     for (int step = 0; step < 4; ++step) {  // an entry of states names another icon; a circle must end
         auto it = exact_.find(key);
         if (it == exact_.end()) break;
+        if (by_pattern(it->second)) return m;
         const IconEntry& e = entries_[it->second];
         m.entry = &e;
         if (!e.texture.empty()) {
@@ -79,27 +104,7 @@ IconMatch IconIndex::find(std::string_view name) const {
         if (e.active.empty()) return m;
         key = lower(e.active);
     }
-    for (std::size_t i : patterns_) {
-        const IconEntry& e = entries_[i];
-        const std::string pattern = lower(e.name);
-        const auto star = pattern.find('*');
-        const std::string head = pattern.substr(0, star), tail = pattern.substr(star + 1);
-        if (key.size() <= head.size() + tail.size() || !key.starts_with(head) || !key.ends_with(tail)) continue;
-        const std::string part = key.substr(head.size(), key.size() - head.size() - tail.size());
-        if (part.find_first_of("/\\:") != part.npos) continue;  // a name cannot leave the pattern's folder
-        std::string path = stem(normalize_path(e.texture));     // ("logos\*.*" loses its second '*' here)
-        const auto at = path.find('*');
-        if (at == path.npos) continue;
-        path.replace(at, 1, part);
-        std::string file;
-        for (const char* ext : {".gz", ".dds"})
-            if (file.empty() && exists_(path + ext)) file = path + ext;
-        if (file.empty()) continue;
-        m.entry = &e;
-        m.wanted = std::move(path);
-        m.file = std::move(file);
-        break;
-    }
+    by_pattern(entries_.size());
     return m;
 }
 

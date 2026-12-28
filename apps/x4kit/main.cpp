@@ -101,7 +101,7 @@ macros (index/macros.xml + index/components.xml merged: name -> file; docs/forma
                                      (--deep: also parse each file and check it holds the named macro/component)
 
 entities (wares, ships, factions ... as forms, docs/ENTITIES.md; --lang N names them, default English 44)
-  entity --coverage [kind] [--all]   attributes of the game's rows (and macros) that no form field reaches, by rows
+  entity --coverage [kind] [--all]   attributes of the game's rows, macros and schemas that no form field reaches, by rows
   entity --audit [kind] [--sample N] [--all]   every field against the values the game itself has there and its schemas; saves N entities as they are; --all: every example, not six a line
   entity --kinds                     the kinds and the fields each has: key, name, type with its limits, place in the file, what it does
   entity <kind> [--find <text>]      every entity of a kind: id, name, group; * changed, + added by the project
@@ -2306,78 +2306,8 @@ int cmd_entity(const Args& a) {
         return 0;
     }
     if (a.has("coverage")) {
-        // which attributes of the game's rows (and their macros) no form field reaches: per kind, by how many rows have one
-        ProjectStore ps;
-        auto& store = *ps.store;
-        auto plain = [](std::string p) {  // "station/select[1]/@tags" -> "station/select/@tags"
-            std::string out;
-            int depth = 0;
-            for (char c : p) {
-                if (c == '[') ++depth;
-                else if (c == ']') --depth;
-                else if (depth == 0) out += c;
-            }
-            return out;
-        };
-        const std::string only = a.pos.size() > 1 ? a.pos[1] : "";
-        for (auto& k : x4::entity_kinds()) {
-            if (!only.empty() && k.id != only) continue;
-            std::set<std::string> covered[5];
-            std::vector<std::string> repeated[5];  // Rows fields: everything below them counts as reached
-            auto mark = [&](int part, const std::string& path) { if (!path.empty()) covered[part].insert(plain(path)); };
-            mark(0, "@" + k.id_attribute);
-            if (k.name.starts_with("@")) mark(0, k.name);
-            mark(0, k.description);
-            mark(0, k.group);
-            mark(0, k.macro_ref);
-            mark(k.icon_part, k.icon);
-            for (auto& s : k.sections)
-                for (auto& f : s.fields) {
-                    if (f.type == x4::FieldType::Rows) repeated[f.part].push_back(plain(f.path));
-                    else mark(f.part, f.path);
-                }
-            auto doc = store.document(k.file);
-            if (!doc) continue;
-            std::map<std::string, int> seen[2];
-            std::size_t rows = 0;
-            auto walk = [&](auto& self, const pugi::xml_node& n, const std::string& at, int part, std::set<std::string>& here) -> void {
-                for (auto attr : n.attributes()) here.insert((at.empty() ? "" : at + "/") + "@" + attr.name());
-                for (auto c : n.children())
-                    if (c.type() == pugi::node_element) self(self, c, (at.empty() ? "" : at + "/") + c.name(), part, here);
-            };
-            for (auto x : doc->select_nodes(k.rows.c_str())) {
-                auto row = x.node();
-                if (k.accept && !k.accept(row)) continue;
-                ++rows;
-                std::set<std::string> here;
-                walk(walk, row, "", 0, here);
-                for (auto& h : here) ++seen[0][h];
-                if (!k.macro_ref.empty())
-                    if (auto e = store.read(k, row.attribute(k.id_attribute.c_str()).value(), x4::kEnglish); e && !e->macro_path.empty())
-                        if (const auto& mp = e->macro_path; !mp.empty())
-                        if (auto md = store.document(mp)) {
-                            std::set<std::string> in_macro;
-                            walk(walk, md->select_node("/macros/macro").node(), "", 1, in_macro);
-                            for (auto& h : in_macro) ++seen[1][h];
-                        }
-            }
-            std::vector<std::tuple<int, int, std::string>> missing;
-            std::size_t total = 0;
-            for (int part : {0, 1})
-                for (auto& [path, n] : seen[part]) {
-                    if (part == 1 && (path == "@name" || path == "@class" || path.starts_with("component/"))) continue;
-                    ++total;
-                    if (covered[part].contains(path)) continue;
-                    if (std::any_of(repeated[part].begin(), repeated[part].end(), [&](auto& r) { return path.starts_with(r + "/") || path == r; })) continue;
-                    missing.emplace_back(n, part, path);
-                }
-            std::sort(missing.begin(), missing.end(), [](auto& x, auto& y) { return std::get<0>(x) > std::get<0>(y); });
-            std::cout << k.id << "\t" << rows << " rows\t" << total << " attributes\t" << missing.size() << " without a field\n";
-            const std::size_t shown = a.has("all") ? missing.size() : std::min<std::size_t>(missing.size(), 12);
-            for (std::size_t i = 0; i < shown; ++i)
-                std::cout << "    " << std::get<0>(missing[i]) << "\t" << (std::get<1>(missing[i]) ? "macro: " : "") << std::get<2>(missing[i]) << "\n";
-        }
-        return 0;
+        const ProjectStore opened;
+        return cmd_coverage({a.pos, a.opt, g_fs_options.extension_folders, {}}, *opened.store, *opened.with);
     }
     if (a.has("uses")) {
         if (a.pos.size() != 3) throw x4::Error("usage: entity <kind> <id> --uses");
@@ -3046,7 +2976,7 @@ int main(int argc, char** argv) {
             else if (s == "--bullet" || s == "--kind") a.opt[s.substr(2)] = value();
             else if (s == "--blender" || s == "--background") a.opt[s.substr(2)] = value();
             else if (s == "--clip" || s == "--speed" || s == "--loop" || s == "--way" || s == "--glow") a.opt[s.substr(2)] = value();
-            else if (s == "--duplicate" || s == "--table" || s == "--sort" || s == "--references" || s == "--describe" || s == "--from" || s == "--data") a.opt[s.substr(2)] = value();
+            else if (s == "--duplicate" || s == "--new" || s == "--table" || s == "--sort" || s == "--references" || s == "--describe" || s == "--from" || s == "--data") a.opt[s.substr(2)] = value();
             else if (s == "--lang" || s == "--resolve" || s == "--find") a.opt[s.substr(2)] = value();
             else if (s == "-o" || s == "--replace-threshold") a.opt[s == "-o" ? "o" : s.substr(2)] = value();
             else if (s == "-h" || s == "--help") { std::cout << kUsage; return 0; }

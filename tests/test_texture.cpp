@@ -290,9 +290,9 @@ TEST(icon_rules) {
     CHECK_EQ(x.find("gone").wanted, std::string("assets/ui/gone"));
     CHECK_EQ(file("states"), std::string("assets/ui/on.gz"));
     CHECK(file("loop1").empty());
-    CHECK_EQ(file("ship_s1"), std::string("assets/ui/ships/s1.gz"));  // the longer pattern before "*"
+    CHECK_EQ(file("ship_s1"), std::string("assets/ui/paint/ship_s1.gz"));  // the first in the file, "*", keeps the name
     CHECK_EQ(file("ship_s2"), std::string("extensions/dlc/ui/ships/s2.gz"));
-    CHECK_EQ(file("ship_exact"), std::string("assets/ui/on.gz"));
+    CHECK_EQ(file("ship_exact"), std::string("assets/ui/ships/exact.gz"));  // a pattern before it had the name already
     CHECK_EQ(file("pm1"), std::string("assets/ui/paint/pm1.gz"));
     CHECK_EQ(file("screen_7_x"), std::string("assets/ui/s_7_diff.gz"));
     CHECK(!x.find("nothing").entry);

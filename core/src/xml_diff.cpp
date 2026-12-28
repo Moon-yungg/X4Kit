@@ -503,7 +503,22 @@ private:
             anchor = ins;
             j = end;
         }
-        // new entries of an unordered list: one plain append, whatever their neighbours are
+        // new entries of an unordered list: one plain append, whatever their neighbours are; those put before every other
+        // entry are meant to come first (a picture before the pattern that covers its name) and go to the front
+        std::size_t first = bl.size();
+        for (std::size_t j = bl.size(); j-- > 0;)
+            if (in_list(bl[j]) && std::find(listed_new.begin(), listed_new.end(), j) == listed_new.end()) first = j;
+        const auto split = !opt_.front_first || first == bl.size() ? listed_new.begin() : std::partition_point(listed_new.begin(), listed_new.end(), [&](auto j) { return j < first; });
+        if (split != listed_new.begin()) {
+            auto op = emit("add", sel(w));
+            op.append_attribute("pos").set_value("prepend");
+            pugi::xml_node ins;
+            for (auto it = listed_new.begin(); it != split; ++it) {
+                op.append_copy(bl[*it]);
+                counts_.in(ins = ins ? w.insert_copy_after(bl[*it], ins) : w.prepend_copy(bl[*it]));
+            }
+            listed_new.erase(listed_new.begin(), split);
+        }
         if (!listed_new.empty()) {
             auto op = emit("add", sel(w));
             for (auto j : listed_new) {

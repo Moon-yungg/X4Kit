@@ -75,7 +75,7 @@ export function viewChoices(data: Slots, list: Unit[], values: Values): Choices 
   const out: Record<string, string> = {};
   for (const u of list) {
     const row = rowOf(values, u);
-    const count = row?.exact?.text ? Number(row.exact.text) : u.slots.length;
+    const count = row?.exact?.text ? Number(row.exact.text) : 1;  // (without a count the game puts one)
     const macro = lower(row?.macro?.text ?? "");
     u.slots.forEach((s, i) => {
       const item = macro && i < count ? data.fits[s.fits]?.map((f) => data.items[f]).find((x) => lower(x.macro) === macro) : undefined;

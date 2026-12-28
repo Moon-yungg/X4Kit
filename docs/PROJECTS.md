@@ -4,7 +4,7 @@
 
 - Layout, `new`, `author`, `check`, `pack`, `install`, `uninstall`: **offline** (a packed demo extension is read back by `verify --ext-dir`
   and its patch applies). Not yet loaded by the game.
-- Loose `ui.xml` / `ui/`: **research** (the Star Wars mod ships its UI Lua and `ui.xml` loose beside its catalogs).
+- Loose `ui.xml` / `ui/`: **code** (`ad3850` asks every active extension for its `ui.xml`, in the catalogs first, then on the disk; Lua files likewise).
 
 ## Layout
 
