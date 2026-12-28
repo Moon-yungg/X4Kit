@@ -24,6 +24,16 @@ export const sameCell = (a: Point, b: Point) => Math.abs(a.x - b.x) < COLUMN / 2
 export const hexagon = (r: number) =>
   [0, 60, 120, 180, 240, 300].map((a) => `${(r * Math.cos((a * Math.PI) / 180)).toFixed(3)},${(r * Math.sin((a * Math.PI) / 180)).toFixed(3)}`).join(" ");
 
+// The border around cells that belong together, as an SVG path: of each cell the sides that lead to none of the others
+export function border(cells: Point[]): string {
+  const corner = (c: Point, k: number) => `${(c.x + RADIUS * Math.cos((k * Math.PI) / 3)).toFixed(3)} ${(c.y + RADIUS * Math.sin((k * Math.PI) / 3)).toFixed(3)}`;
+  const sides = [[1, 1], [0, 2], [-1, 1], [-1, -1], [0, -2], [1, -1]];  // columns and rows to the neighbour behind each side
+  return cells.flatMap((c) => sides.flatMap(([dx, dy], k) => {
+    const next = { x: c.x + dx * COLUMN, y: c.y + dy * ROW };
+    return cells.some((o) => sameCell(o, next)) ? [] : [`M${corner(c, k)}L${corner(c, k + 1)}`];
+  })).join("");
+}
+
 // where a cluster's sectors are drawn in its cell: real distances differ by orders of magnitude, only directions matter
 export function placeSectors(offsets: Point[]): { points: Point[]; radius: number } {
   const n = offsets.length;

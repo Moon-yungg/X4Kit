@@ -3,10 +3,11 @@ import { useEffect, useState } from "react";
 import { request } from "../bridge";
 import { FieldLabel } from "../entities/fields";
 import type { Field } from "../entities/model";
-import { gameLanguage, useGame, useGeneration } from "../game";
+import { gameLanguage, gameState, useGeneration } from "../game";
 import { t } from "../i18n";
 import { Glyph } from "../icons";
 import { fail } from "../shell/documents";
+import { askForMod } from "../shell/ModDialogs";
 import { untilReloaded } from "../shell/reload";
 import { openDocument } from "../shell/workbench";
 import { SkyChooser, SkyIcon, skyDoc, useSkies } from "../sky/Skies";
@@ -23,7 +24,8 @@ export function SkyPicker({ cluster, name, doc, onClose }: { cluster: string; na
   if (current === null) return null;
   return (
     <SkyChooser current={current} onCancel={onClose}
-      onPick={(like, picked) => {
+      onPick={async (like, picked) => {
+        if (!gameState().project && !(await askForMod())) return;
         onClose();
         void untilReloaded(doc, () => request("map.setSky", { cluster, like }))
           .then(() => toast(t("%1 now has the sky of %2.", name, picked), { severity: "success" }), (e: Error) => fail(e));
@@ -48,7 +50,6 @@ export function useClusterSky(cluster: string | null): ClusterSky | null {
 export function SkyRowOfCluster({ cluster, name, doc, sky, resting }: { cluster: string; name: string; doc: string; sky: ClusterSky; resting: boolean }) {
   const [picking, setPicking] = useState(false);
   const { skies } = useSkies();
-  const project = useGame().project;
   const shown = skies?.find((s) => s.clusters.some((c) => c.id.toLowerCase() === cluster.toLowerCase()));
   const reset = () => void untilReloaded(doc, () => request("entity.revert", { kind: "cluster", id: cluster, field: "sky", lang: gameLanguage() }))
     .then(() => toast(t("Taken back"), { severity: "success" }), (e: Error) => fail(e));
@@ -57,7 +58,7 @@ export function SkyRowOfCluster({ cluster, name, doc, sky, resting }: { cluster:
       <FieldLabel field={kSky} />
       <div className="form-control form-control-field">
         <div className="form-box">
-          <ValueButton className="ref-value" data-sky aria-label={t("Sky")} disabled={!project || resting} title={!project ? t("Open a mod first: changes are saved into it.") : resting ? t("Save or discard your changes first.") : undefined} onClick={() => setPicking(true)}>
+          <ValueButton className="ref-value" data-sky aria-label={t("Sky")} disabled={resting} title={resting ? t("Save or discard your changes first.") : undefined} onClick={() => setPicking(true)}>
             {shown && <SkyIcon sky={shown} size={18} />}
             <span>{sky.name || t("Choose\u2026")}</span>
           </ValueButton>

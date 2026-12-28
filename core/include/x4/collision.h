@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <vector>
 
@@ -22,7 +23,9 @@ std::vector<std::uint8_t> write_mesh_jcs(std::span<const float> positions, std::
 // a mesh cut into at most `max_pieces` groups of points whose convex hulls follow it more closely than one hull would:
 // each cut halves the piece whose hulls together lose the most volume by it, until no cut gains a seventh. The game's
 // own hulls of wings and hangars are such compounds (docs/formats/jcs.md); how Egosoft cuts them is not known
-std::vector<std::vector<float>> convex_pieces(std::span<const float> positions, std::span<const std::uint32_t> indices, std::size_t max_pieces);
+// `closes`: a piece it is true for (its points; the hull of a ring's half fills the middle) is cut on however little that saves
+std::vector<std::vector<float>> convex_pieces(std::span<const float> positions, std::span<const std::uint32_t> indices, std::size_t max_pieces,
+                                              const std::function<bool(const std::vector<float>&)>& closes = {});
 
 // The layout changed with 9.00 (32-bit sizes, one more word in a mesh's tree), under the same names and without a mark: a
 // game that reads the other one crashes. Which one a file has: 800, 900, or 0 when it is neither

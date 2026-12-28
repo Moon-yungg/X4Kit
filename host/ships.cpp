@@ -414,6 +414,7 @@ json Ships::handle(const ShipContext& ctx, const std::string& method, const json
                                                 : kind == x4::OwnKind::Module ? x4::L("Your mod already has a module with the id %1.")
                                                 : kind == x4::OwnKind::Weapon ? x4::L("Your mod already has a weapon with the id %1.")
                                                 : kind == x4::OwnKind::Pad ? x4::L("Your mod already has a landing pad with the id %1.")
+                                                : kind == x4::OwnKind::Gate ? x4::L("Your mod already has a gate model with the id %1.")
                                                                               : x4::L("Your mod already has a cockpit with the id %1."), {o.id}});
             if (params.contains("picture")) o.picture = unbase64(params.at("picture").get<std::string>());
         } else {
@@ -444,7 +445,7 @@ json Ships::handle(const ShipContext& ctx, const std::string& method, const json
         return {{"id", o.id}, {"ware", files.ware}, {"notes", messages_json(files.notes)}};
     }
     if (method == "ship.remove") {
-        x4::remove_ship(*ctx.store, *ctx.base, project.folder, params.value("id", std::string()), kind);
+        x4::remove_ship(*ctx.store, *ctx.base, project.folder, params.value("id", std::string()), kind, params.value("lang", x4::kEnglish));
         ctx.reload();
         return true;
     }

@@ -142,6 +142,11 @@ def main():
     print(f"page: {mod['name']} (version {mod['version']}, {mod['status']}, by {(mod.get('uploader') or {}).get('name')})")
     if "x4kit" not in mod["name"].lower():
         sys.exit("that is not X4Kit's page")
+    # versions that never came to the page: what they brought comes with this one
+    number = lambda v: [int(n) for n in re.findall(r"\d+", v or "")]
+    for skipped in re.findall(r"^## \[([\d.]+)\]", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), re.M):
+        if number(mod["version"]) and number(mod["version"]) < number(skipped) < number(version):
+            notes += "\n" + notes_of(skipped)
     files = [f for f in (api("GET", f"/mods/{mod['id']}/files") or {}).get("mod_files", []) if f.get("is_active", True)]
     versions = {f["id"]: api("GET", f"/mod-files/{f['id']}/versions")["versions"] for f in files}
     for f in files:

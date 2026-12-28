@@ -26,6 +26,7 @@
 #include "x4/gamefs.h"
 #include "x4/image.h"
 #include "x4/index.h"
+#include "x4/map_edit.h"
 #include "x4/md5.h"
 #include "x4/model.h"
 #include "x4/ship.h"
@@ -291,7 +292,7 @@ ProjectShip from_json(const json& j) {
 }
 
 std::filesystem::path notes_folder(const std::filesystem::path& project, OwnKind kind) {
-    return project / ".x4kit" / (kind == OwnKind::Ship ? "ships" : kind == OwnKind::Module ? "modules" : kind == OwnKind::Weapon ? "weapons" : kind == OwnKind::Pad ? "pads" : "cockpits");
+    return project / ".x4kit" / (kind == OwnKind::Ship ? "ships" : kind == OwnKind::Module ? "modules" : kind == OwnKind::Weapon ? "weapons" : kind == OwnKind::Pad ? "pads" : kind == OwnKind::Gate ? "gatemodels" : "cockpits");
 }
 
 std::string script_file(const std::string& ware) { return "md/x4kit_" + ware + ".xml"; }  // what plays a ship's own moving parts (own_motion.h)
@@ -883,7 +884,7 @@ bool component_edited(const std::filesystem::path& project, const ProjectShip& s
 
 std::vector<ProjectShip> project_models(const std::filesystem::path& project) {
     std::vector<ProjectShip> out;
-    for (auto k : {OwnKind::Ship, OwnKind::Module, OwnKind::Weapon, OwnKind::Cockpit, OwnKind::Pad})
+    for (auto k : {OwnKind::Ship, OwnKind::Module, OwnKind::Weapon, OwnKind::Cockpit, OwnKind::Pad, OwnKind::Gate})
         for (auto& s : project_ships(project, k)) out.push_back(std::move(s));
     return out;
 }
@@ -1021,7 +1022,7 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
         throw MessageError({like.kind == OwnKind::Ship ? L("%1 is sold by no ware: choose a ship of the game as the template.") : L("%1 is sold by no ware: choose another template."), {like.macro}});
     const auto* kind = find_entity_kind(to_string(like.kind));
     const bool pad = like.kind == OwnKind::Pad, bare = bare_pad(like, o);
-    const bool cockpit = like.kind == OwnKind::Cockpit || pad, small = cockpit && like.cls.starts_with("ship_");
+    const bool gate = like.kind == OwnKind::Gate, cockpit = has_no_ware(like.kind), small = cockpit && like.cls.starts_with("ship_");
     const bool around = like.around || (o.cockpit && like.has_cockpit);  // the hull lies in a component of its own (shell.h)
     if (!kind && !cockpit) throw Error(std::string("no entity kind ") + to_string(like.kind));
     std::size_t done = 0;
@@ -1059,7 +1060,7 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
     if (earlier && !pad) {
         const bool other = small ? earlier->component != like.component : !earlier->like.empty() && normalize_path(earlier->like) != normalize_path(like.ware);
         const auto hangs = [&](const std::string& macro) { return bridge_connection(store.game(), store.index(), macro); };
-        if (earlier->ware != out.ware || (other && (!cockpit || small || hangs(out.macro) != hangs(like.macro))))
+        if (earlier->ware != out.ware || (other && !gate && (!cockpit || small || hangs(out.macro) != hangs(like.macro))))
             throw MessageError({L("%1 was made from the template %2. For another one import the model under another id, or remove the import first."), {o.id, earlier->like}});
     }
 
@@ -1210,7 +1211,26 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
         if (lods.size() > 1 && !exact) out.files.push_back({stem + "-collision1.xmf", collision_xmf(c1)});
         // the hull it collides with: pieces, so that the space between wings and below a hull stays free
         const Mesh& rough = lods.size() > 2 ? lods[2] : lods.back();
-        auto hulls = convex_pieces(rough.positions, rough.indices, pieces);
+        std::function<bool(const std::vector<float>&)> closes;
+        const auto opening = std::find_if(like.zones.begin(), like.zones.end(), [](auto& z) { return z.kind == ShellZone::Kind::Opening; });
+        if (opening != like.zones.end())  // (a frame is one ring: no piece of it may lie across where ships fly through)
+            closes = [&](const std::vector<float>& points) {
+                const Bounds& b = opening->box;
+                for (int k = 0; k < 34; ++k) {  // a direction in which all of it lies beyond the opening
+                    const float a = static_cast<float>(k) * 3.14159265f / 16;
+                    const std::array<float, 3> d = k < 32 ? std::array<float, 3>{std::cos(a), std::sin(a), 0} : std::array<float, 3>{0, 0, k == 32 ? 1.0f : -1.0f};
+                    float near = 1e30f, edge = 0;
+                    for (std::size_t i = 0; i + 2 < points.size(); i += 3) {
+                        float at = 0;
+                        for (std::size_t c = 0; c < 3; ++c) at += d[c] * (points[i + c] - opening->place.pos[c]);
+                        near = std::min(near, at);
+                    }
+                    for (std::size_t c = 0; c < 3; ++c) edge += std::abs(d[c]) * b.max[c];
+                    if (near >= edge) return false;
+                }
+                return true;
+            };
+        auto hulls = convex_pieces(rough.positions, rough.indices, pieces, closes);
         std::vector<std::uint8_t> shape;
         try {
             shape = write_hull_jcs(hulls);
@@ -1256,7 +1276,7 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
             parts[p.name] = std::move(w);
         }
     } else {
-        const std::size_t pieces = like.kind == OwnKind::Module || pad ? 24 : cockpit ? 16 : like.size == "s" ? 6 : like.size == "m" ? 10 : like.size == "l" ? 20 : 32;
+        const std::size_t pieces = gate ? 96 : like.kind == OwnKind::Module || pad ? 24 : cockpit ? 16 : like.size == "s" ? 6 : like.size == "m" ? 10 : like.size == "l" ? 20 : 32;
         step();
         if (fit.hull.indices.empty()) {  // (a pad nobody sees)
         } else if (like.around && like.kind == OwnKind::Module) {
@@ -1478,13 +1498,13 @@ std::vector<std::string> write_ship(const GameFs& base, const std::filesystem::p
     return written;
 }
 
-void remove_ship(const EntityStore& store, const GameFs& base, const std::filesystem::path& project, const std::string& id, OwnKind of) {
+void remove_ship(const EntityStore& store, const GameFs& base, const std::filesystem::path& project, const std::string& id, OwnKind of, int lang) {
     if (!simple_id(id)) throw Error("bad id");
     std::string ware, folder, component, like;
     for (auto& s : project_ships(project, of))
         if (s.id == id) ware = s.ware, folder = s.folder, component = s.component, like = s.like;
     if (ware.empty())
-        throw MessageError({of == OwnKind::Ship ? L("The mod has no imported ship %1.") : of == OwnKind::Module ? L("The mod has no imported module %1.") : of == OwnKind::Weapon ? L("The mod has no imported weapon %1.") : of == OwnKind::Pad ? L("The mod has no landing pad %1 of its own.") : L("The mod has no imported cockpit %1."), {id}});
+        throw MessageError({of == OwnKind::Ship ? L("The mod has no imported ship %1.") : of == OwnKind::Module ? L("The mod has no imported module %1.") : of == OwnKind::Weapon ? L("The mod has no imported weapon %1.") : of == OwnKind::Pad ? L("The mod has no landing pad %1 of its own.") : of == OwnKind::Gate ? L("The mod has no gate model %1 of its own.") : L("The mod has no imported cockpit %1."), {id}});
     const auto* kind = find_entity_kind(to_string(of));
     const DocumentSource documents = [&](const std::string& path, bool with) { return store.document(path, with); };
     EditedFiles files;
@@ -1512,6 +1532,14 @@ void remove_ship(const EntityStore& store, const GameFs& base, const std::filesy
             if (store.exists(own + file)) files[own + file] = nullptr;
         }
         if (store.exists(own + bay_file(folder, ware))) files[own + bay_file(folder, ware)] = nullptr;
+    }
+    if (of == OwnKind::Gate) {
+        const std::string macro = ware + "_macro";
+        std::string on;
+        for (auto& g : gates_that_look_like(store, macro, lang)) on += (on.empty() ? "" : ", ") + g;
+        if (!on.empty()) throw MessageError({L("Gates on the map still have this model: %1. Choose another model for them first."), {on}});
+        index_entry(editable_document(files, documents, kMacros).document_element(), macro, "");
+        if (store.exists(own + macro_file(folder, ware))) files[own + macro_file(folder, ware)] = nullptr;
     }
     if (of == OwnKind::Cockpit && !component.empty()) {  // the ships that have it get the game's back
         each_ship(store, {"s", "m"}, [&](auto& ship, auto& path, auto macro) {
@@ -1610,7 +1638,7 @@ std::vector<ProjectChange> with_ship_changes(const std::filesystem::path& projec
         for (const auto& p : {data_folder(s.folder, s.ware) + "/", data_folder(s.folder, s.ware) + ".ani", texture_folder(s.ware) + "/",
                               picture_file(s.kind, s.ware) + ".", script_file(s.ware), s.folder + "/" + s.ware + ".xml", hull_file(s.folder, s.ware),
                               floor_file(s.folder, s.ware), floor_macro_file(s.folder, s.ware), bay_file(s.folder, s.ware), bay_macro_file(s.folder, s.ware),
-                              s.kind == OwnKind::Cockpit || s.kind == OwnKind::Pad ? macro_file(s.folder, s.ware) : s.folder + "/" + s.ware + ".xml"})
+                              has_no_ware(s.kind) ? macro_file(s.folder, s.ware) : s.folder + "/" + s.ware + ".xml"})
             own.push_back(root + p);
     }
     const bool rooms = std::any_of(mine.begin(), mine.end(), [](auto& s) { return s.ware.starts_with("room_own_"); });
@@ -1630,7 +1658,7 @@ std::vector<ProjectChange> with_ship_changes(const std::filesystem::path& projec
         if (!c.kind.empty()) return false;
         if (c.path == kMacros && std::any_of(mine.begin(), mine.end(), [&](auto& s) { return c.target.find(s.ware + "_floor_macro") != std::string::npos; })) return true;
         if ((c.path == kMacros || c.path == kRoomGroups) &&
-            std::any_of(mine.begin(), mine.end(), [&](auto& s) { return (s.kind == OwnKind::Cockpit || s.kind == OwnKind::Pad) && c.target.find(s.ware) != std::string::npos; }))
+            std::any_of(mine.begin(), mine.end(), [&](auto& s) { return has_no_ware(s.kind) && c.target.find(s.ware) != std::string::npos; }))
             return true;
         if (std::any_of(own.begin(), own.end(), [&](auto& p) { return c.path.starts_with(p); })) return true;
         return only_ships && shared(c);
@@ -1639,7 +1667,7 @@ std::vector<ProjectChange> with_ship_changes(const std::filesystem::path& projec
         for (auto& c : changes)
             if (c.kind == to_string(s.kind) && c.id == s.ware && c.field.empty()) c.where = "imported";  // (the editor offers "read again")
     for (auto& s : mine)
-        if (s.kind == OwnKind::Cockpit || s.kind == OwnKind::Pad) {  // (no entity kind lists it)
+        if (has_no_ware(s.kind)) {  // (no entity kind lists it)
             ProjectChange c;
             c.kind = to_string(s.kind), c.id = s.ware, c.name = s.options.name.empty() ? s.id : s.options.name;
             c.path = "extensions/" + normalize_path(mod) + "/" + s.folder + "/" + s.ware + ".xml", c.action = "added", c.where = "imported";

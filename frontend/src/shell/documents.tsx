@@ -15,6 +15,7 @@ import { useImport } from "../characters/importState";
 import { characterName, useCharacter, useCharacters } from "../characters/model";
 import { MyCharacterDocument } from "../characters/MyCharacterDocument";
 import { Interiors } from "../ships/Interiors";
+import { GateModelPage } from "../ships/GateModels";
 import { LandingPadPage } from "../ships/LandingPads";
 import { SkyPage } from "../sky/SkyPage";
 import { skyName, useSkies } from "../sky/Skies";
@@ -217,6 +218,8 @@ const pages: Record<string, { glyph: number; label: string }> = {
   newcockpit: { glyph: Glyph.Import, label: "Import a cockpit, bridge or room" },
   newpad: { glyph: Glyph.Import, label: "Landing pad" },
   landingpad: { glyph: Glyph.Download, label: "Landing pad" },
+  newgatemodel: { glyph: Glyph.Import, label: "Import a gate or accelerator" },
+  gatemodel: { glyph: Glyph.Routes, label: "Gate model" },
   sky: { glyph: Glyph.Planet, label: "Sky" },
   interiors: { glyph: Glyph.Eye, label: "Cockpits and rooms" },
 };
@@ -324,6 +327,8 @@ const panels: Record<string, FunctionComponent<IDockviewPanelProps<any>>> = {
   newweapon: ({ params }) => <ShipImport kind="weapon" id={params.id.slice(10)} />,
   newcockpit: ({ params }) => <ShipImport kind="cockpit" id={params.id.slice(11)} />,
   newpad: ({ params }) => <ShipImport kind="pad" id={params.id.slice(7)} />,
+  newgatemodel: ({ params }) => <ShipImport kind="gatemodel" id={params.id.slice(13)} />,
+  gatemodel: ({ params }) => <GateModelPage key={params.id} macro={params.id.slice(10)} />,
   landingpad: ({ params }) => <LandingPadPage key={params.id} macro={params.id.slice(11)} />,
   sky: ({ params }) => <SkyPage key={params.id} id={params.id.slice(4)} />,
   interiors: () => <Interiors />,

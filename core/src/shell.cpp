@@ -174,7 +174,7 @@ const char* to_string(ShellPart::What w) {
     return n[static_cast<int>(w)];
 }
 const char* to_string(ShellZone::Kind k) {
-    static const char* n[] = {"pad", "approach", "bay", "person", "eye"};
+    static const char* n[] = {"pad", "approach", "bay", "person", "eye", "opening"};
     return n[static_cast<int>(k)];
 }
 
@@ -287,6 +287,7 @@ std::vector<ShellPart> shell_parts(const pugi::xml_node& component, const Model&
             // indoors the old floor and walls stay to walk on: the game makes its walking map from collision meshes
             if (p.what == What::Skin) p.fate = inside && p.collides ? ShellFate::Solid : ShellFate::Drop;
             if (p.what == What::Paint) p.fate = ShellFate::Drop;
+            if (cls == "gate" && p.what == What::Light && name.find("lights") != name.npos) p.fate = ShellFate::Drop;  // (signal lights on the old frame)
             out.push_back(std::move(p));
         }
     }
@@ -371,6 +372,16 @@ std::vector<ShellZone> shell_zones(const GameFs& fs, const AssetIndex& index, co
         }
         return out;
     }
+    if (like.kind == OwnKind::Gate) {  // the sheet that takes ships to the other end stays; a square within it has to be free
+        for (auto& p : like.shell) {
+            if (!lower(p.name).starts_with("triggerpart") || p.bounds.empty) continue;
+            const Bounds& b = p.bounds;
+            const float r = 0.3f * std::min(b.max[0] - b.min[0], b.max[1] - b.min[1]);
+            free({ShellZone::Kind::Opening, p.name, {{(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2}, {0, 0, 0, 1}}, {}},
+                 [&](float s) { return box_of({-r * s, -r * s, -0.5f * r * s}, {r * s, r * s, 0.5f * r * s}); });
+        }
+        return out;
+    }
     // indoors: people's places and the pilot's eye
     std::optional<Transform> eye;
     for (auto c : component.child("connections").children("connection")) {
@@ -411,6 +422,17 @@ std::vector<Message> shell_checks(const ShipFit& fit, const ShipTemplate& like, 
         case ShellZone::Kind::Person:
             ++people, struck += reaches_into(fit.hull, z);
             break;
+        case ShellZone::Kind::Opening:
+        {
+            // something in it, or a wall before or behind it, as round a closed body
+            std::array<int, 2> closed{};
+            for (int k = 0; k < 18; ++k) {
+                const V3 from = z.place.apply({static_cast<float>(k % 3 - 1) * z.box.max[0] * 0.8f, static_cast<float>(k / 3 % 3 - 1) * z.box.max[1] * 0.8f, 0});
+                closed[static_cast<std::size_t>(k / 9)] += first_hit(fit.hull, from, {0, 0, k < 9 ? 1.0f : -1.0f}, far).has_value();
+            }
+            if (reaches_into(fit.hull, z) || std::max(closed[0], closed[1]) > 4) out.push_back({L("The model reaches into the opening: ships could not fly through."), {}});
+            break;
+        }
         case ShellZone::Kind::Eye: break;
         }
     }
@@ -566,6 +588,17 @@ void build_shell(pugi::xml_node comp, const ShipTemplate& like, const ShipImport
         for (auto p : c.child("parts").children("part"))
             if (solid.contains(p.attribute("name").value())) add_tags(c, {"collisiononly", "noshadowcaster"});
     take_out(connections, gone);
+    if (like.kind == OwnKind::Gate && largest)  // the lamps on the old frame go with it, what lights the opening stays
+        for (auto& z : like.zones) {
+            const float r = z.kind == ShellZone::Kind::Opening ? 1.5f * z.box.max[0] : 0;
+            for (auto lights : comp.select_nodes("layers/layer/lights"))
+                for (auto l = lights.node().first_child(); l;) {
+                    const auto next = l.next_sibling();
+                    const auto at = read_offset(l).pos;
+                    if (r > 0 && std::hypot(at[0] - z.place.pos[0], at[1] - z.place.pos[1]) > r) lights.node().remove_child(l);
+                    l = next;
+                }
+        }
     if (!hull.empty()) add_hull(connections, hull, tags);
 }
 

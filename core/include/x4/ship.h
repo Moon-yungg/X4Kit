@@ -32,9 +32,11 @@ class AssetIndex;
 class EntityStore;
 
 // what of the game an own model becomes; the names are the entity kinds' ids. Cockpit: a big ship's bridge, a small
-// ship's cockpit or a room of a station; Pad: where ships land on another ship. No ware sells these two and no entity kind has them
-enum class OwnKind { Ship, Module, Weapon, Cockpit, Pad };
-const char* to_string(OwnKind k);  // "ship", "module", "weapon", "cockpit", "pad"
+// ship's cockpit or a room of a station; Pad: where ships land on another ship; Gate: a jump gate or an accelerator, chosen for a gate on
+// the map (x4/map_edit.h, gate_models). No ware sells these three and no entity kind has them
+enum class OwnKind { Ship, Module, Weapon, Cockpit, Pad, Gate };
+const char* to_string(OwnKind k);  // "ship", "module", "weapon", "cockpit", "pad", "gatemodel" ("gate" is one on the map)
+inline bool has_no_ware(OwnKind k) { return k == OwnKind::Cockpit || k == OwnKind::Pad || k == OwnKind::Gate; }
 OwnKind parse_own_kind(std::string_view s);  // throws Error
 
 // what a connection is for, as the import shows and moves it. Snap: where another module joins; Muzzle: where shots
@@ -88,13 +90,13 @@ const char* to_string(ShellPart::What w);  // "skin", "paint", "glass", "screen"
 
 // room a template needs free to work: what the checks measure a new model by and the 3D view shows
 struct ShellZone {
-    enum class Kind { Pad, Approach, Bay, Person, Eye };
+    enum class Kind { Pad, Approach, Bay, Person, Eye, Opening };  // Opening: a gate's, where ships fly through
     Kind kind = Kind::Pad;
     std::string name;  // the connection
     Transform place;   // of the box; Eye: where the pilot looks from, forward +z
     Bounds box;
 };
-const char* to_string(ShellZone::Kind k);  // "pad", "approach", "bay", "person", "eye"
+const char* to_string(ShellZone::Kind k);  // "pad", "approach", "bay", "person", "eye", "opening"
 
 // a ship, module or weapon of the game as a template: its hull in the component and its points
 struct ShipTemplate {
@@ -328,12 +330,12 @@ std::vector<std::string> ships_like(const EntityStore& store, const std::string&
 std::vector<std::string> write_ship(const GameFs& base, const std::filesystem::path& project, const ShipFiles& files, const ProjectShip& notes);
 // takes an imported ship out again, files, patches, texts and notes
 void remove_ship(const EntityStore& store, const GameFs& base, const std::filesystem::path& project, const std::string& id,
-                 OwnKind kind = OwnKind::Ship);
+                 OwnKind kind = OwnKind::Ship, int lang = kEnglish);
 // "My mod": an imported ship's, module's or weapon's files and library entries under its own row (x4/summary.h)
 std::vector<ProjectChange> with_ship_changes(const std::filesystem::path& project, const std::string& mod, std::vector<ProjectChange> changes);
 // the ware id an import of `id` on `like` gets
 std::string ship_ware_id(std::string_view size, std::string_view id);
-// ship_own_s_<id>, module_own_stor_<id>, weapon_own_m_<id>, turret_own_l_<id>: size or kind of module is the third word,
+// gate_own_<id>, accelerator_own_<id>; ship_own_s_<id>, module_own_stor_<id>, weapon_own_m_<id>, turret_own_l_<id>: size or kind of module is the third word,
 // as in the game's ids, by which the lists group them
 std::string own_ware_id(const ShipTemplate& like, std::string_view id);
 bool is_own_ware(std::string_view ware);

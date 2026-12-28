@@ -2,6 +2,8 @@
 /* Entity lists, entity pages and their special editors; colours and sizes are the kit's tokens (ui/tokens.css) */
 .nav-kinds { display: flex; flex-direction: column; padding: 0 var(--space-8) var(--space-8); }
 .nav-kind { display: flex; align-items: center; gap: var(--space-8); height: 28px; padding: 0 var(--space-8); border: 0; border-radius: var(--radius-field); background: none; color: var(--text-dim); cursor: pointer; text-align: left; }
+.nav-map { padding: 0 var(--space-8); }
+.nav-map .nav-kind { width: 100%; font: inherit; }
 .nav-kind:hover { background: var(--hover); color: var(--text); }
 .nav-kind-active { background: var(--raised); color: var(--text); }
 .nav-kind .ui-glyph { font-size: var(--font-16); }

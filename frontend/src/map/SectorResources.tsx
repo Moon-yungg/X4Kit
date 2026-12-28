@@ -12,7 +12,7 @@ export type Values = (key: string) => Value;
 // the deposits a ware begins with
 export const startRow = (columns: Field[], ware: string, name: string): Row => ({ ...Object.fromEntries(columns.map((c) => [c.key, textValue(c.fallback ?? "")])), ware: textValue(ware, name) });
 
-export function SectorResources({ plan, items, columns, value, original, onChange, selected, ware, onWare, wareName, tint, editable }: {
+export function SectorResources({ plan, items, columns, value, original, onChange, selected, ware, onWare, wareName, tint }: {
   plan: Plan;
   items: Item[];
   columns: Field[];  // of a deposit (core/src/entities/universe.cpp, resourceareas)
@@ -24,7 +24,6 @@ export function SectorResources({ plan, items, columns, value, original, onChang
   onWare: (ware: string) => void;
   wareName: (id: string) => string;
   tint: (wares: string[]) => string;
-  editable: boolean;
 }) {
   const [limiting, setLimiting] = useState(false);
   const rows = value("resourceareas").rows ?? [], deposits = depositsOf(rows);
@@ -52,7 +51,7 @@ export function SectorResources({ plan, items, columns, value, original, onChang
               <span className="deposit-name">{wareName(d.ware)}{n > 0 && <span className="deposit-fields">{t("Fields: %1", n)}</span>}</span>
               <span className="map-count">{t("Deposits: %1", d.count)}</span>
             </button>
-            {!n && !everywhere(d.ware) && <p className="form-warning">{readyFor(d.ware) && plan.canPlace && editable ? t("No field holds it. X4Kit adds one when you save.") : t("No field holds it: miners find nothing.")}</p>}
+            {!n && !everywhere(d.ware) && <p className="form-warning">{readyFor(d.ware) && plan.canPlace ? t("No field holds it. X4Kit adds one when you save.") : t("No field holds it: miners find nothing.")}</p>}
             {open && <>
               {n > 1 && <p className="map-note">{t("The game spreads the deposits over all fields that hold it.")}</p>}
               {d.rows.map((at) => (
@@ -65,45 +64,41 @@ export function SectorResources({ plan, items, columns, value, original, onChang
                     return (
                       <label key={key} className="deposit-value"><span className="form-label">{label}</span>
                         {key === "amount"
-                          ? <NumberField ariaLabel={label} value={Number(text)} min={1} max={100} step={1} disabled={!editable} onCommit={(v) => set(String(Math.round(v)))} />
-                          : <SelectField ariaLabel={label} value={text} disabled={!editable} onChange={set} options={(c.choices ?? []).map((x) => ({ value: x.value, label: t(x.label) }))} />}
+                          ? <NumberField ariaLabel={label} value={Number(text)} min={1} max={100} step={1} onCommit={(v) => set(String(Math.round(v)))} />
+                          : <SelectField ariaLabel={label} value={text} onChange={set} options={(c.choices ?? []).map((x) => ({ value: x.value, label: t(x.label) }))} />}
                       </label>
                     );
                   })}
-                  {editable && <IconButton icon={Glyph.Delete} label={t("Remove these deposits")} onClick={() => setRows(rows.filter((_, i) => i !== at))} />}
+                  <IconButton icon={Glyph.Delete} label={t("Remove these deposits")} onClick={() => setRows(rows.filter((_, i) => i !== at))} />
                 </div>
               ))}
-              {editable && (
-                <div className="deposit-more">
-                  <Button variant="quiet" icon={Glyph.Add} data-deposit="more" onClick={() => setRows([...rows, start(d.ware)])}>{t("Deposits of another size")}</Button>
-                </div>
-              )}
+              <div className="deposit-more">
+                <Button variant="quiet" icon={Glyph.Add} data-deposit="more" onClick={() => setRows([...rows, start(d.ware)])}>{t("Deposits of another size")}</Button>
+              </div>
             </>}
           </div>
         );
       })}
-      {editable && left.length > 0 && (
+      {left.length > 0 && (
         <SelectField ariaLabel={t("Add a resource")} value="" onChange={(w) => { if (w) { setRows([...rows, start(w)]); onWare(w); } }} options={[{ value: "", label: t("Add a resource") }, ...left.map((w) => ({ value: w, label: wareName(w) }))]} />
       )}
-      {editable && original && <Button variant="quiet" icon={Glyph.Reset} className="map-add" onClick={() => setRows(original)}>{t("Original resources")}</Button>}
-      {(limit || editable) && (
-        <div className="deposit-limit" data-field="bounds_x">
-          <Checkbox checked={!!limit || limiting} disabled={!editable} label={t("Keep the deposits near the middle")}
-            title={t("Only needed where a field reaches far beyond the sector, such as the rings of a planet: the deposits then stay in a box.")}
-            onChange={(on) => {
-              setLimiting(on);
-              // (as the game has it for its own sectors with such fields)
-              onChange(Object.fromEntries(limitKeys.map((k) => [k, textValue(on ? { bounds_x: "300000", bounds_y: "50000", bounds_z: "300000" }[k as string] ?? "" : "")])));
-            }} />
-          {(limit || limiting) && limitLabels().map(([key, label]) => (
-            <div key={key} className="form-row"><span className="form-label">{label}</span><div className="form-control">
-              <NumberField ariaLabel={label} value={metres(key)} min={key.startsWith("bounds") ? 1 : undefined} step={10} disabled={!editable} placeholder={key.startsWith("centre") ? "0" : undefined}
-                onClear={() => onChange({ [key]: textValue("") })} onCommit={(v) => onChange({ [key]: textValue(String(Math.round(v * 1000))) })} /><span className="form-unit">km</span>
-            </div></div>
-          ))}
-          {out && <p className="form-warning">{t("A field of yours lies outside of the box: no deposits get there.")}</p>}
-        </div>
-      )}
+      {original && <Button variant="quiet" icon={Glyph.Reset} className="map-add" onClick={() => setRows(original)}>{t("Original resources")}</Button>}
+      <div className="deposit-limit" data-field="bounds_x">
+        <Checkbox checked={!!limit || limiting} label={t("Keep the deposits near the middle")}
+          title={t("Only needed where a field reaches far beyond the sector, such as the rings of a planet: the deposits then stay in a box.")}
+          onChange={(on) => {
+            setLimiting(on);
+            // (as the game has it for its own sectors with such fields)
+            onChange(Object.fromEntries(limitKeys.map((k) => [k, textValue(on ? { bounds_x: "300000", bounds_y: "50000", bounds_z: "300000" }[k as string] ?? "" : "")])));
+          }} />
+        {(limit || limiting) && limitLabels().map(([key, label]) => (
+          <div key={key} className="form-row"><span className="form-label">{label}</span><div className="form-control">
+            <NumberField ariaLabel={label} value={metres(key)} min={key.startsWith("bounds") ? 1 : undefined} step={10} placeholder={key.startsWith("centre") ? "0" : undefined}
+              onClear={() => onChange({ [key]: textValue("") })} onCommit={(v) => onChange({ [key]: textValue(String(Math.round(v * 1000))) })} /><span className="form-unit">km</span>
+          </div></div>
+        ))}
+        {out && <p className="form-warning">{t("A field of yours lies outside of the box: no deposits get there.")}</p>}
+      </div>
     </div>
   );
 }

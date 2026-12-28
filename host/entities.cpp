@@ -126,12 +126,13 @@ x4::EntityValue value_from(const json& j, int depth = 0) {
     return v;
 }
 
+bool has_places(const std::string& kind) { return kind == "sector" || kind == "cluster"; }
 // a form's changes; `base`: the lists among them as they were when it began (EntityChange::base)
 std::vector<x4::EntityChange> changes_from(const json& item) {
     std::vector<x4::EntityChange> out;
     const auto base = item.value("base", json::object());
     for (auto& [key, v] : item.value("changes", json::object()).items()) {
-        if (key == "places" && item.value("kind", std::string()) == "sector") continue;  // (places_from)
+        if (key == "places" && has_places(item.value("kind", std::string()))) continue;  // (places_from)
         out.push_back({key, value_from(v), {}});
         if (base.is_object() && base.contains(key) && base[key].contains("rows")) out.back().base = value_from(base[key]);
     }
@@ -151,9 +152,13 @@ json summary_json(const x4::EntitySummary& s) {
 }
 
 // a sector's page saves what it changed in the view from above along with the values: no field, as it stands in other files
+// (a cluster's page its superhighways, a sector's what stands in it)
+x4::EditedFiles arrange(const x4::EntityStore& store, std::string_view kind, const std::string& id, const json& changes, x4::EditedFiles start) {
+    return kind == "cluster" ? arrange_cluster(store, id, changes, std::move(start)) : arrange_sector(store, id, changes, std::move(start));
+}
 json places_from(const json& item) {
     const auto changes = item.value("changes", json::object());
-    if (item.value("kind", std::string()) != "sector" || !changes.contains("places")) return nullptr;
+    if (!has_places(item.value("kind", std::string())) || !changes.contains("places")) return nullptr;
     const auto places = json::parse(changes["places"].value("text", std::string()), nullptr, false);
     return places.is_object() ? places : json(nullptr);
 }
@@ -238,16 +243,16 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
     }
     if (method == "entity.saveMany") {
         std::vector<x4::EntityEdit> edits;
-        std::vector<std::pair<std::string, json>> places;
+        std::vector<std::tuple<std::string, std::string, json>> places;
         for (auto& item : params.value("items", json::array())) {
             x4::EntityEdit e{&kind_of(item), item.value("id", std::string()), {}};
             e.changes = changes_from(item);
-            if (auto p = places_from(item); !p.is_null()) places.emplace_back(e.id, std::move(p));
+            if (auto p = places_from(item); !p.is_null()) places.emplace_back(e.kind->id, e.id, std::move(p));
             if (!e.changes.empty()) edits.push_back(std::move(e));
         }
         if (edits.empty() && places.empty()) return json::array();
         auto files = edits.empty() ? x4::EditedFiles{} : store.edit(edits, lang);
-        for (auto& [sector, p] : places) files = arrange_sector(store, sector, p, std::move(files));
+        for (auto& [k, place, p] : places) files = arrange(store, k, place, p, std::move(files));
         return write(files);
     }
     if (method == "entity.research") {
@@ -354,7 +359,7 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
     if (method == "entity.save" || method == "entity.preview") {
         const auto changes = changes_from(params);
         auto files = changes.empty() ? x4::EditedFiles{} : store.edit(kind, id, changes, lang);
-        if (auto p = places_from(params); !p.is_null()) files = arrange_sector(store, id, p, std::move(files));
+        if (auto p = places_from(params); !p.is_null()) files = arrange(store, kind.id, id, p, std::move(files));
         if (method == "entity.save") return write(files);
         // per file: what the mod already changes of this entity, and what this save adds or takes out
         json out = json::array();
@@ -410,6 +415,9 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
         }
         auto files = changes.empty() ? x4::EditedFiles{} : store.edit(kind, id, changes, lang);
         if (kind.id == "cluster" && (only.empty() || only == "sky") && x4::sky_changed(store, id)) files = x4::set_sky(store, id, id, std::move(files));
+        if (kind.id == "cluster" && (only.empty() || only == "system") && x4::system_changed(store, id)) files = x4::reset_system(store, id, std::move(files));
+        if (kind.id == "cluster" && (only.empty() || only == "ways") && !store.own_file(cluster_file(store, id))) files = x4::reset_ways(store, id, std::move(files));
+        if (kind.id == "gate") files = x4::reset_gate(store, id, only);
         return files.empty() ? json::array() : write(files);
     }
     throw x4::Error("unknown method " + method);

@@ -24,6 +24,7 @@ struct NewSector {
     std::string cluster;       // macro
     std::string name;
     double sunlight = 1, economy = 0.25, security = 0.5;
+    bool highway = false;      // a superhighway to the nearest sector of the cluster
 };
 
 struct MapEdit {
@@ -68,6 +69,16 @@ std::string sky_name(const EntityStore& store, std::string_view like, int lang);
 // encyclopedia lists and the music, which for one of the game stay (terraforming, stories and the workforce count on them). `like`: a cluster (the sky it has in the game) or an own sky; a cluster of the game with itself gets its own back. All sectors of a
 // cluster share it. `start`: files edited already, for one write
 EditedFiles set_sky(const EntityStore& store, std::string_view cluster, std::string_view like, EditedFiles start = {});
+// A cluster (macro) becomes part of the star system `with` is in, or starts one with it; empty: it leaves its system. As in all of the game's
+// systems the clusters share one name, and gates between them are accelerators (docs/MAP.md)
+EditedFiles set_system(const EntityStore& store, std::string_view cluster, std::string_view with);
+// whether the project put a cluster into another system than it is in without it, and back; `start`: files edited already, for one write
+bool system_changed(const EntityStore& store, std::string_view cluster);
+EditedFiles reset_system(const EntityStore& store, std::string_view cluster, EditedFiles start = {});
+// the other clusters of its system by the names of their first sectors; without the project: as it was
+std::string system_text(const EntityStore& store, std::string_view cluster, int lang, bool with_project = true);
+// after gates came back: those of clusters whose system the project changed are what that asks for
+void fit_gates(const EntityStore& store, EditedFiles& files);
 MapEdit add_sector(const EntityStore& store, const NewSector& what, int lang);
 // a pair of gates between sectors of two clusters (macros); inside one the game has superhighways instead
 MapEdit add_gate(const EntityStore& store, std::string_view from, std::string_view to);
@@ -98,6 +109,14 @@ struct WayPoint {
 };
 // The directions and handles as the game's own belts have them: along the line from the point before to the one after, a sixth of it long
 void smooth_way(std::vector<WayPoint>& way);
+// what a gate can look like
+struct GateModel {
+    std::string macro, label;
+    bool accelerator = false;
+};
+const std::vector<GateModel>& gate_models();  // the game's
+// those imported from 3D models (x4/ship.h, OwnKind::Gate) by the project or an active mod; `label`: the name they were given
+std::vector<GateModel> own_gate_models(const EntityStore& store, int lang);
 struct SectorPlan {
     struct Field {
         std::string id, region;         // the cluster's connection; region_definitions.xml
@@ -117,6 +136,11 @@ struct SectorPlan {
         std::string kind, id, name, owner;  // gate | highway: where it leads; station: its type, owner a faction. A gate's id: "<zone>/<gate>", as its path ends
         double x = 0, y = 0, z = 0;
         std::string link;               // a gate: the galaxy's connection that joins it; empty: none does
+        std::string to = {};            // a gate: the sector it leads to (macro)
+        bool accelerator = false;       // a gate that is one: they join the clusters of a star system
+        std::string model = {};         // a gate: its object (macro)
+        bool chosen = false;            // it was chosen by hand, or is one of the game's rare ones: a change of the systems leaves it
+        bool away = false;              // a superhighway: ships leave here, else they arrive
         bool own = false;               // the project brought it
         bool moved = false;             // by the project, from:
         double was_x = 0, was_y = 0, was_z = 0;
@@ -137,6 +161,9 @@ struct SectorPlan {
     std::vector<Field> gone;            // those the project took out, where they were
     std::vector<Ready> ready;           // the game's fields that fit everywhere
     std::vector<Design> designs;        // one for each faction and type
+    std::vector<std::string> beside, in_system;  // sectors (macros) of the same cluster, this one too, and of the others in its star system
+    std::vector<std::pair<double, double>> beside_at;  // where those of the cluster lie from this one: x, z
+    std::vector<GateModel> models;      // those this game has, then own ones
     int loose = 0;                      // stations the game finds a place for
     double x = 0, z = 0, wide = 0, deep = 0;  // where the sector lets its resource areas lie; 0: anywhere
     double reach = 0;                   // so far out a field still belongs to this sector
@@ -155,14 +182,58 @@ struct FieldPlace {
 // the field gets a version of its own ("<project>_fieldkind<n>")
 // (`start`: files edited already, for one write; fields only these have are left alone)
 EditedFiles arrange_fields(const EntityStore& store, std::string_view sector, const std::vector<FieldPlace>& fields, EditedFiles start = {});
-// All gates and stations with a fixed place, the game's too, as they are to be: what is not in the list goes (a gate with its other end, a
-// station from god.xml). They count when a new game begins
+// All gates, ends of superhighways and stations with a fixed place, the game's too, as they are to be: what is not in the list goes (a gate
+// with its other end, a superhighway with both directions, a station from god.xml). They count when a new game begins
 struct SpotPlace {
-    std::string kind, id;               // gate | station; id: empty for a new one
-    std::string what;                   // of a new one: the sector a gate leads to, SectorPlan::Design::station
-    double x = 0, y = 0, z = 0;
+    std::string kind, id;               // gate | highway | station; id: empty for a new one
+    std::string what;                   // of a new one: the sector it leads to, SectorPlan::Design::station
+    double x = 0, y = 0, z = 0;         // (of a new superhighway: between both directions)
+    std::string lead = {};              // one that is there: the sector it leads to from now on; empty: as it is
+    std::optional<std::string> model = {};  // a gate: one of gate_models; empty: gate or accelerator as the star systems ask for; none: as it is
 };
 EditedFiles arrange_spots(const EntityStore& store, std::string_view sector, const std::vector<SpotPlace>& spots, EditedFiles start = {});
+
+// A cluster from above: its sectors and the superhighways between them, metres from its middle
+struct ClusterPlan {
+    struct Sector {
+        std::string macro, name;
+        double x = 0, y = 0, z = 0;
+    };
+    struct Way {                        // both directions
+        std::string id, from, to;       // the first one's connection; sectors (macros)
+        std::vector<WayPoint> course;   // the middle between both, the ends included
+        bool straight = false;
+        bool own = false;               // the project made it
+        bool changed = false;           // one of the game that the project has otherwise than:
+        std::vector<WayPoint> was = {};
+        bool was_straight = false;
+    };
+    std::string cluster;                // its macro
+    std::vector<Sector> sectors;
+    std::vector<Way> ways;
+};
+ClusterPlan cluster_plan(const EntityStore& store, std::string_view cluster, int lang);
+// a superhighway between two sectors of a cluster, both directions
+MapEdit add_way(const EntityStore& store, std::string_view from, std::string_view to);
+struct WayChange {
+    std::string id;                     // ClusterPlan::Way; empty: a new one
+    std::string from, to;               // of a new one
+    bool gone = false;
+    std::optional<std::vector<WayPoint>> way = {};  // its course, where the ends stay in their places; empty: straight
+};
+EditedFiles arrange_ways(const EntityStore& store, std::string_view cluster, const std::vector<WayChange>& changes, EditedFiles start = {});
+// clusters of the game whose superhighways the project changed; those that differ by their sectors' names, as they are or were; and back
+std::vector<std::string> clusters_with_other_ways(const EntityStore& store);
+std::string ways_text(const EntityStore& store, std::string_view cluster, int lang, bool with_project = true);
+EditedFiles reset_ways(const EntityStore& store, std::string_view cluster, EditedFiles start = {});
+// a gate of the game as it is without the project: where it leads ("to"), its "model", or both (empty)
+EditedFiles reset_gate(const EntityStore& store, std::string_view connection, std::string_view field, EditedFiles start = {});
+struct GateChange {
+    std::string connection, zone, gate, before, after;  // models
+};
+std::vector<GateChange> gates_with_other_model(const EntityStore& store);
+// the gates of the map that look like `model`, as the lists name them ("Grand Exchange I - Nopileos' Fortune VI")
+std::vector<std::string> gates_that_look_like(const EntityStore& store, std::string_view model, int lang);
 // takes out the project's fields and lets settle_fields place them again
 EditedFiles arrange_fields_anew(const EntityStore& store, std::string_view sector);
 // gives one place of a region a definition of its own, so that changing it leaves the other places alone

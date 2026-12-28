@@ -21,6 +21,7 @@
 #include "x4/gamefs.h"
 #include "x4/gltf.h"
 #include "x4/index.h"
+#include "x4/map_edit.h"
 #include "x4/inflate.h"
 #include "x4/model.h"
 #include "x4/scene.h"
@@ -313,6 +314,90 @@ TEST(collision_shapes) {
         CHECK_EQ(x4::jcs_layout(std::span(now).first(now.size() - 1)), 0);
     }
     CHECK_THROWS(x4::jcs_for(std::vector<std::uint8_t>(40, 0xff), 900));
+}
+
+// a frame of eight sides round a hole, 10 to 12 m from the middle, 2 m deep; front faces outwards
+static x4::GltfFile frame_scene() {
+    x4::GltfPrimitive p;
+    const float ring[4][2] = {{10, -1}, {12, -1}, {12, 1}, {10, 1}};
+    for (int i = 0; i < 8; ++i)
+        for (auto& [r, z] : ring) p.positions.insert(p.positions.end(), {r * std::cos(float(i) * 0.785398f), r * std::sin(float(i) * 0.785398f), z});
+    for (std::uint32_t i = 0; i < 8; ++i)
+        for (std::uint32_t k = 0; k < 4; ++k) {
+            const std::uint32_t a = i * 4 + k, b = i * 4 + (k + 1) % 4, c = (i + 1) % 8 * 4 + (k + 1) % 4, d = (i + 1) % 8 * 4 + k;
+            p.indices.insert(p.indices.end(), {a, d, c, a, c, b});
+        }
+    auto g = box_scene();
+    g.meshes[0].primitives[0].positions = p.positions, g.meshes[0].primitives[0].indices = p.indices;
+    return g;
+}
+
+TEST(collision_leaves_a_ring_open) {
+    const auto g = frame_scene();
+    const auto& p = g.meshes[0].primitives[0];
+    // a piece leaves the middle free when all of it lies to one side of a circle of 5 m
+    auto across = [](const std::vector<float>& q) {
+        for (int k = 0; k < 32; ++k) {
+            float near = 1e30f;
+            for (std::size_t i = 0; i < q.size(); i += 3) near = std::min(near, q[i] * std::cos(float(k) * 0.19635f) + q[i + 1] * std::sin(float(k) * 0.19635f));
+            if (near > 5) return false;
+        }
+        return true;
+    };
+    CHECK(across(x4::convex_pieces(p.positions, p.indices, 48).at(0)));  // by volume alone it is a disc
+    const auto pieces = x4::convex_pieces(p.positions, p.indices, 48, across);
+    CHECK(pieces.size() > 3 && pieces.size() <= 48);
+    for (auto& q : pieces) CHECK(!across(q));
+}
+
+TEST(own_gate_model) {
+    Yard y;
+    // a template by hand: a frame of 24 m whose sheet has 16, and lies 3 m before the frame's middle
+    x4::ShipTemplate t;
+    t.kind = x4::OwnKind::Gate, t.cls = "gate", t.size = "gate", t.around = t.points_stay = true;
+    t.ware = t.macro = "old_gate_macro", t.component = "old_gate", t.component_file = "assets/props/gates/old_gate.xml", t.folder = "assets/props/gates";
+    t.hull = x4::fit_ship(frame_scene(), box_template(), [] { x4::ShipImportOptions o; o.fit = o.centre = false; return o; }()).hull;
+    t.bounds = x4::bounds(t.hull);
+    x4::ShellPart frame, sheet;
+    frame.name = "part_main", frame.connection = "con_main", frame.fate = x4::ShellFate::Drop, frame.collides = true, frame.bounds = t.bounds;
+    sheet.name = "triggerpart_eventhorizon", sheet.connection = "con_sheet", sheet.what = x4::ShellPart::What::Works;
+    t.shell = {frame, sheet};
+    x4::ShellZone z;
+    z.kind = x4::ShellZone::Kind::Opening, z.name = sheet.name, z.place.pos = {0, 0, 3};
+    z.box.min = {-5, -5, -2}, z.box.max = {5, 5, 2}, z.box.empty = false;
+    t.zones = {z};
+    x4::ShipImportOptions o;
+    o.id = "ring", o.like = t.ware, o.name = "Star Ring";
+
+    // as wide as the template and round its sheet; what fills the opening is told
+    auto g = frame_scene();
+    for (auto& v : g.meshes[0].primitives[0].positions) v /= 2;
+    const auto fit = x4::fit_ship(g, t, o);
+    CHECK(std::abs(fit.bounds.max[0] - 12) < 0.01f && std::abs((fit.bounds.max[2] + fit.bounds.min[2]) / 2 - 3) < 0.01f);
+    CHECK(fit.checks.empty());
+    CHECK_EQ(x4::fit_ship(box_scene(), t, o).checks.at(0).text, std::string("The model reaches into the opening: ships could not fly through."));
+
+    y.put("mod/assets/props/gates/old_gate.xml", "<components><component name='old_gate' class='gate'><source geometry='assets\\old_gate_data'/><layers><layer><lights><omni name='lamp'><offset><position x='11' y='0' z='0'/></offset></omni>"
+          "<omni name='glow'/></lights></layer></layers><connections><connection name='space' tags='gate '/><connection name='con_main' tags='part '><parts><part name='part_main'/></parts></connection>"
+          "<connection name='con_sheet' tags='part triggerpart '><parts><part name='triggerpart_eventhorizon'/></parts></connection></connections></component></components>");
+    y.put("mod/assets/props/gates/macros/old_gate_macro.xml", "<macros><macro name='old_gate_macro' class='gate'><component ref='old_gate'/><properties><hull invulnerable='1'/></properties></macro></macros>");
+    y.put("mod/index/macros.xml", "<diff><add sel='/index'><entry name='old_gate_macro' value='extensions\\my_mod\\assets\\props\\gates\\macros\\old_gate_macro'/></add></diff>");
+    y.put("mod/index/components.xml", "<diff><add sel='/index'><entry name='old_gate' value='extensions\\my_mod\\assets\\props\\gates\\old_gate'/></add></diff>");
+    y.reload();
+    t.component_file = "extensions/my_mod/assets/props/gates/old_gate.xml";
+    y.import(g, t, o);
+    const auto made = y.component("gate_own_ring");
+    CHECK(made->select_node("//part[@name='triggerpart_eventhorizon']") && made->select_node("//part[@ref='gate_own_ring_hull.part_main']") && !made->select_node("//part[@name='part_main']"));
+    CHECK(made->select_node("//omni[@name='glow']") && !made->select_node("//omni[@name='lamp']"));
+    const auto models = x4::own_gate_models(y.store(), 44);
+    CHECK_EQ(models.size(), std::size_t(1));
+    CHECK(models.at(0).macro == "gate_own_ring_macro" && models[0].label == "Star Ring" && !models[0].accelerator);
+    CHECK_EQ(x4::project_models(y.root / "mod").size(), std::size_t(1));
+
+    x4::remove_ship(y.store(), *y.base, y.root / "mod", "ring", x4::OwnKind::Gate);
+    y.reload();
+    CHECK(x4::own_gate_models(y.store(), 44).empty());
+    CHECK(!std::filesystem::exists(y.root / "mod/assets/textures") && !std::filesystem::exists(y.root / "mod/assets/props/gates/gate_own_ring_data") && std::filesystem::exists(y.root / "mod/assets/props/gates/old_gate.xml"));
 }
 
 TEST(ship_fit_to_template) {

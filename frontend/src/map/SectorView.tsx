@@ -1,5 +1,5 @@
 // A sector from above, on top of its page: its gates, stations, asteroid and gas fields. They are dragged, added and taken out here, and
-// saved with the page's other values, as part of its draft ("places"). The game's own fields and superhighways are shown to steer by.
+// saved with the page's other values, as part of its draft ("places")
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { request } from "../bridge";
 import { entityDoc } from "../entities/drafts";
@@ -12,14 +12,18 @@ import { fail } from "../shell/documents";
 import { askQuestion } from "../shell/questions";
 import { untilReloaded } from "../shell/reload";
 import { openDocument } from "../shell/workbench";
-import { Button, Checkbox, cx, formatDecimal, IconButton, NumberField, Picker, plainText, toast } from "../ui";
+import { Button, Checkbox, cx, formatDecimal, IconButton, NumberField, Picker, plainText, SelectField, toast, ValueButton } from "../ui";
 import { beyond, deletePoint, extendWay, insertPoint, isSmooth, mostPoints, movePoint, nearestOn, pathOf, pullHandle, shortBelt, smoothWay, type WayPoint } from "./course";
+import { usePlanBox } from "./planBox";
 import { SectorResources, startRow, type Values } from "./SectorResources";
-import { addItem, bringBack, copyField, depositsOf, fillField, grid, itemsOf, limitOf, freePlace, goneFields, mainFirst, moveItem, parseChanges, rowsFor, takeOut, view as viewOf, within, writeChanges, type Added, type Changes, type Extent, type Item, type Place, type Plan, type PlanField, type PlanSpot } from "./plan";
+import { addItem, among, bringBack, chooseModel, copyField, depositsOf, fillField, grid, isAccelerator, itemsOf, limitOf, freePlace, goneFields, inCluster, leadsTo, leadTo, mainFirst, moveItem, parseChanges, rowsFor, takeOut, view as viewOf, wayPlace, within, writeChanges, type Added, type Changes, type Extent, type Item, type Place, type Plan, type PlanField } from "./plan";
 import { stationType } from "./SectorSide";
 
 const colour = (ware: string) => ["ice", "hydrogen", "helium", "methane"].includes(ware) ? ware : ware.startsWith("raw") ? "rawscrap" : "rock";
 const tint = (wares: string[]) => `var(--field-${new Set(wares.map(colour)).size > 1 ? "mixed" : colour(wares[0] ?? "")})`;  // no one ware's colour for a field of several
+
+// a way out of the sector, on the plan and in the list: a dot for a gate, a diamond for an accelerator, a ring for a superhighway
+const WayMark = ({ accelerator, highway }: { accelerator?: boolean; highway?: boolean }) => (highway ? <circle r={5} /> : accelerator ? <path className="plan-dot" d="M0 -8L8 0L0 8L-8 0Z" /> : <circle className="plan-dot" r={6} />);
 
 // undefined: not known yet; null: a sector that is on no map
 export function useSectorPlan(sector: string | null): Plan | null | undefined {
@@ -40,7 +44,7 @@ export function useSectorPlan(sector: string | null): Plan | null | undefined {
   return plan;
 }
 
-export function SectorView({ sector, name, doc, plan, values, original, columns, onValues, editable, dirty }: {
+export function SectorView({ sector, name, doc, plan, values, original, columns, onValues, dirty }: {
   sector: string;
   name: string;
   doc: string;
@@ -49,7 +53,6 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
   original?: Row[];  // the game's resources, where the mod has others
   columns: Field[] | null;  // of a deposit; null: this version of the game has none
   onValues: (values: Record<string, Value>) => void;
-  editable: boolean;  // a mod is open
   dirty: boolean;
 }) {
   const wares = useEntities("ware").rows, factions = useEntities("faction").rows, sectors = useEntities("sector").rows;
@@ -57,43 +60,19 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
   const [dragged, setDragged] = useState<{ key: string; x: number; z: number } | null>(null);
   const [point, setPoint] = useState(-1);  // of the belt selected
   const [bent, setBent] = useState<WayPoint[] | null>(null);  // its course while one drags
-  const [shown, setShown] = useState<Extent | null>(null);
-  const [size, setSize] = useState({ w: 1, h: 1 });
-  const [adding, setAdding] = useState<"" | "gate" | "station">("");
+  const [adding, setAdding] = useState<"" | "way" | "station" | "other">("");  // (other: the chosen connection's other end)
   const [ware, setWare] = useState("");  // its fields are lit
-  const box = useRef<HTMLDivElement>(null);
   const value = values("places").text, onChange = (text: string) => onValues({ places: { text } });
   const press = useRef<{ x: number; y: number; view: Extent; item?: Item; on?: Item; bend?: { way: WayPoint[]; i: number; side?: "before" | "after"; fresh?: boolean }; moved: boolean } | null>(null);
 
   const changes = useMemo(() => parseChanges(value), [value]);
   const items = useMemo(() => itemsOf(plan, changes), [plan, changes]);
   const whole = useMemo(() => viewOf(plan), [plan]);
-  const v = shown ?? whole, scale = Math.min(size.w, size.h) / v.across;  // pixels per metre
+  const { box, size, v, scale, setShown, under, viewBox } = usePlanBox(whole, 40_000, 4_000_000);
   const current = items.find((i) => i.key === selected);
-  const belt = editable && current?.field && current.field.way.length > 1 ? (bent ?? current.field.way) : null;
+  const belt = current?.field && current.field.way.length > 1 ? (bent ?? current.field.way) : null;
   const chosen = belt && point >= 0 && point < belt.length ? belt[point] : null;
   useEffect(() => setPoint(-1), [selected]);
-
-  const wheel = useRef<(e: WheelEvent) => void>(() => {});
-  wheel.current = (e) => {
-    e.preventDefault();  // (else the page scrolls along)
-    const r = box.current!.getBoundingClientRect();
-    const dx = e.clientX - r.left - size.w / 2, dy = e.clientY - r.top - size.h / 2;
-    const across = Math.min(4_000_000, Math.max(40_000, v.across * Math.exp(e.deltaY / 500))), next = Math.min(size.w, size.h) / across;
-    // the point under the pointer stays there
-    setShown({ x: v.x + dx / scale - dx / next, z: v.z - dy / scale + dy / next, across });
-  };
-  useEffect(() => {
-    const at = box.current!;
-    const watch = new ResizeObserver(([e]) => setSize({ w: Math.max(1, e.contentRect.width), h: Math.max(1, e.contentRect.height) }));
-    const turned = (e: WheelEvent) => wheel.current(e);
-    watch.observe(at);
-    at.addEventListener("wheel", turned, { passive: false });
-    return () => {
-      watch.disconnect();
-      at.removeEventListener("wheel", turned);
-    };
-  }, []);
 
   const place = (item: Item, to: Partial<Place>) => {
     const next = { x: item.x, y: item.y, z: item.z, ...to };
@@ -104,7 +83,7 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
   const looked = within(Math.round(v.x + 12_000 * n), Math.round(v.z - 12_000 * n), plan.reach);
   const spare = () => freePlace([...items, ...plan.spots], v, plan.reach);
   const add = (kind: Added["kind"], what: string) => {
-    const next = addItem(changes, { kind, what, y: 0, ...(kind === "field" ? spare() : looked) });
+    const next = addItem(changes, { kind, what, y: 0, ...(kind === "highway" ? wayPlace(plan, sector, what) : looked) });
     onChange(writeChanges(next));
     setSelected(next.added[next.added.length - 1].key);
     setAdding("");
@@ -154,7 +133,7 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
   };
   const addPoint = (e: ReactMouseEvent) => {
     if (!belt || !current) return;
-    const r = box.current!.getBoundingClientRect(), x = v.x + (e.clientX - r.left - size.w / 2) / scale - current.x, z = v.z - (e.clientY - r.top - size.h / 2) / scale - current.z;
+    const from = under(e), x = from.x - current.x, z = from.z - current.z;
     const hit = nearestOn(belt, x, z);
     if (hit.far > Math.max(current.field!.radius, 12 / scale) || belt.some((p) => Math.hypot(p.x - x, p.z - z) < 14 / scale)) return;
     const next = insertPoint(belt, hit.after, hit.point);
@@ -165,7 +144,7 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
   const removable = (i: Item) => i.kind !== "gate" || !i.spot || !!i.spot.linked;
   const remove = () => {
     if (!current || !removable(current)) return;
-    change(takeOut(changes, current.key));
+    change(takeOut(plan, changes, current.key));
     setSelected("");
   };
   const anew = async () => {
@@ -213,7 +192,7 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
     if (!p.moved && Math.hypot(dx, dy) < 4) return;
     p.moved = true;
     if (p.bend) setBent(bend(e, p, p.bend));
-    else if (p.item && editable) setDragged({ key: p.item.key, ...at(e, p, p.item) });
+    else if (p.item) setDragged({ key: p.item.key, ...at(e, p, p.item) });
     else setShown({ ...p.view, x: p.view.x - dx / scale, z: p.view.z + dy / scale });
   };
   const up = (e: ReactPointerEvent) => {
@@ -224,12 +203,12 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
     if (!p) return;
     if (p.bend) return (p.moved || p.bend.fresh) && e.type !== "pointercancel" ? void course(bend(e, p, p.bend)) : undefined;
     if (!p.moved) setPoint(-1);
-    if (p.item && p.moved && editable && e.type !== "pointercancel") place(p.item, at(e, p, p.item));
+    if (p.item && p.moved && e.type !== "pointercancel") place(p.item, at(e, p, p.item));
     else if (!p.item && !p.moved) setSelected(p.on?.key ?? "");
   };
   const key = (e: ReactKeyboardEvent) => {
     const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
-    if (!current || !editable) return;
+    if (!current) return;
     const by = e.shiftKey ? 10_000 : 1000;
     if (way && belt && chosen) course(bendTo(belt, point, current.x + chosen.x + way[0] * by, current.y + chosen.y, current.z + chosen.z + way[1] * by));
     else if (e.key === "Delete" && chosen) loseGrip();
@@ -242,18 +221,24 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
   const factionName = (id: string) => factions?.find((f) => f.id === id)?.name ?? id;
   const sectorName = (id: string) => sectors?.find((s) => s.id.toLowerCase() === id.toLowerCase())?.name ?? id;
   const fieldName = (f: { wares: string[] }) => f.wares.map(wareName).join(", ");
-  const spotName = (s: PlanSpot) =>
-    s.kind === "station" ? [stationType(s.name), factionName(s.owner)].join(", ") : `${s.kind === "gate" ? t("Gate") : t("Superhighway")}: ${s.name || t("leads nowhere")}`;
+  const isWay = (i: Item) => i.kind === "gate" || i.kind === "highway";
+  const wayKind = (i: Item) => (i.kind === "highway" ? t("Superhighway") : isAccelerator(plan, i) ? t("Accelerator") : t("Gate"));
+  const wayLabel = (i: Item) => (!i.to ? t("leads nowhere") : i.spot && i.to === i.spot.to ? i.spot.name : sectorName(i.to));
   const designName = (d: Plan["designs"][number]) => [stationType(d.type), factionName(d.owner)].join(", ");
   const itemName = (i: Item) => {
     if (i.field) return fieldName(i.field);
-    if (i.spot) return spotName(i.spot);
-    if (i.kind === "gate") return `${t("Gate")}: ${sectorName(i.what!)}`;
+    if (isWay(i)) return `${wayKind(i)}: ${wayLabel(i)}`;
+    if (i.spot) return [stationType(i.spot.name), factionName(i.spot.owner)].join(", ");
     const design = plan.designs.find((d) => d.station === i.what);
     return design ? designName(design) : i.what!;
   };
-  const gateLabel = (i: Item) => i.spot ? i.spot.name || t("leads nowhere") : sectorName(i.what!);
-  const w = size.w / scale, h = size.h / scale, km = 1 / scale, step = grid(v.across);
+  // (a superhighway once, though each direction has its end here)
+  const order = (i: Item) => (i.kind === "highway" ? 2 : isAccelerator(plan, i) ? 1 : 0);
+  const connections = items.filter((i) => isWay(i) && (i.kind === "gate" || !i.spot || i.spot.away || !items.some((o) => o.kind === "highway" && o.to === i.to && o.spot?.away)))
+    .sort((a, b) => order(a) - order(b) || wayLabel(a).localeCompare(wayLabel(b)));
+  const taken = leadsTo(items, sector);
+  const automatic = current?.kind === "gate" ? (among(plan.inSystem, current.to ?? "") ? t("Automatic: accelerator") : t("Automatic: gate")) : "";
+  const km = 1 / scale, step = grid(v.across);
   const placed = (i: Item) => (dragged?.key === i.key ? dragged : i);
   // low in a wide circle, or at the lower edge of the view where the circle goes on below it
   const label = (f: NonNullable<Item["field"]>, p: { x: number; z: number }) => {
@@ -263,7 +248,7 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
   };
   const field = (f: NonNullable<Item["field"]>, p: { x: number; z: number }, i: Item) => (
     <g key={i.key} data-item={i.key} transform={`translate(${p.x} ${-p.z})`} style={{ color: tint(ware && f.wares.includes(ware) ? [ware] : f.wares) }}
-      className={cx("plan-field", ware && (f.wares.includes(ware) ? "plan-field-lit" : "plan-field-dim"), f.own && "plan-field-own", editable && (!wide(i) || i.key === selected) && "plan-field-loose", i.key === selected && "plan-field-selected")}>
+      className={cx("plan-field", ware && (f.wares.includes(ware) ? "plan-field-lit" : "plan-field-dim"), f.own && "plan-field-own", (!wide(i) || i.key === selected) && "plan-field-loose", i.key === selected && "plan-field-selected")}>
       <title>{fieldName(f)}</title>
       {f.way.length > 1 ? <path d={pathOf(i.key === selected && belt ? belt : f.way)} style={{ strokeWidth: Math.max(2 * f.radius, 6 * km) }} /> : <circle r={Math.max(f.radius, 7 * km)} />}
       {label(f, p)}
@@ -281,12 +266,12 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
   const largest = (f: PlanField) => Math.max(200, Math.ceil((2 * (plan.fields.find((o) => o.id === f.id)?.radius ?? 0)) / 1000));
   // where the game has it, or where it is as long as the move is not saved
   const was = current && (current.spot?.was ?? current.field?.was ?? (changes.moved[current.key] && (current.spot ?? plan.fields.find((f) => `field:${f.id}` === current.key))));
-  const spotsChanged = changes.added.some((a) => a.kind !== "field") || [...changes.gone, ...Object.keys(changes.moved)].some((k) => !k.startsWith("field:"));
+  const spotsChanged = Object.keys(changes.to).length > 0 || Object.keys(changes.model).length > 0 || changes.added.some((a) => a.kind !== "field") || [...changes.gone, ...Object.keys(changes.moved)].some((k) => !k.startsWith("field:"));
   const fieldsChanged = changes.added.some((a) => a.kind === "field") || [...changes.gone, ...Object.keys(changes.moved)].some((k) => k.startsWith("field:")) || Object.keys(changes.made).length > 0;
   return (
     <div className="plan">
       <div ref={box} className="plan-box" tabIndex={0} aria-label={t("%1 from above", name)} onKeyDown={key} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onDoubleClick={addPoint}>
-        <svg width={size.w} height={size.h} viewBox={`${v.x - w / 2} ${-v.z - h / 2} ${w} ${h}`}>
+        <svg width={size.w} height={size.h} viewBox={viewBox}>
           {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
             <g key={n} className="plan-ring">
               <circle r={n * step} />
@@ -299,17 +284,14 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
           )}
           {/* (the small ones on top of the wide ones) */}
           {items.filter((i) => i.field).sort((a, b) => b.field!.radius - a.field!.radius).map((i) => field(i.field!, placed(i), i))}
-          {plan.spots.filter((s) => s.kind === "highway").map((s) => (
-            <g key={s.id} className="plan-highway" transform={`translate(${s.x} ${-s.z}) scale(${km})`}><title>{spotName(s)}</title><circle r={5} /></g>
-          ))}
           {items.filter((i) => i.kind !== "field").map((i) => {
             const p = placed(i);
             return (
-              <g key={i.key} data-item={i.key} className={cx("plan-spot", `plan-${i.kind}`, i.key === selected && "plan-spot-selected")} transform={`translate(${p.x} ${-p.z}) scale(${km})`}>
+              <g key={i.key} data-item={i.key} className={cx("plan-spot", `plan-${i.kind}`, isAccelerator(plan, i) && "plan-accelerator", i.key === selected && "plan-spot-selected")} transform={`translate(${p.x} ${-p.z}) scale(${km})`}>
                 <title>{itemName(i)}</title>
                 <circle className="plan-grip" r={11} />
-                {i.kind === "station" ? <rect x={-5} y={-5} width={10} height={10} /> : <circle className="plan-dot" r={6} />}
-                {i.kind === "gate" && <text y={-13}>{gateLabel(i)}</text>}
+                {i.kind === "station" ? <rect x={-5} y={-5} width={10} height={10} /> : <WayMark highway={i.kind === "highway"} accelerator={isAccelerator(plan, i)} />}
+                {connections.includes(i) && <text y={i.kind === "highway" ? 21 : -13}>{wayLabel(i)}</text>}
               </g>
             );
           })}
@@ -334,13 +316,11 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
         <div className="plan-whole"><IconButton icon={Glyph.Map} label={t("Whole sector")} onClick={() => setShown(null)} /></div>
       </div>
       <div className="plan-side">
-        {editable && (
-          <div className="plan-add">
-            <Button icon={Glyph.Add} data-plan="field" disabled={!plan.ready.length} onClick={addField}>{t("Field")}</Button>
-            <Button icon={Glyph.Add} data-plan="gate" onClick={() => setAdding("gate")}>{t("Gate")}</Button>
-            <Button icon={Glyph.Add} data-plan="station" disabled={!plan.designs.length} onClick={() => setAdding("station")}>{t("Station")}</Button>
-          </div>
-        )}
+        <div className="plan-add">
+          <Button icon={Glyph.Add} data-plan="field" disabled={!plan.ready.length} onClick={addField}>{t("Field")}</Button>
+          <Button icon={Glyph.Add} data-plan="way" title={t("To another sector. Within a cluster it is a superhighway, within a star system an accelerator, else a gate.")} onClick={() => setAdding("way")}>{t("Connection")}</Button>
+          <Button icon={Glyph.Add} data-plan="station" disabled={!plan.designs.length} onClick={() => setAdding("station")}>{t("Station")}</Button>
+        </div>
         {current && belt && chosen ? (
           <>
             <div className="section-title">{t("Point %1 of %2", point + 1, belt.length)}</div>
@@ -360,8 +340,8 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
         ) : current ? (
           <>
             <div className="section-title">{itemName(current)}</div>
-            {current.field && !(current.field.round && editable) && <p className="map-note">{across(current.field)}</p>}
-            {current.field && editable && <>
+            {current.field && !current.field.round && <p className="map-note">{across(current.field)}</p>}
+            {current.field && <>
               <span className="form-label">{t("What is in it")}</span>
               <div className="plan-wares">
                 {[...new Set([...offered, ...current.field.wares])].map((w) => {
@@ -372,26 +352,56 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
               </div>
             </>}
             {missing && <p className="form-warning">{t("No deposits of this kind are set: there is nothing to mine here. Add the resource below.")}</p>}
-            {current.field?.round && editable && (
+            {current.field?.round && (
               <div className="form-row"><span className="form-label">{thick}</span><div className="form-control">
                 <NumberField value={Math.round(current.field.radius / 50) / 10} step={5} min={5} max={largest(current.field)} ariaLabel={thick} onCommit={(n) => change(fillField(plan, changes, current.key, { radius: n * 500 }))} /><span className="form-unit">km</span>
               </div></div>
             )}
             {([["x", t("East")], ["z", t("North")], ["y", t("Height")]] as const).map(([axis, label]) => (
               <div key={axis} className="form-row"><span className="form-label">{label}</span><div className="form-control">
-                <NumberField value={Math.round(current[axis] / 100) / 10} step={1} min={axis === "y" ? -200 : undefined} max={axis === "y" ? 200 : undefined} disabled={!editable} ariaLabel={label} onCommit={(n) => place(current, { [axis]: Math.round(n * 1000) })} /><span className="form-unit">km</span>
+                <NumberField value={Math.round(current[axis] / 100) / 10} step={1} min={axis === "y" ? -200 : undefined} max={axis === "y" ? 200 : undefined} ariaLabel={label} onCommit={(n) => place(current, { [axis]: Math.round(n * 1000) })} /><span className="form-unit">km</span>
               </div></div>
             ))}
+            {isWay(current) && (
+              <div className="form-row"><span className="form-label">{t("Leads to")}</span><div className="form-control">
+                {current.kind === "gate" || plan.beside.some((b) => !taken(b.macro)) ? <ValueButton aria-label={t("Leads to")} data-plan="lead" onClick={() => setAdding("other")}>{wayLabel(current)}</ValueButton> : wayLabel(current)}
+              </div></div>
+            )}
+            {current.kind === "gate" && (
+              <div className="form-row"><span className="form-label">{t("Model")}</span><div className="form-control">
+                <SelectField ariaLabel={t("Model")} value={(current.model ?? "").toLowerCase()} onChange={(m) => change(chooseModel(plan, changes, current.key, m))}
+                  options={[{ value: "", label: automatic }, ...plan.models.map((m) => ({ value: m.macro.toLowerCase(), label: t(m.label) })),
+                    ...(current.model && !plan.models.some((m) => m.macro.toLowerCase() === current.model!.toLowerCase()) ? [{ value: current.model.toLowerCase(), label: current.model }] : [])]} />
+              </div></div>
+            )}
+            {current.kind === "highway" && <>
+              <p className="map-note">{!current.spot ? t("Both directions begin and end here, side by side.") : current.spot.away ? t("Ships leave the sector here.") : t("Ships arrive in the sector here.")}</p>
+              <Button icon={Glyph.Open} className="map-add" data-plan="course" onClick={() => openDocument(entityDoc("cluster", plan.cluster))}>{t("Course in the cluster")}</Button>
+            </>}
             {belt && <p className="map-note">{t("Drag the points to bend the belt. A double-click on its line adds one.")}</p>}
-            {editable && first && <Button icon={Glyph.Reset} className="map-add" data-plan="shape" onClick={() => change(fillField(plan, changes, current.key, first))}>{t("Original shape")}</Button>}
-            {editable && current.field?.round && !belt && <Button className="map-add" data-plan="to-belt" onClick={() => course(shortBelt(), { radius: Math.min(8000, current.field!.radius) })}>{t("Turn into a belt")}</Button>}
+            {first && <Button icon={Glyph.Reset} className="map-add" data-plan="shape" onClick={() => change(fillField(plan, changes, current.key, first))}>{t("Original shape")}</Button>}
+            {current.field?.round && !belt && <Button className="map-add" data-plan="to-belt" onClick={() => course(shortBelt(), { radius: Math.min(8000, current.field!.radius) })}>{t("Turn into a belt")}</Button>}
             {belt && current.field!.own && <Button className="map-add" data-plan="to-round" onClick={() => course([], { radius: 25_000 })}>{t("Turn into a round field")}</Button>}
             {current.spot?.kind === "station" && <Button icon={Glyph.Open} className="map-add" onClick={() => openDocument(entityDoc("startstation", current.spot!.id))}>{t("Open the station")}</Button>}
-            {editable && was && <Button icon={Glyph.Reset} className="map-add" data-plan="original" onClick={() => place(current, was)}>{t("Original place")}</Button>}
-            {editable && current.field && <Button icon={Glyph.Duplicate} className="map-add" data-plan="duplicate" onClick={() => duplicate(current)}>{t("Duplicate")}</Button>}
-            {editable && removable(current) && <Button icon={Glyph.Delete} className="map-add" data-plan="remove" onClick={remove}>{t("Take out")}</Button>}
+            {was && <Button icon={Glyph.Reset} className="map-add" data-plan="original" onClick={() => place(current, was)}>{t("Original place")}</Button>}
+            {current.field && <Button icon={Glyph.Duplicate} className="map-add" data-plan="duplicate" onClick={() => duplicate(current)}>{t("Duplicate")}</Button>}
+            {removable(current) && <Button icon={Glyph.Delete} className="map-add" data-plan="remove" onClick={remove}>{t("Take out")}</Button>}
           </>
-        ) : <p className="map-note">{editable ? t("Drag gates, stations and fields to move them. Click a wide field first.") : t("Open a mod first: changes are saved into it.")}</p>}
+        ) : <p className="map-note">{t("Drag connections, stations and fields to move them. Click a wide field first.")}</p>}
+        {!current && connections.length > 0 && <>
+          <div className="section-title">{t("Connections")}</div>
+          <div>
+            {connections.map((i) => {
+              const accelerator = isAccelerator(plan, i);
+              return (
+                <button key={i.key} type="button" className="deposit-head" data-way={accelerator ? "accelerator" : i.kind} onClick={() => setSelected(i.key)}>
+                  <svg className={cx("plan-way", `plan-${i.kind}`, accelerator && "plan-accelerator")} viewBox="-9 -9 18 18" aria-hidden><WayMark highway={i.kind === "highway"} accelerator={accelerator} /></svg>
+                  <span className="deposit-name">{wayLabel(i)}</span><span className="map-count">{wayKind(i)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </>}
         {!current && items.some((i) => i.field) && <>
           <div className="section-title">{t("Fields")}</div>
           <div>{items.filter((i) => i.field).map((i) => (
@@ -402,22 +412,26 @@ export function SectorView({ sector, name, doc, plan, values, original, columns,
         </>}
         {columns && (
           <SectorResources plan={plan} items={items} columns={columns} value={values} original={original} onChange={onValues} selected={current?.field}
-            ware={ware} onWare={setWare} wareName={wareName} tint={tint} editable={editable} />
+            ware={ware} onWare={setWare} wareName={wareName} tint={tint} />
         )}
         {out.length > 0 && !current && <>
           <div className="section-title">{t("Fields taken out")}</div>
           {out.map((i) => (
-            <div key={i.key} className="plan-gone"><span>{fieldName(i.field!)}</span>{editable && <IconButton icon={Glyph.Undo} label={t("Put back")} onClick={() => { change(bringBack(changes, i)); setSelected(i.key); }} />}</div>
+            <div key={i.key} className="plan-gone"><span>{fieldName(i.field!)}</span><IconButton icon={Glyph.Undo} label={t("Put back")} onClick={() => { change(bringBack(changes, i)); setSelected(i.key); }} /></div>
           ))}
         </>}
         {plan.loose > 0 && !current && <p className="map-note">{t("Stations the game finds a place for: %1", plan.loose)}</p>}
-        {spotsChanged && <p className="map-note">{t("Look at moved gates and stations in a new game: a saved game may keep the old places.")}</p>}
+        {spotsChanged && <p className="map-note">{t("Look at changed connections and stations in a new game: a saved game may keep the old ones.")}</p>}
         {plan.automatic && fieldsChanged && <p className="map-note">{t("Once saved, the fields stay where you put them, also when you change the resources.")}</p>}
-        {editable && plan.canPlace && plan.fields.some((f) => f.own) && !current && (
+        {plan.canPlace && plan.fields.some((f) => f.own) && !current && (
           <Button variant="quiet" className="map-add" data-plan="anew" disabled={dirty} title={dirty ? t("Save or discard your changes first.") : t("Takes out the fields you placed and lets X4Kit place them again.")} onClick={() => void anew()}>{t("Place fields automatically")}</Button>
         )}
       </div>
-      {adding === "gate" && <EntityPicker kind="sector" title={t("Sector the gate leads to")} exclude={[sector]} onCancel={() => setAdding("")} onPick={(id) => add("gate", id)} />}
+      {adding === "way" && <EntityPicker kind="sector" title={t("Sector it leads to")} filter={(r) => !taken(r.id)} onCancel={() => setAdding("")} onPick={(id) => add(inCluster(plan, id) ? "highway" : "gate", id)} />}
+      {adding === "other" && current && (
+        <EntityPicker kind="sector" title={t("Sector it leads to")} filter={(r) => !taken(r.id) && inCluster(plan, r.id) === (current.kind === "highway")} onCancel={() => setAdding("")}
+          onPick={(id) => { change(leadTo(plan, changes, current.key, id)); setAdding(""); }} />
+      )}
       {adding === "station" && (
         <Picker title={t("Choose: %1", t("Station"))} placeholder={t("Search by name")} onCancel={() => setAdding("")} onPick={(id) => add("station", id)}
           entries={plan.designs.map((d) => ({ key: d.station, label: designName(d) })).sort((a, b) => a.label.localeCompare(b.label))} />

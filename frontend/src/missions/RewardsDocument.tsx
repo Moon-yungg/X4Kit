@@ -11,6 +11,7 @@ import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { shortcutText } from "../shell/commands";
 import { fail, saveDocument } from "../shell/documents";
+import { askForMod } from "../shell/ModDialogs";
 import { untilReloaded, useWorking } from "../shell/reload";
 import { openDocument, pinDocument } from "../shell/workbench";
 import { Button, cx, EntityLink, ErrorState, IconButton, Section, Skeleton, Spinner, toast, Toolbar, ToolbarSpacer, ToolbarText } from "../ui";
@@ -96,7 +97,7 @@ export function RewardsDocument() {
         {working && <ToolbarText><Spinner /> {t("X4Kit reads the game with the change")}</ToolbarText>}
         <ToolbarSpacer />
         <Button icon={Glyph.Reset} variant="quiet" disabled={!project || dirty || working || !modified} onClick={() => void revert()}>{t("Reset to game")}</Button>
-        <IconButton icon={Glyph.Code} label={t("What gets written")} disabled={!project} onClick={() => setPatch(true)} />
+        <IconButton icon={Glyph.Code} label={t("What gets written")} onClick={async () => (project || (await askForMod())) && setPatch(true)} />
       </Toolbar>
       <div className="entity-scroll" inert={working}>
         <header className="entity-head">

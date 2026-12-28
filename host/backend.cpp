@@ -692,7 +692,7 @@ json Backend::handle(const std::string& method, const json& params) {
     if ((method == "entity.remove" || method == "entity.revert") && project && params.value("field", std::string()).empty())
         for (auto& s : x4::project_models(project->folder))
             if (x4::to_string(s.kind) == params.value("kind", std::string()) && s.ware == params.value("id", std::string())) {
-                x4::remove_ship(*entities(v, project->id), *v.base, project->folder, s.id, s.kind);
+                x4::remove_ship(*entities(v, project->id), *v.base, project->folder, s.id, s.kind, params.value("lang", x4::kEnglish));
                 reload(false);
                 return json::array();
             }

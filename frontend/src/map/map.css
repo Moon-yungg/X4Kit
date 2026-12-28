@@ -6,6 +6,7 @@
   --map-step-3: #58bf5c;
   --map-step-4: #e8d13c;
   --map-step-5: #ff7a33;
+  --plan-accelerator: #ff9f43;
   --field-rock: #b08d64;
   --field-ice: #7cc7e8;
   --field-hydrogen: #5b7be0;
@@ -31,6 +32,8 @@
 .map-cluster { fill: var(--card); stroke: var(--border-strong); vector-effect: non-scaling-stroke; stroke-width: 1px; }
 .map-cluster-moved { stroke: var(--accent); stroke-width: 2px; }
 .map-cluster-blocked { stroke: var(--danger); stroke-width: 2px; }
+.map-system { fill: none; stroke: var(--text-dim); stroke-width: 2.5px; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
+.map-system-near { stroke: var(--accent); }
 .map-link { stroke: var(--text-dim); stroke-width: 1.5px; stroke-opacity: 0.7; vector-effect: non-scaling-stroke; }
 .map-highway { stroke-dasharray: 4 3; }
 .map-link-near { stroke: var(--accent); stroke-width: 2.5px; stroke-opacity: 1; }
@@ -103,7 +106,17 @@ path.plan-ring { stroke: var(--text-dim); vector-effect: non-scaling-stroke; }
 .plan-gone { display: flex; align-items: center; justify-content: space-between; gap: var(--space-8); }
 .plan-field-dim { opacity: 0.25; }
 .plan-gate .plan-dot { fill: var(--accent); }
-.plan-highway circle { fill: none; stroke: var(--accent); stroke-width: 2px; }
+.plan-accelerator .plan-dot { fill: var(--plan-accelerator); }
+.plan-way { width: 16px; height: 16px; flex: none; }
+.plan-highway circle:not(.plan-grip), .plan-road path { fill: none; stroke: var(--accent); stroke-width: 2px; }
+.map-side-cluster { margin-top: var(--space-12); padding-top: var(--space-12); border-top: 1px solid var(--border); }
+.plan-road { cursor: pointer; }
+.plan-road path { vector-effect: non-scaling-stroke; }
+.plan-road .plan-grip { stroke: transparent; stroke-width: 16px; }
+.plan-road-selected path:not(.plan-grip) { stroke-width: 3px; }
+.plan-road:hover path:not(.plan-grip) { stroke: var(--text); }
+.plan-sector circle { fill: var(--view); stroke: var(--text-dim); stroke-width: 1.5px; }
+.plan-sector { pointer-events: none; }
 .plan-station rect { fill: var(--text-dim); }
 
 /* what can be mined, beside the view (SectorResources.tsx) */

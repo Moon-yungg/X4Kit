@@ -24,7 +24,7 @@ export interface ShipPoint {
 
 // room a template needs free: a landing place, the way to it, a building place, someone's place, the pilot's eye
 export interface ShipZone {
-  kind: "pad" | "approach" | "bay" | "person" | "eye";
+  kind: "pad" | "approach" | "bay" | "person" | "eye" | "opening";
   name: string;
   position: [number, number, number];  // game space
   rotation: [number, number, number, number];

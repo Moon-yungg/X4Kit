@@ -38,6 +38,7 @@ struct MapSector {
 struct MapCluster {
     std::string connection, macro, name;  // connection: the id of the "clusterposition" entity
     double x = 0, z = 0;                  // metres; neighbours are kClusterWidth / kClusterHeight steps apart
+    int system = 0;                       // clusters with the same number are one star system for the game; 0: on its own
     std::vector<MapSector> sectors;
 };
 
@@ -45,6 +46,7 @@ struct MapLink {
     std::string name;      // the galaxy's connection (entity "gate"); of a superhighway the first one's
     std::string from, to;  // sector macros
     bool highway = false;  // a superhighway inside a cluster, else a pair of gates
+    bool accelerator = false;  // the gates are accelerators, as between the clusters of a star system
 };
 
 struct MapFaction {

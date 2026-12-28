@@ -3,6 +3,19 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.28]
+
+- **Star systems:** several clusters can be one system, like Second Contact. On the map, choose a sector and "Add a cluster to the system"; the cross beside a cluster takes it out again. The clusters share the name, the gates between them become accelerators, and the map draws a border around each system. Also `x4kit-cli map --systems` and `map system <cluster> <with>`. Not tried in the running game yet.
+- **A sector from above tells gates, accelerators and superhighways apart** (dot, diamond, ring) and lists them as "Connections". A new gate offers only sectors it can lead to.
+- **Superhighways:** join two sectors of a cluster, on the map, on a sector's page or with a new sector. Their ends can be moved in the sector, and the page of the cluster shows their course: straight by itself, or bent through points you drag. The game's own ones can be changed and taken out, too. Not tried in the running game yet.
+- **Gates, accelerators and superhighways can lead elsewhere:** "Leads to" on a sector's page. Your end stays where it is.
+- **Gates and accelerators have a model to choose,** each side its own. Without a choice it fits the star systems; a chosen one stays.
+- **Own gates and accelerators:** "Gates and accelerators" in "Universe" shows the game's six models and imports yours (`.glb`, `.gltf`, `.fbx`, `.obj`). It takes the place of the frame; the opening ships fly through and its effects stay. Then choose it for a gate on a sector's page. Also `x4kit-cli ship import ... --kind gatemodel`. Not tried in the running game yet.
+- A sector's page links to its cluster and to the map, the map's side panel tells what belongs to the sector and what to the cluster, skies stand below the clusters, and the galaxy map is the first entry of "Universe".
+- The command line has all of it: `map way`, `ways`, `bend-way`, `lead`, `model`.
+- **Everything can be edited without an open mod:** X4Kit asks for one when you save. The views of sectors and clusters, duplicating, removing and the choice of a sky were locked until then.
+- Fixed: a gate into a sector without any connections yet (some mods have such) led nowhere.
+
 ## [0.9.27]
 
 - Fixed: X4Kit could crash or read wrong data in a few places: when saving texts of a mod that has a `t/0001.xml` beside files per language, in the lists of voices and of characters, and with a mission's texts.

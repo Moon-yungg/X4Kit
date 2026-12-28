@@ -32,12 +32,12 @@ async function follow(work: Work) {
   if (page) return page.run(work.file);
   if (!gameState().project) return;
   const mine = (source: string) => sameFile(source, work.file) || sameFile(source, work.from);
-  for (const kind of ["ship", "module", "weapon", "cockpit", "pad"] as const)
+  for (const kind of ["ship", "module", "weapon", "cockpit", "pad", "gatemodel"] as const)
     for (const m of (await request<OwnModel[]>("ship.list", { kind })).filter((m) => mine(m.source))) {
       const name = m.options.name || m.id;
       const read = () => readModelAgain(kind, m.id, name, work.file);
       // (its places are made anew from the model and the template: what was moved by hand must not vanish with a save elsewhere)
-      if (m.edited || (kind !== "cockpit" && kind !== "pad" && isDirty(entityDoc(kind, m.ware))))
+      if (m.edited || (kind !== "cockpit" && kind !== "pad" && kind !== "gatemodel" && isDirty(entityDoc(kind, m.ware))))
         toast(t("Blender saved %1. Reading it again replaces what you changed by hand at its places for weapons, engines and docks.", name), { severity: "warning", duration: 0, action: { label: t("Read again"), run: () => void read().catch(fail) } });
       else await read();
     }

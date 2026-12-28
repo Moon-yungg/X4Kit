@@ -12,11 +12,13 @@ export interface NewPlace {
   sunlight: number;
   economy: number;
   security: number;
+  highway?: boolean;
 }
 
-export function NewPlaceDialog({ title, sky, onCreate, onClose }: {
+export function NewPlaceDialog({ title, sky, joined, onCreate, onClose }: {
   title: string;
   sky?: { id: string; name: string };  // a cluster to take the sky from; a sector has its cluster's
+  joined?: boolean;  // a sector beside others: with a superhighway to the nearest
   onCreate: (place: NewPlace) => Promise<unknown>;
   onClose: () => void;
 }) {
@@ -25,9 +27,10 @@ export function NewPlaceDialog({ title, sky, onCreate, onClose }: {
   const [area, setArea] = useState({ sunlight: 1, economy: 0.25, security: 0.5 });
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [highway, setHighway] = useState(true);
   const create = () => {
     setBusy(true);
-    void onCreate({ name: name.trim(), like: like?.id, ...area }).finally(() => setBusy(false));
+    void onCreate({ name: name.trim(), like: like?.id, ...area, ...(joined && { highway }) }).finally(() => setBusy(false));
   };
   // in percent, with the limits the sector's own form has (universe.cpp)
   const value = (key: "sunlight" | "economy" | "security", label: string) => {
@@ -64,7 +67,8 @@ export function NewPlaceDialog({ title, sky, onCreate, onClose }: {
       {value("sunlight", t("Sunlight"))}
       {value("economy", t("Economy"))}
       {value("security", t("Security"))}
-      <p className="form-note">{sky ? t("Planets, sun and nebula come from that cluster. Build a gate next, or nobody gets there.") : t("Sectors of one cluster are not joined by gates. Build a gate from here to another cluster.")}</p>
+      {joined && <Checkbox checked={highway} onChange={setHighway} label={t("With a superhighway to the nearest sector")} />}
+      <p className="form-note">{sky ? t("Planets, sun and nebula come from that cluster. Add a connection next, or nobody gets there.") : t("A sector nothing leads to cannot be reached. More connections are added on the map or on its page.")}</p>
     </Dialog>
   );
 }

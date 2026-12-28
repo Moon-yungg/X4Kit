@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { placeSectors, sameCell, snap, toGame, toMap } from "./hex";
+import { border, placeSectors, sameCell, snap, toGame, toMap } from "./hex";
 
 describe("the galaxy's grid", () => {
   it("snaps to the cells the game uses", () => {
@@ -12,6 +12,13 @@ describe("the galaxy's grid", () => {
     expect(sameCell(at, snap({ x: 15, y: 8.66 }))).toBe(false);
     expect(sameCell(at, snap({ x: 0, y: 17.32 }))).toBe(false);
     expect(sameCell(at, { x: 0.5, y: 0.5 })).toBe(true);
+  });
+  it("draws one border around the cells of a system", () => {
+    const sides = (cells: { x: number; y: number }[]) => border(cells).split("M").length - 1;
+    expect(sides([{ x: 0, y: 0 }])).toBe(6);
+    expect(sides([{ x: 0, y: 0 }, { x: 15, y: 8.66 }])).toBe(10);
+    expect(sides([{ x: 0, y: 0 }, { x: 15, y: 8.66 }, { x: 0, y: 17.32 }])).toBe(12);
+    expect(sides([{ x: 0, y: 0 }, { x: 30, y: 0 }])).toBe(12);
   });
   it("spreads a cluster's sectors in their own cell", () => {
     const { points, radius } = placeSectors([{ x: 0, y: 0 }, { x: -21, y: -7 }, { x: 38, y: -53 }]);

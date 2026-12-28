@@ -23,7 +23,7 @@ import { SkyPicker } from "./SkyPicker";
 import { CopyPlaceDialog, NewPlaceDialog } from "./MapDialogs";
 import { Button, cx, ErrorState, SearchField, SelectField, Skeleton, IconButton, Toolbar, ToolbarSpacer, toast } from "../ui";
 import { limits, STEPS, stepColour, valueStep, yieldNames, yieldStep } from "./bands";
-import { hexagon, placeSectors, RADIUS, sameCell, snap, toGame, toMap, type Point } from "./hex";
+import { border, hexagon, placeSectors, RADIUS, sameCell, snap, toGame, toMap, type Point } from "./hex";
 import { SectorSide, showShare, type Cluster, type Galaxy, type Placed, type Sector } from "./SectorSide";
 import { folded } from "../folded";
 import "./map.css";
@@ -72,7 +72,7 @@ async function change<T>(method: string, params: Record<string, unknown>, done: 
   }
 }
 
-type Tool = "" | "move" | "cluster" | "gate";
+type Tool = "" | "move" | "cluster" | "gate" | "system";
 interface View { x: number; y: number; scale: number }  // the map point in the middle, pixels per unit
 
 export function MapView({ onSave }: { onSave: () => void }) {
@@ -143,7 +143,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
     if (!c) return;
     focused.current = focus.nth;
     const at = places.get(c.connection)!;
-    setSelected(c.sectors[0]?.macro ?? "");
+    setSelected((c.sectors.find((s) => s.macro.toLowerCase() === focus.sector.toLowerCase()) ?? c.sectors[0])?.macro ?? "");
     setView({ x: at.x, y: at.y, scale: 7 });
   }, [focus, galaxy, places]);
 
@@ -192,9 +192,16 @@ export function MapView({ onSave }: { onSave: () => void }) {
   };
 
   const buildGate = async (from: string, to: string) => {
-    if (placed.get(from)?.cluster === placed.get(to)?.cluster) return void toast(t("Sectors of one cluster are not joined by gates."), { severity: "warning" });
+    const highway = placed.get(from)?.cluster === placed.get(to)?.cluster;
+    const built = (a: string, b: string) => (highway ? t("Superhighway built: %1 - %2", a, b) : t("Gate built: %1 - %2", a, b));
     setTool("");
-    await change("map.addGate", { from, to }, t("Gate built: %1 - %2", placed.get(from)?.sector.name ?? from, placed.get(to)?.sector.name ?? to));
+    await change(highway ? "map.addWay" : "map.addGate", { from, to }, built(placed.get(from)?.sector.name ?? from, placed.get(to)?.sector.name ?? to));
+  };
+  const label = (c: Cluster) => c.sectors[0]?.name ?? c.name;  // (the clusters of a system share their name)
+  const join = async (cluster: Cluster, to: Cluster) => {
+    if (cluster.system && cluster.system === to.system) return void toast(t("These two are one system already."), { severity: "warning" });
+    setTool("");
+    await change("map.system", { cluster: cluster.macro, with: to.macro }, t("%1 is part of the system %2 now", label(cluster), to.name));
   };
   const down = (e: ReactPointerEvent) => {
     if (e.button !== 0) return;
@@ -236,6 +243,9 @@ export function MapView({ onSave }: { onSave: () => void }) {
         else toast(t("There is a cluster already."), { severity: "warning" });
       } else if (tool === "gate" && selected) {
         if (macro && macro !== selected) void buildGate(selected, macro);
+      } else if (tool === "system" && placed.get(selected)) {
+        const to = placed.get(selected)!.cluster, other = macro && placed.get(macro)?.cluster;
+        if (other && other !== to) void join(other, to);
       } else setSelected(macro ?? "");
     }
     if (p?.cluster && drag) {
@@ -263,6 +273,9 @@ export function MapView({ onSave }: { onSave: () => void }) {
   const bothNames = new Map(clashes.flatMap((c) => [c.a, c.b].map((s) => [s.connection, c.a.name === c.b.name ? c.a.name : `${c.a.name} / ${c.b.name}`] as const)));
   const here = current && clashes.filter((c) => c.a.connection === current.cluster.connection || c.b.connection === current.cluster.connection);
   const names = v.scale >= 6.5;
+  const systems = new Map<number, Cluster[]>();
+  for (const c of galaxy.clusters) if (c.system) systems.set(c.system, [...(systems.get(c.system) ?? []), c]);
+  for (const [n, members] of systems) if (members.length < 2) systems.delete(n);
   return (
     <div className="map-page">
       <Toolbar label={t("Galaxy map")} className="entity-toolbar">
@@ -291,7 +304,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
         <Button variant="quiet" onClick={() => setView(null)}>{t("Whole galaxy")}</Button>
       </Toolbar>
       <div className="map-body">
-        <div ref={box} className={cx("map-box", moving && "map-moving", (tool === "cluster" || tool === "gate") && "map-picking")} onPointerLeave={() => setGhost(null)} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onWheel={wheel}>
+        <div ref={box} className={cx("map-box", moving && "map-moving", (tool === "cluster" || tool === "gate" || tool === "system") && "map-picking")} onPointerLeave={() => setGhost(null)} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onWheel={wheel}>
           <svg width={size.w} height={size.h} viewBox={`${v.x - size.w / 2 / v.scale} ${v.y - size.h / 2 / v.scale} ${size.w / v.scale} ${size.h / v.scale}`} role="img" aria-label={t("Galaxy map")}>
             {galaxy.clusters.map((c) => {
               const at = drag?.cluster === c.connection ? drag.at : places.get(c.connection)!;
@@ -300,6 +313,9 @@ export function MapView({ onSave }: { onSave: () => void }) {
                   className={cx("map-cluster", moved.includes(positionDoc(c)) && "map-cluster-moved", drag?.cluster === c.connection && (drag.free ? "map-cluster-moved" : "map-cluster-blocked"))} />
               );
             })}
+            {[...systems].map(([n, members]) => (
+              <path key={n} data-system={n} d={border(members.map((c) => (drag?.cluster === c.connection ? drag.at : places.get(c.connection)!)))} className={cx("map-system", current?.cluster.system === n && "map-system-near")} />
+            ))}
             {tool === "cluster" && ghost && cellFree(ghost) && <polygon points={hexagon(RADIUS * 0.97)} transform={`translate(${ghost.x} ${ghost.y})`} className="map-ghost" />}
             {galaxy.links.map((l, i) => {
               const a = placed.get(l.from), b = placed.get(l.to);
@@ -335,7 +351,8 @@ export function MapView({ onSave }: { onSave: () => void }) {
             <div className="map-hint">
               {moving ? t("Drag a cluster to a free place. Its gates stay connected.")
                 : tool === "cluster" ? (like ? t("Click a free place for the new cluster like %1.", like.name) : t("Click a free place for the new cluster."))
-                : t("Click the sector the gate leads to.")}
+                : tool === "system" ? t("Click the cluster to add. It should lie beside the others, as in the game's systems.")
+                : t("Click the sector it leads to. Within a cluster it is a superhighway.")}
             </div>
           )}
         </div>
@@ -357,7 +374,9 @@ export function MapView({ onSave }: { onSave: () => void }) {
             <SectorSide placed={current} galaxy={galaxy} find={(m) => placed.get(m)} owner={factions.get(current.sector.owner)} wareName={wareName}
               yieldName={(y) => t(yields.find((c) => c.value === y)?.label ?? y)} onShow={show}
               building={tool === "gate"} onGate={() => setTool(tool === "gate" ? "" : "gate")}
-              onNoGate={(name) => void change("entity.remove", { kind: "gate", id: name }, t("The connection was taken out"))}
+              onNoGate={(name, highway) => void change(highway ? "map.arrangeWays" : "entity.remove", highway ? { cluster: current.cluster.macro, gone: [name] } : { kind: "gate", id: name }, t("The connection was taken out"))}
+              joining={tool === "system"} onJoin={() => setTool(tool === "system" ? "" : "system")}
+              onLeave={(c) => void change("map.system", { cluster: c.macro }, t("%1 is no longer part of the system", label(c)))}
               onRegion={() => setRegionFor(current.sector.macro)}
               onNoRegion={(connection) => void change("map.removeRegion", { cluster: current.cluster.macro, connection }, t("The resources were taken out"))}
               onOwnRegion={(connection) => void change<{ id: string }>("map.ownRegion", { cluster: current.cluster.macro, connection }, t("These resources are this sector's own now")).then((r) => r && openDocument(entityDoc("region", r.id)))}
@@ -423,6 +442,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
           <NewPlaceDialog
             title={"at" in creating ? t("New cluster") : t("New sector in %1", creating.cluster.name)}
             sky={"at" in creating ? nearest(creating.at) : undefined}
+            joined={"cluster" in creating && creating.cluster.sectors.length > 0}
             onClose={() => setCreating(null)}
             onCreate={async (place) => {
               const made = "at" in creating

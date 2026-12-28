@@ -22,9 +22,9 @@ import { OwnMoves, type FileClip, type Moves } from "./OwnMoves";
 import { ShipStage, type OwnWay, type ShipPoint, type ShipZone } from "./shipStage";
 import "./ships.css";
 
-export type OwnKind = "ship" | "module" | "weapon" | "cockpit" | "pad";  // the entity kinds' ids; a cockpit, bridge or room is none, nor is a landing pad
+export type OwnKind = "ship" | "module" | "weapon" | "cockpit" | "pad" | "gatemodel";  // the entity kinds' ids; a cockpit, bridge or room is none, nor is a landing pad or the look of a gate
 export const importDoc = (kind: OwnKind, id: string) => `new${kind}:${id}`;
-export const importPicture = (kind: OwnKind, macro: string) => ({ ship: "ship_", module: "module_", weapon: "upgrade_", cockpit: macro.startsWith("ship_") ? "ship_" : "", pad: "" })[kind] + macro;
+export const importPicture = (kind: OwnKind, macro: string) => ({ ship: "ship_", module: "module_", weapon: "upgrade_", cockpit: macro.startsWith("ship_") ? "ship_" : "", pad: "", gatemodel: "" })[kind] + macro;
 
 interface Message {
   text: string;
@@ -113,8 +113,8 @@ interface Options extends Moves {
 }
 
 // a fighter, a storage and a gun most know
-const kFirst: Record<OwnKind, string> = { ship: "ship_arg_s_fighter_01_a", module: "module_arg_stor_container_s_01", weapon: "weapon_gen_s_laser_01_mk1", cockpit: "bridge_arg_l_01_macro", pad: "dockarea_arg_s_ship_01_macro" };
-const fallback: Record<OwnKind, number> = { ship: Glyph.Ship, module: Glyph.Factory, weapon: Glyph.Ship, cockpit: Glyph.Ship, pad: Glyph.Download };
+const kFirst: Record<OwnKind, string> = { ship: "ship_arg_s_fighter_01_a", module: "module_arg_stor_container_s_01", weapon: "weapon_gen_s_laser_01_mk1", cockpit: "bridge_arg_l_01_macro", pad: "dockarea_arg_s_ship_01_macro", gatemodel: "props_gates_anc_gate_macro" };
+const fallback: Record<OwnKind, number> = { ship: Glyph.Ship, module: Glyph.Factory, weapon: Glyph.Ship, cockpit: Glyph.Ship, pad: Glyph.Download, gatemodel: Glyph.Routes };
 const words = (kind: OwnKind) => ({
   ship: {
     title: t("Import a ship"), search: t("Search ships"), loading: t("Reading the ships"), example: t("e.g. Kestrel"), length: t("As long as the template"),
@@ -151,15 +151,23 @@ const words = (kind: OwnKind) => ({
     like: t("How many ships of which size land there, their lights, lift and flight paths come from this pad of the game."),
     after: "",
   },
+  gatemodel: {
+    title: t("Import a gate or accelerator"), search: t("Search gates and accelerators"), loading: t("Reading the gates"), example: t("e.g. Star Ring"), length: t("As wide as the template"),
+    skeleton: t("its skeleton is not needed for a gate and left out"),
+    about: t("A model from Blender or any other 3D program becomes the frame of a jump gate or an accelerator. Afterwards you can choose it for each gate on a sector's page."),
+    like: t("The opening ships fly through and its effects come from this one of the game and keep their size; your model takes the place of the frame."),
+    after: "",
+  },
 })[kind];
 const classLabel = (x: Template) => ({
   production: t("Production"), storage: t("Storage"), habitation: t("Habitation"), connectionmodule: t("Connection module"), defencemodule: t("Defence module"),
   dockarea: t("Dock"), buildmodule: t("Shipyard"), processingmodule: t("Processing module"), cockpit: t("Bridge"), room: t("Room"), ship_s: t("Cockpit"), ship_m: t("Cockpit"),
   pier: t("Pier"), radar: t("Radar"), welfaremodule: t("Welfare module"), weapon: t("Weapon"), missilelauncher: t("Missile launcher"), turret: t("Turret"), missileturret: t("Missile turret"),
 } as Record<string, string>)[x.class] ?? "";
-const kindOfTemplate = (kind: OwnKind, x: Template) => [kind === "ship" || kind === "pad" ? "" : classLabel(x), kind === "module" ? "" : x.size === "int" ? "" : t(sizes[x.size] ?? x.size)].filter(Boolean).join(" \u00B7 ");
+const kindOfTemplate = (kind: OwnKind, x: Template) => kind === "gatemodel" ? "" : [  // (a gate's name says it)
+  kind === "ship" || kind === "pad" ? "" : classLabel(x), kind === "module" ? "" : x.size === "int" ? "" : t(sizes[x.size] ?? x.size)].filter(Boolean).join(" \u00B7 ");
 const whatLabel = (w: ShellPart["what"]) => ({ skin: t("Hull"), paint: t("Paint and signs"), glass: t("Glass"), screen: t("Screen"), light: t("Light effect"), moving: t("Moves") })[w];
-const zoneLabel = (z: ShipZone["kind"]) => ({ pad: t("Landing place"), approach: t("Way to it"), bay: t("Building place"), person: t("Someone stands or sits here"), eye: t("The pilot looks from here") })[z];
+const zoneLabel = (z: ShipZone["kind"]) => ({ pad: t("Landing place"), approach: t("Way to it"), bay: t("Building place"), person: t("Someone stands or sits here"), eye: t("The pilot looks from here"), opening: t("Ships fly through here") })[z];
 const roleLabel = (r: Exclude<Part["role"], "moves">) => ({ still: t("stands still"), turns: t("turns sideways"), tilts: t("tilts up and down"), recoils: t("recoils when firing") })[r];
 const missiles = (x?: Template) => x?.class === "missilelauncher" || x?.class === "missileturret";
 // the way a connection point looks, as the rotation that turns the game's +z there (x4::looking_along)
@@ -178,8 +186,8 @@ const kindLabel = (k: string) => ({
   snap: t("Connection points"), muzzle: t("Muzzles"), joint: t("Turning points"),
 } as Record<string, string>)[k] ?? k;
 const fileName = (path: string) => path.replace(/\\/g, "/").split("/").pop() ?? "";
-// a ship is as long as its hull; the others may stand or lie: their longest side
-const extent = (kind: OwnKind, b: NonNullable<Preview["bounds"]>) => (kind === "ship" ? b.max[2] - b.min[2] : Math.max(...b.max.map((v, i) => v - b.min[i])));
+// a ship is as long as its hull, a gate as wide as its frame; the others may stand or lie: their longest side
+const extent = (kind: OwnKind, b: NonNullable<Preview["bounds"]>) => (kind === "ship" ? b.max[2] - b.min[2] : kind === "gatemodel" ? Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1]) : Math.max(...b.max.map((v, i) => v - b.min[i])));
 const percentOf = (scale: number) => Math.round(scale * 1e6) / 1e4;
 const idFrom = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").replace(/^([0-9])/, "s$1").slice(0, 30);
 const pointLabel = (p: ShipPoint) => (p.name.startsWith("trail:") ? t("Trail %1", Number(p.name.slice(6)) + 1) : p.name.startsWith("part:") ? p.name.slice(5) : p.name.replace(/^con_/, "").replace(/_/g, " "));
@@ -192,7 +200,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
   const text = words(kind);
   const first = page.startsWith("new@") ? page.slice(4) : "";  // built like this one
   const again = page !== "new" && !first;
-  const pad = kind === "pad";
+  const pad = kind === "pad", gate = kind === "gatemodel";
   const [source, setSource] = useState("");
   const [typed, setTyped] = useState("");
   const [o, setO] = useState<Options>({ id: "", like: first || kFirst[kind], forward: "+z", up: "+y", fit: true, scale: 1, centre: true, points: {}, name: "", description: "", allowOutside: false, pieces: {}, bullet: "", factions: true, clips: {}, poses: {}, shell: {}, cockpit: false, bare: false, invisible: false, size: "", ships: [] });
@@ -230,7 +238,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
   useEffect(() => () => setUnfinished(doc, null), [doc]);
 
   useEffect(() => {
-    request<Template[]>("ship.templates", { kind, lang: gameLanguage() }).then(setTemplates, (e: Error) => setTrouble(e.message));
+    request<Template[]>("ship.templates", { kind, lang: gameLanguage() }).then((all) => setTemplates(gate ? all.map((x) => ({ ...x, name: t(x.name) })) : all), (e: Error) => setTrouble(e.message));
     if (again)
       request<{ id: string; source: string; options: Options }[]>("ship.list", { kind }).then((all) => {
         const mine = all.find((s) => s.id === page);
@@ -423,7 +431,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
       for (const n of r.notes) toast(say(n), { severity: "info" });
       toast(t("%1 is in your mod now", o.name || id), { severity: "success" });
       closeDocument(doc);
-      if (pad) openDocument(`landingpad:${r.ware}_macro`);
+      if (pad || gate) openDocument(`${pad ? "landingpad" : "gatemodel"}:${r.ware}_macro`);
       else if (kind !== "cockpit") openDocument(entityDoc(kind, r.ware));
       else if (!again) openDocument(importDoc(kind, r.id));
     } catch (e) {
@@ -470,15 +478,15 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
               </div></div>
             )}
             {!o.invisible && <div className="form-row"><span className="form-label">{t("File")}</span><div className="form-control">
-              <TextField value={typed} onChange={setTyped} ariaLabel={t("File")} placeholder={t("a .glb, .gltf, .fbx or .obj file")} disabled={again && !pad}
+              <TextField value={typed} onChange={setTyped} ariaLabel={t("File")} placeholder={t("a .glb, .gltf, .fbx or .obj file")} disabled={again && !pad && !gate}
                 onBlur={() => choose(typed.trim())} onKeyDown={(e) => e.key === "Enter" && choose(typed.trim())} />
-              {(!again || pad) && <Button icon={Glyph.Folder} onClick={() => void pick().catch(fail)}>{t("Choose\u2026")}</Button>}
+              {(!again || pad || gate) && <Button icon={Glyph.Folder} onClick={() => void pick().catch(fail)}>{t("Choose\u2026")}</Button>}
               <Button icon={Glyph.Cube} disabled={!source} title={t("Every save there shows here at once")} onClick={() => void openInBlender(source).catch(fail)}>{t("Open in Blender")}</Button>
             </div></div>}
             <div className="form-row"><span className="form-label">{t("Name")}</span><div className="form-control">
-              <TextField value={o.name} onChange={(name) => change({ name })} ariaLabel={t("Name")} placeholder={text.example} disabled={again && !pad} />
+              <TextField value={o.name} onChange={(name) => change({ name })} ariaLabel={t("Name")} placeholder={text.example} disabled={again && !pad && !gate} />
             </div></div>
-            {!pad && <div className="form-row"><span className="form-label">{t("Description")}</span><div className="form-control">
+            {!pad && !gate && <div className="form-row"><span className="form-label">{t("Description")}</span><div className="form-control">
               <TextField multiline rows={3} value={o.description} onChange={(description) => change({ description })} ariaLabel={t("Description")} placeholder={t("What the encyclopedia says about it")} disabled={again} />
             </div></div>}
             {preview?.notes?.some((n) => n.text.includes("outside its folder")) && (
@@ -557,7 +565,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
                 <NumberField ariaLabel={t("Larger or smaller")} min={0.1} max={100000} step={1} value={percentOf(o.scale)} onCommit={(v) => change({ scale: v / 100 })} />
               </span>
               <span className="form-unit">%</span>
-              {length > 0 && <span className="form-note">{t("%1 m long", formatDecimal(length, length < 10 ? 2 : 1))}</span>}
+              {length > 0 && <span className="form-note">{gate ? t("%1 m wide", formatDecimal(length, 1)) : t("%1 m long", formatDecimal(length, length < 10 ? 2 : 1))}</span>}
             </div></div>
             </>}
             {gone ? <ErrorState title={t("This could not be opened")} error={gone} />
@@ -586,6 +594,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
               hint={kind === "module"
                 ? t("Landing places, building places, doors, connection points and everything that moves always stay as they are. You choose what happens to the outer shell.")
                 : pad ? t("The platforms with lights and lift always stay.")
+                : gate ? t("What takes ships to the other end always stays. You choose what happens to the frame and the effects.")
                 : t("Seats, controls, doors and walkways always stay. You choose what happens to the walls and what hangs on them.")}>
               <div className="ship-shell">
                 {shell.parts.map((p) => (
@@ -697,7 +706,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
       </div>
       {picking && (
         <Picker title={picking === "like" ? t("Built like") : t("Fires the shots of")} placeholder={text.search} current={picking === "like" ? o.like : o.bullet} loading={text.loading}
-          entries={templates ? templates.filter((x) => picking === "like" || missiles(x) === missiles(like)).map((x) => ({ key: x.ware, label: x.name || x.ware, hint: `${kindOfTemplate(kind, x)} \u00B7 ${x.ware}`, icon: <GameIcon name={importPicture(kind, x.macro)} size={20} fallbackGlyph={fallback[kind]} /> })) : null}
+          entries={templates ? templates.filter((x) => picking === "like" || missiles(x) === missiles(like)).map((x) => ({ key: x.ware, label: x.name || x.ware, hint: [kindOfTemplate(kind, x), x.ware].filter(Boolean).join(" \u00B7 "), icon: <GameIcon name={importPicture(kind, x.macro)} size={20} fallbackGlyph={fallback[kind]} /> })) : null}
           preview={(e) => <div className="ship-pick-preview"><GameIcon name={importPicture(kind, templates?.find((x) => x.ware === e.key)?.macro ?? "")} size={160} fallbackGlyph={templates?.find((x) => x.ware === e.key)?.class === "room" ? Glyph.Home : fallback[kind]} /></div>}
           onPick={(ware) => { change(picking === "like" ? { like: ware, points: {}, pieces: {}, bullet: "", shell: {}, cockpit: false, bare: false, invisible: false, size: "", ships: [] } : { bullet: ware }); setPicking(""); }} onCancel={() => setPicking("")} />
       )}

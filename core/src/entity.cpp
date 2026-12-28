@@ -3426,8 +3426,8 @@ EditedFiles EntityStore::put_back(const EntityKind& kind, std::string_view id) c
                 if (auto a = now.attribute(key), b = was.attribute(key); a && b && std::string_view(a.value()) != b.value())
                     name_in(editable(files, *this, path)).attribute(key).set_value(b.value());
         }
-        if (kind.id == "gate") put_back_gate_ends(*this, old, files);
-        if (kind.id == "clusterposition") check_cell(*this, files, kind, id), put_back_with_cluster(*this, old, files);
+        if (kind.id == "gate") put_back_gate_ends(*this, old, files), fit_gates(*this, files);
+        if (kind.id == "clusterposition") check_cell(*this, files, kind, id), put_back_with_cluster(*this, old, files), fit_gates(*this, files);
     };
     // at its old place: behind the nearest neighbour before it that is still there
     for (auto n = old.previous_sibling(); n; n = n.previous_sibling()) {
@@ -3743,6 +3743,10 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
                 fc.label = f.label;
                 fc.before = describe(f, game->second);
                 fc.after = describe(f, now->second);
+                if (kind.id == "gate") {  // where it leads: the sectors, not the paths
+                    if (any) continue;
+                    fc.before = name_of(kind, find_row(*document(kind.file, false), kind, id), lang), fc.after = c.name;
+                }
                 if (f.fixed_rows) {  // which of them, by name: "con_turret_01 0 0 180"
                     fc.before.clear(), fc.after.clear();
                     std::size_t listed = 0;
@@ -3784,6 +3788,13 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
                 out.push_back(std::move(fc));
                 any = true;
             }
+        if (kind.id == "cluster" && part == 0 && system_changed(*this, id)) {
+            ProjectChange fc = c;
+            fc.action = "changed", fc.field = "system", fc.label = L("Star system");
+            fc.before = system_text(*this, id, lang, false), fc.after = system_text(*this, id, lang);
+            out.push_back(std::move(fc));
+            any = true;
+        }
         if (!any && kind.id == "cluster" && sky_changed(*this, id)) {  // its picture came with the other sky: that is told by the map's file
             sky_told = true;
             return;
@@ -4029,6 +4040,33 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
             c.action = vf.base && vf.base->owner == project_ ? "added" : "changed";
             out.push_back(std::move(c));
         }
+    }
+    // what stands in several files of the map, told by the place
+    for (auto& cluster : clusters_with_other_ways(*this)) {
+        ProjectChange c;
+        c.kind = "cluster", c.id = cluster, c.action = "changed", c.path = "maps/xu_ep2_universe/clusters.xml";
+        const auto kind = find_entity_kind("cluster");
+        const auto row = find_row(*document(kind->file), *kind, cluster);
+        c.name = row ? name_of(*kind, row, lang) : cluster;
+        c.field = "ways", c.label = L("Superhighways");
+        c.before = ways_text(*this, cluster, lang, false), c.after = ways_text(*this, cluster, lang);
+        out.push_back(std::move(c));
+    }
+    for (auto& g : gates_with_other_model(*this)) {
+        ProjectChange c;
+        c.kind = "gate", c.id = g.connection, c.action = "changed", c.path = "maps/xu_ep2_universe/zones.xml";
+        const auto kind = find_entity_kind("gate");
+        c.name = name_of(*kind, find_row(*document(kind->file), *kind, g.connection), lang);
+        c.field = "model", c.label = L("Model");
+        auto label = [&](const std::string& macro) {
+            for (auto& m : gate_models())
+                if (normalize_path(m.macro) == normalize_path(macro)) return m.label;
+            for (auto& m : own_gate_models(*this, lang))
+                if (normalize_path(m.macro) == normalize_path(macro)) return m.label;
+            return macro;
+        };
+        c.before = label(g.before), c.after = label(g.after);
+        out.push_back(std::move(c));
     }
     return out;
 }

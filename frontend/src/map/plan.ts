@@ -4,7 +4,10 @@ import { sameWay, type WayPoint } from "./course";
 // What the view of a sector from above counts with: metres from the sector's middle, x to the east and z to the north
 export interface PlanField { id: string; region: string; wares: string[]; x: number; y: number; z: number; radius: number; way: WayPoint[]; own: boolean; round: boolean; was?: Place; shape?: { way: WayPoint[]; radius: number } }
 // (way: of a belt, else empty; round: its size can be changed; was, shape: the game's, where the mod has it otherwise)
-export interface PlanSpot { kind: "gate" | "highway" | "station"; id: string; name: string; owner: string; x: number; y: number; z: number; own: boolean; linked?: boolean; was?: Place }
+export interface PlanSpot { kind: "gate" | "highway" | "station"; id: string; name: string; owner: string; x: number; y: number; z: number; own: boolean; linked?: boolean; to?: string; accelerator?: boolean; model?: string; chosen?: boolean; away?: boolean; was?: Place }
+// (to: the sector it leads to; accelerator: gates between the clusters of one star system are; chosen: its model is, whatever it leads to;
+// away: a superhighway has two ends in a sector, and ships leave at this one)
+export interface GateModel { macro: string; label: string; accelerator: boolean }
 export interface Plan {
   fields: PlanField[];
   gone: PlanField[];  // of the game, taken out by the mod
@@ -19,33 +22,78 @@ export interface Plan {
   reach: number;
   automatic: boolean;   // X4Kit placed some of the fields, and still minds them
   canPlace: boolean;    // it can (since 9.00)
+  beside: { macro: string; x: number; z: number }[];  // sectors of the same cluster, this one too, and where they lie in it
+  inSystem: string[];  // of the other clusters in its star system
+  models: GateModel[];
   everywhere: string[];  // wares that need no field
 }
 export interface Extent { x: number; z: number; across: number }
 export interface Place { x: number; y: number; z: number }
 
 // What the page changes of a plan, as the host takes it (map.h, arrange_sector). A draft holds it as text, "" for nothing
-export interface Added extends Place { key: string; kind: "field" | "gate" | "station"; what: string }
+export type Kind = "field" | "gate" | "highway" | "station";
+export interface Added extends Place { key: string; kind: Kind; what: string }
 export interface Made { wares?: string[]; radius?: number; way?: WayPoint[] }  // what a field is to hold, and nothing else; its size; its course
-export interface Changes { moved: Record<string, Place>; added: Added[]; gone: string[]; made: Record<string, Made> }
+export interface Changes { moved: Record<string, Place>; added: Added[]; gone: string[]; made: Record<string, Made>; to: Record<string, string>; model: Record<string, string> }
+// (to: the sector a gate or superhighway leads to from now on; model: of a gate, "": as its target asks for)
 export function parseChanges(text: string): Changes {
-  return { moved: {}, added: [], gone: [], made: {}, ...(text ? (JSON.parse(text) as Partial<Changes>) : {}) };
+  return { moved: {}, added: [], gone: [], made: {}, to: {}, model: {}, ...(text ? (JSON.parse(text) as Partial<Changes>) : {}) };
 }
-export const writeChanges = (c: Changes) => (Object.keys(c.moved).length || Object.keys(c.made).length || c.added.length || c.gone.length ? JSON.stringify(c) : "");
+export const writeChanges = (c: Changes) => ([c.moved, c.made, c.to, c.model].some((o) => Object.keys(o).length) || c.added.length || c.gone.length ? JSON.stringify(c) : "");
 
 // one thing of the view that can be moved
-export interface Item extends Place { key: string; kind: "field" | "gate" | "station"; field?: PlanField; spot?: PlanSpot; what?: string }
+export interface Item extends Place { key: string; kind: Kind; field?: PlanField; spot?: PlanSpot; what?: string; to?: string; model?: string }  // (model: a chosen one)
 const fieldItem = (f: PlanField): Item => ({ key: `field:${f.id}`, kind: "field", field: f, x: f.x, y: f.y, z: f.z });
 const stands = (p: Plan): Item[] => [
   ...p.fields.map(fieldItem),
-  ...p.spots.flatMap((s): Item[] => (s.kind === "highway" ? [] : [{ key: `${s.kind}:${s.id}`, kind: s.kind, spot: s, x: s.x, y: s.y, z: s.z }])),
+  ...p.spots.map((s): Item => ({ key: `${s.kind}:${s.id}`, kind: s.kind, spot: s, x: s.x, y: s.y, z: s.z })),
 ];
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+export const among = (list: string[], id: string) => list.some((x) => same(x, id));
+// a gate that is not saved yet becomes what the sector it leads to asks for
+export const isAccelerator = (plan: Plan, i: Item) => {
+  if (i.kind !== "gate") return false;
+  const model = i.model && plan.models.find((m) => same(m.macro, i.model!));
+  if (model) return model.accelerator;
+  return i.spot && same(i.to ?? "", i.spot.to ?? "") && !!i.model === !!i.spot.chosen ? !!i.spot.accelerator : among(plan.inSystem, i.to ?? "");
+};
+export const inCluster = (plan: Plan, sector: string) => plan.beside.some((b) => same(b.macro, sector));
+// no other connection can lead there: the sector itself, or where one leads already
+export const leadsTo = (items: Item[], self: string) => {
+  const taken = [self, ...items.filter((i) => i.kind === "gate" || i.kind === "highway").map((i) => i.to ?? "")];
+  return (sector: string) => among(taken, sector);
+};
+// both ends of a superhighway in this sector go together
+const together = (plan: Plan, key: string): string[] => {
+  const spot = key.startsWith("highway:") && plan.spots.find((s) => `highway:${s.id}` === key);
+  return spot ? plan.spots.filter((s) => s.kind === "highway" && same(s.to ?? "", spot.to ?? "")).map((s) => `highway:${s.id}`) : [key];
+};
+// where a new superhighway begins: 200 km from the middle towards the other sector, as the game's
+export function wayPlace(plan: Plan, self: string, to: string): { x: number; z: number } {
+  const a = plan.beside.find((b) => same(b.macro, self)), b = plan.beside.find((o) => same(o.macro, to));
+  const x = (b?.x ?? 0) - (a?.x ?? 0), z = (b?.z ?? 0) - (a?.z ?? 0), far = Math.hypot(x, z);
+  return far ? { x: Math.round((x * 200_000) / far), z: Math.round((z * 200_000) / far) } : { x: 200_000, z: 0 };
+}
+// another sector at its other end
+export function leadTo(plan: Plan, c: Changes, key: string, to: string): Changes {
+  if (c.added.some((a) => a.key === key)) return { ...c, added: c.added.map((a) => (a.key === key ? { ...a, what: to } : a)) };
+  const now = { ...c.to }, spot = stands(plan).find((i) => i.key === key)?.spot;
+  for (const k of together(plan, key)) delete now[k];
+  return { ...c, to: same(spot?.to ?? "", to) ? now : { ...now, [key]: to } };
+}
+// how a gate looks; "": as its target asks for
+export function chooseModel(plan: Plan, c: Changes, key: string, model: string): Changes {
+  const { [key]: _, ...rest } = c.model, spot = stands(plan).find((i) => i.key === key)?.spot;
+  return { ...c, model: same(spot?.chosen ? spot.model! : "", model) ? rest : { ...rest, [key]: model } };
+}
 // what a field added begins as: one of the ready ones, or a copy of one that is there
 const beginning = (plan: Plan, region: string) => plan.ready.find((r) => r.region === region) ?? [...plan.fields, ...plan.gone].find((f) => f.region === region);
 export function itemsOf(plan: Plan, c: Changes): Item[] {
   const gone = new Set(c.gone);
   const made = (i: Item): Item => {
     const m = i.field && c.made[i.key];
+    if (i.kind === "gate" || i.kind === "highway")
+      return { ...i, to: together(plan, i.key).map((k) => c.to[k]).find(Boolean) ?? i.what ?? i.spot?.to, ...(i.kind === "gate" && { model: c.model[i.key] ?? (i.spot?.chosen ? i.spot.model : "") }) };
     return m ? { ...i, field: { ...i.field!, wares: m.wares ? mainFirst(m.wares) : i.field!.wares, radius: m.radius ?? i.field!.radius, way: m.way ?? i.field!.way } } : i;
   };
   return [
@@ -86,8 +134,12 @@ export function copyField(c: Changes, i: Item, at: { x: number; z: number }): Ch
   const next = addItem(c, { kind: "field", what: i.field!.region, x: at.x, y: i.y, z: at.z }), key = next.added[next.added.length - 1].key;
   return { ...next, made: { ...next.made, [key]: { wares: i.field!.wares, ...(i.field!.round && { radius: i.field!.radius }), ...(i.field!.way.length > 1 && { way: i.field!.way }) } } };
 }
-export function takeOut(plain: Changes, key: string): Changes {
-  const { [key]: _made, ...made } = plain.made, c = { ...plain, made };
+export function takeOut(plan: Plan, plain: Changes, key: string): Changes {
+  const [first, ...more] = together(plan, key);
+  return more.reduce(takeOne, takeOne(plain, first));
+}
+function takeOne(plain: Changes, key: string): Changes {
+  const { [key]: _made, ...made } = plain.made, { [key]: _to, ...to } = plain.to, { [key]: _model, ...model } = plain.model, c = { ...plain, made, to, model };
   if (c.added.some((a) => a.key === key)) return { ...c, added: c.added.filter((a) => a.key !== key) };
   const { [key]: _, ...moved } = c.moved;
   return { ...c, moved, gone: [...c.gone, key] };

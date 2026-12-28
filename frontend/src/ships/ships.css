@@ -36,6 +36,7 @@ fieldset.ship-import { margin: 0; border: 0; min-width: 0; }
 .ship-dot[data-zone='bay'] { background: var(--ship-zone-bay); }
 .ship-dot[data-zone='person'] { background: var(--ship-zone-person); }
 .ship-dot[data-zone='eye'] { background: var(--ship-zone-eye); }
+.ship-dot[data-zone='opening'] { background: var(--ship-zone-opening); }
 .ship-zones { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-16); padding: var(--space-4) var(--space-8); }
 .ship-zone { display: inline-flex; align-items: center; gap: var(--space-8); color: var(--text-dim); }
 .ship-hint { padding: 0 var(--space-8); }

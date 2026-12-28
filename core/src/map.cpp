@@ -48,7 +48,7 @@ public:
         for (auto c : root.child("connections").children("connection")) {
             if (std::string_view(c.attribute("ref").value()) != "destination") continue;
             auto a = gate_sector(c.attribute("path").value()), b = gate_sector(c.child("macro").attribute("path").value());
-            if (a && b) map_.links.push_back({c.attribute("name").value(), *a, *b, false});
+            if (a && b) map_.links.push_back({c.attribute("name").value(), *a, *b, false, is_accelerator(*a, c.attribute("path").value())});
             else map_.notes.push_back(std::string("gate ") + c.attribute("name").value() + ": an end is not in a sector of the map");
         }
         read_owners();
@@ -57,14 +57,23 @@ public:
 
 private:
     pugi::xml_node macro(std::string_view name) {
-        auto m = index_.macros.resolve(std::string(name));
+        const auto m = index_.macros.resolve(std::string(name));
         if (!m || !m->exists) return {};
-        auto& file = files_[m->path];
+        if (auto n = macro_in(m->path, name)) return n;
+        // the index sends some to a file without them, a "zone*" of a DLC over the game's: the game still has them (index.cpp, find_macro)
+        if (m->path.find("maps/xu_ep2_universe/") != std::string::npos)
+            for (auto& e : index_.macros.entries())
+                if (e.exists && e.path != m->path && e.path.find("maps/xu_ep2_universe/") != std::string::npos)
+                    if (auto n = macro_in(e.path, name)) return n;
+        return {};
+    }
+    pugi::xml_node macro_in(const std::string& path, std::string_view name) {
+        auto& file = files_[path];
         if (!file.doc) {
             try {
-                file.doc = open_(m->path);
+                file.doc = open_(path);
             } catch (const Error& e) {
-                map_.notes.push_back(m->path + ": " + e.what());
+                map_.notes.push_back(path + ": " + e.what());
                 file.doc = std::make_shared<pugi::xml_document>();
             }
             for (auto n : file.doc->document_element().children("macro")) file.macros.emplace(lower(n.attribute("name").value()), n);
@@ -100,6 +109,7 @@ private:
         cluster.connection = c.attribute("name").value();
         cluster.macro = c.child("macro").attribute("ref").value();
         cluster.name = name_of(cluster.macro);
+        if (auto it = defaults_.find(lower(cluster.macro)); it != defaults_.end()) cluster.system = it->second.child("identification").attribute("system").as_int();
         cluster.x = position(c).attribute("x").as_double();
         cluster.z = position(c).attribute("z").as_double();
         auto m = macro(cluster.macro);
@@ -169,6 +179,17 @@ private:
         if (names.size() < 2) return std::nullopt;
         auto it = sector_by_connection_.find(names[0] + "/" + names[1]);
         return it == sector_by_connection_.end() ? std::nullopt : std::optional(it->second);
+    }
+
+    // the object at a gate's end; the game's own say it of themselves
+    bool is_accelerator(const std::string& sector, std::string_view path) {
+        const auto names = path_names(path);
+        auto inner = [&](const pugi::xml_node& m, const std::string& name) {
+            for (auto c : m.child("connections").children("connection"))
+                if (lower(c.attribute("name").value()) == name) return macro(c.child("macro").attribute("ref").value());
+            return pugi::xml_node();
+        };
+        return names.size() >= 4 && inner(inner(macro(sector), names[2]), names[3]).child("properties").child("gate").attribute("accelerator").as_bool();
     }
 
     void read_owners() {

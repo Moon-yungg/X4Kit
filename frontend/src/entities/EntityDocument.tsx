@@ -2,9 +2,12 @@
 // the patch for those who want it).
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { request } from "../bridge";
-import { gameLanguage, useGame, useGeneration } from "../game";
+import { gameLanguage, gameState, useGame, useGeneration } from "../game";
 import { ClusterRemoval } from "../map/ClusterRemoval";
 import { SkyRowOfCluster, useClusterSky } from "../map/SkyPicker";
+import { askForMod } from "../shell/ModDialogs";
+import { showOnMap } from "../map/mapFocus";
+import { ClusterView, useClusterPlan } from "../map/ClusterView";
 import { SectorView, useSectorPlan } from "../map/SectorView";
 import { useMainGalaxy } from "../map/galaxyChoice";
 import { t } from "../i18n";
@@ -14,7 +17,7 @@ import { fail, saveDocument } from "../shell/documents";
 import { askRemoval, askTakeOut } from "../shell/questions";
 import { reading, untilReloaded, useWorking } from "../shell/reload";
 import { closeDocument, openDocument, pinDocument } from "../shell/workbench";
-import { Button, Checkbox, cx, Dialog, EmptyState, ErrorState, GameText, IconButton, Picker, plainText, Section, Skeleton, Spinner, TextField, toast, Toolbar, ToolbarSpacer, ToolbarText } from "../ui";
+import { Button, Checkbox, cx, Dialog, EmptyState, EntityLink, ErrorState, GameText, IconButton, Picker, plainText, Section, Skeleton, Spinner, TextField, toast, Toolbar, ToolbarSpacer, ToolbarText } from "../ui";
 import { currentValue, discard, endStep, entityDoc, forgetSaved, isDirty, justSaved, redo, refusalOf, setField, setFields, undo, useDraft, useSaving } from "./drafts";
 import { EntityIcon } from "./EntityIcon";
 import { EntityPicker } from "./EntityPicker";
@@ -101,7 +104,8 @@ function MakeDialog({ kind, entity, fresh = false, waiting = false, row, onClose
   const [open, setOpen] = useState(true);
   const [scripts, setScripts] = useState(!fresh);  // (they expect the place and ship of the original)
   const without = start ? [...(locked && open ? ["unlock"] : []), ...(scripts ? [] : ["scripts"])] : [];
-  const create = () => {
+  const create = async () => {
+    if (!gameState().project && !(await askForMod())) return;
     setBusy(true);
     untilReloaded(entityDoc(kind, id), () => entity ? request("entity.duplicate", { kind, id: entity.summary.id, newId: id, name: named ? name.trim() : "", without, lang: gameLanguage() })
       : request("entity.create", { kind, newId: id, name: name.trim(), lang: gameLanguage() })).then(
@@ -117,7 +121,7 @@ function MakeDialog({ kind, entity, fresh = false, waiting = false, row, onClose
   };
   return (
     <Dialog title={fresh || !entity ? t("New game start") : t("Duplicate %1", entity.summary.name)} onClose={busy ? null : onClose} size="narrow"
-      footer={<><Button onClick={onClose} disabled={busy}>{t("Cancel")}</Button><Button variant="primary" onClick={create} disabled={!valid || busy || waiting}>{busy ? <><Spinner /> {t("Creating")}</> : t("Create")}</Button></>}>
+      footer={<><Button onClick={onClose} disabled={busy}>{t("Cancel")}</Button><Button variant="primary" onClick={() => void create()} disabled={!valid || busy || waiting}>{busy ? <><Spinner /> {t("Creating")}</> : t("Create")}</Button></>}>
       {named && <div className="form-row"><span className="form-label">{t("Name")}</span><div className="form-control"><TextField value={name} onChange={setName} autoFocus invalid={!!badName} ariaLabel={t("Name")} /></div></div>}
       {badName && !fresh && <p className="form-warning" role="alert">{badName}</p>}
       {row}
@@ -200,10 +204,10 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
   const { entity: loaded, error, missing } = useEntity(kindId, id);
   const draft = useDraft(doc);
   const saving = useSaving(), working = useWorking(doc);
-  const project = useGame().project;
   const [dialog, setDialog] = useState<"" | "duplicate" | "patch" | "remove">("");
   const [wanted, setWanted] = useState<string[]>([]);  // shown though the file does not name them
   const plan = useSectorPlan(kindId === "sector" ? id : null);  // from above
+  const inside = useClusterPlan(kindId === "cluster" ? id : null);
   const cluster = kindId === "cluster" ? id : plan?.cluster ?? null;
   const sky = useClusterSky(cluster);
   const place = useMemo(() => ({ kind: kindId, id }), [kindId, id]);
@@ -263,7 +267,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
     toast(added ? t("%1 was removed from your mod", name) : t("%1 is back to the game's own", name), { severity: "success" });
   };
   const takeOut = async () => {
-    if (!(await askTakeOut(name, { kind: kindId, id }))) return;
+    if (!(await askTakeOut(name, { kind: kindId, id })) || (!gameState().project && !(await askForMod()))) return;
     await untilReloaded(doc, () => request("entity.remove", { kind: kindId, id, lang: gameLanguage() })).then(() => {
       discard(doc);
       toast(t("%1 is removed from the game", name), { severity: "success" });
@@ -287,13 +291,14 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
         <IconButton icon={Glyph.Redo} label={t("Redo")} disabled={!draft.future.length} onClick={() => redo(doc)} />
         {working && <ToolbarText><Spinner /> {t("X4Kit reads the game with the change")}</ToolbarText>}
         <ToolbarSpacer />
-        {!kind?.noCopy && <Button icon={Glyph.Duplicate} variant="quiet" disabled={!project || dirty || working} onClick={() => setDialog("duplicate")}>{t("Duplicate")}</Button>}
-        {!added && changed && <Button icon={Glyph.Reset} variant="quiet" disabled={!project || dirty || working} onClick={() => void remove()}>{t("Reset to game")}</Button>}
+        {!kind?.noCopy && <Button icon={Glyph.Duplicate} variant="quiet" disabled={dirty || working} onClick={() => setDialog("duplicate")}>{t("Duplicate")}</Button>}
+        {!added && changed && <Button icon={Glyph.Reset} variant="quiet" disabled={dirty || working} onClick={() => void remove()}>{t("Reset to game")}</Button>}
         {(added || !fixedPlaces.has(kindId)) && (
-          <Button icon={Glyph.Delete} variant="quiet" disabled={!project || dirty || working} onClick={() => void (added ? remove() : takeOut())}>{added ? t("Remove from mod") : t("Remove from the game")}</Button>
+          <Button icon={Glyph.Delete} variant="quiet" disabled={dirty || working} onClick={() => void (added ? remove() : takeOut())}>{added ? t("Remove from mod") : t("Remove from the game")}</Button>
         )}
-        {!added && kindId === "cluster" && <Button icon={Glyph.Delete} variant="quiet" disabled={!project || dirty || working} onClick={() => setDialog("remove")}>{t("Delete cluster")}</Button>}
-        <IconButton icon={Glyph.Code} label={t("What gets written")} onClick={() => setDialog("patch")} />
+        {!added && kindId === "cluster" && <Button icon={Glyph.Delete} variant="quiet" disabled={dirty || working} onClick={() => setDialog("remove")}>{t("Delete cluster")}</Button>}
+        {cluster && <Button icon={Glyph.Location} variant="quiet" data-on-map onClick={() => showOnMap(cluster, kindId === "sector" ? id : "")}>{t("Show on the map")}</Button>}
+        <IconButton icon={Glyph.Code} label={t("What gets written")} onClick={async () => (!("places" in draft.changes) || gameState().project || (await askForMod())) && setDialog("patch")} />
       </Toolbar>
       <Refused.Provider value={refusalOf(doc)}><div className="entity-scroll" inert={working}>
         <header className="entity-head">
@@ -304,6 +309,8 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
               <span>{t(kind.label)}</span>
               {added ? <span className="badge badge-added">{t("New in your mod")}</span> : entity.summary.modified && <span className="badge badge-changed">{t("Changed by your mod")}</span>}
               <span className="entity-id">{id}</span>
+              {plan && <span>{t("Cluster")}: <EntityLink onClick={() => openDocument(entityDoc("cluster", plan.cluster))}>{plan.clusterName}</EntityLink></span>}
+              {inside?.sectors.length === 1 && <span>{t("Sector")}: <EntityLink onClick={() => openDocument(entityDoc("sector", inside.sectors[0].macro))}>{inside.sectors[0].name}</EntityLink></span>}
             </div>
           </div>
         </header>
@@ -315,7 +322,12 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
           {plan && (
             <Section title={t("From above")} className="entity-section entity-section-wide">
               <SectorView sector={id} name={plainText(name)} doc={doc} plan={plan} values={value} onValues={changeAll} columns={plan.canPlace ? (kind.sections.find((s) => s.id === "resources")?.fields[0].columns ?? null) : null}
-                original={!added && entity.game.resourceareas?.rows && !sameValue(value("resourceareas"), entity.game.resourceareas) ? entity.game.resourceareas.rows : undefined} editable={!!project} dirty={dirty || saving || working} />
+                original={!added && entity.game.resourceareas?.rows && !sameValue(value("resourceareas"), entity.game.resourceareas) ? entity.game.resourceareas.rows : undefined} dirty={dirty || saving || working} />
+            </Section>
+          )}
+          {inside && inside.sectors.length > 1 && (
+            <Section title={t("From above")} className="entity-section entity-section-wide">
+              <ClusterView name={plainText(name)} plan={inside} value={value("places").text} onChange={(text) => changeAll({ places: { text } })} />
             </Section>
           )}
           {!(entity.macro && entity.macroPath) && wholeStation(kindId, id, entity) && (
@@ -346,7 +358,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
             const fields = s.fields.filter((f) => s.widget === "shot" ? shotFieldShown(f.key, value, (k) => entity.game[k]) || f.key in draft.changes : (!f.ifThere || value(f.key).text !== "" || f.key in draft.changes) && (own || f.type === "rows" || !s.widget || ["price", "place", "colour", "factionlook", "paintpattern"].includes(s.widget) || value(f.key).text !== "" || (entity.game[f.key]?.text ?? "") !== ""));
             if (!fields.length) return null;
             // values its file does not name are left out so that the card stays short: each can be added
-            const more = s.widget === "stats" && project ? s.fields.filter((f) => !f.ifThere && !f.readonly && !fields.includes(f) && !wanted.includes(f.key)) : [];
+            const more = s.widget === "stats" ? s.fields.filter((f) => !f.ifThere && !f.readonly && !fields.includes(f) && !wanted.includes(f.key)) : [];
             fields.push(...s.fields.filter((f) => wanted.includes(f.key) && !fields.includes(f)));
             fields.sort((a, b) => s.fields.indexOf(a) - s.fields.indexOf(b));
             // the planets a sector's workers come from are those of its cluster

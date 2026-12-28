@@ -207,7 +207,7 @@ function ScriptDocument({ id }: { id: string }) {
         <ToolbarSpacer />
         {summary.own ? <Button icon={Glyph.Delete} variant="quiet" disabled={dirty || working} onClick={() => void removeOwn()}>{t("Remove from mod")}</Button>
           : <Button icon={Glyph.Reset} variant="quiet" disabled={!project || dirty || working || !summary.modified} onClick={() => void revert()}>{t("Reset to game")}</Button>}
-        <IconButton icon={Glyph.Code} label={t("What gets written")} disabled={!project} onClick={() => setPatch(true)} />
+        <IconButton icon={Glyph.Code} label={t("What gets written")} onClick={async () => (project || (await askForMod())) && setPatch(true)} />
       </Toolbar>
       <Tabs label={t("Views")} className="mission-tabs" active={view} onChange={setView}
         tabs={[{ id: "overview", label: t("Overview") }, { id: "course", label: t("Course") }, { id: "detail", label: t("Advanced") }]} />

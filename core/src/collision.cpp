@@ -160,13 +160,14 @@ float hull_volume(const std::vector<float>& p) {
 
 }  // namespace
 
-std::vector<std::vector<float>> convex_pieces(std::span<const float> positions, std::span<const std::uint32_t> indices, std::size_t max_pieces) {
+std::vector<std::vector<float>> convex_pieces(std::span<const float> positions, std::span<const std::uint32_t> indices, std::size_t max_pieces,
+                                              const std::function<bool(const std::vector<float>&)>& closes) {
     start();
     struct Piece {
         std::vector<std::uint32_t> triangles;  // first index of each
         std::vector<float> points;
         float volume = 0;
-        bool final = false;
+        bool final = false, closes = false;
     };
     auto make = [&](std::vector<std::uint32_t> tris) {
         Piece p;
@@ -177,6 +178,7 @@ std::vector<std::vector<float>> convex_pieces(std::span<const float> positions, 
                 p.points.insert(p.points.end(), {positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]});
             }
         p.volume = hull_volume(p.points);
+        p.closes = closes && p.triangles.size() > 1 && closes(p.points);
         return p;
     };
     std::vector<std::uint32_t> all;
@@ -189,13 +191,15 @@ std::vector<std::vector<float>> convex_pieces(std::span<const float> positions, 
         // the largest piece not done yet
         Piece* at = nullptr;
         for (auto& p : pieces)
-            if (!p.final && p.triangles.size() >= 8 && (!at || p.volume > at->volume)) at = &p;
+            if (!p.final && (p.closes || p.triangles.size() >= 8) && (!at || std::pair(p.closes, p.volume) > std::pair(at->closes, at->volume))) at = &p;
         if (!at) break;
         float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
         for (std::size_t i = 0; i < at->points.size(); i += 3)
             for (int k = 0; k < 3; ++k) lo[k] = std::min(lo[k], at->points[i + k]), hi[k] = std::max(hi[k], at->points[i + k]);
         Piece best_a, best_b;
-        float best = at->volume;
+        const bool must = at->closes;
+        const std::size_t few = must ? 1 : 4;
+        float best = must ? 1e30f : at->volume;
         for (int axis = 0; axis < 3; ++axis)
             for (float share : {0.3f, 0.5f, 0.7f}) {
                 const float cut = lo[axis] + (hi[axis] - lo[axis]) * share;
@@ -205,11 +209,11 @@ std::vector<std::vector<float>> convex_pieces(std::span<const float> positions, 
                     for (int k = 0; k < 3; ++k) c += positions[indices[t + static_cast<std::size_t>(k)] * 3 + static_cast<std::size_t>(axis)];
                     (c / 3 < cut ? a : b).push_back(t);
                 }
-                if (a.size() < 4 || b.size() < 4) continue;
+                if (a.size() < few || b.size() < few) continue;
                 Piece pa = make(a), pb = make(b);
                 if (pa.volume + pb.volume < best) best = pa.volume + pb.volume, best_a = std::move(pa), best_b = std::move(pb);
             }
-        if (best > at->volume * (6.0f / 7.0f) || best_a.triangles.empty()) {
+        if ((!must && best > at->volume * (6.0f / 7.0f)) || best_a.triangles.empty()) {
             at->final = true;
             continue;
         }

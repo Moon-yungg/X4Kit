@@ -1,4 +1,4 @@
-# Own 3D models as station modules, weapons, bridges, cockpits, rooms and landing pads
+# Own 3D models as station modules, weapons, bridges, cockpits, rooms, landing pads and gates
 
 ## Status
 
@@ -322,6 +322,23 @@ The result is a dock area `pad_own_<size>_<id>_macro` without a ware, chosen on 
 - The page of a pad can show a ship on every landing place for its size: its "dockpos" on the bay's, landing gear out (`ModelOptions::equip` with `kLandedShip`; CLI `--equip x4kit_ship=<macro>`).
   It also draws each landing place as a frame, with the lines to its approach and departure point (`flightsIn`).
 - **Not tried in the game**: own and invisible pads of either size.
+
+## Gates and accelerators
+
+"Gates and accelerators" in the universe area lists the game's six models (`gate_models`) and the mod's own; `newgatemodel:` is the import page with kind `gatemodel`
+(`gate` is already the entity kind of a gate on the map). The result is a macro `gate_own_<id>_macro` or `accelerator_own_<id>_macro` without a ware, by what the
+template is. It is offered as "Model" for every end of a gate on a sector's page and by `map model` (MAP.md). Notes: `.x4kit/gatemodels/<id>.json`.
+
+- **What stays**: the trigger sheet (`triggerpart_eventhorizon`, radius 1.6 to 1.8 km), which takes ships to the other end, the horizon and the other effects. They keep
+  their size whatever the model's is. The model takes the place of the frame; the frame's own lights, decals and lamps go with it.
+- **Size** goes by width, the larger of width and height: accelerators are up to 12 km long, to one side. The middle of the model comes to the middle of the opening.
+- **Checks**: something of the model in the opening, or before and behind it; a width far from the template's.
+- **Collision**: the hulls of two halves of a ring together are as large as its disc, so cutting by volume alone would leave a closed, invisible wall. `convex_pieces`
+  goes on cutting every piece that closes the opening (`closes`), up to 96 pieces.
+- A model that gates on the map still have cannot be removed.
+- **Offline**: a ring imported like the jump gate and like the Terran accelerator, chosen for a gate of the game, set back and removed without leftovers; four of the
+  game's models exported and imported again have the same size and no false check. **Not tried in the game**: flying through one, its collision, its look from afar.
+- The rings along a highway inside a sector are no gates (`libraries/highwayconfigurations.xml`); X4Kit has no own models for them.
 
 ## Weapons
 

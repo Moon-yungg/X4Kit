@@ -1529,6 +1529,203 @@ TEST(map_a_place_as_a_template) {
     CHECK_THROWS(x4::copy_place(w.store(), "Zone_A_macro", {"X", 0, 2 * x4::kClusterHeight}, 49));
 }
 
+TEST(map_clusters_as_one_star_system) {
+    World w;
+    auto count = [&](const char* file, const std::string& what) { return w.store().document(std::string(file))->select_nodes(what.c_str()).size(); };
+    auto systems = [&] {
+        std::map<std::string, int> out;
+        auto s = w.store();
+        const auto m = x4::load_map(s.index(), [&](const std::string& p) { return s.document(p); }, [&](std::string_view raw) { return s.readable(raw, 49); });
+        for (auto& c : m.clusters) out[c.macro] = c.system;
+        return out;
+    };
+    const auto own = x4::add_cluster(w.store(), {"Neuland", 0, 2 * x4::kClusterHeight, "Cluster_01_macro", 1.5}, 49);
+    w.save(own.files);
+    w.save(x4::add_gate(w.store(), own.sector.empty() ? own.id.substr(0, own.id.size() - 6) + "_Sector001_macro" : own.sector, "Cluster_01_Sector001_macro").files);
+    auto gates = [&](const char* kind) {
+        auto s = w.store();
+        std::size_t n = 0;
+        for (auto& f : std::filesystem::recursive_directory_iterator(w.root / "mod/maps")) {
+            pugi::xml_document d;
+            if (f.is_regular_file() && d.load_file(f.path().c_str())) n += d.select_nodes(("//macro[@ref='props_gates_" + std::string(kind) + "_macro']").c_str()).size();
+        }
+        return n;
+    };
+    CHECK_EQ(gates("anc_gate"), std::size_t(2));
+
+    // the other one starts the system; the one that joins takes its name, and the gates between are accelerators
+    w.save(x4::set_system(w.store(), own.id, "Cluster_01_macro"));
+    auto now = systems();
+    CHECK(now[own.id] > 0 && now[own.id] == now["Cluster_01_macro"] && now["Cluster_02_macro"] == 0);
+    CHECK_EQ(gates("anc_gate"), std::size_t(0));
+    CHECK_EQ(gates("orb_accelerator_01"), std::size_t(2));
+    CHECK_EQ(w.store().read(kind("cluster"), own.id, 49)->summary.name, w.store().read(kind("cluster"), "Cluster_01_macro", 49)->summary.name);
+    CHECK_THROWS(x4::set_system(w.store(), own.id, "Cluster_01_macro"));  // it is in there
+    CHECK_THROWS(x4::set_system(w.store(), own.id, own.id));
+    CHECK_THROWS(x4::set_system(w.store(), "Cluster_77_macro", "Cluster_01_macro"));
+
+    // a third one of the game, without a name of its own in its defaults, goes in and out without a trace
+    w.save(x4::set_system(w.store(), "Cluster_02_macro", own.id));
+    CHECK_EQ(systems()["Cluster_02_macro"], now[own.id]);
+    w.save(x4::set_system(w.store(), "Cluster_02_macro", ""));
+    CHECK_EQ(systems()["Cluster_02_macro"], 0);
+    CHECK_EQ(count("libraries/mapdefaults.xml", "/defaults/dataset[@macro='Cluster_02_macro']/properties/identification[@system or @name]"), std::size_t(0));
+
+    // a gate built inside a system is an accelerator at once; out of it, all are gates again
+    w.save(x4::remove_gate(w.store(), w.store().document("maps/xu_ep2_universe/galaxy.xml")->select_node("//connection[@ref='destination'][last()]").node().attribute("name").value()));
+    CHECK_EQ(gates("orb_accelerator_01"), std::size_t(0));
+    w.save(x4::add_gate(w.store(), own.id.substr(0, own.id.size() - 6) + "_Sector001_macro", "Cluster_01_Sector001_macro").files);
+    CHECK_EQ(gates("orb_accelerator_01"), std::size_t(2));
+    w.save(x4::set_system(w.store(), own.id, ""));
+    CHECK_EQ(gates("anc_gate"), std::size_t(2));
+    CHECK_EQ(systems()["Cluster_01_macro"], 0);  // (left alone: no system any more)
+    CHECK(x4::set_system(w.store(), own.id, "").empty());
+
+    // a cluster of the game that joined tells it in the list of changes, and goes back with its name and gates
+    const auto far = own.id.substr(0, own.id.size() - 6) + "_Sector001_macro";
+    w.save(x4::add_gate(w.store(), far, "Cluster_02_Sector001_macro").files);
+    w.save(x4::set_system(w.store(), "Cluster_02_macro", own.id));
+    CHECK_EQ(gates("anc_gate"), std::size_t(2));
+    CHECK_EQ(gates("orb_accelerator_01"), std::size_t(2));  // gates and accelerators in one sector, each by where it leads
+    std::map<std::string, bool> ways;
+    const auto plan = x4::sector_plan(w.store(), far, 49);
+    for (auto& s : plan.spots) ways[s.to] = s.accelerator;
+    CHECK_EQ(ways.size(), std::size_t(2));
+    CHECK(plan.in_system == std::vector<std::string>{"Cluster_02_Sector001_macro"} && plan.beside == std::vector<std::string>{far});
+    CHECK(x4::system_changed(w.store(), "Cluster_02_macro") && !x4::system_changed(w.store(), "Cluster_01_macro"));
+    int told = 0;
+    for (auto& c : w.store().project_changes(49)) told += c.id == "Cluster_02_macro" && c.field == "system" && c.before.empty() && c.after == "Neuland";
+    CHECK_EQ(told, 1);
+    w.save(x4::reset_system(w.store(), "Cluster_02_macro"));
+    CHECK(systems()["Cluster_02_macro"] == 0 && systems()[own.id] == 0);
+    CHECK_EQ(gates("anc_gate"), std::size_t(4));
+    CHECK_EQ(count("libraries/mapdefaults.xml", "/defaults/dataset[@macro='Cluster_02_macro']/properties/identification"), std::size_t(0));
+
+    // the mod's cluster goes: none of the game's stays behind in its system
+    w.save(x4::set_system(w.store(), "Cluster_02_macro", own.id));
+    w.save(x4::remove_place(w.store(), own.id));
+    CHECK_EQ(systems()["Cluster_02_macro"], 0);
+    CHECK(!x4::system_changed(w.store(), "Cluster_02_macro"));
+}
+
+TEST(map_superhighways_of_a_cluster) {
+    World w;
+    const auto own = x4::add_cluster(w.store(), {"Neuland", 0, 2 * x4::kClusterHeight, "Cluster_01_macro", 1.5}, 49);
+    w.save(own.files);
+    const auto first = own.sector;
+    w.save(x4::add_sector(w.store(), {.cluster = own.id, .name = "Zwei"}, 49).files);
+    auto plan = [&] { return x4::cluster_plan(w.store(), own.id, 49); };
+    CHECK(plan().sectors.size() == 2 && plan().ways.empty());
+
+    // a new sector comes with one, to the nearest; both ends lie in the sectors, one for each direction
+    const auto third = x4::add_sector(w.store(), {.cluster = own.id, .name = "Drei", .highway = true}, 49);
+    w.save(third.files);
+    CHECK_EQ(plan().ways.size(), std::size_t(1));
+    auto way = plan().ways.front();
+    CHECK(way.own && way.straight && way.course.size() >= 2 && (way.from == third.sector || way.to == third.sector));
+    auto ends = [&](const std::string& sector) {
+        std::vector<x4::SectorPlan::Spot> out;
+        for (auto& s : x4::sector_plan(w.store(), sector, 49).spots)
+            if (s.kind == "highway") out.push_back(s);
+        return out;
+    };
+    const std::string near = way.from == third.sector ? way.to : way.from, other = near == first ? plan().sectors[1].macro : first;
+    CHECK(!ends(near).empty() && !ends(third.sector).empty() && ends(other).empty());
+    CHECK_THROWS(x4::add_way(w.store(), near, third.sector));             // they are joined
+    CHECK_THROWS(x4::add_way(w.store(), near, near));
+    CHECK_THROWS(x4::add_way(w.store(), near, "Cluster_01_Sector001_macro"));  // another cluster
+    CHECK_THROWS(x4::add_gate(w.store(), near, third.sector));
+
+    // bent by hand and straight again
+    x4::WayPoint a = way.course.front(), b = way.course.back(), middle;
+    middle.x = (a.x + b.x) / 2 + 7'000'000, middle.z = (a.z + b.z) / 2;
+    w.save(x4::arrange_ways(w.store(), own.id, {{.id = way.id, .way = std::vector<x4::WayPoint>{a, middle, b}}}));
+    way = plan().ways.front();
+    CHECK(!way.straight && way.course.size() == 3 && std::abs(way.course[1].x - middle.x) < 10'000);
+    CHECK_THROWS(x4::arrange_ways(w.store(), own.id, {{.id = "nothing", .gone = true}}));
+    w.save(x4::arrange_ways(w.store(), own.id, {{.id = way.id, .way = std::vector<x4::WayPoint>{}}}));
+    CHECK(plan().ways.front().straight);
+
+    // led elsewhere from its sector: the own end stays
+    std::vector<x4::SpotPlace> spots;
+    for (auto& s : x4::sector_plan(w.store(), third.sector, 49).spots)
+        spots.push_back({.kind = s.kind, .id = s.id, .x = s.x, .y = s.y, .z = s.z, .lead = s.kind == "highway" ? other : ""});
+    const double x = ends(third.sector).front().x;
+    w.save(x4::arrange_spots(w.store(), third.sector, spots));
+    way = plan().ways.front();
+    CHECK(plan().ways.size() == 1 && (way.from == other || way.to == other) && ends(near).empty() && ends(third.sector).front().x == x);
+
+    // it goes with both directions, and nothing of it stays; so with its sector, and with the cluster
+    w.save(x4::arrange_ways(w.store(), own.id, {{.id = way.id, .gone = true}}));
+    CHECK(plan().ways.empty() && ends(third.sector).empty() && ends(other).empty());
+    w.save(x4::add_way(w.store(), first, third.sector).files);
+    CHECK_EQ(plan().ways.size(), std::size_t(1));
+    w.save(x4::remove_place(w.store(), third.sector));
+    CHECK(plan().ways.empty() && ends(first).empty());
+    w.save(x4::add_way(w.store(), plan().sectors[0].macro, plan().sectors[1].macro).files);
+    w.save(x4::remove_place(w.store(), own.id));
+    std::size_t left = 0;
+    for (auto& f : std::filesystem::recursive_directory_iterator(w.root / "mod")) left += f.is_regular_file();
+    CHECK_EQ(left, std::size_t(1));  // content.xml
+}
+
+TEST(map_gates_lead_elsewhere_and_keep_a_chosen_model) {
+    World w;
+    w.put("ext/gg/content.xml", "<content id='gg' name='Gates' enabled='1'/>");
+    for (std::string f : {"a", "b"}) w.put("ext/gg/gates/" + f + ".xml", "<macros/>");
+    w.put("ext/gg/index/macros.xml", "<diff><add sel='/index'><entry name='props_gates_anc_gate_macro' value='extensions\\gg\\gates\\a'/><entry name='props_gates_orb_accelerator_01_macro' value='extensions\\gg\\gates\\b'/></add></diff>");
+    w.reload();
+    const auto own = x4::add_cluster(w.store(), {"Neuland", 0, 2 * x4::kClusterHeight, "Cluster_01_macro", 1.5}, 49);
+    w.save(own.files);
+    const std::string here = "Cluster_01_Sector001_macro";
+    w.save(x4::add_gate(w.store(), own.sector, here).files);
+    auto gate = [&](const std::string& sector, const std::string& to) {
+        for (auto& s : x4::sector_plan(w.store(), sector, 49).spots)
+            if (s.kind == "gate" && s.to == to) return s;
+        return x4::SectorPlan::Spot{};
+    };
+    auto arrange = [&](const std::string& sector, const std::string& id, auto change) {
+        std::vector<x4::SpotPlace> spots;
+        for (auto& s : x4::sector_plan(w.store(), sector, 49).spots) {
+            spots.push_back({.kind = s.kind, .id = s.id, .x = s.x, .y = s.y, .z = s.z});
+            if (s.id == id) change(spots.back());
+        }
+        w.save(x4::arrange_spots(w.store(), sector, spots));
+    };
+    const std::string note = (w.root / "mod/.x4kit/gates.xml").string(), accelerator = "props_gates_orb_accelerator_01_macro", plain = "props_gates_anc_gate_macro";
+    auto g = gate(own.sector, here);
+    CHECK(!g.id.empty() && g.model == plain && !g.chosen);
+
+    // chosen by hand it stays through a change of the systems, the other end follows it; automatic again, it fits
+    arrange(own.sector, g.id, [&](x4::SpotPlace& p) { p.model = plain; });
+    CHECK(gate(own.sector, here).chosen && std::filesystem::exists(note));
+    w.save(x4::set_system(w.store(), own.id, "Cluster_01_macro"));
+    CHECK_EQ(gate(own.sector, here).model, plain);
+    CHECK(x4::gates_that_look_like(w.store(), "props_gates_anc_gate_MACRO", 49).size() >= 1 && x4::gates_that_look_like(w.store(), "other_macro", 49).empty());
+    CHECK_EQ(gate(here, own.sector).model, accelerator);
+    arrange(own.sector, g.id, [&](x4::SpotPlace& p) { p.model = ""; });
+    CHECK(gate(own.sector, here).model == accelerator && !gate(own.sector, here).chosen);
+    CHECK(!std::filesystem::exists(note));
+    CHECK_THROWS(arrange(own.sector, g.id, [&](x4::SpotPlace& p) { p.model = "ship_x_macro"; }));
+
+    // the note is X4Kit's own: no change of the mod
+    arrange(own.sector, g.id, [&](x4::SpotPlace& p) { p.model = plain; });
+    for (auto& c : w.store().project_changes(49)) CHECK(c.id.find(".x4kit") == std::string::npos);
+
+    // to another sector: the own end stays, the old other end is gone, and out of the system it is a gate
+    g = gate(own.sector, here);
+    arrange(own.sector, g.id, [&](x4::SpotPlace& p) { p.lead = "Cluster_02_Sector001_macro"; p.model = ""; });
+    CHECK(gate(own.sector, here).id.empty() && gate(here, own.sector).id.empty());
+    const auto led = gate(own.sector, "Cluster_02_Sector001_macro");
+    CHECK(led.x == g.x && led.z == g.z && led.model == plain && !gate("Cluster_02_Sector001_macro", own.sector).id.empty());
+    CHECK_THROWS(arrange(own.sector, led.id, [&](x4::SpotPlace& p) { p.lead = own.sector; }));
+    w.save(x4::set_system(w.store(), own.id, ""));
+    w.save(x4::remove_place(w.store(), own.id));
+    std::size_t left = 0;
+    for (auto& f : std::filesystem::recursive_directory_iterator(w.root / "mod")) left += f.is_regular_file();
+    CHECK_EQ(left, std::size_t(1));  // content.xml
+}
+
 TEST(map_regions_and_the_games_gates) {
     World w;
     auto s = w.store();

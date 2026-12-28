@@ -195,7 +195,15 @@ map (the galaxy: clusters, sectors, gates; docs/MAP.md)
   map new-cluster <name> <column> <row> <like cluster>     a cluster of the --project's own with one sector; the sky
                                      comes from another cluster; new-sector <cluster> <name> adds to a cluster
   map sky <cluster> [<like>]         the cluster an own one has its sky from; or gives it another: a cluster's, or an own sky
+  map system <cluster> <with>        the cluster joins the star system of another one; "none": it leaves its own;
+                                     "original": back to the one it has without the mod (--systems lists them)
   map gate <sector> <sector>         a pair of gates; no-gate <connection> takes one out (--links names them)
+  map way <sector> <sector>          a superhighway inside a cluster, both directions; no-way <cluster> <id> takes one out
+  map ways <cluster>                 its superhighways with ids and courses; ways-original <cluster>: as without the mod
+  map bend-way <cluster> <id> <"x,z[,y] x,z ..." | straight>   its course through these points (km from the cluster's middle)
+  map lead <sector> <gate:.. | highway:..> <sector>   leads it to another sector, the own end stays
+  map model <sector> gate:.. <macro | auto>           what this end of a gate or accelerator looks like
+  map gate-original <connection> [to | model]         a gate of the game as it is without the mod
   map region <sector> <region>       a resource region there; own-region | no-region <cluster> <connection>
   map fields [<sector>]              sectors of the --project whose resources have no asteroid or gas field (since 9.00 nothing can
                                      be mined there); with a sector: places what is missing
@@ -256,7 +264,7 @@ models (*.xmf geometry, *.xac characters; OBJ is right-handed, y up; docs/format
   model <ship> --slots [--lang N]    the ship's equipment slots, what the game puts there, and every engine, weapon,
                                      turret and shield that fits (* no ware sells it)
 
-own ships, modules, weapons, bridges, cockpits, rooms, landing pads (docs/CLI.md has every option)
+own ships, modules, weapons, bridges, cockpits, rooms, landing pads, gates (docs/CLI.md has every option)
   ship templates | points|walk <ware|macro> | export <ware|macro> -o out.glb | list | remove <id>
                                      walk [--point x,y,z]: where people can walk on a dock, in areas that hang together
   ship import <model> --project <dir> --as <id> --like <ware|macro> [--piece <object>=<part>]... [--dry-run]
@@ -2471,6 +2479,19 @@ int map_edit(const Args& a, int lang) {
         std::cout << e.id << "\n";
         return opened.write(std::move(e.files));
     };
+    // "x,z[,y] x,z ..."
+    auto points_km = [&](const std::string& text) {
+        std::vector<x4::WayPoint> way;
+        std::istringstream list(text);
+        for (std::string at; list >> at;) {
+            double v[3] = {};
+            std::istringstream in(at);
+            std::string n;
+            for (int k = 0; k < 3 && std::getline(in, n, ','); ++k) v[k] = number(n) * 1000;
+            way.push_back({v[0], v[2], v[1]});
+        }
+        return way;
+    };
     if (what == "new-cluster")
         return made(x4::add_cluster(store, {arg(2), number(arg(3)) * x4::kClusterWidth, number(arg(4)) * x4::kClusterHeight, arg(5)}, lang));
     if (what == "template") {
@@ -2490,7 +2511,48 @@ int map_edit(const Args& a, int lang) {
         return opened.write(x4::set_sky(store, arg(2), arg(3)));
     }
     if (what == "new-sector") return made(x4::add_sector(store, {arg(2), arg(3)}, lang));
+    if (what == "system" && arg(3) == "original") return opened.write(x4::reset_system(store, arg(2)));
+    if (what == "system") return opened.write(x4::set_system(store, arg(2), arg(3) == "none" ? "" : arg(3)));
     if (what == "gate") return made(x4::add_gate(store, arg(2), arg(3)));
+    if (what == "way") return made(x4::add_way(store, arg(2), arg(3)));
+    if (what == "ways") {
+        const auto p = x4::cluster_plan(store, arg(2), lang);
+        for (auto& w : p.ways) {
+            std::cout << (w.own ? "* " : w.changed ? "~ " : "  ") << w.id << "\t" << w.from << "\t" << w.to << "\t" << (w.straight ? "straight" : "bent");
+            for (auto& at : w.course) std::cout << (&at == &w.course.front() ? "\t" : " ") << std::llround(at.x / 1000) << "," << std::llround(at.z / 1000) << (std::abs(at.y) >= 500 ? "," + std::to_string(std::llround(at.y / 1000)) : "");
+            std::cout << "\n";
+        }
+        return 0;
+    }
+    if (what == "gate-original") return opened.write(x4::reset_gate(store, arg(2), a.pos.size() > 3 ? arg(3) : ""));
+    if (what == "ways-original") return opened.write(x4::reset_ways(store, arg(2)));
+    if (what == "no-way") return opened.write(x4::arrange_ways(store, arg(2), {{arg(3), {}, {}, true}}));
+    if (what == "bend-way") {  // (the points between the ends)
+        x4::WayChange c{arg(3)};
+        auto& way = c.way.emplace();
+        if (arg(4) != "straight") {
+            for (auto& w : x4::cluster_plan(store, arg(2), lang).ways)
+                if (x4::normalize_path(w.id) == x4::normalize_path(arg(3))) way = {w.course.front(), w.course.back()};
+            if (way.empty()) throw x4::Error("no superhighway " + arg(3) + " in this cluster");
+            const auto points = points_km(arg(4));
+            way.insert(way.begin() + 1, points.begin(), points.end());
+            x4::smooth_way(way);
+        }
+        return opened.write(x4::arrange_ways(store, arg(2), {c}));
+    }
+    if (what == "lead" || what == "model") {
+        std::vector<x4::SpotPlace> spots;
+        bool found = false;
+        for (auto& s : x4::sector_plan(store, arg(2), lang).spots) {
+            spots.push_back({s.kind, s.id, {}, s.x, s.y, s.z});
+            if (x4::normalize_path(s.kind + ":" + s.id) != x4::normalize_path(arg(3))) continue;
+            found = true;
+            if (what == "lead") spots.back().lead = arg(4);
+            else spots.back().model = arg(4) == "auto" ? "" : arg(4);
+        }
+        if (!found) throw x4::Error("not in this sector: " + arg(3));
+        return opened.write(x4::arrange_spots(store, arg(2), spots));
+    }
     if (what == "region") return made(x4::add_region(store, arg(2), arg(3)));
     if (what == "fields") {
         if (a.pos.size() > 2) return opened.write(x4::settle_fields(store, arg(2)));
@@ -2521,7 +2583,7 @@ int map_edit(const Args& a, int lang) {
             std::cout << "\n";
         }
         for (auto& f : p.gone) std::cout << "- " << f.id << "\t" << f.region << "\n";
-        for (auto& s : p.spots) std::cout << s.kind << "\t" << s.id << "\t" << s.name << "\t" << km(s.x) << "\t" << km(s.z) << "\t" << km(s.y) << (s.own ? "\town" : s.moved ? "\tmoved" : "") << "\n";
+        for (auto& s : p.spots) std::cout << (s.accelerator ? "accelerator" : s.kind) << "\t" << s.id << "\t" << s.name << "\t" << km(s.x) << "\t" << km(s.z) << "\t" << km(s.y) << (s.own ? "\town" : s.moved ? "\tmoved" : "") << (s.model.empty() ? "" : "\t" + s.model + (s.chosen ? " (chosen)" : "")) << (s.kind == "highway" ? s.away ? "\tleaves" : "\tarrives" : "") << "\n";
         return 0;
     }
     if (what == "place-anew") return opened.write(x4::arrange_fields_anew(store, arg(2)));
@@ -2529,12 +2591,11 @@ int map_edit(const Args& a, int lang) {
         if (const auto colon = arg(3).find(':'); colon != std::string::npos) {
             const auto kind = arg(3).substr(0, colon);
             auto id = arg(3).substr(colon + 1);
-            const bool fresh = kind == "gate" ? id.find('/') == std::string::npos : id.starts_with("+");
+            const bool fresh = kind == "gate" ? id.find('/') == std::string::npos : kind == "highway" ? !id.ends_with("_connection") : id.starts_with("+");
             std::vector<x4::SpotPlace> spots;
-            auto at = [&](double height) { return x4::SpotPlace{kind, fresh ? "" : id, kind == "gate" || !fresh ? id : id.substr(1), number(arg(4)) * 1000, a.pos.size() > 6 ? number(arg(6)) * 1000 : height, number(arg(5)) * 1000}; };
+            auto at = [&](double height) { return x4::SpotPlace{kind, fresh ? "" : id, kind != "station" || !fresh ? id : id.substr(1), number(arg(4)) * 1000, a.pos.size() > 6 ? number(arg(6)) * 1000 : height, number(arg(5)) * 1000}; };
             bool found = false;
             for (auto& s : x4::sector_plan(store, arg(2), lang).spots) {
-                if (s.kind == "highway") continue;
                 const bool it = s.kind == kind && x4::normalize_path(s.id) == x4::normalize_path(id);
                 found |= it;
                 if (!it) spots.push_back({s.kind, s.id, {}, s.x, s.y, s.z});
@@ -2573,13 +2634,7 @@ int map_edit(const Args& a, int lang) {
             if (what == "bend") {
                 auto& way = places.back().way.emplace();
                 if (arg(4) == "round") continue;
-                for (std::string at; list >> at;) {
-                    double v[3] = {};
-                    std::istringstream in(at);
-                    std::string n;
-                    for (int k = 0; k < 3 && std::getline(in, n, ','); ++k) v[k] = number(n) * 1000;
-                    way.push_back({v[0], v[2], v[1]});
-                }
+                way = points_km(arg(4));
                 x4::smooth_way(way);
                 continue;
             }
@@ -2685,7 +2740,16 @@ int cmd_map(const Args& a) {
     for (auto& c : map.clusters)
         for (auto& s : c.sectors) names[s.macro] = s.name, ++sectors;
     if (a.has("links")) {
-        for (auto& l : map.links) std::cout << (l.highway ? "highway" : "gate") << "\t" << l.name << "\t" << names[l.from] << "\t" << names[l.to] << "\n";
+        for (auto& l : map.links) std::cout << (l.highway ? "highway" : l.accelerator ? "accelerator" : "gate") << "\t" << l.name << "\t" << names[l.from] << "\t" << names[l.to] << "\n";
+    } else if (a.has("systems")) {
+        std::map<int, std::vector<const x4::MapCluster*>> systems;
+        for (auto& c : map.clusters)
+            if (c.system) systems[c.system].push_back(&c);
+        for (auto& [number, members] : systems) {
+            std::cout << members[0]->name << "\t" << number;
+            for (auto* c : members) std::cout << "\t" << c->macro;
+            std::cout << "\n";
+        }
     } else {
         for (auto& c : map.clusters) {
             std::cout << std::format("{}\t{}\t{:.0f}, {:.0f}\n", c.name, c.macro, c.x / x4::kClusterWidth, c.z / x4::kClusterHeight);
@@ -2832,7 +2896,7 @@ bool changes_project(const Args& a) {
     if (c == "motion") return is_animation_command(a) ? one_of({"import", "remove"}) && !a.has("dry-run") : n > 2 && !a.has("check");
     if (c == "mission") return n > 2 || a.has("revert");
     if (c == "script") return !a.has("check") && !a.has("references") && !a.has("describe") && !a.has("texts") && (n > 2 || a.has("revert") || a.has("from"));
-    if (c == "map") return what == "sky" ? n > 3 : what == "fields" ? n > 2 : one_of({"new-cluster", "copy", "new-sector", "gate", "no-gate", "region", "own-region", "no-region", "fill", "bend", "place", "unplace", "place-anew", "remove", "take-out", "put-back"});
+    if (c == "map") return what == "sky" ? n > 3 : what == "fields" ? n > 2 : one_of({"new-cluster", "copy", "new-sector", "system", "gate", "no-gate", "way", "no-way", "bend-way", "ways-original", "lead", "model", "gate-original", "region", "own-region", "no-region", "fill", "bend", "place", "unplace", "place-anew", "remove", "take-out", "put-back"});
     if (c == "sky") return one_of({"copy", "edit", "add", "remove"});
     if (c == "ui") return (what == "colour" && n > 3) || (what == "picture" && (n > 3 || a.has("reset"))) || (one_of({"menu", "panel", "hud"}) && (a.has("from") || a.has("remove")));
     if (c == "voice") return a.has("remove");

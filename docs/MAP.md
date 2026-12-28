@@ -72,11 +72,44 @@ A cluster of the game gets only another component (one replaced `ref` in `cluste
 the workforce count on them (a part that is not drawn is only logged: SKIES.md). "Original" (`entity.revert` with the field `sky`) brings its own back. A cluster always lends
 the sky it has *without* the mod, so that what was given up can be chosen again. Not tried in the running game.
 
+**Star systems.** Clusters whose `dataset` has the same number in `identification/@system` are one system for the game (Second Contact: 13; 14 of them
+with several clusters in 9.00, numbers up to 730). What it does with the number (**code**, 9.00, and the game's Lua): the galaxy map draws one border around
+them (`dfb100`), the encyclopedia lists them as one entry under the name of the first one it meets (`menu_encyclopedia.lua`), and a cluster without terraforming
+or system data of its own takes that of another one (`3c1f40`, `3c24d0`). In all of the game's systems the clusters lie side by side and have the same
+name (their sectors differ), and every gate between them is a `props_gates_orb_accelerator_..`: 34 pairs, against none among the 119 that lead to another
+system. `set_system` (host `map.system`, CLI `map system`) keeps to that: the number, the name of the cluster joined, and the kind of the gates between
+them; a gate built inside a system is an accelerator at once. It goes by where each gate leads: 25 sectors of 9.00 hold gates and accelerators (same distance from
+the middle and same turn as gates, so nothing but the object changes). The view of a sector tells them apart by the object that stands there
+(`properties/gate/@accelerator`). "My mod" lists the change with the cluster (field `system`) and takes it back with name and gates (`reset_system`); a cluster
+left alone in a system the mod started leaves it, too; gates that come back fit the systems of then (`fit_gates`). A new system's number (100000 up) comes from the mod's id and the cluster. Not tried in the
+running game.
+
 A gate is a zone with a gate object in both sectors and a `destination` connection. Measured over the game's 304 gates:
 158 km from the sector's middle (median), 247 of 294 on the side of the other cluster, 266 of 294 turned to the middle;
 new ones follow that and keep 40 km from other gates. No gate of the game joins two sectors of one cluster, so X4Kit
-refuses it. A further sector lies 60 000 km from its neighbours (the game: 20 000 to 176 000), three to a cluster at
+refuses it. "Leads to" on a sector's page leads a gate or accelerator to another sector (`lead_gate`): the own end keeps its place, the other one goes and
+is made anew. Each end's object can be chosen, one of six of the game's (`gate_models`) or an own 3D model (MODELS.md, "Gates and accelerators"; page "Model", CLI `map model`). Without a choice it is a gate or an
+accelerator by the star systems; a chosen one stays when these change. Which were chosen is noted in the project, `.x4kit/gates.xml`: it is not packed.
+A further sector lies 60 000 km from its neighbours (the game: 20 000 to 176 000), three to a cluster at
 most, as in the game.
+
+### Superhighways
+
+A superhighway joins two sectors of one cluster: ships enter at one end and come out at the other. Each direction is a connection `sechighways` of the cluster with a macro of its own in `sechighways.xml` (component `standardsechighway`, a
+`splinetube`), and its two ends are zones of the sectors that hold the slot `SHCon<n>_gate`. Measured in 9.00: both directions side by side, 10 km apart, about 200 km from the sector's middle, 20 000 to 268 000 km long. `Cluster_50` has each
+direction twice at the same ends (shown once, changed together), `Cluster_112` only one direction.
+
+- **Added** (`add_way`) with both directions and four zones: on the map, on the pages of sector and cluster, or with a new sector to the nearest one. Two sectors are joined once.
+- **Ends** move in the sector's view (`arrange_spots`, kind `highway`), and it can lead to another sector there; its other ends and the course follow.
+- **Course** (`arrange_ways`), on the cluster's page (`frontend/src/map/ClusterView.tsx`, draft key `places`): straight by itself, or bent through points; both directions keep beside that line. Whether a longer one takes longer to fly is not known.
+- "My mod" lists changes of the game's with the cluster (field `ways`) and takes them back (`reset_ways`); taking out a sector or cluster takes its superhighways along.
+
+The rings of the highways *inside* a sector come from `libraries/highwayconfigurations.xml`: such a macro names its configuration (`<configuration ref="ringlocalhighwayconfiguration" ring="1"/>`). No superhighway of the game names one, they
+all use `defaultsuperhighwayconfiguration`. X4Kit changes neither.
+
+Swept over every cluster with several sectors (move an end, bend, straight, take out, add again, lead elsewhere, take all back): every path resolves and nothing stays behind. **Not tried in the running game.**
+
+### Taking places out
 
 Taking a cluster out takes its sectors, gates (both ends), index entries, defaults and the mod's own stations there; it
 is refused while a station of the game stands there. A connection of the game can be taken out (its gates stay, dead)
@@ -185,7 +218,6 @@ of the game are replaced by empty scripts.
 
 ## Not covered
 
-- Superhighways and the highways inside a sector, and moving a sector inside its cluster: superhighways are splines
-  with fixed ends in the cluster, which a moved sector would tear off.
+- The highways inside a sector, and moving a sector inside its cluster.
 - A new station at the start: duplicate one and move it.
 - The maps of scenarios (Timelines) and demos.
