@@ -25,6 +25,7 @@ export interface Field {
   ungrouped?: boolean;  // a number without thousands separators (a year)
   quoted?: boolean;  // the file writes the id as a script text: 'ter_defence'
   share?: boolean;  // a weight in a row: shown with its part of all rows' weights
+  spoken?: boolean;  // a name the ship's computer says: it can have recordings (Recordings.tsx)
   optional?: boolean;  // a reference that may be emptied; false: a form that waits for it
   twins?: string[];  // fields that usually hold the same
   repeats?: boolean;  // rows: the same key may be added again
@@ -61,6 +62,8 @@ export interface Value {
   display?: string;
   source?: string;  // a name's text with its forms by gender, for editing
   rows?: Row[];
+  voice?: Record<string, string>;  // new recordings of a name by spoken language, base64; "": taken out
+  from?: string;  // the text reference a newly typed name had, for its recordings
   was?: string;  // missions: the text the edit started from; the host refuses to overwrite another one
 }
 export type Row = Record<string, Value>;
@@ -90,6 +93,8 @@ export interface Entity {
 // values are equal when what would be written is: the readable display does not count
 export function sameValue(a: Value | undefined, b: Value | undefined): boolean {
   if ((a?.text ?? "") !== (b?.text ?? "")) return false;
+  const heard = a?.voice ?? {}, other = b?.voice ?? {}, langs = Object.keys(heard);
+  if (langs.length !== Object.keys(other).length || langs.some((l) => heard[l] !== other[l])) return false;
   const x = a?.rows ?? [], y = b?.rows ?? [];
   return x.length === y.length && x.every((row, i) => {
     const keys = new Set([...Object.keys(row), ...Object.keys(y[i])]);

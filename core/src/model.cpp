@@ -1058,6 +1058,18 @@ LandingPad load_pad(const GameFs& fs, const AssetIndex& ix, std::string_view mac
     Loader l{fs, ix, opt};
     return read_pad(l, std::string(macro), false);
 }
+std::optional<SnapModule> load_snaps(const GameFs& fs, const AssetIndex& ix, std::string_view macro) {
+    ModelOptions opt;
+    opt.meshes = false;
+    Loader l{fs, ix, opt};
+    auto& m = l.macro(std::string(macro));
+    if (!m.found) return {};
+    SnapModule out{m.found->info.cls, m.found->info.ident_name, {}};
+    if (auto* c = l.component(m.found->info.component))
+        for (auto& con : c->connections)
+            if (words(tags_of(con)).contains("snap")) out.points.push_back({con.node.attribute("name").as_string(), tags_of(con), con.world});
+    return out;
+}
 std::vector<LandingPad> load_pads(const GameFs& fs, const AssetIndex& ix) {
     ModelOptions opt;
     opt.meshes = false;

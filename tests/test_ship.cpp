@@ -291,6 +291,36 @@ TEST(collision_shapes) {
         const std::uint32_t q[6][4] = {{0, 2, 3, 1}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 6, 7, 3}, {1, 3, 7, 5}, {0, 4, 6, 2}};
         for (auto& f : q) idx.insert(idx.end(), {base + f[0], base + f[1], base + f[2], base + f[0], base + f[2], base + f[3]});
     }
+    // room for a cockpit in a hull that has none: cut along the box's faces, and no group's own hull reaches into it
+    {
+        x4::Mesh m;
+        for (int i = 0; i < 8; ++i) m.positions.insert(m.positions.end(), {i & 1 ? 2.0f : -2.0f, i >> 1 & 1 ? 1.0f : -1.0f, i >> 2 ? 5.0f : -5.0f});
+        m.indices.assign(idx.begin(), idx.begin() + 36);
+        x4::Bounds box;
+        box.min = {-0.8f, -0.5f, 1}, box.max = {0.8f, 3, 4}, box.empty = false;
+        const auto groups = x4::outside_boxes(m, std::vector{box});
+        CHECK(groups.size() > 3);
+        double area = 0;
+        for (auto& g : groups) {
+            bool apart = false;
+            for (std::size_t k = 0; k < 3; ++k) {
+                float lo = 1e9f, hi = -1e9f;
+                for (std::size_t v = 0; v < g.vertex_count(); ++v) lo = std::min(lo, g.positions[v * 3 + k]), hi = std::max(hi, g.positions[v * 3 + k]);
+                apart |= hi <= box.min[k] || lo >= box.max[k];
+            }
+            CHECK(apart);
+            for (std::size_t t = 0; t + 2 < g.indices.size(); t += 3) {
+                auto at = [&](std::size_t c, std::size_t k) { return double(g.positions[g.indices[t + c] * 3 + k]); };
+                double u[3], w[3];
+                for (std::size_t k = 0; k < 3; ++k) u[k] = at(1, k) - at(0, k), w[k] = at(2, k) - at(0, k);
+                area += std::hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]) / 2;
+            }
+        }
+        CHECK(std::abs(area - (2 * (4 * 2 + 4 * 10 + 2 * 10) - 1.6 * 3)) < 0.01);  // all of it but the hole in the roof
+        CHECK_EQ(x4::outside_boxes(m, {}).size(), std::size_t(1));
+        box.min = {-9, -9, -9}, box.max = {9, 9, 9};
+        CHECK(x4::outside_boxes(m, std::vector{box}).empty());
+    }
     const auto pieces = x4::convex_pieces(pos, idx, 8);
     CHECK_EQ(pieces.size(), std::size_t(2));
     const auto hull = x4::read_trusted_jcs(x4::write_hull_jcs(pieces));

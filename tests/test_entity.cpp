@@ -21,6 +21,8 @@
 #include "x4/report.h"
 #include "x4/ship.h"
 #include "x4/sky.h"
+#include "x4/sound_file.h"
+#include "x4/voice.h"
 #include "x4/sky_json.h"
 #include "x4/ani.h"
 #include "x4/image.h"
@@ -112,6 +114,7 @@ struct World {
         add("index/components.xml", "<index/>");
         add("assets/ship_a_macro.xml",
             "<macros><macro name='ship_a_macro' class='ship_s'><properties><identification name='{20101,1}'/><hull max='3100'/></properties></macro></macros>");
+        add("libraries/sound_library.xml", "<soundlibrary><sound id='20101_normal' is3d='1'><sample start='voice\\20101\\normal'/><effects/></sound></soundlibrary>");
         add("t/0001-l044.xml", "<language id='44'><page id='20201'><t id='1'>Energy Cells</t><t id='2'>Ice</t></page>"
                                "<page id='20101'><t id='1'>Nova</t></page><page id='20203'><t id='1'>Argon</t></page></language>");
         add("t/0001-l049.xml", "<language id='49'><page id='20201'><t id='1'>Energiezellen</t><t id='2'>Eis</t></page>"
@@ -748,6 +751,67 @@ TEST(entity_rename_writes_texts_of_the_project) {
     w.save(w.store().edit(kind("ware"), "cells", {{"name", val("Zellen")}}, 49));  // the same text entry again
     CHECK_EQ(w.store().read(kind("ware"), "cells", 49)->values["name"].text, ref);
     CHECK_EQ(w.store().read(kind("ware"), "cells", 49)->summary.name, std::string("Zellen"));
+}
+
+TEST(entity_names_with_recordings) {
+    World w;
+    x4::Recording tone{22050, std::vector<float>(4000)};
+    for (std::size_t i = 0; i < tone.samples.size(); ++i) tone.samples[i] = 0.3f * std::sin(static_cast<float>(i) * 0.2f);
+    const auto sound = x4::write_wav(tone);
+    auto with = [&](x4::EntityValue v, std::vector<int> langs, bool out = false) {
+        for (int l : langs) v.voice[l] = out ? std::vector<std::uint8_t>() : sound;
+        return v;
+    };
+    auto recordings = [&] {
+        std::string out;
+        for (auto& l : x4::project_recordings(w.root / "mod")) out += l.key() + " ";
+        return out;
+    };
+    auto now = [&](int lang) { return w.store().read(kind("ship"), "ship_a", lang)->values["basename"]; };
+    // a typed name with recordings in two languages: its text stands on a page the game speaks
+    w.save(w.store().edit(kind("ship"), "ship_a", {{"basename", with(val("Falcon"), {44, 49})}}, 44));
+    const auto ref = now(44).text;
+    const auto key = x4::parse_text_ref(ref);
+    CHECK(key.has_value() && key->page >= 990000);
+    CHECK_EQ(now(44).display, std::string("Falcon"));
+    CHECK(x4::TextDb::load(*w.game, 44).voiced(key->page));
+    auto page_sounds = [&] {  // what the game finds the page's recordings by
+        std::string out;
+        for (auto s : w.store().document("libraries/sound_library.xml")->document_element().children("sound"))
+            if (s.attribute("id").as_uint() == key->page) out += std::string(s.attribute("id").value() + 7) + ":" + s.child("sample").attribute("start").value() + " ";
+        return out;
+    };
+    const std::string heard = "voice\\" + std::to_string(key->page) + "\\normal ";
+    CHECK_EQ(page_sounds(), "normal:" + heard + "comm:" + heard);
+    const std::string id = std::to_string(key->page) + "/" + std::to_string(key->id);
+    CHECK_EQ(recordings(), "l044/" + id + " l049/" + id + " ");
+    for (auto k : x4::kVoiceKinds) {
+        const auto* f = w.game->find(x4::voice_path({49, key->page, key->id}, k));
+        CHECK(f && f->base && x4::read_recording(w.game->read(*f->base)).samples.size() > 100);
+    }
+    // another wording keeps its place and recordings; other texts of the mod go to the other page
+    w.save(w.store().edit(kind("ship"), "ship_a", {{"basename", val("Falke")}, {"name", val("Falke Mk1")}}, 49));
+    CHECK(now(49).text == ref && now(49).display == "Falke" && now(44).display == "Falcon");
+    CHECK(x4::parse_text_ref(w.store().read(kind("ship"), "ship_a", 49)->values["name"].text)->page < 990000);
+    CHECK_EQ(recordings(), "l044/" + id + " l049/" + id + " ");
+    const auto told = x4::with_voice_changes(w.root / "mod", w.store().project_changes(44), [](auto&) { return std::string("Falcon"); });
+    CHECK_EQ(std::ranges::count_if(told, [](auto& c) { return c.kind == "recording"; }), 1);
+    CHECK_EQ(std::ranges::count_if(told, [](auto& c) { return (c.path.ends_with(".ogg") || c.path.ends_with("sound_library.xml")) && c.kind.empty(); }), 0);
+    // one language taken out, then the name gone: its recordings and texts go with it
+    w.save(w.store().edit(kind("ship"), "ship_a", {{"basename", with(now(44), {49}, true)}}, 44));
+    CHECK_EQ(recordings(), "l044/" + id + " ");
+    CHECK_EQ(now(44).text, ref);
+    w.save(w.store().edit(kind("ship"), "ship_a", {{"basename", val("{20101,1}")}}, 44));
+    CHECK_EQ(recordings(), std::string());
+    CHECK(!std::filesystem::exists(w.root / "mod/subst"));
+    CHECK(!x4::TextDb::load(*w.game, 44).raw({key->page, key->id}));
+    CHECK_EQ(page_sounds(), std::string());
+    // the name as it is, on a page without a voice: the words of every language move along
+    w.save(w.store().edit(kind("ware"), "cells", {{"name", with(w.store().read(kind("ware"), "cells", 44)->values["name"], {44})}}, 44));
+    CHECK_EQ(w.store().read(kind("ware"), "cells", 49)->summary.name, std::string("Energiezellen"));
+    CHECK_EQ(w.store().read(kind("ware"), "cells", 44)->summary.name, std::string("Energy Cells"));
+    CHECK_THROWS(w.store().edit(kind("ship"), "ship_a", {{"variation", with(val(""), {44})}}, 44));
+    CHECK_THROWS(w.save(w.store().edit(kind("ship"), "ship_a", {{"variation", [] { auto v = val("x"); v.voice[44] = {1, 2, 3}; return v; }()}}, 44)));
 }
 
 TEST(entity_rows_keep_what_the_form_does_not_show) {

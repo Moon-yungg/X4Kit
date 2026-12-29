@@ -17,6 +17,7 @@
 #include "x4/map.h"
 #include "x4/message.h"
 #include "x4/sky.h"
+#include "x4/station.h"
 
 namespace x4 {
 
@@ -1294,15 +1295,12 @@ bool has_radius(const pugi::xml_node& boundary) { return boundary.child("size").
 
 using Vec = std::array<double, 3>;
 double length(const Vec& v) { return std::hypot(v[0], v[1], v[2]); }
-// how a region's connection is turned; <rotation> wins over <quaternion> (docs/formats/xmf.md)
+// how a region's connection is turned; read as the game does for every <offset> (x4/station.h)
 struct Turn {
     std::array<double, 4> q{0, 0, 0, 1};
     explicit Turn(const pugi::xml_node& connection) {
-        const auto offset = connection.child("offset");
-        if (const auto r = offset.child("rotation")) {
-            const auto f = angles_rotation(std::format("{:.2f} {:.2f} {:.2f}", std::remainder(r.attribute("yaw").as_double(), 360), std::remainder(r.attribute("pitch").as_double(), 360), std::remainder(r.attribute("roll").as_double(), 360)));
-            q = {f[0], f[1], f[2], f[3]};
-        } else if (const auto n = offset.child("quaternion")) q = {n.attribute("qx").as_double(), n.attribute("qy").as_double(), n.attribute("qz").as_double(), n.attribute("qw").as_double(1)};
+        const auto r = plan_place(connection).rot;
+        q = {r[0], r[1], r[2], r[3]};
         const double size = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
         if (size > 1e-6 && std::isfinite(size)) for (auto& c : q) c /= size;
         else q = {0, 0, 0, 1};

@@ -15,6 +15,7 @@
 #include "models.h"
 #include "settings.h"
 #include "sky.h"
+#include "stations.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -753,14 +754,14 @@ json Backend::handle(const std::string& method, const json& params) {
         const auto store = entities(v, project ? project->id : std::string());
         return handle_sky({*store, *v.game, *v.base, [this] { reload(false); }}, method, params);
     }
-    if (method.starts_with("model.")) {
+    if (method.starts_with("model.") || method.starts_with("station.")) {
         // the 3D view's requests live in host/models.cpp
         const int lang = params.value("lang", x4::kEnglish);
         // names as the forms read them: any number of references in one text ("{999840,204810} {999840,101}"), the mods' texts too
         auto store = entities(v, project ? project->id : std::string());
         ModelContext ctx{v.game, asset_index(v.game), [store, lang](const std::string& s) -> std::string { return store->readable(s, lang); }, {}};
         if (params.value("binary", false)) ctx.lend = lend;  // (the page asks so; an assistant reads the answer itself)
-        return handle_model(ctx, method, params);
+        return method.starts_with("station.") ? handle_station(ctx, method, params) : handle_model(ctx, method, params);
     }
     auto of_project = [&](const x4::VirtualFile& f) {
         if (!project) return false;

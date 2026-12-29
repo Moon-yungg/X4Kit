@@ -10,6 +10,7 @@ export interface Slot {
   group: string;
   macro: string;  // what the game's data puts there, empty when nothing
   fits: number;   // index into Slots.fits
+  count?: number; // it stands for so many (stations/equip.ts)
 }
 
 export interface Item {

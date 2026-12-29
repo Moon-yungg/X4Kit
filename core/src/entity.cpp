@@ -19,12 +19,15 @@
 
 #include "entities/entities.h"
 #include "project_text.h"
+#include "x4/base64.h"
 #include "x4/faction.h"
 #include "x4/film.h"
 #include "x4/icons.h"
 #include "x4/map_edit.h"
 #include "x4/model.h"
 #include "x4/project.h"
+#include "x4/sound_file.h"
+#include "x4/voice.h"
 #include "x4/ship.h"
 #include "x4/ui.h"
 #include "x4/error.h"
@@ -402,6 +405,7 @@ std::vector<WrittenPatch> write_project_files(const GameFs& base, const std::fil
     // every patch is made before the first is written: a failure leaves the project as it was
     std::vector<std::pair<std::string, ProjectPatch>> patches;
     std::vector<std::pair<std::filesystem::path, std::vector<std::uint8_t>>> moved;  // no bytes: as the game's again
+    std::map<std::string, std::array<std::vector<std::uint8_t>, 4>> spoken;
     for (auto& [path, doc] : files)
         if (path.ends_with(".ani")) {
             if (!doc) throw Error(path + " is not the mod's own file: it cannot be deleted");
@@ -416,6 +420,13 @@ std::vector<WrittenPatch> write_project_files(const GameFs& base, const std::fil
             auto bytes = write_ani(moved_tracks(game, *doc));
             if (bytes == write_ani(game)) bytes.clear();
             moved.emplace_back(in_folder(project, std::filesystem::path("subst") / safe_relative(path)), std::move(bytes));
+        } else if (const auto line = recorded_line(path)) {
+            // (the same recording for every language is made into the game's files once)
+            const std::string sound = doc ? doc->document_element().attribute("sound").value() : "";
+            auto [made, fresh] = spoken.try_emplace(sound);
+            if (fresh && !sound.empty()) made->second = spoken_files(read_recording(from_base64(sound)));
+            for (std::size_t i = 0; i < kVoiceKinds.size(); ++i)
+                moved.emplace_back(in_folder(project, std::filesystem::path("subst") / utf8_path(voice_path(*line, kVoiceKinds[i]))), made->second[i]);
         } else if (!path.starts_with(own)) {
             if (!doc) throw Error(path + " is not the mod's own file: it cannot be deleted");
             patches.emplace_back(path, ProjectPatch{});
@@ -456,7 +467,7 @@ std::vector<WrittenPatch> write_project_files(const GameFs& base, const std::fil
     FileSet set;
     auto& put = more ? *more : set;
     for (auto& [path, doc] : files) {
-        if (path.ends_with(".ani") || !path.starts_with(own)) continue;
+        if (path.ends_with(".ani") || recorded_line(path) || !path.starts_with(own)) continue;
         const auto dest = in_folder(project, safe_relative(path.substr(own.size())));
         if (doc) put.write(dest, to_string(*doc));
         else put.remove(dest);
@@ -726,7 +737,7 @@ void set_path(pugi::xml_node element, std::string_view path, std::string_view va
             return;
         }
         if (s.angles) {
-            const auto q = angles_rotation(v);
+            const auto q = angles_rotation(v.empty() ? "0 0 0" : v);  // (nothing there: not turned)
             n.remove_child("quaternion");
             if (angles_text(q) == "0 0 0") return;
             auto at = n.child("position");  // (the game writes the place first)
@@ -1665,7 +1676,7 @@ static pugi::xml_node insert_in_order(pugi::xml_node parent, const char* name, c
 }
 
 static void set_rows(pugi::xml_node element, const Field& f, const EntityValue& v, const EntityKind& kind,
-                     const std::function<std::string(const std::string& current, const std::string& text)>& name) {
+                     const std::function<std::string(const std::string& current, const EntityValue& value)>& name) {
     auto steps = parse_steps(f.path);
     if (steps.empty() || f.columns.empty()) throw Error(f.key + ": bad description");
     if (v.rows.empty() && repeated(element, f.path).empty()) return;
@@ -1732,9 +1743,9 @@ static void set_rows(pugi::xml_node element, const Field& f, const EntityValue& 
             if (c.type == FieldType::Rows) set_rows(target, c, cell->second, kind, name);
             else if (c.type == FieldType::Name) {
                 // a row's name is shown, not edited here, unless the page sent a new readable text
-                if (!cell->second.display.empty() || cell->second.text.empty()) continue;
-                if (!is_reference(cell->second.text))
-                    set_path(target, c.path, name(get_path(target, c.path).value_or(""), cell->second.text));
+                if (cell->second.voice.empty() && (!cell->second.display.empty() || cell->second.text.empty())) continue;
+                if (!cell->second.voice.empty() || !is_reference(cell->second.text))
+                    set_path(target, c.path, name(get_path(target, c.path).value_or(""), cell->second));
             } else {
                 // (what stands there already is never refused: a list is sent whole, with rows nobody touched)
                 if (as_read(c, get_path(target, c.path).value_or("")) == cell->second.text) continue;
@@ -1761,7 +1772,7 @@ static pugi::xml_document& editable(EditedFiles& files, const EntityStore& store
 std::string EntityStore::set_name(EditedFiles& files, const std::string& current, const std::string& text, int lang, const std::vector<pugi::xml_node>& whose) const {
     const DocumentSource source = [this](const std::string& path, bool with_project) { return document(path, with_project); };
     // a copy names the same description as what it was made from, until one of the two gets another
-    if (const auto key = parse_text_ref(current); key && !whose.empty() && key->page == project_text_page(source, project_)) {
+    if (const auto key = parse_text_ref(current); key && !whose.empty() && (key->page == project_text_page(source, project_) || key->page == project_voice_page(source, project_))) {
         TextUses here;
         for (auto& n : whose) count_text_uses(n, here);
         const auto all = project_text_uses(*game_, project_);
@@ -1782,6 +1793,73 @@ std::string EntityStore::set_name(EditedFiles& files, const std::string& current
                 if (const std::string* raw = db ? db->raw(*key) : nullptr; raw && !raw->empty())
                     write_project_text(files, source, project_, ref, *raw, other);
             }
+    return ref;
+}
+
+// The game finds a page's recordings by sounds named after it, "<page>_normal" and "<page>_comm" (docs/formats/text.md): made like
+// those of the ships' names. Without them a page of the mod stays silent
+static constexpr std::string_view kSoundLibrary = "libraries/sound_library.xml";
+static void add_page_sounds(EditedFiles& files, const EntityStore& store, std::uint32_t page) {
+    if (!store.exists(std::string(kSoundLibrary))) return;
+    auto root = editable(files, store, std::string(kSoundLibrary)).document_element();
+    for (const char* kind : {"normal", "comm"}) {
+        const auto id = std::format("{}_{}", page, kind);
+        if (root.find_child_by_attribute("sound", "id", id.c_str())) continue;
+        auto like = root.find_child_by_attribute("sound", "id", (std::string("20101_") + kind).c_str());
+        auto s = like ? root.append_copy(like) : root.append_child("sound");
+        if (!like) {
+            s.append_attribute("id"), s.append_child("sample").append_attribute("start");
+            for (auto [name, value] : {std::pair("repeat", "1"), std::pair("is3d", "1"), std::pair("preload", "0")}) s.append_attribute(name).set_value(value);
+        }
+        s.attribute("id").set_value(id.c_str());
+        s.remove_attribute("description");
+        for (auto sample : s.children("sample")) sample.attribute("start").set_value(std::format("voice\\{}\\normal", page).c_str());
+    }
+}
+
+std::string EntityStore::set_spoken(EditedFiles& files, const std::string& current, const EntityValue& value, int lang, const std::vector<pugi::xml_node>& whose, bool in_place) const {
+    const DocumentSource source = [this](const std::string& path, bool with_project) { return document(path, with_project); };
+    const bool typed = !value.text.empty() && !is_reference(value.text);
+    const std::string from = typed ? current : value.text;
+    const bool records = std::any_of(value.voice.begin(), value.voice.end(), [](auto& v) { return !v.second.empty(); });
+    auto key = parse_text_ref(from);
+    // what already is the entity's alone, and what the game says of its own entity, keep their text
+    bool stays = false;
+    if (key && key->page == project_voice_page(source, project_)) {
+        TextUses here;
+        for (auto& n : whose) count_text_uses(n, here);
+        const auto all = project_text_uses(*game_, project_);
+        const auto n = all.find(*key);
+        stays = n == all.end() || n->second <= here[*key];
+    } else if (key && in_place && !typed && texts_) {
+        const auto english = texts_(kEnglish);
+        stays = english && english->voiced(key->page);
+    }
+    std::string ref = value.text;
+    if (stays || !records) {
+        if (typed) ref = set_name(files, current, value.text, lang, whose);
+    } else {
+        // (a text put together of several, or on a page the game does not speak, has no recording: the words move to one that has)
+        const auto words = typed ? value.text : readable(from, lang);
+        if (words.find_first_not_of(" \t\r\n") == std::string::npos) throw MessageError({L("A recording needs a name: the game says it in place of the name."), {}});
+        ref = write_project_text(files, source, project_, "", escape_text(words), lang, game_.get(), true);
+        if (!from.empty() && texts_)
+            for (int other : TextDb::languages(*game_)) {
+                if (other == lang) continue;
+                const auto* vf = game_->find(TextDb::path_for(other));
+                if (vf && std::any_of(vf->patches.begin(), vf->patches.end(), [&](auto& p) { return p.owner == project_ && GameFs::any_language(p); })) continue;
+                if (const auto said = readable(from, other); !said.empty()) write_project_text(files, source, project_, ref, escape_text(said), other);
+            }
+        key = parse_text_ref(ref);
+    }
+    if (key && (stays || records || !typed))
+        for (auto& [spoken, sound] : value.voice) {
+            auto doc = std::make_unique<pugi::xml_document>();
+            auto n = doc->append_child("voice");
+            if (!sound.empty()) n.append_attribute("sound").set_value(to_base64(sound).c_str());
+            if (!sound.empty() && key->page == project_voice_page(source, project_)) add_page_sounds(files, *this, key->page);
+            files[recording_path({spoken, key->page, key->id})] = std::move(doc);
+        }
     return ref;
 }
 
@@ -1809,7 +1887,7 @@ namespace {
 
 // equal to what a form would write; what is only shown (display) or only known here (present) does not count
 bool same_input(const EntityValue& a, const EntityValue& b) {
-    if (a.text != b.text || a.rows.size() != b.rows.size()) return false;
+    if (a.text != b.text || a.rows.size() != b.rows.size() || !a.voice.empty() || !b.voice.empty()) return false;
     static const EntityValue none;
     for (std::size_t i = 0; i < a.rows.size(); ++i) {
         auto cell = [](const auto& row, const std::string& key) -> const EntityValue& {
@@ -3116,11 +3194,12 @@ void EntityStore::edit_into(EditedFiles& files, const EntityKind& kind, std::str
         } else {
             row_changed = true;
         }
-        auto name = [&](const std::string& current, const std::string& text) {
+        auto name = [&](const std::string& current, const EntityValue& given) {
             std::vector<pugi::xml_node> whose{row};
             if (!macro_file.empty())
                 if (const auto m = macro_element(files.contains(macro_file) && files.at(macro_file) ? *files.at(macro_file) : *document(macro_file), macro_name)) whose.push_back(m);
-            return set_name(files, current, text, lang, whose);
+            if (!given.voice.empty()) return set_spoken(files, current, given, lang, whose, f->type == FieldType::Name && (f->part == 0 ? base_row : base_macro));
+            return set_name(files, current, given.text, lang, whose);
         };
         const auto game_row = f->part == 0 ? base_row : base_macro;
         if (game_row && same_input(change.value, value_of(*f, game_row, lang))) {
@@ -3133,14 +3212,15 @@ void EntityStore::edit_into(EditedFiles& files, const EntityKind& kind, std::str
         if (!cleared(*f, change.value)) make_way(element, *f, kind);
         if (f->type == FieldType::Rows) {
             set_rows(element, *f, change.value, kind, name);
+            if (f->settle) f->settle(element);
         } else if (f->type == FieldType::Name) {
             auto current = get_path(element, f->path).value_or("");
             // (every ware, ship and faction of the game has a name: one without it is an empty line in the menus)
             if (f->part == 0 && f->path == kind.name && !current.empty() && change.value.text.find_first_not_of(" \t\r\n") == std::string::npos)
                 throw MessageError({L("The name cannot be empty: the game would show nothing in its place."), {}}, f->key);
             // a reference is taken as it is (going back to the game's own name); anything else is new readable text
-            set_path(element, f->path, change.value.text.empty() || is_reference(change.value.text)
-                                           ? change.value.text : name(current, change.value.text));
+            set_path(element, f->path, change.value.voice.empty() && (change.value.text.empty() || is_reference(change.value.text))
+                                           ? change.value.text : name(current, change.value));
         } else {
             check_value(*f, change.value);
             // (a copy keeps the game's "  0.10" while the form says 0.10)
@@ -3334,29 +3414,34 @@ void texts_named(const pugi::xml_node& n, const std::string& page, std::set<std:
 
 EditedFiles EntityStore::unused_texts(const EditedFiles& files) const {
     EditedFiles out;
-    if (project_.empty()) return out;
-    std::uint32_t page = 0;  // the page write_project_text made: titled with the project's id
-    const auto english = TextDb::path_for(kEnglish);
-    if (!exists(english)) return out;
-    for (auto p : document(english)->document_element().children("page"))
-        if (std::string_view(p.attribute("title").value()) == project_ && p.attribute("id").as_uint() >= 900000) page = p.attribute("id").as_uint();
-    if (!page) return out;
-    const std::string lead = std::to_string(page);
-    std::set<std::string> gone, kept;
-    for (auto& [path, doc] : files) {
-        if (path.starts_with("t/")) continue;
-        if (exists(path)) texts_named(*document(path), lead, gone);
-        if (doc) texts_named(*doc, lead, kept);
+    if (project_.empty() || !exists(TextDb::path_for(kEnglish))) return out;
+    // the pages write_project_text made: named after the project, and the one of its spoken texts
+    std::set<std::uint32_t> pages;
+    const auto english = document(TextDb::path_for(kEnglish));
+    const auto voice = project_voice_page([this](const std::string& path, bool with_project) { return document(path, with_project); }, project_);
+    for (auto p : english->document_element().children("page"))
+        if (const auto id = p.attribute("id").as_uint(); id == voice || (id >= 900000 && std::string_view(p.attribute("title").value()) == project_)) pages.insert(id);
+    std::set<TextKey> gone;
+    std::optional<TextUses> others;  // what a file these edits do not touch names, a script, a menu or a panel, or another text
+    for (const auto page : pages) {
+        const std::string lead = std::to_string(page);
+        std::set<std::string> was, kept;
+        for (auto& [path, doc] : files) {
+            if (path.starts_with("t/")) continue;
+            if (exists(path)) texts_named(*document(path), lead, was);
+            if (doc) texts_named(*doc, lead, kept);
+        }
+        std::erase_if(was, [&](auto& id) { return kept.contains(id); });
+        if (was.empty()) continue;
+        if (!others) {
+            std::set<std::string> touched;
+            for (auto& [path, doc] : files)
+                if (!path.starts_with("t/")) touched.insert(path);
+            others = project_text_uses(*game_, project_, touched);
+        }
+        for (auto& id : was)
+            if (const TextKey key{page, static_cast<std::uint32_t>(std::strtoul(id.c_str(), nullptr, 10))}; !others->contains(key)) gone.insert(key);
     }
-    std::erase_if(gone, [&](auto& id) { return kept.contains(id); });
-    if (gone.empty()) return out;
-    // still named by a file these edits do not touch, by a script, a menu or a panel, or by another text?
-    std::set<std::string> touched;
-    for (auto& [path, doc] : files)
-        if (!path.starts_with("t/")) touched.insert(path);
-    for (auto& [key, n] : project_text_uses(*game_, project_, touched))
-        if (key.page == page) kept.insert(std::to_string(key.id));
-    std::erase_if(gone, [&](auto& id) { return kept.contains(id); });
     if (gone.empty()) return out;
     for (auto& [path, vf] : game_->files()) {
         if (!path.starts_with("t/") || std::none_of(vf.patches.begin(), vf.patches.end(), [&](auto& p) { return p.owner == project_; })) continue;
@@ -3368,19 +3453,40 @@ EditedFiles EntityStore::unused_texts(const EditedFiles& files) const {
             const bool named = std::any_of(vf.patches.begin(), vf.patches.end(), [&](auto& p) {
                 if (p.owner != project_) return false;
                 const auto patch = parse_xml(game_->read(p), p.origin());
-                return std::any_of(gone.begin(), gone.end(), [&](auto& id) { return bool(patch->select_node(("//t[@id='" + id + "']").c_str())); });
+                return std::any_of(gone.begin(), gone.end(), [&](auto& k) { return bool(patch->select_node(("//t[@id='" + std::to_string(k.id) + "']").c_str())); });
             });
             if (!named) continue;  // (not said in this language)
             doc = game_->merge_for_edit(path);  // (not kept: 20 MB for each language)
         }
         auto root = doc->document_element();
-        auto p = root.find_child_by_attribute("page", "id", std::to_string(page).c_str());
         bool changed = false;
-        for (auto& id : gone)
-            if (auto t = p.find_child_by_attribute("t", "id", id.c_str())) changed |= p.remove_child(t);
-        if (!changed) continue;
-        if (!p.first_child()) root.remove_child(p);
-        out[path] = std::move(doc);
+        for (const auto page : pages) {
+            auto p = root.find_child_by_attribute("page", "id", std::to_string(page).c_str());
+            bool here = false;
+            for (auto& k : gone)
+                if (k.page == page)
+                    if (auto t = p.find_child_by_attribute("t", "id", std::to_string(k.id).c_str())) here |= p.remove_child(t);
+            if (here && !p.first_child()) root.remove_child(p);
+            changed |= here;
+        }
+        if (changed) out[path] = std::move(doc);
+    }
+    // its recordings go with a text, and the page's sounds with the last recording
+    bool went = false, left = false;
+    for (auto& l : project_recordings(project_folder())) {
+        if (gone.contains({l.page, l.id})) out[recording_path(l)] = std::make_unique<pugi::xml_document>(), went = true;
+        else left |= l.page == voice;
+    }
+    for (auto& [path, doc] : files)
+        if (const auto l = recorded_line(path); l && l->page == voice && !gone.contains({l->page, l->id})) left = true;
+    if (const std::string path(kSoundLibrary); went && !left && exists(path)) {
+        auto doc = std::make_unique<pugi::xml_document>();
+        const auto edited = files.find(path);
+        doc->reset(edited != files.end() && edited->second ? *edited->second : *document(path));
+        bool any = false;
+        for (const char* kind : {"normal", "comm"})
+            if (auto s = doc->document_element().find_child_by_attribute("sound", "id", std::format("{}_{}", voice, kind).c_str())) any |= doc->document_element().remove_child(s);
+        if (any) out[path] = std::move(doc);
     }
     return out;
 }
@@ -3446,7 +3552,7 @@ EditedFiles EntityStore::put_back(const EntityKind& kind, std::string_view id) c
     return files;
 }
 
-EditedFiles EntityStore::create(const EntityKind& kind, std::string_view new_id, std::string_view name, int lang) const {
+EditedFiles EntityStore::create(const EntityKind& kind, std::string_view new_id, std::string_view name, int lang, const pugi::xml_node& like) const {
     if (kind.blank.empty()) throw Error("a new " + kind.id + " begins as a copy of another");
     if (name.empty()) throw Error("a new " + kind.id + " needs a name");
     auto files = duplicate(kind, kind.blank, new_id, name, lang, {"scripts"});
@@ -3460,6 +3566,8 @@ EditedFiles EntityStore::create(const EntityKind& kind, std::string_view new_id,
         auto parent = slash == std::string::npos ? row : row.first_element_by_path(what.substr(0, slash).c_str());
         while (parent && parent.remove_child(what.substr(slash + 1).c_str())) {}
     }
+    for (auto n : like.children())
+        if (n.type() == pugi::node_element) row.append_copy(n);
     return files;
 }
 

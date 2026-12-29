@@ -5,7 +5,7 @@ import { request } from "../bridge";
 import { entityDoc } from "../entities/drafts";
 import { gameLanguage, useGeneration } from "../game";
 import { t } from "../i18n";
-import { Glyph } from "../icons";
+import { Glyph, glyph } from "../icons";
 import { openDocument } from "../shell/workbench";
 import { Button, cx, EntityLink, IconButton, NumberField, Picker, plainText, Skeleton } from "../ui";
 import { deletePoint, insertPoint, movePoint, nearestOn, pathOf, type WayPoint } from "./course";
@@ -60,6 +60,7 @@ export function ClusterView({ name, plan, value, onChange }: { name: string; pla
   const free = freePairs(plan, ways), km = 1 / scale;
   const sector = (macro: string) => plan.sectors.find((s) => s.macro.toLowerCase() === macro.toLowerCase());
   const title = (w: Way) => `${sector(w.from)?.name ?? w.from} \u2013 ${sector(w.to)?.name ?? w.to}`;
+  const straight = t("The map in the game draws only a simple bow from entrance to exit. The bends show when you fly through.");
   const course = (way: WayPoint[]) => current && onChange(writeWays(bendWay(plan, changes, current.key, way)));
   const clamp = (n: number) => Math.round(Math.max(-kFar, Math.min(kFar, n)));
   const movedTo = (way: WayPoint[], i: number, to: Partial<Record<"x" | "y" | "z", number>>) => {
@@ -171,7 +172,7 @@ export function ClusterView({ name, plan, value, onChange }: { name: string; pla
               ))}
               {line.length > 3 && <Button icon={Glyph.Delete} className="map-add" data-plan="no-point" onClick={losePoint}>{t("Delete the point")}</Button>}
             </> : <>
-              <p className="map-note">{t("Drag the points to bend it; both directions follow. A double-click on its line adds one.")}</p>
+              <p className="map-note">{t("Drag the points to bend it; both directions follow. A double-click on its line adds one.")} <span className="ui-glyph fold-help" role="img" aria-label={straight} title={straight}>{glyph(Glyph.Info)}</span></p>
               {!current.straight && <Button icon={Glyph.Reset} className="map-add" data-plan="straight" onClick={() => course([])}>{t("Automatic course")}</Button>}
               {current.saved?.was && <Button icon={Glyph.Reset} className="map-add" data-plan="shape" onClick={() => course(current.saved!.was!.straight ? [] : current.saved!.was!.way)}>{t("Original shape")}</Button>}
               {looks && look && <LookFields looks={looks} highway={look} choices={changes.look} all={supers} onChange={(next) => onChange(writeWays({ ...changes, look: next }))} />}

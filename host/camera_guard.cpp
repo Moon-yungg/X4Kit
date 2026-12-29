@@ -19,7 +19,8 @@ void CameraGuard::attach(ICoreWebView2* webview, std::wstring origin, bool never
         args->get_Uri(&uri);
         const bool ours = uri && std::wstring_view(uri).starts_with(origin_);
         CoTaskMemFree(uri);
-        const bool yes = kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA && ours && !never_ && std::chrono::steady_clock::now() < until_;
+        const auto until = kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA ? camera_until_ : microphone_until_;
+        const bool yes = ours && !never_ && std::chrono::steady_clock::now() < until;
         args->put_State(yes ? COREWEBVIEW2_PERMISSION_STATE_ALLOW : COREWEBVIEW2_PERMISSION_STATE_DENY);
         // not remembered in the profile, neither the yes nor the no
         ComPtr<ICoreWebView2PermissionRequestedEventArgs3> args3;

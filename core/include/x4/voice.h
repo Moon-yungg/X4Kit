@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -23,7 +24,10 @@ struct VoiceLine {
     auto operator<=>(const VoiceLine&) const = default;
 };
 std::string lip_sync_path(const VoiceLine& l);  // "voice-l049/10201/lipsync/1000001.xpm"
-std::string voice_path(const VoiceLine& l);     // the clean recording: "voice-l049/10201/normal/1000001.ogg"
+std::string voice_path(const VoiceLine& l, std::string_view kind = "normal");  // the clean recording: "voice-l049/10201/normal/1000001.ogg"
+
+// the languages the game speaks: those with recordings (voice-lNNN). It speaks English where there are none (docs/formats/text.md)
+std::set<int> spoken_languages(const GameFs& fs);
 
 // a page of lines is one voice; its title says whose ("Argon NPC Male 6 / Dal Busta / Diplomatic Mentor", always English)
 struct VoicePage {
@@ -50,7 +54,14 @@ void save_lip_sync(const std::filesystem::path& project, const VoiceLine& l, con
 bool remove_lip_sync(const std::filesystem::path& project, const VoiceLine& l);  // and the folders it leaves empty
 std::vector<VoiceLine> project_lines(const std::filesystem::path& project);
 
-// "My mod": one entry a line ("voiceline") in the words that are spoken, instead of its file
+// Own recordings of spoken texts, all four kinds of each (sound_file.h), saved by EntityStore::set_spoken. Among EditedFiles one is
+// <voice sound="base64"/> at recording_path; an empty <voice/> takes the mod's four files out
+std::string recording_path(const VoiceLine& l);  // "l049/990123/1.voice"
+std::optional<VoiceLine> recorded_line(std::string_view path);
+std::vector<VoiceLine> project_recordings(const std::filesystem::path& project);
+bool remove_recording(const std::filesystem::path& project, const VoiceLine& l);
+
+// "My mod": one entry a text with own recordings ("recording", id "990123/1"), and one a line ("voiceline") in the words that are spoken, instead of its file
 std::vector<ProjectChange> with_voice_changes(const std::filesystem::path& project, std::vector<ProjectChange> changes,
                                               const std::function<std::string(const VoiceLine&)>& words);
 

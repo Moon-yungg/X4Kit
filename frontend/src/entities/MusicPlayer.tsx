@@ -19,7 +19,7 @@ const set = (next: Playing) => {
   playing = next;
   listeners.forEach((f) => f());
 };
-const usePlaying = () => useSyncExternalStore((f) => (listeners.add(f), () => void listeners.delete(f)), () => playing);
+export const usePlaying = () => useSyncExternalStore((f) => (listeners.add(f), () => void listeners.delete(f)), () => playing);
 
 export function stopMusic() {
   audio?.pause();
@@ -28,12 +28,13 @@ export function stopMusic() {
   address = "";
   if (playing) set(null);
 }
-async function play(path: string) {
+// a file of the game or the mod, or a sound at hand (then path is only the key of who plays)
+export async function playSound(path: string, own?: { type: string; sound: string }) {
   stopMusic();
   const mine: Playing = { path, state: "loading" };
   set(mine);
   try {
-    const { sound, type } = await request<{ sound: string; type: string }>("sound.file", { path });
+    const { sound, type } = own ?? await request<{ sound: string; type: string }>("sound.file", { path });
     const blob = await (await fetch(`data:${type};base64,${sound}`)).blob();
     if (playing !== mine) return;  // stopped or another one chosen meanwhile
     address = URL.createObjectURL(blob);
@@ -71,13 +72,13 @@ export function MusicButton({ kind, id }: { kind: string; id: string }) {
   if (!tracks.length) return null;
   return (
     <>
-      <IconButton icon={at < 0 ? Glyph.Play : Glyph.Stop} label={at < 0 ? t("Listen") : t("Stop")} onClick={() => (at < 0 ? void play(tracks[0].path) : stopMusic())} />
+      <IconButton icon={at < 0 ? Glyph.Play : Glyph.Stop} label={at < 0 ? t("Listen") : t("Stop")} onClick={() => (at < 0 ? void playSound(tracks[0].path) : stopMusic())} />
       {at >= 0 && (
         <div className="music-now">
           <span title={tracks[at].title}>{now?.state === "loading" ? t("Loading") : tracks[at].title}</span>
           {tracks.length > 1 && <>
             <span className="music-count">{t("%1 of %2", at + 1, tracks.length)}</span>
-            <IconButton icon={Glyph.ArrowNext} label={t("Next recording")} onClick={() => void play(tracks[(at + 1) % tracks.length].path)} />
+            <IconButton icon={Glyph.ArrowNext} label={t("Next recording")} onClick={() => void playSound(tracks[(at + 1) % tracks.length].path)} />
           </>}
         </div>
       )}
@@ -99,7 +100,7 @@ export function MusicPreview({ kind, id }: { kind: string; id: string }) {
         const on = !!x.path && now?.path === x.path;
         return (
           <Button key={i} variant="quiet" icon={on ? Glyph.Stop : Glyph.Play} disabled={!x.path} className={cx("music-track", voice && "music-spoken", on && "music-track-on")}
-            title={x.path ? x.title : t("The recording is not in the game's files.")} onClick={() => (on ? stopMusic() : void play(x.path))}>
+            title={x.path ? x.title : t("The recording is not in the game's files.")} onClick={() => (on ? stopMusic() : void playSound(x.path))}>
             <span className="music-title">{x.title}</span>
             {!voice && tracks.length > 1 && all > 0 && <span className="music-count">{Math.round((x.weight / all) * 100)} %</span>}
           </Button>

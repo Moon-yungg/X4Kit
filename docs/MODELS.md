@@ -325,6 +325,64 @@ The result is a dock area `pad_own_<size>_<id>_macro` without a ware, chosen on 
   It also draws each landing place as a frame, with the lines to its approach and departure point (`flightsIn`).
 - **Not tried in the game**: own and invisible pads of either size.
 
+## Station plans
+
+`libraries/constructionplans.xml`: a `<plan>` is a list of modules, `<entry index macro connection>`, each with its place in the
+station (`<offset>`) and, unless it stands by itself, the joint it hangs at: `<predecessor index connection>` names the module
+and its point, the entry's own `connection` the point it docks with. Measured on all 276 plans of the game and its DLCs
+(7895 entries, 7533 joints); **offline**:
+
+- **Points:** the connections of a module's component with the tag `snap`, 1 to 11 of them; their +z points outwards. At a joint
+  the two points lie on each other and face each other. How the module is turned about the joint is free, mostly a quarter at a time.
+- **Turning:** `<rotation yaw pitch roll>` in degrees is yaw about y, then pitch about x, then roll about z, pitch and roll
+  negative (`x4::plan_place`). So 7510 joints meet within a metre; any other order or sign meets fewer. X4Kit shows and asks for a
+  roll the other way round, as everywhere. The 23 others are in old wharfs and shipyards.
+- **What fits:** any point fits any other, except that points tagged `venture` only meet their like (one joint of the game). The
+  other tags beside `snap` (`snap_aligned`, `ter_energycells`, ...) meet points without them.
+- **Order:** entries are numbered 1 to n without a gap, a predecessor always before what hangs at it. 30 plans have several
+  modules without one, so modules that stand by themselves are nothing unusual.
+- **Turrets and shields:** `<upgrades><groups>` of an entry (218 entries), `<turrets macro group [path] [exact]>` and `<shields ...>`,
+  one for each slot group of the module's component, never two for the same. `exact` is how many of its places are filled. The game's
+  own planner writes no `path`; X4Kit writes rows as that does.
+
+`x4kit-cli model <station module> --snaps` lists a module's points. The editor's page of a plan (`frontend/src/stations/`) builds
+one: `plan.ts` has the rules above, and the core puts the numbers and the order right on saving (`x4::settle_plan`).
+
+- A module that docks takes, of its own points and the four turns, the one that stands most upright, then the one that faces as
+  its neighbour does. "Other side" goes through its other points, "Turn" by quarters about the joint.
+- What hangs at a module moves with it. Removing one leaves its neighbours where they are, by themselves.
+- Moved by hand, a module leaves its joint. With "Snap" on (the X key switches it) it docks, already while it is dragged, where a free
+  point comes near another module's that it faces: 45 pixels as it looks, 80 to 1500 m (80 m where it would have to turn about). The
+  rings turn it in steps of 15 degrees or the number entered beside it. Without, it stays where it was let go.
+- Dragged from the list into the picture, a module docks at the ring near the mouse, else it stands there at height 0.
+- "Copy" and "Mirror" take along what hangs at the module. A model cannot be turned inside out, so a mirrored module stands as the
+  one of its own mirrorings (x, z, y) that its docking points take best; joints are made anew where points meet. It is placed whatever stands there: the clash is shown.
+- Several modules chosen with Ctrl move, turn, copy and mirror as they are, without what else hangs at them. Any of them may dock: an
+  entry names one predecessor only, so the joints between that module and the top of its group are then written from the other side.
+- "Duplicate" (Ctrl+D) puts the chosen modules once more on the first side of them where no other module's docking points are.
+- Nobody has yet built such a plan in the game.
+
+**Modules that run into each other** (`x4/station_check.h`): each module becomes a grid of 20 m cubes, its collision mesh with what that
+encloses, without parts nobody sees (a pier's `bounding_box` is the 6 km ships come in by) and without `fx_` and `anim_` parts. Two
+clash when a fifth of the smaller one's cubes lie in the other, or a twentieth behind the other's outermost cubes: neighbours
+touch and share their rims. In the game's 276 plans 24 pairs do, most of them connecting structures set into each other on
+purpose. The game's planner has a switch that allows it as well, so it is a hint and nothing more.
+
+**Costs and production** (`x4kit-cli station <plan>`, host `station.check`), read from the files, **offline**, not compared with the
+numbers the game shows:
+
+- A module's ware (`<component ref>`) has the material and the time under `<production>`: the method `default`, else the first.
+  Prices are the average ones. Turrets and shields count by `exact`, one without it.
+- The macro's `<production><queue ware method>` names what it makes, by that method of the ware, else by `default`; with several
+  `<item>` they take turns. An hour makes `amount * 3600 / time`.
+- `<effect type="work" product>` is what workers add at full number; X4Kit takes the share of those needed that can live here.
+  What goes in stays the same. `type="sunlight"`: shown for 100 %.
+- Workers eat as the ware `workunit_busy` says for their race, for `amount` workers in `time` seconds, all places to live taken.
+
+**Plans from the game's planner:** `constructionplans.xml` in the player's folder (`Documents\Egosoft\X4\<id>`), written as the
+library is, with `<patches>` for the mods a plan needs. `station --saved` lists them, `station --import` and "Import from the game" make
+one a plan of the mod; modules and equipment the loaded game does not have are left out. The file is only read.
+
 ## Gates and highways
 
 "Gates and highways" in the universe area lists the game's six gates and accelerators (`gate_models`), its nine signs, entrances and exits of highways (`highway_models`) and the mod's own; `newgatemodel:` is the import page with kind `gatemodel`

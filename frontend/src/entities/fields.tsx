@@ -13,6 +13,7 @@ import { joinTags, splitTags } from "./tags";
 import { kindById, pageOf, refId, refText, sameValue, textValue, useSummary, type Field, type Value } from "./model";
 import { FilmButton } from "./FilmPlayer";
 import { MusicButton } from "./MusicPlayer";
+import { isTextRef, RecordingsButton } from "./Recordings";
 import { fromPoints, toPoints } from "./loadout";
 
 // what the host refused at the last save, shown at its field until that is changed
@@ -222,7 +223,18 @@ export function FieldControl({ field, value, onChange, bar }: { field: Field; va
     case "name": {
       const marked = value.source ?? value.display ?? value.text, shown = plainText(marked);
       const long = shown.length > 70 || field.key === "description";
-      return <TextField ariaLabel={label} value={shown} multiline={long} rows={long ? 4 : undefined} onCommit={(v) => v === shown || (!v.trim() && !field.optional) ? undefined : onChange(textValue(v.trim() ? editMarked(marked, v) : ""))} />;
+      const commit = (v: string) => {
+        if (v === shown || (!v.trim() && !field.optional)) return;
+        const next = textValue(v.trim() ? editMarked(marked, v) : "");
+        const from = value.from ?? (isTextRef(value.text) ? value.text : undefined);
+        onChange(field.spoken && next.text ? { ...next, ...(value.voice && { voice: value.voice }), ...(from && { from }) } : next);  // other words keep the recording
+      };
+      return (
+        <>
+          <TextField ariaLabel={label} value={shown} multiline={long} rows={long ? 4 : undefined} onCommit={commit} />
+          {field.spoken && <RecordingsButton value={value} onChange={onChange} />}
+        </>
+      );
     }
     default:
       return <TextField ariaLabel={label} value={value.text} readOnly={field.readonly} onCommit={(v) => onChange(textValue(v))} />;

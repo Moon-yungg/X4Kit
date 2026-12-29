@@ -137,7 +137,7 @@ Chosen on the pages of sector and cluster (`LookFields.tsx`), on a model's page 
 - "My mod" lists each highway (kind `highway`; fields `sign`, `entry`, `exit`) and takes it back; without a choice left nothing of it stays in the mod.
 - Checked offline over all 81 highways of 9.00 and its DLCs, changed and taken back. **Not tried in the running game.**
 
-Swept over every cluster with several sectors (move an end, bend, straight, take out, add again, lead elsewhere, take all back): every path resolves and nothing stays behind. **Not tried in the running game.**
+Swept over every cluster with several sectors (move an end, bend, straight, take out, add again, lead elsewhere, take all back): every path resolves and nothing stays behind. **In game** (2026-12-29): a new superhighway with three bends is flown as written, sharp bends included; the game's map shows one flat bow. It draws no superhighway along its course (**code**, X4.exe 9.00, `dd4c80`): one Bezier curve from entrance to exit, whose two handles lie a third of the distance along the directions of the two ends; the points between are not looked at. Highways inside a sector are drawn along their own course (`dd4050`). Taking out and leading elsewhere: not tried.
 
 ### Taking places out
 

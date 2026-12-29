@@ -24,7 +24,7 @@ a WebView2 UI (React + TypeScript) like CDKit's. XML is pugixml (DOM + XPath 1.0
 ## Build and verify
 
 ```
-python scripts\setup_deps.py          # once: third_party/pugixml, nlohmann/json
+python scripts\setup_deps.py          # once: third_party/pugixml, nlohmann/json, libogg, libvorbis ...
 build.bat                             # vcvars64 (BuildTools 18) -> cmake --preset release -> build -> ctest
 build\release\bin\x4kit-cli verify --roundtrip   # read-only check against the installed game; must stay "all good"
 cd frontend && npm run typecheck && npm run test   # the UI alone (the CMake build runs npm ci / npm run build itself)

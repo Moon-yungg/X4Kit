@@ -633,6 +633,38 @@ void place_connection(pugi::xml_node n, const Transform& t) {
     }
 }
 
+bool on_ladder(std::string_view tags) { return tags.find("ladder_top") != tags.npos || tags.find("ladder_bottom") != tags.npos; }
+
+std::vector<Bounds> cockpit_room(const pugi::xml_node& component, const ShipTemplate& like, const ShipFit& fit) {
+    V3 moved{};
+    for (auto& p : fit.points)
+        if (p.kind == ShipPointKind::Cockpit)
+            for (auto& q : like.points)
+                if (q.name == p.name) moved = sub(p.place.pos, q.place.pos);
+    const auto seat = cockpit_parts(component);
+    Bounds room;
+    const auto large = [&](const Bounds& b) {  // (ship_arg_s_trans_container_01: the skin round the cockpit is tagged as it is)
+        float share = 1;
+        for (std::size_t k = 0; k < 3; ++k) share *= (b.max[k] - b.min[k]) / std::max(0.1f, like.bounds.max[k] - like.bounds.min[k]);
+        return share > 0.1f;
+    };
+    for (auto& p : like.shell)  // (a ladder folds out far beyond the cockpit, a ship's hatch hangs on it)
+        if (const auto it = seat.find(p.name); it != seat.end() && it->second && !p.bounds.empty && p.collides && !large(p.bounds) && lower(p.name).find("ladder") == std::string::npos)
+            room.add(p.bounds.min.data()), room.add(p.bounds.max.data());
+    if (room.empty) return {};
+    for (std::size_t k = 0; k < 3; ++k) room.min[k] += moved[k], room.max[k] += moved[k];
+    std::vector<Bounds> out = {room};
+    Bounds way;
+    for (auto& p : fit.points)
+        if (on_ladder(p.tags)) way.add(p.place.pos.data());
+    if (!way.empty) {
+        constexpr float kPerson = 0.7f, kTall = 2;  // half as wide as a person with some room, and standing up
+        way.min[0] -= kPerson, way.max[0] += kPerson, way.min[2] -= kPerson, way.max[2] += kPerson, way.max[1] += kTall;
+        out.push_back(way);
+    }
+    return out;
+}
+
 void build_with_cockpit(pugi::xml_node comp, const ShipTemplate& like, const ShipFit& fit, const std::string& name, const std::string& hull) {
     comp.attribute("name").set_value(name.c_str());
     auto connections = comp.child("connections");

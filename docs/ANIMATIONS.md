@@ -194,7 +194,7 @@ curves are. The page says so. `index.html` allows the page to connect to its own
 version must be looked at for that before it is taken (`scripts/setup_deps.py`).
 
 The camera: the host allows it for X4Kit's own page only, and only within 5 s after the page's button was pressed
-(`host/capture.*`, `capture.allow`); nothing is remembered in the profile, the microphone is always refused. The page
+(`host/capture.*`, `capture.allow`); nothing is remembered in the profile, and the camera's button does not give the microphone (that is for the recordings of names, `entities/recording.ts`). The page
 turns it off when the recording tab is not in front, when the tab closes, and with its button. Messages for no camera, a
 camera in use, Windows' privacy switch, and refusal; a list when there are several cameras.
 

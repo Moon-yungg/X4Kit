@@ -7,6 +7,7 @@
 #include "x4/error.h"
 #include "x4/film.h"
 #include "x4/sound.h"
+#include "x4/sound_file.h"
 #include "x4/voice.h"
 
 namespace {
@@ -100,6 +101,37 @@ TEST(voice_project_lines) {
     CHECK(std::filesystem::exists(dir / "subst" / "voice-l049" / "notes.txt"));  // somebody's file stays
     std::filesystem::remove(dir / "subst" / "voice-l049" / "notes.txt");
     std::filesystem::remove_all(dir);
+}
+
+TEST(recordings_become_the_games_four_files) {
+    // a quarter of a second of nothing, half a second of two tones, nothing again: stereo, 48 kHz, 16 bit
+    x4::Recording r{48000, std::vector<float>(48000)};
+    for (std::size_t i = 12000; i < 36000; ++i) r.samples[i] = 0.05f * (std::sin(static_cast<float>(i) * 0.0262f) + std::sin(static_cast<float>(i) * 0.262f));  // 200 and 2000 Hz
+    const auto wav = x4::write_wav(r);
+    CHECK_EQ(x4::read_recording(wav).samples.size(), std::size_t(48000));
+    CHECK(std::abs(x4::read_recording(wav).samples[20000] - r.samples[20000]) < 0.001f);
+    const auto files = x4::spoken_files(x4::read_recording(wav));
+    CHECK(files == x4::spoken_files(x4::read_recording(wav)));
+    const auto part = [](const x4::Recording& x, double hz) {  // how much of one tone is in it
+        double a = 0, b = 0;
+        for (std::size_t i = 0; i < x.samples.size(); ++i) a += x.samples[i] * std::cos(hz * 6.2831853 * static_cast<double>(i) / x.rate), b += x.samples[i] * std::sin(hz * 6.2831853 * static_cast<double>(i) / x.rate);
+        return std::hypot(a, b) / static_cast<double>(x.samples.size());
+    };
+    for (std::size_t i = 0; i < files.size(); ++i) {
+        const auto back = x4::read_recording(files[i]);
+        CHECK_EQ(back.rate, 44100);
+        CHECK(back.seconds() > 0.55 && back.seconds() < 0.62);  // the silence went, but for a breath on either side
+        const double low = part(back, 200.2), high = part(back, 2001.5);
+        CHECK(i ? low < high * 0.02 : low > high * 0.8);
+        float peak = 0;
+        for (float v : back.samples) peak = std::max(peak, std::abs(v));
+        CHECK(peak > 0.1f && peak < 1.05f);
+    }
+    CHECK_THROWS(x4::spoken_files({44100, std::vector<float>(44100)}));
+    CHECK_THROWS(x4::spoken_files({44100, {}}));
+    CHECK_THROWS(x4::spoken_files({8000, std::vector<float>(8000 * 61, 0.5f)}));
+    for (std::size_t cut : {0, 3, 11, 20, 43}) CHECK_THROWS(x4::read_recording(std::span(wav).first(cut)));
+    for (std::size_t cut : {5, 60, 2000}) CHECK_THROWS(x4::read_recording(std::span(files[0]).first(cut)));
 }
 
 TEST(sound_tracks_of_a_choice) {

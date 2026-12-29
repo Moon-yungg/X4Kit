@@ -1198,6 +1198,8 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
     // the meshes: LOD 0 as fitted, three simpler ones; collision from LOD 0 and 1 as the game's files are made
     const std::string data = data_folder(like.folder, out.ware);
     const std::string hull_part = fit.parts.empty() ? "part_main" : fit.parts[0].name;  // of a ship
+    std::vector<Bounds> seat_room;  // where the hull must not be solid
+    if (like.kind == OwnKind::Ship && o.cockpit && like.has_cockpit) seat_room = cockpit_room(find_component(*fs.merge_xml(like.component_file).doc, like.component), like, fit);
     auto write_part = [&](const std::string& part, const Mesh& mesh, const std::vector<std::string>& materials, std::size_t pieces, bool simplify, bool exact = false) {
         std::vector<Mesh> lods = {mesh};
         if (simplify)
@@ -1206,7 +1208,18 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
         const std::string stem = data + "/" + part;
         for (std::size_t l = 0; l < lods.size(); ++l) out.files.push_back({stem + std::format("-lod{}.xmf", l), hull_xmf(lods[l], materials)});
         // (a floor is walked on as it is drawn: people by -collision.xmf, the player by -mesh.jcs, both from LOD 0)
-        const Mesh c0 = welded(lods[0]), c1 = welded(lods.size() > 1 && !exact ? lods[1] : lods[0]);
+        // (with the template's cockpit the hull is drawn whole, but nothing of it is solid where the pilot stands and climbs in)
+        const auto joined = [&](const Mesh& m) {
+            if (part != hull_part || seat_room.empty()) return welded(m);
+            Mesh all;
+            for (auto& g : outside_boxes(m, seat_room)) {
+                const auto first = static_cast<std::uint32_t>(all.vertex_count());
+                all.positions.insert(all.positions.end(), g.positions.begin(), g.positions.end());
+                for (auto i : g.indices) all.indices.push_back(first + i);
+            }
+            return welded(all.indices.empty() ? m : all);
+        };
+        const Mesh c0 = joined(lods[0]), c1 = joined(lods.size() > 1 && !exact ? lods[1] : lods[0]);
         out.files.push_back({stem + "-collision.xmf", collision_xmf(c0)});
         if (lods.size() > 1 && !exact) out.files.push_back({stem + "-collision1.xmf", collision_xmf(c1)});
         // the hull it collides with: pieces, so that the space between wings and below a hull stays free
@@ -1230,7 +1243,14 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
                 }
                 return true;
             };
-        auto hulls = convex_pieces(rough.positions, rough.indices, pieces, closes);
+        std::vector<std::vector<float>> hulls;
+        if (part == hull_part && !seat_room.empty())
+            for (auto& g : outside_boxes(rough, seat_room))
+                for (auto& h : convex_pieces(g.positions, g.indices, std::max<std::size_t>(2, pieces / 2))) try {
+                        (void)write_hull_jcs({h});
+                        hulls.push_back(std::move(h));
+                    } catch (const Error&) {}  // a flat strip along the room: nothing to run into
+        if (hulls.empty()) hulls = convex_pieces(rough.positions, rough.indices, pieces, closes);
         std::vector<std::uint8_t> shape;
         try {
             shape = write_hull_jcs(hulls);

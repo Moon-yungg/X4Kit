@@ -160,6 +160,70 @@ float hull_volume(const std::vector<float>& p) {
 
 }  // namespace
 
+std::vector<Mesh> outside_boxes(const Mesh& mesh, std::span<const Bounds> boxes) {
+    using V = std::array<float, 3>;
+    using Polygon = std::vector<V>;
+    // the part of a polygon at one side of a plane across `axis`
+    auto clipped = [](const Polygon& p, std::size_t axis, float at, float side) {
+        Polygon out;
+        for (std::size_t i = 0; i < p.size(); ++i) {
+            const V &a = p[i], &b = p[(i + 1) % p.size()];
+            const float da = (a[axis] - at) * side, db = (b[axis] - at) * side;
+            if (da >= 0) out.push_back(a);
+            if ((da > 0 && db < 0) || (da < 0 && db > 0)) {
+                V c;
+                for (std::size_t k = 0; k < 3; ++k) c[k] = a[k] + (b[k] - a[k]) * (da / (da - db));
+                c[axis] = at;
+                out.push_back(c);
+            }
+        }
+        return out;
+    };
+    std::vector<std::vector<Polygon>> groups(1);
+    const std::size_t count = mesh.positions.size() / 3;
+    for (std::size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
+        Polygon p;
+        for (std::size_t k = 0; k < 3; ++k)
+            if (const std::size_t v = mesh.indices[t + k]; v < count) p.push_back({mesh.positions[v * 3], mesh.positions[v * 3 + 1], mesh.positions[v * 3 + 2]});
+        if (p.size() == 3) groups[0].push_back(std::move(p));
+    }
+    for (auto& box : boxes) {
+        if (box.empty) continue;
+        std::vector<std::vector<Polygon>> next;
+        for (auto& group : groups) {
+            // behind and before it first: most of a ship lies there, and stays in one group
+            for (std::size_t axis : {2u, 1u, 0u})
+                for (float side : {-1.0f, 1.0f}) {
+                    const float at = side < 0 ? box.min[axis] : box.max[axis];
+                    std::vector<Polygon> out, rest;
+                    for (auto& p : group) {
+                        if (auto a = clipped(p, axis, at, side); a.size() > 2) out.push_back(std::move(a));
+                        if (auto b = clipped(p, axis, at, -side); b.size() > 2) rest.push_back(std::move(b));
+                    }
+                    if (!out.empty()) next.push_back(std::move(out));
+                    group = std::move(rest);
+                }
+        }
+        groups = std::move(next);
+    }
+    std::vector<Mesh> out;
+    for (auto& group : groups) {
+        Mesh m;
+        for (auto& p : group)
+            for (std::size_t i = 2; i < p.size(); ++i) {
+                const V &a = p[0], &b = p[i - 1], &c = p[i];
+                const V u{b[0] - a[0], b[1] - a[1], b[2] - a[2]}, w{c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+                if (std::hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]) < 1e-6f) continue;  // (a sliver along a face)
+                for (auto* v : {&a, &b, &c}) {
+                    m.indices.push_back(static_cast<std::uint32_t>(m.positions.size() / 3));
+                    m.positions.insert(m.positions.end(), v->begin(), v->end());
+                }
+            }
+        if (!m.indices.empty()) out.push_back(std::move(m));
+    }
+    return out;
+}
+
 std::vector<std::vector<float>> convex_pieces(std::span<const float> positions, std::span<const std::uint32_t> indices, std::size_t max_pieces,
                                               const std::function<bool(const std::vector<float>&)>& closes) {
     start();

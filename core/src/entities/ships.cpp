@@ -134,6 +134,11 @@ Field mount_place(const char* axis, const char* label) {
     return {.key = axis, .label = label, .type = FieldType::Number, .path = std::string("offset/position/@") + axis, .unit = L("m")};
 }
 
+Field spoken(Field f) {
+    f.spoken = true;
+    return f;
+}
+
 Field macro_name(const char* key, const char* label, const char* attribute, const char* help = "") {
     return {.key = key, .label = label, .type = FieldType::Name, .path = std::string("properties/identification/@") + attribute, .part = 1, .help = help};
 }
@@ -217,7 +222,7 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
             {.key = "bridge", .label = L("Bridge"), .type = FieldType::Ref, .path = "connections/connection[macro='bridge_']/macro/@ref", .part = 1, .ref = "bridge",
              .help = L("The room the crew steers from. All bridges fit all large ships; one made for another hull may stand out of it or look into it."),
              .if_there = true, .with_value = hang_bridge},
-            macro_name("basename", L("Model name"), "basename", L("The name without the variant.")),
+            spoken(macro_name("basename", L("Model name"), "basename", L("The name without the variant. The ship's computer says it when such a ship is chosen."))),
             macro_name("variation", L("Variant"), "variation"),
             macro_name("shortvariation", L("Variant, short"), "shortvariation"),
             licence({"generaluseship", "militaryship", "capitalship"}),

@@ -3,6 +3,24 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.34]
+
+- **Your own announcements:** the speaker beside a ship's model name, or the name of a ship or station in a game start, is for what the ship's computer says. Choose a sound file or record it with the microphone, for all languages or each its own. X4Kit makes the game's files of it. Not tried in the running game yet.
+- **Stations of your own:** Stations > Station plans builds one in 3D. Choose a module at the left, click a ring, and it docks there, or drag it into the picture. Turn it, dock it with another of its points or elsewhere, move it freely, remove it. "New station plan" starts empty; the plans of the game can be changed or duplicated. Your plan can then be chosen for a station of a game start.
+- **Snap on and off** in the station designer, with the X key: modules dock by themselves near a free point and turn in steps of 15 degrees (or the number you enter), or stay exactly where you put them. R turns the chosen module, Del removes it.
+- **Several modules at once:** Ctrl and a click, in 3D or in the list, chooses more of them; they are moved, turned, copied, mirrored and removed together. Ctrl+D puts the same once more beside them, ready to be dragged into place.
+- **Copy and mirror:** a module with everything that hangs at it, once more at another ring or on the other side.
+- **Imported ships with the template's cockpit:** there is room to stand up and to climb in; the hull was solid there. Import the ship again to get it.
+- **Bent superhighways:** a hint says that the map in the game draws only a simple bow from entrance to exit; the bends show when you fly through.
+- **Turrets and shields** of station modules are chosen by group and shown in 3D, for one module or all of its kind.
+- **What a station comes to:** material, price and build time, what it makes and needs per hour, workers, places to live and storage. Modules that run into each other are framed in red.
+- **Import from the game:** the plans you saved in the game's own station planner become plans of your mod.
+- **Whole stations in 3D** show tilted modules the right way round.
+- **Game starts:** cargo of the player's ship and of further ships shows in the form again and stays there when you add more. It was saved but not shown, and each new ware took the place of the one before.
+- **Ships in 3D:** in the large view the places for equipment and the landing pads stand beside it, so turrets can be placed by numbers there, too.
+- **3D views:** moving the view with the middle mouse button no longer scrolls the page as well.
+- "Check" tells when a mod is used unpacked from the game's folder and lacks texts in other languages (the game shows `=ReadText...=` then).
+
 ## [0.9.33]
 
 - **Game starts:** cargo for the player's ship, further ships and own stations; a manager and a heading for own stations; the factions the player knows from the start.

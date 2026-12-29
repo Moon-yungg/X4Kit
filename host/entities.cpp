@@ -5,10 +5,13 @@
 
 #include "map.h"
 #include "models.h"
+#include "x4/base64.h"
+#include "x4/voice.h"
 #include "x4/faction.h"
 #include "x4/error.h"
 #include "x4/map_edit.h"
 #include "x4/model.h"
+#include "x4/station.h"
 #include "x4/xml.h"
 #include "x4/xml_diff.h"
 
@@ -50,6 +53,7 @@ json field_json(const x4::Field& f, int game, const x4::EntityStore& store, int 
     if (f.bar) j["bar"] = true;
     if (f.ungrouped) j["ungrouped"] = true;
     if (f.optional) j["optional"] = true;
+    if (f.spoken) j["spoken"] = true;
     if (f.share) j["share"] = true;
     if (f.zero_no_limit) j["zeroNoLimit"] = true;
     if (f.if_there || (f.until && game > f.until)) j["ifThere"] = true;
@@ -122,6 +126,12 @@ x4::EntityValue value_from(const json& j, int depth = 0) {
             std::map<std::string, x4::EntityValue> cells;
             for (auto& [k, c] : row.items()) cells[k] = value_from(c, depth + 1);
             v.rows.push_back(std::move(cells));
+        }
+    if (auto voice = j.find("voice"); voice != j.end() && voice->is_object())
+        for (auto& [lang, sound] : voice->items()) {
+            const int l = lang.empty() || lang.size() > 3 || lang.find_first_not_of("0123456789") != std::string::npos ? -1 : std::stoi(lang);
+            if (l < 0 || !sound.is_string()) throw x4::Error("bad recording");
+            v.voice[l] = x4::from_base64(sound.get_ref<const std::string&>());
         }
     v.present = !v.text.empty() || !v.rows.empty();
     return v;
@@ -386,7 +396,8 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
         for (auto& [path, doc] : files) {
             seen.insert(path);
             json f = {{"path", path}, {"mine", store.patch_lines(kind, id, path)}, {"added", ""}, {"taken", json::array()}};
-            if (!doc) f["added"] = "";
+            if (const auto line = x4::recorded_line(path)) f["path"] = "subst/" + x4::voice_path(*line);
+            else if (!doc) f["added"] = "";
             else if (path.ends_with(".ani")) {  // no text: its rows that are not the game's say what changes
                 const bool own = store.own_file(path);  // (a model of the mod's own changes in its place)
                 if (!own) f["path"] = "subst/" + path;
@@ -418,6 +429,11 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
     if (method == "entity.duplicate")
         return write(store.duplicate(kind, id, params.value("newId", std::string()), params.value("name", std::string()), lang,
                                      params.value("without", std::vector<std::string>())));
+    if (method == "entity.importPlan") {
+        const auto doc = x4::load_xml_file(x4::utf8_path(params.value("file", std::string())));
+        const auto plan = x4::known_part_of_plan(*doc, params.value("plan", std::string()), [&](std::string_view m) { return store.index().macros.resolve(m).has_value(); });
+        return write(store.create(*x4::find_entity_kind("stationplan"), params.value("newId", std::string()), params.value("name", std::string()), lang, plan->document_element()));
+    }
     if (method == "entity.create") return write(store.create(kind, params.value("newId", std::string()), params.value("name", std::string()), lang));
     if (method == "entity.remove") return write(store.remove(kind, id));
     if (method == "entity.revert") {

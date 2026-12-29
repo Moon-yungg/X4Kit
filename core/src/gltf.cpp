@@ -13,6 +13,7 @@
 #include <nlohmann/json.hpp>
 
 #include "x4/entity.h"  // L()
+#include "x4/base64.h"
 #include "x4/error.h"
 
 namespace x4 {
@@ -94,38 +95,12 @@ bool flag(const json& j, const char* key) {
     return v.is_boolean() && v.get<bool>();
 }
 
-std::vector<std::uint8_t> base64(std::string_view s) {
-    auto value = [](char c) -> int {
-        if (c >= 'A' && c <= 'Z') return c - 'A';
-        if (c >= 'a' && c <= 'z') return c - 'a' + 26;
-        if (c >= '0' && c <= '9') return c - '0' + 52;
-        return c == '+' || c == '-' ? 62 : c == '/' || c == '_' ? 63 : -1;
-    };
-    std::vector<std::uint8_t> out;
-    out.reserve(s.size() / 4 * 3 + 3);
-    std::uint32_t bits = 0;
-    int n = 0;
-    for (char c : s) {
-        if (c == '=') break;
-        const int v = value(c);
-        if (v < 0) throw Error("gltf: bad base64 data");
-        bits = bits << 6 | static_cast<std::uint32_t>(v);
-        if (++n == 4) {
-            for (int k = 16; k >= 0; k -= 8) out.push_back(static_cast<std::uint8_t>(bits >> k));
-            n = 0;
-        }
-    }
-    if (n >= 2) out.push_back(static_cast<std::uint8_t>(bits >> (n == 2 ? 4 : 10)));
-    if (n == 3) out.push_back(static_cast<std::uint8_t>(bits >> 2));
-    return out;
-}
-
 // true: the bytes of a "data:...;base64," URI; false: it is a file name
 bool data_uri(const std::string& uri, std::vector<std::uint8_t>& out) {
     if (!uri.starts_with("data:")) return false;
     const auto comma = uri.find(',');
     if (comma == uri.npos || uri.substr(0, comma).find(";base64") == uri.npos) throw Error("gltf: unsupported data URI");
-    out = base64(std::string_view(uri).substr(comma + 1));
+    out = from_base64(std::string_view(uri).substr(comma + 1));
     return true;
 }
 

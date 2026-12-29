@@ -291,5 +291,13 @@ Argon Nova, see the report of 2026-12-21):
 - Paint: masks are 0, so faction paint does not touch an imported hull.
 - Cockpit interiors: without `--keep-cockpit` (page: "Keep the template's cockpit") an S/M ship has the template's virtual
   cockpit only, its chair and airlock parts are dropped (as in the known-working Star Wars hulls); with it they stay
-  (MODELS.md, "Bridges, cockpits, rooms"). Not tried in the game.
+  (MODELS.md, "Bridges, cockpits, rooms"). **In game** (2026-12-29, 9.00) without it: the ship flies, shoots, docks and lets its pilot
+  out, but not in again. With it both work (**game**); in a hull with no room there the pilot stuck fast and got in only from below.
+  So the hull is drawn whole but is not solid (`-collision`, `-mesh`, `-hull`) in the box round the seat's parts and along the ladder
+  (`cockpit_room`, `outside_boxes`), and the ladder's two points go with the cockpit (**offline**: nothing solid left there; not tried in the game).
+- **Open:** from an imported ship a station is chosen in space only by its name, near; ships and gates can be clicked, and from a ship of the
+  game the station, too (**game**, 2026-12-29). Not the hull in the pilot's way: most of the game's pilots sit inside their hull's convex
+  shape as well, and the mesh leaves 74 of 77 directions ahead free (**offline**).
+- The game's plan `x4ep1_gamestart_trade_playerfactory` has its modules about 1.1 km beside the station's middle, so its mark on the map
+  and in space lies beside it (**data**, **game**).
 - Hull subdivision into several parts with damage, wreck parts (`wreck=`): not written.

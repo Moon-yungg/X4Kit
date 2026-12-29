@@ -101,9 +101,11 @@ struct Field {
     // EntityChange::base has, or, without a base, by a cell "gone" in the row
     bool can_go = false;
     bool zero_no_limit = false;  // 0 does not mean none: the game does not count then
+    bool spoken = false;         // Name: the game says it aloud when a recording of the text is there (docs/formats/text.md, "Spoken names")
     bool if_there = false;       // the page leaves it out for an entity whose file has no such place (a small ship's bridge)
     // before a new value is written: puts right what goes with it in `element`, or throws Error when it cannot be there
     void (*with_value)(pugi::xml_node element, const std::string& value, const GameFs& game, const AssetIndex& index) = nullptr;
+    void (*settle)(pugi::xml_node element) = nullptr;  // Rows: after they were written, what the rows ask of each other
     // Rows: each row's fields, paths from the repeated element; the first is its key and fixed, unless it is Tags: then
     // it is edited like the others and a row is recognised by its place and content
     std::vector<Field> columns;
@@ -194,6 +196,8 @@ struct EntityValue {
     std::string display;    // what the player reads: a resolved name, a referenced entity's name; else empty
     std::string source;     // Name: the text to edit where it has forms by gender ("[mp:Herold|fp:Heroldin]"), else empty
     std::vector<std::map<std::string, EntityValue>> rows;  // Rows
+    // Field::spoken, only on the way in: new recordings (.wav or .ogg) by language; an empty one takes the mod's out
+    std::map<int, std::vector<std::uint8_t>> voice = {};
 };
 bool operator==(const EntityValue& a, const EntityValue& b);  // text and rows; display is derived
 
@@ -334,7 +338,8 @@ public:
     EditedFiles duplicate(const EntityKind& kind, std::string_view from, std::string_view new_id, std::string_view name,
                           int lang, const std::vector<std::string>& without = {}) const;
     // a plain new one (EntityKind::blank)
-    EditedFiles create(const EntityKind& kind, std::string_view new_id, std::string_view name, int lang) const;
+    // `like`: an element from elsewhere whose children it gets
+    EditedFiles create(const EntityKind& kind, std::string_view new_id, std::string_view name, int lang, const pugi::xml_node& like = {}) const;
     EditedFiles remove(const EntityKind& kind, std::string_view id) const;
 
     // after a reload: the documents `before` has read that are still the same (the game's own, and those the project
@@ -457,6 +462,9 @@ private:
     std::string name_of(const EntityKind& kind, const pugi::xml_node& row, int lang) const;
     // `whose`: the elements the name is of: one that others name, too, gets a text of its own
     std::string set_name(EditedFiles& files, const std::string& current, const std::string& text, int lang, const std::vector<pugi::xml_node>& whose = {}) const;
+    // the same for a name with recordings: gives the reference that stands in the file then. `in_place`: a text of the game stays the one
+    // it is and gets the recording (an entity of the game); else the entity gets a text of its own
+    std::string set_spoken(EditedFiles& files, const std::string& current, const EntityValue& value, int lang, const std::vector<pugi::xml_node>& whose, bool in_place) const;
 
     std::shared_ptr<const GameFs> game_, base_;
     bool same_others_ = false;  // both views load the other extensions alike

@@ -5,6 +5,7 @@
 #include <string_view>
 
 #include "entities.h"
+#include "x4/station.h"
 
 namespace x4 {
 
@@ -230,10 +231,47 @@ void add_references(std::vector<EntityKind>& kinds) {
     plan.id = "stationplan";
     plan.label = L("Station plan");
     plan.plural = L("Station plans");
+    plan.area = "stations";
     plan.glyph = "Factory";
-    plan.lookup = true;
     plan.file = "libraries/constructionplans.xml";
     plan.rows = "/plans/plan";
+    plan.description = "@description";
+    plan.blank = "arg_tradestation";
+    plan.blank_without = {"@description", "entry"};
+    plan.order = {{"entry", {"predecessor", "offset", "upgrades", "ammunition"}}, {"offset", {"position", "rotation", "quaternion"}}, {"groups", {"shields", "turrets"}}};
+    auto place = [](const char* key, const char* label, const char* path, const char* unit) {
+        return Field{.key = key, .label = label, .type = FieldType::Number, .path = path, .unit = unit};
+    };
+    auto equipped = [](const char* key, const char* label, const char* path, const char* kind) {
+        return Field{.key = key, .label = label, .type = FieldType::Rows, .path = path,
+                     .columns = {{.key = "group", .label = L("Group"), .type = FieldType::Text, .path = "@group"}, macro_ref("macro", label, kind),
+                                 {.key = "exact", .label = L("Amount"), .type = FieldType::Integer, .path = "@exact", .min = 0}}};
+    };
+    plan.sections = {
+        {"general", L("General"), "", {
+            {.key = "name", .label = L("Name"), .type = FieldType::Name, .path = "@name"},
+            {.key = "description", .label = L("Description"), .type = FieldType::Name, .path = "@description", .optional = true},
+        }},
+        {"modules", L("Modules"), "station", {
+            {.key = "modules", .label = L("Modules"), .type = FieldType::Rows, .path = "entry", .settle = settle_plan,
+             .columns = {
+                 {.key = "index", .label = L("Number"), .type = FieldType::Integer, .path = "@index"},
+                 {.key = "macro", .label = L("Module"), .type = FieldType::Ref, .path = "@macro", .ref = "module", .ref_by = "component/@ref"},
+                 {.key = "connection", .label = L("Docks with"), .type = FieldType::Text, .path = "@connection"},
+                 {.key = "to", .label = L("Docks at module"), .type = FieldType::Integer, .path = "predecessor/@index"},
+                 {.key = "to_connection", .label = L("At its point"), .type = FieldType::Text, .path = "predecessor/@connection"},
+                 place("x", L("To the right"), "offset/position/@x", L("m")),
+                 place("y", L("Height"), "offset/position/@y", L("m")),
+                 place("z", L("To the front"), "offset/position/@z", L("m")),
+                 place("yaw", L("Turn (left/right)"), "offset/rotation/@yaw", L("°")),
+                 place("pitch", L("Tilt (up/down)"), "offset/rotation/@pitch", L("°")),
+                 place("roll", L("Roll (own axis)"), "offset/rotation/@roll", L("°")),
+                 {.key = "turned", .label = L("Turned by"), .type = FieldType::Text, .path = "offset/angles()"},
+                 equipped("turrets", L("Turrets"), "upgrades/groups/turrets", "weapon"),
+                 equipped("shields", L("Shields"), "upgrades/groups/shields", "shield"),
+             }},
+        }},
+    };
     kinds.push_back(plan);
 
     EntityKind character;
@@ -335,7 +373,7 @@ void add_gamestart_kinds(std::vector<EntityKind>& kinds) {
     };
     Section ship{"ship", L("Ship"), "startship", {
         macro_ref("ship", L("Ship"), "ship", "player/ship/@macro"),
-        {.key = "ship_name", .label = L("Name of the ship"), .type = FieldType::Name, .path = "player/ship/@name", .optional = true},
+        {.key = "ship_name", .label = L("Name of the ship"), .type = FieldType::Name, .path = "player/ship/@name", .optional = true, .spoken = true},
         {.key = "loadout", .label = L("Loadout"), .type = FieldType::Ref, .path = "player/ship/loadout/@ref", .ref = "loadout", .goes_with = "ship"},
     }};
     for (auto& f : loadout_fields("player/ship/loadout/")) ship.fields.push_back(std::move(f));
@@ -346,7 +384,7 @@ void add_gamestart_kinds(std::vector<EntityKind>& kinds) {
     Field ships{.key = "property_ships", .label = L("Further ships"), .type = FieldType::Rows, .path = "player/property/ship",
                 .help = L("Ships the player owns from the start."),
                 .columns = {{.key = "id", .label = L("Id"), .path = "@id"}, macro_ref("ship", L("Ship"), "ship"),
-                            {.key = "ship_name", .label = L("Name of the ship"), .type = FieldType::Name, .path = "@name"},
+                            {.key = "ship_name", .label = L("Name of the ship"), .type = FieldType::Name, .path = "@name", .spoken = true},
                             {.key = "count", .label = L("Number"), .type = FieldType::Integer, .path = "@count", .fallback = "1", .min = 0}}};
     for (auto& f : property_place()) ships.columns.push_back(std::move(f));
     ships.columns.push_back({.key = "commander", .label = L("Follows"), .path = "@commander",
@@ -362,7 +400,7 @@ void add_gamestart_kinds(std::vector<EntityKind>& kinds) {
     Field stations{.key = "property_stations", .label = L("Own stations"), .type = FieldType::Rows, .path = "player/property/station",
                    .help = L("Stations the player owns from the start, built by one of the game's plans."),
                    .columns = {{.key = "id", .label = L("Id"), .path = "@id"},
-                               {.key = "name", .label = L("Name"), .type = FieldType::Name, .path = "@name"},
+                               {.key = "name", .label = L("Name"), .type = FieldType::Name, .path = "@name", .spoken = true},
                                {.key = "macro", .label = L("Kind of station"), .path = "@macro"},
                                {.key = "plan", .label = L("Station plan"), .type = FieldType::Ref, .path = "construction/@ref", .ref = "stationplan"}}};
     for (auto& f : property_place()) stations.columns.push_back(std::move(f));

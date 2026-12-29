@@ -1,0 +1,37 @@
+/* building a station (StationDesigner.tsx): what there is, the station, what is in it */
+:root { --station-height: min(680px, 78vh); --station-stock: 230px; --station-side: 290px; }
+.station-designer { display: grid; grid-template-columns: var(--station-stock) minmax(0, 1fr) var(--station-side); height: var(--station-height); border-radius: var(--radius-card); overflow: hidden; background: var(--pane); }
+.station-stock, .station-side { display: flex; flex-direction: column; gap: var(--space-8); min-height: 0; padding: var(--space-8); }
+.station-view { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.station-view .model-canvas { flex: 1; min-height: 0; }
+.station-designer .virtual-list { flex: 1; min-height: 0; max-height: none; }
+.station-row { display: flex; align-items: center; gap: var(--space-8); width: 100%; height: 100%; padding: 0 var(--space-8); border: 0; border-radius: var(--radius-field); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.station-row > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.station-row small { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--text-dim); font-size: var(--font-11); line-height: 1.1; }
+.station-row:hover { background: var(--hover); }
+.station-row-on, .station-row-on:hover { background: var(--accent-soft); }
+.station-empty { position: absolute; left: 50%; top: 50%; translate: -50% -50%; margin: 0; color: var(--model-text); }
+.station-hint { position: absolute; left: 50%; top: var(--space-8); translate: -50% 0; z-index: 1; display: flex; align-items: center; gap: var(--space-8); padding: var(--space-4) var(--space-12); border-radius: var(--radius-field); background: var(--card); }
+.station-does { flex-wrap: wrap; }
+.station-name .spacer { flex: 1; }
+.station-name, .station-does { display: flex; align-items: center; gap: var(--space-8); }
+.station-chosen .form-note { margin: var(--space-4) 0; }
+.station-steps { display: flex; align-items: center; gap: var(--space-4); }
+.station-steps input { width: 5ch; }
+.station-count { color: var(--text-dim); }
+.station-warning { display: flex; align-items: center; gap: var(--space-8); margin: 0; color: var(--warning); }
+.station-side .mount-angles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: var(--space-4) 0; }
+.station-side .mount-angles label { grid-template-columns: minmax(0, 1fr) auto; align-content: end; }
+.station-does .ui-button { padding-inline: var(--space-8); }
+.station-equipment { display: flex; flex-direction: column; gap: var(--space-8); flex: 1; min-height: 0; overflow: auto; }
+.station-equipment .equipment { width: auto; height: auto; padding: 0; border: 0; background: none; }
+.station-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: var(--space-16); margin-top: var(--space-12); }
+.station-figures h4 { margin: 0 0 var(--space-8); font-weight: normal; color: var(--text-dim); }
+.station-figures dl { display: grid; grid-template-columns: 1fr auto; gap: var(--space-4) var(--space-12); margin: 0 0 var(--space-8); }
+.station-figures dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.station-figures table { width: 100%; border-collapse: collapse; }
+.station-figures th { padding: var(--space-4) 0; font-weight: normal; text-align: left; }
+.station-figures td, .station-figures thead th + th { padding: var(--space-4) 0 var(--space-4) var(--space-12); text-align: right; font-variant-numeric: tabular-nums; }
+.station-figures thead th { color: var(--text-dim); }
+.station-ware { display: flex; align-items: center; gap: var(--space-8); }
+.station-short { color: var(--warning); }

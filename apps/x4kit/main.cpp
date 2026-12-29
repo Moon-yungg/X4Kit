@@ -43,7 +43,11 @@
 #include "x4/report.h"
 #include "x4/script.h"
 #include "x4/ship.h"
+#include "x4/sound_file.h"
+#include "x4/voice.h"
 #include "x4/sky.h"
+#include "x4/station.h"
+#include "x4/station_check.h"
 #include "x4/sky_json.h"
 #include "x4/ship_motion.h"
 #include "x4/text.h"
@@ -110,6 +114,9 @@ entities (wares, ships, factions ... as forms, docs/ENTITIES.md; --lang N names 
   entity <kind> <id>                 its values, with the game's own where the project differs
   entity <kind> <id> <field>=<value> ...
                                      change them: writes the patches of the one --project
+  entity <kind> <id> --say <field>=<file.wav|.ogg> [--say-in 44,49]
+                                     what the game says of it aloud: a recording for a name (a ship's basename), in every spoken
+                                     language or in these; without a file: takes the mod's recordings out
   entity <kind> <id> --duplicate <new id> [--name N] | --remove
   entity gamestart --new <id> --name <name>   a plain new one
   entity <kind> <id> --uses          what names it, scripts included; breaks: loses something when it is removed
@@ -270,6 +277,12 @@ models (*.xmf geometry, *.xac characters; OBJ is right-handed, y up; docs/format
                                      where ships come to a landing pad and leave it, for all ships that have it, in metres
                                      from the pad: an entry "x y z" per landing place with ";" between them (empty: as the
                                      pad has it), a path as "x y z, x y z, ..."; writes to --project
+  model <station module> --snaps      the points where other modules dock at it
+  station <plan>                      what a station plan costs, makes and uses, and which of its modules run into each other
+  station --overlaps [--share N]      that last for all plans (from N percent of the smaller module on)
+  station --saved [<file>]            the plans you drew in the game's own planner (or those in another file)
+  station --import <plan> --id <new id> --name <name> [<file>]
+                                      one of them as a station plan of the open mod
   model <ship> --slots [--lang N]    the ship's equipment slots, what the game puts there, and every engine, weapon,
                                      turret and shield that fits (* no ware sells it)
 
@@ -1750,6 +1763,13 @@ int landing_pads(int lang) {
 int cmd_model(const Args& a) {
     if (a.has("pads")) return landing_pads(number_opt(a, "lang", x4::kEnglish));
     if (a.pos.size() < 2) throw x4::Error("usage: model <macro or component> [-o out.obj] [--lod N] [--collision] [--no-connected] [--loadout id|none] [--equip slot=macro] [--doors] [--moves] | --slots; model --pads");
+    if (a.has("snaps")) {
+        const auto m = x4::load_snaps(game(), x4::AssetIndex::load(game()), a.pos[1]);
+        if (!m) throw x4::Error("no macro " + a.pos[1]);
+        for (auto& p : m->points) std::cout << std::format("{:<24} {:>9.2f} {:>9.2f} {:>9.2f}  turned {:<20} {}\n", p.name, p.at.pos[0], p.at.pos[1], p.at.pos[2], x4::angles_text(p.at.rot), p.tags);
+        std::cout << m->points.size() << " points where other modules dock\n";
+        return 0;
+    }
     if (a.has("slots")) return model_slots(a.pos[1], a.get("loadout"), number_opt(a, "lang", x4::kEnglish));
     auto& fs = game();
     auto ix = x4::AssetIndex::load(fs);
@@ -2212,6 +2232,86 @@ int motion_check(const x4::EntityStore& store) {
     return wrong ? 1 : 0;
 }
 
+// what a station plan comes to, or where modules of all plans run into each other
+int cmd_station(const Args& a) {
+    auto& fs = game();
+    const auto ix = x4::AssetIndex::load(fs);
+    const auto plans = fs.merge_xml("libraries/constructionplans.xml").doc;
+    std::map<std::string, x4::Solid> solids;
+    auto solid = [&](const std::string& macro) -> const x4::Solid* {
+        auto [at, fresh] = solids.try_emplace(macro);
+        if (fresh) try { at->second = x4::load_solid(fs, ix, macro); } catch (const x4::Error&) {}
+        return at->second.cubes.empty() ? nullptr : &at->second;
+    };
+    auto check = [&](const pugi::xml_node& plan, double least) {
+        std::vector<const x4::Solid*> of;
+        std::vector<x4::Transform> places;
+        std::vector<std::string> names;
+        for (auto e : plan.children("entry")) {
+            names.push_back(x4::normalize_path(e.attribute("macro").value()));
+            of.push_back(solid(names.back()));
+            places.push_back(x4::plan_place(e));
+        }
+        for (auto& o : x4::find_clashes(of, places, least))
+            std::cout << std::format("  {:>3} and {:>3}: {:5.1f} % ({:.0f} m\u00B3)  {}  {}  deep {:.1f} %\n", o.a + 1, o.b + 1, o.share * 100, o.volume, names[o.a], names[o.b], o.deep * 100);
+    };
+    if (a.has("overlaps")) {
+        const double least = a.get("share").empty() ? -1 : std::strtod(a.get("share").c_str(), nullptr) / 100;
+        for (auto p : plans->document_element().children("plan")) std::cout << p.attribute("id").value() << "\n", check(p, least);
+        return 0;
+    }
+    const auto known = [&](std::string_view m) { return ix.macros.resolve(m).has_value(); };
+    const auto files = [&](std::size_t at) { return a.pos.size() > at ? std::vector{x4::utf8_path(a.pos[at])} : x4::saved_plan_files(); };
+    if (a.has("saved")) {
+        for (auto& f : files(1))
+            for (auto& p : x4::read_saved_plans(f, known)) {
+                std::cout << std::format("{}\t{}\t{} modules", p.id, p.name, p.modules);
+                for (auto& m : p.missing) std::cout << "\tnot in the game: " << m;
+                std::cout << "\n";
+            }
+        return 0;
+    }
+    if (!a.get("import").empty()) {
+        if (a.get("id").empty() || a.get("name").empty()) throw x4::Error("usage: station --import <plan of --saved> --id <new id> --name <name> [<file>]");
+        for (auto& f : files(1))
+            for (auto& p : x4::read_saved_plans(f, known))
+                if (p.id == a.get("import")) {
+                    const ProjectStore s;
+                    const auto plan = x4::known_part_of_plan(*x4::load_xml_file(f), p.id, known);
+                    return s.write(s.store->create(*x4::find_entity_kind("stationplan"), a.get("id"), a.get("name"), number_opt(a, "lang", x4::kEnglish), plan->document_element()));
+                }
+        throw x4::Error("no saved plan " + a.get("import"));
+    }
+    if (a.pos.size() < 2) throw x4::Error("usage: station <plan> | --overlaps [--share <percent>] | --saved [<file>] | --import <plan> --id <new id> --name <name> [<file>]");
+    pugi::xml_node plan;
+    for (auto p : plans->document_element().children("plan"))
+        if (p.attribute("id").value() == a.pos[1]) plan = p;
+    if (!plan) throw x4::Error("no station plan " + a.pos[1]);
+    const auto wares = fs.merge_xml("libraries/wares.xml").doc;
+    const x4::WareBook book(wares->document_element());
+    std::map<std::string, x4::ModuleFacts> facts;
+    std::vector<const x4::ModuleFacts*> modules;
+    std::vector<std::pair<std::string, double>> equipment;
+    for (auto e : plan.children("entry")) {
+        const auto macro = x4::normalize_path(e.attribute("macro").value());
+        auto [at, fresh] = facts.try_emplace(macro);
+        if (fresh) at->second = book.module(fs, ix, macro);
+        modules.push_back(&at->second);
+        for (auto kind : {"turrets", "shields"})
+            for (auto n : e.child("upgrades").child("groups").children(kind)) equipment.emplace_back(n.attribute("macro").value(), n.attribute("exact").as_double(1));
+    }
+    const auto s = x4::station_sums(book, modules, equipment);
+    std::cout << std::format("{} modules, {:.0f} credits of material, {:.1f} hours to build\n", modules.size(), s.cost_credits, s.build_seconds / 3600);
+    for (auto& w : s.cost) std::cout << std::format("  {:<28} {:>12.0f}\n", w.ware, w.amount);
+    std::cout << std::format("workers needed {:.0f}, places to live {:.0f}\n", s.workers, s.housing);
+    for (auto& [kind, volume] : s.storage) std::cout << std::format("storage {:<20} {:>12.0f} m\u00B3\n", kind, volume);
+    if (!s.flows.empty()) std::cout << std::format("{:<30} {:>12} {:>12} {:>12}\n", "an hour", "made", "used", "eaten");
+    for (auto& f : s.flows) std::cout << std::format("  {:<28} {:>12.0f} {:>12.0f} {:>12.0f}{}\n", f.ware, f.made, f.used, f.eaten, f.sunlight ? "  at 100 % sunlight" : "");
+    std::cout << "modules that run into each other:\n";
+    check(plan, -1);
+    return 0;
+}
+
 int cmd_motion(const Args& a) {
     const ProjectStore opened;
     const auto& store = *opened.store;
@@ -2324,7 +2424,7 @@ int cmd_entity(const Args& a) {
         std::cerr << all.uses.size() << " entities, " << scripts.size() << " scripts\n";
         return 0;
     }
-    const bool changes = a.has("changes"), whole = a.has("duplicate") || a.has("remove") || a.has("new"), save = a.pos.size() > 3 || whole;
+    const bool changes = a.has("changes"), whole = a.has("duplicate") || a.has("remove") || a.has("new"), save = a.pos.size() > 3 || whole || a.has("say");
     const auto projects = g_fs_options.extension_folders;
     if ((changes || save) && projects.size() != 1) throw x4::Error("this needs exactly one --project <dir>");
     int lang = static_cast<int>(number_opt(a, "lang", x4::kEnglish));
@@ -2378,6 +2478,33 @@ int cmd_entity(const Args& a) {
             c.value.text = a.pos[i].substr(eq + 1);
             c.value.present = !c.value.text.empty();
             edits.push_back(std::move(c));
+        }
+        std::istringstream said(a.get("say"));
+        for (std::string line; std::getline(said, line);) {
+            const auto eq = line.find('=');
+            const std::string key = line.substr(0, eq), file = eq == line.npos ? "" : line.substr(eq + 1);
+            auto f = x4::find_field(*kind, key);
+            if (!f || !f->spoken) throw x4::Error("--say " + key + ": the game says no such name of a " + kind->id);
+            auto at = std::find_if(edits.begin(), edits.end(), [&](auto& e) { return e.key == key; });
+            if (at == edits.end()) {
+                const auto d = store.read(*kind, a.pos[2], lang);
+                if (!d) throw x4::Error("no " + kind->id + " " + a.pos[2]);
+                at = edits.insert(edits.end(), {key, d->values.at(key)});
+            }
+            std::set<int> langs = x4::spoken_languages(store.game());
+            if (a.has("say-in")) {
+                langs.clear();
+                std::istringstream list(a.get("say-in"));
+                for (std::string l; std::getline(list, l, ',');) langs.insert(static_cast<int>(number_of(l, "--say-in", 0, 999)));
+            }
+            std::vector<std::uint8_t> sound;
+            if (!file.empty()) {
+                std::ifstream in(x4::utf8_path(file), std::ios::binary);
+                if (!in) throw x4::Error("cannot open " + file);
+                sound.assign(std::istreambuf_iterator<char>(in), {});
+            }
+            if (!file.empty()) x4::read_recording(sound);  // (a file it cannot read is told before anything else)
+            for (int l : langs) at->value.voice[l] = sound;
         }
         return opened.write(store.edit(*kind, a.pos[2], edits, lang));
     }
@@ -2911,7 +3038,7 @@ bool changes_project(const Args& a) {
     const std::string what = a.pos.size() > 1 ? a.pos[1] : "";
     const std::size_t n = a.pos.size();
     auto one_of = [&](std::initializer_list<std::string_view> words) { return std::find(words.begin(), words.end(), what) != words.end(); };
-    if (c == "entity") return n > 3 || a.has("duplicate") || a.has("remove") || a.has("new");
+    if (c == "entity") return n > 3 || a.has("duplicate") || a.has("remove") || a.has("new") || a.has("say");
     if (c == "pad") return n > 2 || a.has("reset");
     if (c == "faction") return what == "new";
     if (c == "motion") return is_animation_command(a) ? one_of({"import", "remove"}) && !a.has("dry-run") : n > 2 && !a.has("check");
@@ -2965,9 +3092,11 @@ int main(int argc, char** argv) {
                     p = c + 1;
                 }
             } else if (s == "--mod" || s == "--top" || s == "--lod" || s == "--loadout" || s == "--size" || s == "--mip" ||
-                       s == "--layer") a.opt[s.substr(2)] = value();
+                       s == "--layer" || s == "--share" || s == "--import") a.opt[s.substr(2)] = value();
             else if (s == "--textures") a.opt["textures"] = value();
             else if (s == "--equip") a.opt["equip"] += value() + "\n";  // repeatable
+            else if (s == "--say") a.opt["say"] += value() + "\n";  // repeatable
+            else if (s == "--say-in") a.opt["say-in"] = value();
             else if (s == "--bone" || s == "--replace" || s == "--group") a.opt[s.substr(2)] += value() + "\n";  // repeatable
             else if (s == "--as" || s == "--title" || s == "--like" || s == "--skeleton" || s == "--slot" || s == "--rigid" || s == "--max-texture")
                 a.opt[s.substr(2)] = value();
@@ -3053,6 +3182,7 @@ int main(int argc, char** argv) {
         if (c == "scene") return cmd_scene({a.pos, a.opt, {}, {}});
         if (c == "ship") return cmd_ship({a.pos, a.opt, {}, {}}, g_fs_options);
         if (c == "model") return cmd_model(a);
+        if (c == "station") return cmd_station(a);
         if (c == "music") return cmd_music({a.pos, a.opt, {}, {}}, game());
         if (c == "ui") {
             const ProjectStore opened;

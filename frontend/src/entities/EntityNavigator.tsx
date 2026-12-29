@@ -12,12 +12,13 @@ import { Button, cx, EmptyState, ErrorState, GameText, IconButton, SearchField, 
 import { groupHeading } from "../ui/groupHeading";
 import "../ships/ships.css";
 import { MyShips } from "../ships/MyShips";
+import { ImportPlan } from "../stations/ImportPlan";
 import { GateModelList } from "../ships/GateModels";
 import { PadList } from "../ships/LandingPads";
 import { SkyList } from "../sky/Skies";
 import { columnsOf } from "./columns";
 import { entityDoc, isDirty, kMap, kResearchTree, tableDoc, useDraftVersion } from "./drafts";
-import { NewEntityDialog, restore } from "./EntityDocument";
+import { NewEntityDialog, newLabel, restore } from "./EntityDocument";
 import { NewFactionDialog } from "./NewFaction";
 import { EntityIcon } from "./EntityIcon";
 import { inSteps, kindGlyph, useEntities, useKinds, useRemoved, type Summary } from "./model";
@@ -84,7 +85,7 @@ export function EntityNavigator({ area }: { area: string }) {
   }, [rows, removed, query, onlyMine, closed, kind]);
 
   const { installed } = useGame();
-  const [making, setMaking] = useState(false);
+  const [making, setMaking] = useState(false), [importing, setImporting] = useState(false);
   const away = useMemo(() => (rows ? notLoaded(installed, query, !lines.length).slice(0, 3) : []), [installed, query, rows, lines]);
 
   const virtual = useVirtualizer({ count: lines.length, getScrollElement: () => box.current, estimateSize: () => height, overscan: 12 });
@@ -157,7 +158,9 @@ export function EntityNavigator({ area }: { area: string }) {
       </div>
       {landing ? <PadList /> : skies ? <SkyList /> : gates ? <GateModelList /> : <>
       {kind.id === "research" && <div className="ship-new"><Button icon={Glyph.Routes} onClick={() => openDocument(kResearchTree)}>{t("Research tree")}</Button></div>}
-      {kind.canCreate && <div className="ship-new"><Button icon={Glyph.Add} variant="primary" data-new-entity onClick={() => setMaking(true)}>{t("New game start")}</Button></div>}
+      {kind.canCreate && <div className="ship-new"><Button icon={Glyph.Add} variant="primary" data-new-entity onClick={() => setMaking(true)}>{newLabel(kind.id)}</Button></div>}
+      {kind.id === "stationplan" && <div className="ship-new"><Button icon={Glyph.Import} data-import-plan onClick={() => setImporting(true)}>{t("Import from the game")}</Button></div>}
+      {importing && <ImportPlan onClose={() => setImporting(false)} />}
       {kind.id === "faction" && <div className="ship-new"><Button icon={Glyph.Add} variant="primary" data-new-faction onClick={() => setMaking(true)}>{t("New faction")}</Button></div>}
       {making && (kind.id === "faction" ? <NewFactionDialog onClose={() => setMaking(false)} /> : <NewEntityDialog kind={kind.id} onClose={() => setMaking(false)} />)}
       <div className="nav-search">

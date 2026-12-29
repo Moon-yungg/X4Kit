@@ -5,6 +5,7 @@
 #include "check.h"
 #include "x4/catalog.h"
 #include "x4/entity.h"
+#include "x4/station.h"
 #include "x4/xml_diff.h"
 
 namespace {
@@ -393,4 +394,100 @@ TEST(gamestart_new_is_plain) {
     CHECK_THROWS(w.store().create(kind, "mine", "Again", 44));
     w.save(w.store().remove(start(), "mine"));
     CHECK(!w.patched());
+}
+
+// how a module of a station plan is turned: up is a positive tilt, to the right a positive roll; <rotation> wins
+TEST(plan_place_turns_as_the_game) {
+    pugi::xml_document d;
+    d.load_string("<plan><entry><offset><position x='1' y='2' z='3'/><rotation pitch='90'/></offset></entry><entry><offset><rotation roll='90'/><quaternion qy='1' qw='0'/></offset></entry>"
+                  "<entry><offset><rotation yaw='90'/></offset></entry><entry><offset><quaternion qy='1' qw='0'/></offset></entry><entry/><entry><offset><rotation yaw='nan'/></offset></entry></plan>");
+    std::vector<std::array<float, 3>> front, up;
+    for (auto e : d.child("plan").children("entry")) {
+        x4::Transform t = x4::plan_place(e);
+        t.pos = {0, 0, 0};
+        front.push_back(t.apply({0, 0, 1})), up.push_back(t.apply({0, 1, 0}));
+    }
+    auto is = [](const std::array<float, 3>& a, float x, float y, float z) { return std::abs(a[0] - x) + std::abs(a[1] - y) + std::abs(a[2] - z) < 1e-4f; };
+    CHECK(is(front[0], 0, 1, 0) && is(up[1], 1, 0, 0) && is(front[1], 0, 0, 1) && is(front[2], 1, 0, 0) && is(front[3], 0, 0, -1) && is(front[4], 0, 0, 1) && is(front[5], 0, 0, 1));
+    CHECK_EQ(x4::plan_place(d.child("plan").child("entry")).pos[2], 3.0f);
+}
+
+namespace {
+std::string settled(const char* xml) {
+    pugi::xml_document d;
+    d.load_string(xml);
+    x4::settle_plan(d.document_element());
+    std::string out;
+    for (auto e : d.document_element().children("entry")) {
+        out += std::string(e.attribute("index").value()) + e.attribute("macro").value();
+        if (e.child("predecessor")) out += std::string("-") + e.child("predecessor").attribute("index").value();
+        else if (e.attribute("connection")) out += "?";
+        out += " ";
+    }
+    return out;
+}
+}  // namespace
+
+TEST(settle_plan_numbers_in_order) {
+    // as the game has them: nothing changes
+    CHECK_EQ(settled("<plan><entry index='1' macro='a'/><entry index='2' macro='b' connection='x'><predecessor index='1' connection='y'/></entry></plan>"), std::string("1a 2b-1 "));
+    // a neighbour that went lets go; the numbers close up
+    CHECK_EQ(settled("<plan><entry index='1' macro='a'/><entry index='3' macro='c' connection='x'><predecessor index='2' connection='y'/></entry>"
+                     "<entry index='4' macro='d' connection='x'><predecessor index='3' connection='y'/></entry></plan>"), std::string("1a 2c 3d-2 "));
+    // hung at one further down: that one comes first
+    CHECK_EQ(settled("<plan><!-- c --><entry index='1' macro='a' connection='x'><predecessor index='3' connection='y'/></entry><entry index='2' macro='b'/><entry index='3' macro='c'/></plan>"),
+             std::string("1c 2a-1 3b "));
+    // a ring, itself, half a joint
+    CHECK_EQ(settled("<plan><entry index='1' macro='a' connection='x'><predecessor index='2' connection='y'/></entry><entry index='2' macro='b' connection='x'><predecessor index='1' connection='y'/></entry></plan>"),
+             std::string("1b 2a-1 "));
+    CHECK_EQ(settled("<plan><entry index='1' macro='a' connection='x'><predecessor index='1' connection='y'/></entry><entry index='2' macro='b'><predecessor index='1' connection='y'/></entry></plan>"),
+             std::string("1a 2b "));
+    CHECK_EQ(settled("<plan/>"), std::string());
+}
+
+TEST(stationplan_new_and_edited) {
+    World w;
+    x4::EntityKind kind = *x4::find_entity_kind("stationplan");
+    CHECK_EQ(kind.blank, std::string("arg_tradestation"));
+    kind.blank = "wharf";  // (the test's world has no other)
+    w.save(w.store().create(kind, "mine", "My Station", 44));
+    auto cell = [](std::string text) { x4::EntityValue v; v.present = true, v.text = std::move(text); return v; };
+    x4::EntityValue modules;
+    modules.rows = {{{"index", cell("1")}, {"macro", cell("m_macro")}, {"x", cell("10")}, {"turned", cell("0 0 0")}},
+                    {{"index", cell("7")}, {"macro", cell("m_macro")}, {"connection", cell("snap1")}, {"to", cell("1")}, {"to_connection", cell("snap2")}, {"yaw", cell("90")}, {"z", cell("-5.5")}}};
+    x4::EditedFiles files = w.store().edit(kind, "mine", {{"modules", modules, {}}}, 44);
+    w.save(std::move(files));
+    auto doc = w.store().document("libraries/constructionplans.xml");
+    auto mine = doc->select_node("//plan[@id='mine']").node();
+    auto second = mine.child("entry").next_sibling("entry");
+    CHECK_EQ(second.attribute("index").as_int(), 2);
+    CHECK_EQ(std::string(second.first_child().name()) + second.first_child().attribute("index").value(), std::string("predecessor1"));
+    CHECK_EQ(std::string(second.child("offset").first_child().name()), std::string("position"));
+    CHECK(!mine.child("entry").child("offset").child("rotation") && second.child("offset").child("rotation").attribute("yaw").as_int() == 90);
+    // the first goes: the other stands by itself
+    modules.rows.erase(modules.rows.begin());
+    modules.rows[0]["index"] = cell("2");
+    w.save(w.store().edit(kind, "mine", {{"modules", modules, {}}}, 44));
+    doc = w.store().document("libraries/constructionplans.xml");
+    mine = doc->select_node("//plan[@id='mine']").node();
+    CHECK(mine.child("entry").attribute("index").as_int() == 1 && !mine.child("entry").child("predecessor") && !mine.child("entry").attribute("connection") && !mine.child("entry").next_sibling("entry"));
+    // one without a place of its own is turned (the first module of the player's headquarters has none)
+    modules.rows = {{{"index", cell("5")}, {"macro", cell("m_macro")}, {"turned", cell("")}}};
+    w.save(w.store().edit(kind, "mine", {{"modules", modules, {}}}, 44));
+    CHECK(!w.store().document("libraries/constructionplans.xml")->select_node("//plan[@id='mine']/entry/offset").node());
+    modules.rows[0]["index"] = cell("1"), modules.rows[0]["yaw"] = cell("45");
+    w.save(w.store().edit(kind, "mine", {{"modules", modules, {}}}, 44));
+    CHECK_EQ(w.store().document("libraries/constructionplans.xml")->select_node("//plan[@id='mine']/entry/offset/rotation").node().attribute("yaw").as_int(), 45);
+    // shields before turrets, as in every plan of the game; none left: no empty <upgrades> stays
+    x4::EntityValue guns, shields;
+    guns.rows = {{{"group", cell("g1")}, {"macro", cell("gun_macro")}, {"exact", cell("2")}}};
+    shields.rows = {{{"group", cell("g1")}, {"macro", cell("shield_macro")}, {"exact", cell("1")}}};
+    modules.rows[0]["turrets"] = guns, modules.rows[0]["shields"] = shields;
+    w.save(w.store().edit(kind, "mine", {{"modules", modules, {}}}, 44));
+    doc = w.store().document("libraries/constructionplans.xml");
+    auto groups = doc->select_node("//plan[@id='mine']/entry/upgrades/groups").node();
+    CHECK_EQ(std::string(groups.first_child().name()) + groups.last_child().name() + groups.last_child().attribute("exact").value(), std::string("shieldsturrets2"));
+    modules.rows[0]["turrets"].rows.clear(), modules.rows[0]["shields"].rows.clear();
+    w.save(w.store().edit(kind, "mine", {{"modules", modules, {}}}, 44));
+    CHECK(!w.store().document("libraries/constructionplans.xml")->select_node("//plan[@id='mine']/entry/upgrades").node());
 }

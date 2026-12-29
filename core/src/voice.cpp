@@ -7,9 +7,11 @@
 #include <format>
 #include <fstream>
 #include <map>
+#include <set>
 
 #include "x4/catalog.h"
 #include "x4/error.h"
+#include "x4/sound_file.h"
 
 namespace x4 {
 namespace {
@@ -26,8 +28,8 @@ bool number(std::string_view s, T& out) {
 }
 
 // "voice-l049/10201/lipsync/1000001.xpm"
-std::optional<VoiceLine> line_of(std::string_view path) {
-    constexpr std::string_view head = "voice-l", part = "/lipsync/", end = ".xpm";
+std::optional<VoiceLine> line_of(std::string_view path, std::string_view part = "/lipsync/", std::string_view end = ".xpm") {
+    constexpr std::string_view head = "voice-l";
     if (!path.starts_with(head) || !path.ends_with(end)) return {};
     path.remove_prefix(head.size());
     path.remove_suffix(end.size());
@@ -37,6 +39,15 @@ std::optional<VoiceLine> line_of(std::string_view path) {
         !number(path.substr(b + part.size()), l.id))
         return {};
     return l;
+}
+
+bool remove_with_folders(const std::filesystem::path& file) {
+    if (!std::filesystem::remove(file)) return false;
+    // the kind, the page, the language, subst: whatever is empty now (remove refuses a folder that is not)
+    auto dir = file.parent_path();
+    std::error_code ec;
+    for (int i = 0; i < 4 && std::filesystem::is_empty(dir, ec) && !ec && std::filesystem::remove(dir, ec); ++i) dir = dir.parent_path();
+    return true;
 }
 
 // without keys that lie on the line between their neighbours (a 500th of the whole): the game's files, too, have none
@@ -79,7 +90,23 @@ std::optional<VoiceLine> VoiceLine::parse(std::string_view key) {
     return l;
 }
 std::string lip_sync_path(const VoiceLine& l) { return std::format("voice-l{:03}/{}/lipsync/{}.xpm", l.lang, l.page, l.id); }
-std::string voice_path(const VoiceLine& l) { return std::format("voice-l{:03}/{}/normal/{}.ogg", l.lang, l.page, l.id); }
+std::string voice_path(const VoiceLine& l, std::string_view kind) { return std::format("voice-l{:03}/{}/{}/{}.ogg", l.lang, l.page, kind, l.id); }
+
+std::string recording_path(const VoiceLine& l) { return l.key() + ".voice"; }
+std::optional<VoiceLine> recorded_line(std::string_view path) {
+    if (!path.ends_with(".voice")) return {};
+    path.remove_suffix(6);
+    return VoiceLine::parse(path);
+}
+
+std::set<int> spoken_languages(const GameFs& fs) {
+    std::set<int> found;
+    for (int lang : TextDb::languages(fs)) {
+        const auto prefix = std::format("voice-l{:03}/", lang);
+        if (auto it = fs.files().lower_bound(prefix); it != fs.files().end() && it->first.starts_with(prefix)) found.insert(lang);
+    }
+    return found;
+}
 
 std::vector<VoicePage> voice_pages(const GameFs& fs, int lang) {
     std::map<std::uint32_t, VoicePage> pages;
@@ -173,13 +200,27 @@ void save_lip_sync(const std::filesystem::path& project, const VoiceLine& l, con
 }
 
 bool remove_lip_sync(const std::filesystem::path& project, const VoiceLine& l) {
-    const auto file = project_lip_sync(project, l);
-    if (!std::filesystem::remove(file)) return false;
-    // lipsync, the page, the language, subst: whatever is empty now (remove refuses a folder that is not)
-    auto dir = file.parent_path();
+    return remove_with_folders(project_lip_sync(project, l));
+}
+
+std::vector<VoiceLine> project_recordings(const std::filesystem::path& project) {
+    std::set<VoiceLine> out;  // (one with only some of the four kinds counts, too)
     std::error_code ec;
-    for (int i = 0; i < 4 && std::filesystem::is_empty(dir, ec) && !ec && std::filesystem::remove(dir, ec); ++i) dir = dir.parent_path();
-    return true;
+    const auto root = project / "subst";
+    for (auto it = std::filesystem::recursive_directory_iterator(root, ec); !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+        std::error_code e;
+        if (!it->is_regular_file(e)) continue;
+        const auto u8 = it->path().lexically_relative(root).generic_u8string();
+        const auto path = normalize_path(std::string(u8.begin(), u8.end()));
+        for (auto kind : kVoiceKinds)
+            if (auto l = line_of(path, "/" + std::string(kind) + "/", ".ogg")) out.insert(*l);
+    }
+    return {out.begin(), out.end()};
+}
+bool remove_recording(const std::filesystem::path& project, const VoiceLine& l) {
+    bool any = false;
+    for (auto kind : kVoiceKinds) any |= remove_with_folders(in_folder(project, std::filesystem::path("subst") / utf8_path(voice_path(l, kind))));
+    return any;
 }
 
 std::vector<VoiceLine> project_lines(const std::filesystem::path& project) {
@@ -197,6 +238,33 @@ std::vector<VoiceLine> project_lines(const std::filesystem::path& project) {
 }
 
 std::vector<ProjectChange> with_voice_changes(const std::filesystem::path& project, std::vector<ProjectChange> changes, const std::function<std::string(const VoiceLine&)>& words) {
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<VoiceLine>> said;
+    for (auto& l : project_recordings(project)) said[{l.page, l.id}].push_back(l);
+    // the sounds of the mod's own spoken page, too, where the file holds nothing else
+    if (std::ifstream in(in_folder(project, "libraries/sound_library.xml"), std::ios::binary); in && !said.empty()) {
+        const std::string text(std::istreambuf_iterator<char>(in), {});
+        pugi::xml_document doc;
+        bool ours = bool(doc.load_buffer(text.data(), text.size()));
+        for (auto op : doc.document_element().children()) {
+            if (op.type() != pugi::node_element) continue;
+            ours &= std::string_view(op.name()) == "add" && std::string_view(op.attribute("sel").value()) == "/soundlibrary";
+            for (auto s : op.children()) ours &= s.type() != pugi::node_element || (s.attribute("id").as_uint() >= 990000 && said.lower_bound({s.attribute("id").as_uint(), 0}) != said.end());
+        }
+        if (ours) std::erase_if(changes, [](auto& c) { return c.kind.empty() && normalize_path(c.path) == "libraries/sound_library.xml"; });
+    }
+    for (auto& [text, lines] : said) {
+        std::set<std::string> files;
+        for (auto& l : lines)
+            for (auto kind : kVoiceKinds) files.insert(voice_path(l, kind)), files.insert("subst/" + voice_path(l, kind));
+        std::erase_if(changes, [&](auto& c) { return c.kind.empty() && files.contains(normalize_path(c.path)); });
+        ProjectChange p;
+        p.kind = "recording";
+        p.id = std::format("{}/{}", text.first, text.second);
+        p.name = words(lines.front());
+        p.path = voice_path(lines.front());
+        p.action = "changed";
+        changes.push_back(std::move(p));
+    }
     for (auto& l : project_lines(project)) {
         const auto path = lip_sync_path(l);
         std::erase_if(changes, [&](auto& c) { return c.kind.empty() && (normalize_path(c.path) == path || normalize_path(c.path) == "subst/" + path); });

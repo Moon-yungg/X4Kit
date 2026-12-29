@@ -110,6 +110,7 @@ and its lip sync (`.../lipsync/<id>.xpm`); the page is the voice (ANIMATIONS.md,
 | `music [<id>]` | the sound library's pieces of music: number of recordings, how many are missing, description; `<id>`: weight, title and file of each recording |
 | `voice [--lang N] [--find <text>]` | the voices: page, number of lines, whose (the page's title); `--find`: the lines that contain the text, as `l049/10201/1000001` |
 | `voice <line> [--remove]` | the text, where its lip sync comes from and each curve; `--remove`: the one `--project`'s own lip sync for it, and the folders it leaves empty |
+| `entity <kind> <id> --say <field>=<file> [--say-in 44,49]` | a recording (`.wav`, `.ogg`, up to a minute) for a name the ship's computer says (ships: `basename`; game starts: `ship_name`), for every spoken language or the named ones; `<field>=` without a file takes the mod's out (formats/text.md, "Spoken names") |
 | `voice --check` | every lip sync file of the game made anew of its curves (`x4::lip_motion`) must move the face the same way, with the same tracks (about 13 s) |
 
 ## Map
@@ -209,6 +210,11 @@ Exported files belong in a scratch folder, never in the game folder.
 | `model <ship> --moves` | what its parts do in the game: movement, seconds, way and turn at the end |
 | `pad <macro> [line=..] [leave=..] [path=..] \| --reset` | where ships come to a landing pad, leave it and fly along, for all ships that have it: shown, or written to `--project`. `line` and `leave` have an entry "x y z" (metres, seen from the landing place) for each place with ";" between them, `path` one "x y z, x y z, ..." (seen from the pad) for each path; an empty entry is as the pad has it. One ship alone: its field `pads` (ENTITIES.md, "Landing pads") |
 | `model --pads [--lang N]` | the landing pads ships have: macro, bays by size, how many ships have it, one of them, and whether there is nothing to see of it (ENTITIES.md, "Landing pads") |
+| `model <station module> --snaps` | the points where other modules dock at it: name, place, turn, tags (MODELS.md, "Station plans") |
+| `station <plan>` | what a station plan costs, makes, uses, houses and stores, and which of its modules run into each other |
+| `station --overlaps [--share N]` | that last for all plans, from N percent of the smaller module on |
+| `station --saved [<file>]` | the plans you drew in the game's own planner, or those in another file |
+| `station --import <plan> --id <new id> --name <name> [<file>]` | one of them as a station plan of the open mod |
 | `model <ship> --slots [--loadout <id>\|none] [--lang N]` | the ship's equipment slots (connection, size, kind, group, what the loadout puts there), those that take the same together, each with every engine, weapon, turret or shield macro that fits and its name; `*`: no ware sells it (formats/xmf.md, "Equipment slots") |
 
 ## Ships

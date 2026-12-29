@@ -327,6 +327,8 @@ export function ShipWidget(p: WidgetProps) {
   const groups = useMemo(() => (slots ? equipGroups(slots, list) : []), [slots, list]);
   const items = useMemo(() => itemsByMacro(slots), [slots]);
   const thrusters = useMemo(() => new Set(slots?.thrusters?.map((x) => x.macro.toLowerCase())), [slots]);
+  // (what no loadout holds, such as the cargo, is the start's own whichever loadout it names)
+  const ofLoadout = (key: string) => (loadoutKeys as readonly string[]).includes(key);
   const choices = useMemo(() => (slots ? viewChoices(slots, list, values) : null), [slots, list, content]);
   const stray = slots?.slots.length ? strayRows(list, values) : [];
 
@@ -395,10 +397,10 @@ export function ShipWidget(p: WidgetProps) {
           <div>
             {has("ship_name") && <Plain p={p} field="ship_name" />}
             {["software", "supplies", "drones", "cargo"].filter(has).map((key) => (
-              <div key={key} className={cx("form-row", !readonly && p.game(key) && !sameValue(value(key), p.game(key)) && "form-row-changed", p.dirty(key) && "form-row-dirty")} data-field={key}>
+              <div key={key} className={cx("form-row", !(readonly && ofLoadout(key)) && p.game(key) && !sameValue(value(key), p.game(key)) && "form-row-changed", p.dirty(key) && "form-row-dirty")} data-field={key}>
                 <FieldLabel field={fieldOf(p, key)} />
                 <div className="form-control">
-                  <WareChips {...p} section={{ ...section, fields: [fieldOf(p, key)] }} value={(k) => values[k] ?? empty} readonly={readonly} />
+                  <WareChips {...p} section={{ ...section, fields: [fieldOf(p, key)] }} value={(k) => (ofLoadout(key) ? values[k] : value(k)) ?? empty} readonly={readonly && ofLoadout(key)} />
                 </div>
               </div>
             ))}

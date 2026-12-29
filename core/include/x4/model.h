@@ -224,6 +224,16 @@ struct LandingPad {
     std::string title;        // of an own one: what it is called
 };
 std::vector<LandingPad> load_pads(const GameFs& fs, const AssetIndex& index);
+// where another module of a station docks: the component's connections tagged "snap", +z pointing outwards
+struct SnapPoint {
+    std::string name, tags;
+    Transform at;
+};
+struct SnapModule {
+    std::string cls, name;  // "production" ...; <identification name> as written
+    std::vector<SnapPoint> points;
+};
+std::optional<SnapModule> load_snaps(const GameFs& fs, const AssetIndex& index, std::string_view macro);  // nothing: no such macro
 // one of them, without its ships; empty macro: no dock area
 LandingPad load_pad(const GameFs& fs, const AssetIndex& index, std::string_view macro);
 // A pad whose approach was changed is a copy of its files, called "<pad>_x4kit_<ship>_macro", with a bay "<bay>_x4kit_<ship>_macro"; for

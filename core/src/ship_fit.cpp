@@ -1082,6 +1082,19 @@ ShipFit fit_ship(const GltfFile& model, const ShipTemplate& like, const ShipImpo
                 if ("part:" + part.name == p.name) part.place = p.place;
         fit.points.push_back(std::move(p));
     }
+    if (one_piece) {  // the ladder stays the template's, so where people stand at it goes with the cockpit; its foot stands on the ground
+        const auto point = [](std::vector<ShipPoint>& of, ShipPointKind k) { return std::find_if(of.begin(), of.end(), [&](auto& p) { return p.kind == k; }); };
+        auto theirs = like.points;
+        const auto was = point(theirs, ShipPointKind::Cockpit), now = point(fit.points, ShipPointKind::Cockpit);
+        const auto ground = std::find_if(fit.points.begin(), fit.points.end(), [](auto& p) { return p.name == "con_dockpos"; });
+        if (was != theirs.end() && now != fit.points.end())
+            for (auto& p : fit.points) {
+                if (!on_ladder(p.tags) || o.points.contains(p.name)) continue;
+                for (auto& q : theirs)
+                    if (q.name == p.name) p.place.pos = add(q.place.pos, sub(now->place.pos, was->place.pos));
+                if (p.tags.find("ladder_bottom") != std::string::npos && ground != fit.points.end()) p.place.pos[1] = ground->place.pos[1];
+            }
+    }
     if (moves && !moving.parts.empty()) {
         place_own_motions(moving, model, o, fit);
         // a point whose empty hangs below a moving object goes along with it: guns on a wing

@@ -1,9 +1,9 @@
 // The three.js side of the 3D view (ModelView.tsx): the parts a model.mesh answer describes, as meshes in one scene.
 // Parts come and go one by one (a slot's equipment is exchanged); the camera stays where it is unless told to fit.
 import {
-  BackSide, Box3, BufferAttribute, BufferGeometry, CanvasTexture, Color, DirectionalLight, DoubleSide, Float16BufferAttribute, GridHelper, HalfFloatType,
+  BackSide, Box3, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, Color, DirectionalLight, DoubleSide, EdgesGeometry, Float16BufferAttribute, GridHelper, HalfFloatType,
   HemisphereLight, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshBasicMaterial,
-  MeshStandardMaterial, NeutralToneMapping, NoToneMapping, Object3D, PerspectiveCamera, PMREMGenerator, Quaternion, Raycaster, Scene, Sphere, SphereGeometry, Sprite, SpriteMaterial,
+  MeshStandardMaterial, NeutralToneMapping, NoToneMapping, Object3D, PerspectiveCamera, Plane, PMREMGenerator, Quaternion, Raycaster, Scene, Sphere, SphereGeometry, Sprite, SpriteMaterial,
   Vector2, Vector3, WebGLRenderer, WebGLRenderTarget, type Material,
 } from "three";
 import { highestIn, type Space } from "./clearance";
@@ -55,6 +55,7 @@ export interface Part {
   door?: PartDoor;
   motions?: PartMotion[];
   place?: { at: [number, number, number]; turn: Quat };
+  loose?: boolean;  // its bounds are its own: where it stands say the scene's turns alone (a station's modules)
 }
 
 type Packed = string | ArrayBuffer;  // base64, or as fetched (buffers.ts)
@@ -153,6 +154,7 @@ declare global {
       motions(): MotionState[];
       where(part: string): number[] | null;  // the middle of a part of the model as it stands now
       room(): number;  // how many square metres of it can be walked to
+      ring(name: string): number[] | null;  // where a mark lies on the canvas, from its middle; "": the grips
       grip(): string | null;  // the grip of a place the mouse is over
       stats(): {
         meshes: number; visible: number; total: number; triangles: number; drawn: number; vertices: number;
@@ -164,6 +166,7 @@ declare global {
   }
 }
 
+const kNearPixels = 45;
 const kTextureBudget = 200_000_000;  // bytes of textures of one view on the graphics card
 
 let nextPart = 1;
@@ -196,6 +199,10 @@ export function readParts(data: MeshData): ShownPart[] {
   const buffers = new Buffers(attributes, index, data.parts.flatMap((p) => p.groups));
   return data.parts.map((p) => ({ ...p, id: nextPart++, buffers, shape: p.like === undefined ? p.bounds : data.parts[p.like].bounds }));
 }
+
+// the same model once more, as what hangs at the place `slot`: it draws from the same buffers
+export const copyAt = (parts: readonly ShownPart[], slot: string): ShownPart[] =>
+  parts.map((p) => ({ ...p, id: nextPart++, slot, turn: [0, 0, 0, 1], at: [0, 0, 0], loose: true }));
 
 // vertices or triangles, whichever are more, that the buffers of these parts hold: a repeated part adds none
 export const heldBy = (parts: ShownPart[]) => {
@@ -348,6 +355,12 @@ export class ModelScene {
   private spread = 0;  // the half angle the last frame had, see layout
   private hook = {
     stats: () => this.stats(),
+    ring: (name: string) => {
+      const at = this.marks.find((m) => m.name === name)?.at ?? (name ? undefined : this.handle?.at);
+      if (!at) return null;
+      const p = new Vector3(at[0], at[1], -at[2]).project(this.camera);
+      return [(p.x * this.host.clientWidth) / 2, (-p.y * this.host.clientHeight) / 2];
+    },
     look: (x: number, y: number, z: number) => {
       const d = this.camera.position.distanceTo(this.controls.target);
       this.camera.position.copy(this.controls.target).addScaledVector(new Vector3(x, y, z).normalize(), d);
@@ -413,6 +426,8 @@ export class ModelScene {
     host.appendChild(this.renderer.domElement);
     this.renderer.domElement.addEventListener("webglcontextlost", () => !this.gone && this.onLost?.());
     for (const e of ["pointerdown", "pointerup"] as const) this.renderer.domElement.addEventListener(e, this.spot);
+    // (the middle button moves the view: without this it scrolls the page as well)
+    this.renderer.domElement.addEventListener("mousedown", (e) => e.button === 1 && e.preventDefault());
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     wheelZoomsAlways(this.controls);
     this.flight = new FreeFlight(this.controls, { radius: () => this.radius, center: () => this.middle, allowed: () => !this.playing });
@@ -453,6 +468,7 @@ export class ModelScene {
       this.stale = true;
     }
     this.thin();
+    this.placeFrame();
     this.draw();
   }
 
@@ -462,7 +478,44 @@ export class ModelScene {
     this.turns = turns;
     for (const { part, mesh } of this.meshes.values()) this.turnPart(part, mesh);
     this.stale = true;
+    this.placeFrame();
     this.draw();
+  }
+
+  // a box of lines around what hangs at each of these places. `wrong`: places that get one in the colour of a mistake
+  setFrame(slots: readonly string[], wrong: readonly string[] = []) {
+    const wanted = [...wrong.map((s) => ({ slot: s, color: "--model-wrong" })), ...slots.map((s) => ({ slot: s, color: "--model-chosen" }))];
+    if (JSON.stringify(wanted) === JSON.stringify(this.framed)) return;
+    this.framed = wanted;
+    this.placeFrame(true);
+    this.draw();
+  }
+  private framed: { slot: string; color: string }[] = [];
+  private frameBoxes: { lines: LineSegments; on: Mesh }[] = [];
+  private frameParts = "";
+  private placeFrame(anew = false) {
+    if (!this.framed.length && !this.frameBoxes.length) return;
+    const wanted = new Map(this.framed.map((f) => [f.slot, [] as { part: ShownPart; mesh: Mesh }[]]));
+    for (const m of this.meshes.values()) if (m.part.shape && m.part.slot) wanted.get(m.part.slot)?.push(m);
+    const parts = [...wanted.values()].map((l) => l.length).join();
+    if (anew || parts !== this.frameParts) {
+      for (const { lines } of this.frameBoxes) this.scene.remove(lines), lines.geometry.dispose(), (lines.material as Material).dispose();
+      this.frameBoxes = [];
+      this.frameParts = parts;
+    }
+    if (!this.frameBoxes.length) for (const { slot, color } of this.framed) {
+      const own = wanted.get(slot)!;
+      if (!own.length) continue;
+      const b = new Box3();
+      for (const { part } of own) b.union(box(part.shape!));
+      const s = b.getSize(new Vector3()), c = b.getCenter(new Vector3()), solid = new BoxGeometry(s.x, s.y, s.z).translate(c.x, c.y, c.z);
+      const lines = new LineSegments(new EdgesGeometry(solid), new LineBasicMaterial({ color: cssColor(color), depthTest: false, transparent: true, toneMapped: false }));
+      lines.renderOrder = 19;
+      solid.dispose();
+      this.scene.add(lines);
+      this.frameBoxes.push({ lines, on: own[0].mesh });
+    }
+    for (const { lines, on } of this.frameBoxes) lines.position.copy(on.position), lines.quaternion.copy(on.quaternion);
   }
 
   // the next clicks on the hull say where (game space: x to the right, z ahead) and which way the surface faces there
@@ -473,23 +526,22 @@ export class ModelScene {
   private onSpot: ((at: [number, number, number], normal: [number, number, number]) => void) | null = null;
   private down: [number, number] | null = null;
   private spot = (e: PointerEvent) => {
-    if (e.type === "pointerdown") return void (this.down = e.button === 0 && (this.onSpot || (this.marks.length && !this.grips?.over)) ? [e.clientX, e.clientY] : null);
+    if (e.type === "pointerdown") return void (this.down = e.button === 0 && (this.onSpot || ((this.marks.length || this.onPart) && !this.grips?.over)) ? [e.clientX, e.clientY] : null);
     const from = this.down;
     this.down = null;
     if (!from || Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 4) return;  // (a drag turns the view)
     const r = this.renderer.domElement.getBoundingClientRect(), ray = new Raycaster();
     this.camera.updateMatrixWorld();
     if (!this.onSpot) {
-      let best = "", least = 14;  // pixels
-      for (const { name, at } of this.marks) {
-        const p = new Vector3(at[0], at[1], -at[2]).project(this.camera);
-        const d = Math.hypot(((p.x + 1) / 2) * r.width + r.left - e.clientX, ((1 - p.y) / 2) * r.height + r.top - e.clientY);
-        if (p.z < 1 && d < least) best = name, least = d;
-      }
-      if (best) this.onMark?.(best, e.ctrlKey || e.metaKey || e.shiftKey);
-      return;
+      const best = this.markAt(e.clientX, e.clientY, 14);
+      if (best) return void this.onMark?.(best, e.ctrlKey || e.metaKey || e.shiftKey);
+      if (!this.onPart) return;
     }
     ray.setFromCamera(new Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), this.camera);
+    if (!this.onSpot) {
+      const all = [...this.meshes.values()].filter(({ mesh }) => mesh.visible), hit = ray.intersectObjects(all.map((m) => m.mesh), false)[0];
+      return void this.onPart?.(all.find((m) => m.mesh === hit?.object)?.part.slot ?? "", e.ctrlKey || e.metaKey || e.shiftKey);
+    }
     const hull = [...this.meshes.values()].filter(({ part, mesh }) => mesh.visible && !startsHidden(part) && !part.slot);
     const parts = new Map(hull.map(({ part, mesh }) => [mesh as unknown, part]));
     for (const hit of ray.intersectObjects(hull.map((h) => h.mesh), false)) {
@@ -528,6 +580,7 @@ export class ModelScene {
     return top;
   }
 
+  onPart: ((slot: string, more: boolean) => void) | null = null;  // a click on what hangs at a place, with Ctrl one more; "": beside everything
   // places marked with a ring, seen through the hull; a click chooses one, with Ctrl one more
   onMark: ((name: string, more: boolean) => void) | null = null;
   private marks: readonly Mark[] = [];
@@ -567,9 +620,15 @@ export class ModelScene {
   }
 
   // grips at a place: what hangs there follows them at once, the page hears of it when they are let go
-  onHandle: ((name: string, to: { at: [number, number, number] } | { turn: Quat }) => void) | null = null;
-  // while a grip is dragged: where that puts the other places that go along
-  onDrag: ((name: string, to: { at: [number, number, number] } | { turn: Quat }) => Turns) | null = null;
+  onHandle: ((name: string, to: { at: [number, number, number] } | { turn: Quat }, near: number) => void) | null = null;
+  // while a grip is dragged: where that puts the other places that go along, and its own if that is not where the grip is.
+  // `near`: the metres there that look like a finger's width
+  onDrag: ((name: string, to: { at: [number, number, number] } | { turn: Quat }, near: number) => Turns) | null = null;
+  setSteps(degrees: number) {
+    this.steps = degrees;
+    this.grips?.steps(degrees);
+  }
+  private steps = 0;
   private handle: Handle | null = null;
   private held3d = new Object3D();
   private grips: Grips | null = null;
@@ -581,11 +640,12 @@ export class ModelScene {
         dragged: (turned) => {
           if (!this.handle) return;
           const { at, turn } = this.grip(), was = this.turns;
-          this.turns = new Map([...(this.onDrag?.(this.handle.name, turned ? { turn } : { at }) ?? was), [this.handle.name.toLowerCase(), { at, turn }]]);
+          this.turns = new Map([[this.handle.name.toLowerCase(), { at, turn }], ...(this.onDrag?.(this.handle.name, turned ? { turn } : { at }, this.nearAt(at)) ?? was)]);
           for (const { part, mesh } of this.meshes.values()) {
             const key = (part.slot ?? "").split("/")[0].toLowerCase();
             if (key && this.turns.get(key) !== was.get(key)) this.turnPart(part, mesh);
           }
+          this.placeFrame();
         },
         held: (on, turned) => {
           this.controls.enabled = !on;
@@ -595,9 +655,10 @@ export class ModelScene {
           if (on || !this.handle) return;
           this.stale = true;
           const { at, turn } = this.grip();
-          this.onHandle?.(this.handle.name, turned ? { turn } : { at });
+          this.onHandle?.(this.handle.name, turned ? { turn } : { at }, this.nearAt(at));
         },
       });
+      this.grips.steps(this.steps);
       this.scene.add(this.held3d, ...this.grips.helpers);
     }
     this.handle = handle;
@@ -608,6 +669,29 @@ export class ModelScene {
     }
     this.grips.hold(handle && this.held3d, handle?.still);
     this.draw();
+  }
+  private nearAt(at: readonly number[]): number {
+    const away = this.camera.position.distanceTo(new Vector3(at[0], at[1], -at[2]));
+    return (kNearPixels * 2 * away * Math.tan((this.camera.fov * Math.PI) / 360)) / Math.max(1, this.host.clientHeight);
+  }
+  // what is dropped on the picture (page coordinates): the ring near it, else the place on the floor through the middle
+  under(x: number, y: number): { mark: string; at: [number, number, number] | null } {
+    const r = this.renderer.domElement.getBoundingClientRect(), ray = new Raycaster();
+    this.camera.updateMatrixWorld();
+    const mark = this.markAt(x, y, 2 * kNearPixels);
+    ray.setFromCamera(new Vector2(((x - r.left) / r.width) * 2 - 1, 1 - ((y - r.top) / r.height) * 2), this.camera);
+    const at = ray.ray.intersectPlane(new Plane(new Vector3(0, 1, 0), 0), new Vector3());
+    return { mark, at: at && at.distanceTo(this.controls.target) < this.radius * 6 ? [at.x, 0, -at.z] : null };
+  }
+  private markAt(x: number, y: number, least: number): string {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    let best = "";
+    for (const { name, at } of this.marks) {
+      const p = new Vector3(at[0], at[1], -at[2]).project(this.camera);
+      const d = Math.hypot(((p.x + 1) / 2) * r.width + r.left - x, ((1 - p.y) / 2) * r.height + r.top - y);
+      if (p.z < 1 && d < least) best = name, least = d;
+    }
+    return best;
   }
   private grip(): { at: [number, number, number]; turn: Quat } {
     const { position: p, quaternion: q } = this.held3d;
@@ -964,16 +1048,35 @@ export class ModelScene {
       this.grid.dispose();
       this.grid = null;
     }
-    const b = boundsOf(parts);
-    if (!b) return;
+    const b = parts.some((p) => p.loose) ? this.around() : boundsOf(parts);
+    if (!b || b.isEmpty()) return;
     const size = b.getSize(new Vector3());
     const span = Math.max(size.x, size.z, 1e-3);
     const step = niceStep(span / 8);
     const cells = 2 * Math.ceil((span * 0.75) / step);
     this.grid = new GridHelper(cells * step, cells, cssColor("--model-grid-axis"), cssColor("--model-grid"));
-    this.grid.position.set(0, b.min.y, 0);
+    this.grid.position.set(parts.some((p) => p.loose) ? (b.min.x + b.max.x) / 2 : 0, b.min.y, parts.some((p) => p.loose) ? (b.min.z + b.max.z) / 2 : 0);
     this.grid.material.transparent = true;
     this.scene.add(this.grid);
+  }
+
+  private around(): Box3 {
+    const b = new Box3();
+    for (const { part, mesh } of this.meshes.values()) if (mesh.visible) b.union(part.loose ? box(part.shape!).applyMatrix4(mesh.matrixWorld) : extent(part, this.light.visible));
+    return b;
+  }
+  // The model became larger or smaller: how far one can go away and see follows, the camera stays
+  grown() {
+    const b = this.around();
+    if (b.isEmpty()) return;
+    const s = b.getBoundingSphere(new Sphere());
+    this.radius = Math.max(s.radius, 1e-3);
+    this.middle.copy(s.center);
+    this.controls.minDistance = this.radius / 500;
+    this.controls.maxDistance = this.radius * 20;
+    this.floor([...this.meshes.values()].map((m) => m.part));
+    if (this.grid) this.grid.visible = this.gridOn;
+    this.draw();
   }
 
   // the visible parts fill the view; `reset` also looks from the front right again
@@ -982,8 +1085,7 @@ export class ModelScene {
     cancelAnimationFrame(this.turning);
     this.front = front;
     this.placeSun();
-    const b = new Box3();
-    for (const { part, mesh } of this.meshes.values()) if (mesh.visible) b.union(extent(part, this.light.visible));
+    const b = this.around();
     if (!b.isEmpty() && !reset) for (const { points } of this.flights) for (const [x, y, z] of points) b.expandByPoint(new Vector3(x, y, -z));
     if (b.isEmpty()) return;
     const s = b.getBoundingSphere(new Sphere());
@@ -1233,6 +1335,7 @@ export class ModelScene {
     this.flight.dispose();
     this.controls.dispose();
     this.grips?.dispose();
+    this.setFrame([]);
     for (const m of this.ring ? [this.ring.off, this.ring.on] : []) m.map?.dispose(), m.dispose();
     for (const [id, m] of this.meshes) this.remove(id, m);
     this.grid?.dispose();

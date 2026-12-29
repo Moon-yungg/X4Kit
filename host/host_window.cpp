@@ -320,8 +320,8 @@ void HostWindow::on_message(const std::string& text) {
     const auto method = type == "request" ? msg.value("method", std::string()) : std::string();
     if (method == "dialog.pickFolder" || method == "dialog.pickFile")
         PostMessageW(hwnd_, kPick, 0, reinterpret_cast<LPARAM>(new nlohmann::json(std::move(msg))));
-    else if (method == "capture.allow") {  // the page's button "camera on" was pressed (capture.h)
-        camera_.allow();
+    else if (method == "capture.allow") {  // the page's button "camera on" or "Record" was pressed (capture.h)
+        camera_.allow(msg.value("params", nlohmann::json::object()).value("microphone", false));
         post_to_page(dump_json({{"type", "response"}, {"id", msg.value("id", nlohmann::json())}, {"result", true}}));
     } else if (method.starts_with("update.")) {
         nlohmann::json reply = {{"id", msg.value("id", nlohmann::json())}};

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <set>
 
+#include "x4/base64.h"
 #include "x4/catalog.h"
 #include "x4/character.h"
 #include "x4/mesh.h"
@@ -23,32 +24,6 @@ namespace x4host {
 namespace {
 
 constexpr std::size_t kMostRows = 2000, kLongestFile = 64u << 20;
-
-std::string base64(std::span<const std::uint8_t> d) {
-    static constexpr char kDigits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::string out;
-    out.reserve((d.size() + 2) / 3 * 4);
-    for (std::size_t i = 0; i < d.size(); i += 3) {
-        const std::uint32_t v = d[i] << 16 | (i + 1 < d.size() ? d[i + 1] : 0) << 8 | (i + 2 < d.size() ? d[i + 2] : 0);
-        out += kDigits[v >> 18];
-        out += kDigits[v >> 12 & 63];
-        out += i + 1 < d.size() ? kDigits[v >> 6 & 63] : '=';
-        out += i + 2 < d.size() ? kDigits[v & 63] : '=';
-    }
-    return out;
-}
-std::vector<std::uint8_t> from_base64(const std::string& s) {
-    std::vector<std::uint8_t> out;
-    std::uint32_t v = 0;
-    int bits = 0;
-    for (char c : s) {
-        const int d = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 : c == '+' ? 62 : c == '/' ? 63 : -1;
-        if (d < 0) continue;
-        v = v << 6 | static_cast<std::uint32_t>(d);
-        if ((bits += 6) >= 8) out.push_back(static_cast<std::uint8_t>(v >> (bits -= 8)));
-    }
-    return out;
-}
 
 // ASCII only, as the text search: the rest of UTF-8 is compared as it is
 json curves_json(const x4::GameFs& fs, const x4::VoiceLine& l) {
@@ -220,19 +195,37 @@ json sound_file(const x4::GameFs& fs, const std::string& path) {
     const auto* f = fs.find(path);
     if (!f || !f->base || !f->base->size) throw x4::Error("the game has no " + path);
     if (f->base->size > kLongestFile) throw x4::Error("the recording is too long: " + path);
-    return {{"type", wav ? "audio/wav" : "audio/ogg"}, {"sound", base64(fs.read(*f->base))}};
+    return {{"type", wav ? "audio/wav" : "audio/ogg"}, {"sound", x4::to_base64(fs.read(*f->base))}};
 }
 
 json Voices::handle(const VoiceContext& ctx, const std::string& method, const json& params) {
     if (method == "voice.languages") {
-        // the languages that are spoken: folders voice-lNNN
-        std::set<int> found;
-        const auto& files = ctx.game->files();
-        for (int lang : x4::TextDb::languages(*ctx.game)) {
-            const auto prefix = std::format("voice-l{:03}/", lang);
-            if (auto it = files.lower_bound(prefix); it != files.end() && it->first.starts_with(prefix)) found.insert(lang);
+        return x4::spoken_languages(*ctx.game);
+    }
+    if (method == "voice.spoken") {
+        // the recordings of a name (Field::spoken) as it stands in the file: per spoken language, for "sound.file"
+        json out = json::array();
+        const auto key = x4::parse_text_ref(params.value("text", std::string()));
+        std::set<x4::VoiceLine> own;
+        if (ctx.project)
+            for (auto& l : x4::project_recordings(ctx.project->folder)) own.insert(l);
+        for (int lang : x4::spoken_languages(*ctx.game)) {
+            const x4::VoiceLine l{lang, key ? key->page : 0, key ? key->id : 0};
+            const auto path = x4::voice_path(l);
+            const auto* f = key ? ctx.game->find(path) : nullptr;
+            out.push_back({{"lang", lang}, {"path", f && f->base && f->base->size ? json(path) : json(nullptr)}, {"mine", own.contains(l)}});
         }
-        return found;
+        return out;
+    }
+    if (method == "voice.dropRecording") {
+        // {id: "990123/1"}: in every language, as "My mod" lists it
+        const auto& folder = open_project(ctx).folder;
+        const auto id = params.value("id", std::string());
+        bool gone = false;
+        for (auto& l : x4::project_recordings(folder))
+            if (std::format("{}/{}", l.page, l.id) == id) gone |= x4::remove_recording(folder, l);
+        if (gone) ctx.reload();
+        return gone;
     }
     if (method == "voice.search") {
         // {query, lang, page?, only?: mine}: every word has to occur in what is said, in whose voice it is, or be the number
@@ -302,7 +295,7 @@ json Voices::handle(const VoiceContext& ctx, const std::string& method, const js
         if (text.size() / 4 * 3 > kLongestFile) throw x4::Error("the recording is too long");
         auto file = folder / name;
         for (int n = 2; std::filesystem::exists(file); ++n) file = folder / (name.stem().wstring() + L" " + std::to_wstring(n) + name.extension().wstring());
-        const auto bytes = from_base64(text);
+        const auto bytes = x4::from_base64(text);
         x4::write_file(file, bytes);
         const auto u8 = file.u8string();
         return {{"file", std::string(u8.begin(), u8.end())}};
@@ -315,7 +308,7 @@ json Voices::handle(const VoiceContext& ctx, const std::string& method, const js
         for (auto& p : *pages(ctx, line->lang))
             if (p.page == line->page) title = p.title;
         json sound = nullptr;
-        if (auto f = ctx.game->find(x4::voice_path(*line)); f && f->base && f->base->size && f->base->size < kLongestFile) sound = base64(ctx.game->read(*f->base));
+        if (auto f = ctx.game->find(x4::voice_path(*line)); f && f->base && f->base->size && f->base->size < kLongestFile) sound = x4::to_base64(ctx.game->read(*f->base));
         const bool mine = ctx.project && std::filesystem::exists(x4::project_lip_sync(ctx.project->folder, *line));
         return {{"key", line->key()}, {"page", line->page}, {"id", line->id}, {"text", words(ctx, *line)}, {"title", title}, {"sound", std::move(sound)},
                 {"game", curves_json(*ctx.base, *line)}, {"mine", mine ? curves_json(*ctx.game, *line) : json(nullptr)}};

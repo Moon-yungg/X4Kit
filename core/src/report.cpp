@@ -7,6 +7,7 @@
 #include <optional>
 #include <queue>
 #include <set>
+#include <utility>
 
 #include "x4/error.h"
 #include "x4/icons.h"
@@ -625,6 +626,9 @@ std::vector<Finding> find_gaps(const EntityStore& store, int lang, const Scripts
     const auto changes = store.project_changes(lang);
     find_left_behind(store, lang, scripts, changes, out);
     HungEntries hung(store);
+    const auto parent = store.project_folder().parent_path().filename().u8string();  // (string() throws for names outside the code page)
+    const bool in_game = lower({reinterpret_cast<const char*>(parent.data()), parent.size()}) == "extensions";
+    bool told_unpacked = false;
     const auto bare = resources_without_field(store);
     for (auto& change : changes) {
         auto kind = find_entity_kind(change.kind);
@@ -678,6 +682,9 @@ std::vector<Finding> find_gaps(const EntityStore& store, int lang, const Scripts
                             if (keys.contains(*key)) have.push_back(l);
                         if (have.empty() || have.front() == 0) continue;
                         if (!std::count(have.begin(), have.end(), kEnglish)) tell(true, {L("The text is missing in English."), {}}, label);
+                        // (packing adds the file for every language; the game reads this folder as it is)
+                        if (in_game && have.size() < languages.size() && !std::exchange(told_unpacked, true))
+                            tell(true, {L("The game reads this folder as it is, and your mod's texts are not there in every language: who plays in another one sees =ReadText...= instead. Pack the mod and use the packed one."), {}}, label);
                         else if (have.size() < languages.size()) tell(false, {L("Translated into %1 of the %2 languages of your game."), {std::to_string(have.size()), std::to_string(languages.size())}}, label);
                     }
                 }

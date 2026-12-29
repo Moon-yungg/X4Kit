@@ -51,6 +51,7 @@ open mod asks for one. Raw files are the "Game files" area.
 | --- | --- |
 | `frontend/src/shell/` | areas and tabs (`workbench.ts`, `documents.tsx`), commands and shortcuts (`commands.ts`), palette, start page, "My mod" |
 | `frontend/src/entities/` | navigator, form (`EntityDocument.tsx`), field and section editors (`fields.tsx`, `widgets.tsx`), unsaved edits (`drafts.ts`) |
+| `frontend/src/stations/` | building a station plan in 3D: docking rules (`plan.ts`), 3D view (`StationView.tsx`), the page's section (`StationDesigner.tsx`), turrets and shields (`equip.ts`), costs and production (`StationFigures.tsx`, host `station.check`), plans of the game's planner (`ImportPlan.tsx`) |
 | `frontend/src/ui/`, `theme.ts` | the design system, taken over from CDKit |
 | `frontend/src/GameIcon.tsx`, `host/gameicons.*` | the game's own pictures by icon name |
 | `host/entities.*` | the entity requests over `x4::EntityStore` (ENTITIES.md) |
@@ -196,12 +197,14 @@ geometry is 106 MB; as text in a message it took about 1.3 s longer to show (23 
 | `model.patterns` | | `{patterns: [{value, file}]}`: the pictures for a paint |
 | `model.mesh` | `{name | path, lod?}` | `{positions, normals, indices, vertices, triangles, bounds, parts[], unit, lod, reduced}` ("Models" below) |
 | `model.info` | `{name | path, lang}` | `{kind: macro|component|file, name, display, class, component, names[], files:[{role,path,source}], parts:[{name,parent,ref}]}`; `names`: every macro or component the XML file at `path` defines |
-| `capture.allow` | | `true`: the camera is given to this page for 5 s (the button was pressed; answered by the window, host/capture.h) |
+| `capture.allow` | `{microphone?}` | `true`: the camera, or the microphone, is given to this page for 5 s (its button was pressed; answered by the window, host/capture.h) |
 | `capture.faces` | `{prefer?[], heads?[], check?}` | the first character macro (of `prefer`, then those the character groups pick, then all; first with a head of `heads`) whose face can be seen as the game builds it with the active mods: a head whose skin the sounds of speech move, nothing standing more than 0.5 cm in front of it (1.5 cm for the head model's own meshes: lashes); `check: id` gives why not |
 | `capture.shapes` | `{head, arkit[]}` | `[{name, sound, from: [[index, amount]]}]`: a head's face shapes made of the named ones (`x4::match_shapes`) |
 | `capture.export` | `{folder, name, data}` | `{file}`: a new file (base64 `data`), never over another (" 2" is added) |
 | `voice.languages` | | the language ids with spoken lines (`voice-lNNN`) |
 | `voice.search` | `{query, lang, page?, mine?}` | `{total, rows:[{key, page, id, text, mine?}] (at most 2000), voices:[{page, title, lines}]}`: every word in the text, the voice's title or the number |
+| `voice.spoken` | `{text}` | the recordings of a name by its reference `{page,id}`: `[{lang, path (null: none), mine}]`, a line for each spoken language; played with `sound.file` |
+| `voice.dropRecording` | `{id}` | takes the mod's recordings of a text (`"990123/1"`) out in every language |
 | `voice.line` | `{key}` | `{key, page, id, text, title, sound (the .ogg as base64, or null), game, mine}`: curves `[{sound, shape, times, weights}]` of the game without the mod, and of the mod |
 | `sound.tracks` | `{id, kind?, lang?}` | the recordings of a sound of `sound_library.xml`: `[{path ("": missing), title, weight}]`; with kind `voicesequence` the lines it speaks, one after the other (English where the language has no recording) |
 | `film.open` | `{id}` | `{url}`: a film of the New Game menu for `<video>`. The window streams the file by byte range from `https://films.x4kit.local/<number>.mkv`, only files opened this way |

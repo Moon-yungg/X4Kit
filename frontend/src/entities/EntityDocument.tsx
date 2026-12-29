@@ -84,6 +84,8 @@ export function NewEntityDialog({ kind, onClose }: { kind: string; onClose: () =
   );
 }
 
+export const newLabel = (kind: string) => (kind === "stationplan" ? t("New station plan") : t("New game start"));
+
 function MakeDialog({ kind, entity, fresh = false, waiting = false, row, onClose }: { kind: string; entity: Entity | null; fresh?: boolean; waiting?: boolean; row?: ReactNode; onClose: () => void }) {
   const { project } = useGame();
   const [name, setName] = useState(fresh || !entity ? "" : t("%1 (copy)", entity.summary.name));
@@ -120,7 +122,7 @@ function MakeDialog({ kind, entity, fresh = false, waiting = false, row, onClose
     );
   };
   return (
-    <Dialog title={fresh || !entity ? t("New game start") : t("Duplicate %1", entity.summary.name)} onClose={busy ? null : onClose} size="narrow"
+    <Dialog title={fresh || !entity ? newLabel(kind) : t("Duplicate %1", entity.summary.name)} onClose={busy ? null : onClose} size="narrow"
       footer={<><Button onClick={onClose} disabled={busy}>{t("Cancel")}</Button><Button variant="primary" onClick={() => void create()} disabled={!valid || busy || waiting}>{busy ? <><Spinner /> {t("Creating")}</> : t("Create")}</Button></>}>
       {named && <div className="form-row"><span className="form-label">{t("Name")}</span><div className="form-control"><TextField value={name} onChange={setName} autoFocus invalid={!!badName} ariaLabel={t("Name")} /></div></div>}
       {badName && !fresh && <p className="form-warning" role="alert">{badName}</p>}
@@ -164,10 +166,9 @@ export function PatchDialog({ method = "entity.preview", kind, id, changes, base
   );
 }
 
-// A whole station to show: a plan's own page, or a start station by its plan ('ter_defence', in quotes) or finished macro;
+// A whole station to show: a start station by its plan ('ter_defence', in quotes) or finished macro;
 // one the game picks by faction and kind has no model of its own
-function wholeStation(kind: string, id: string, entity: Entity): { plan?: string; name?: string } | null {
-  if (kind === "stationplan") return { plan: id };
+function wholeStation(kind: string, entity: Entity): { plan?: string; name?: string } | null {
   if (kind !== "startstation") return null;
   const plan = (entity.values.plan?.text ?? "").replace(/^['"]|['"]$/g, "").trim();
   if (plan) return { plan };
@@ -332,9 +333,9 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
               <ClusterView name={plainText(name)} plan={inside} value={value("places").text} onChange={(text) => changeAll({ places: { text } })} />
             </Section>
           )}
-          {!(entity.macro && entity.macroPath) && wholeStation(kindId, id, entity) && (
+          {!(entity.macro && entity.macroPath) && wholeStation(kindId, entity) && (
             <Section title={t("3D model")} className="entity-section entity-section-wide">
-              <div className="entity-model"><Suspense fallback={<Skeleton />}><ModelView {...wholeStation(kindId, id, entity)!} panel={false} /></Suspense></div>
+              <div className="entity-model"><Suspense fallback={<Skeleton />}><ModelView {...wholeStation(kindId, entity)!} panel={false} /></Suspense></div>
             </Section>
           )}
           {entity.macro && entity.macroPath && (

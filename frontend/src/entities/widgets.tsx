@@ -1,11 +1,11 @@
 // The special editors of a section: prices, recipes, who sells it, how factions stand to each other. Each gets the
 // section's fields with their values and hands back whole new values; EntityDocument keeps drafts and undo.
-import { Fragment, useId, useRef, useState, type ComponentType } from "react";
+import { Fragment, lazy, Suspense, useId, useRef, useState, type ComponentType } from "react";
 import { request } from "../bridge";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { openDocument } from "../shell/workbench";
-import { Button, cx, EntityLink, IconButton, NumberField, Picker, ValueButton } from "../ui";
+import { Button, cx, EntityLink, IconButton, NumberField, Picker, Skeleton, ValueButton } from "../ui";
 import { entityDoc } from "./drafts";
 import { EntityIcon } from "./EntityIcon";
 import { EntityPicker } from "./EntityPicker";
@@ -479,7 +479,12 @@ function PlaceWidget(props: WidgetProps) {
   );
 }
 
+// (three.js comes with it)
+const StationDesigner = lazy(() => import("../stations/StationDesigner"));
+const StationWidget = (props: WidgetProps) => <Suspense fallback={<Skeleton />}><StationDesigner {...props} /></Suspense>;
+
 export const widgets: Record<string, ComponentType<WidgetProps>> = {
+  station: StationWidget,
   price: PriceWidget,
   recipes: RecipesWidget,
   owners: OwnersWidget,

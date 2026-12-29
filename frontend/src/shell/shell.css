@@ -101,7 +101,8 @@ button.status-item:hover { background: var(--hover); color: var(--text); }
 .change-head > .badge { flex: none; }
 .change-group { padding: var(--space-8); border-radius: var(--radius-card); background: var(--card); }
 .change-head { display: flex; align-items: center; gap: var(--space-8); }
-.change-head > :last-child:not(:nth-child(2)) { margin-left: auto; }
+.change-head > :last-child:not(:nth-child(2)), .change-play { margin-left: auto; }
+.change-head > .change-play + :last-child { margin-left: 0; }
 .change-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px 0 2px var(--space-24); font-variant-numeric: tabular-nums; }
 .change-label { color: var(--text-dim); width: 100%; font-size: var(--font-11); }
 .change-before { color: var(--text-dim); text-decoration: line-through; }

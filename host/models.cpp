@@ -25,6 +25,7 @@
 #include "x4/material.h"
 #include "x4/mesh.h"
 #include "x4/model.h"
+#include "x4/station.h"
 #include "x4/xac.h"
 #include "x4/xmf.h"
 
@@ -633,22 +634,7 @@ json plan_mesh(const ModelContext& ctx, const std::string& id, int wanted) {
     auto shared = shared_of(ctx.game);
     auto& materials = materials_of(*shared, *ctx.game);
     auto& effects = materials.effects();
-    auto place = [](const pugi::xml_node& entry) {
-        x4::Transform t;
-        auto off = entry.child("offset");
-        if (auto p = off.child("position")) t.pos = {p.attribute("x").as_float(), p.attribute("y").as_float(), p.attribute("z").as_float()};
-        if (auto q = off.child("quaternion")) {
-            t.rot = {q.attribute("qx").as_float(), q.attribute("qy").as_float(), q.attribute("qz").as_float(), q.attribute("qw").as_float(1)};
-        } else if (auto r = off.child("rotation")) {
-            // yaw about y, pitch about x, roll about z, in that order
-            constexpr float kRad = 3.14159265f / 360.0f;  // half angle
-            const float y = r.attribute("yaw").as_float() * kRad, p = r.attribute("pitch").as_float() * kRad, z = r.attribute("roll").as_float() * kRad;
-            x4::Transform yaw{{0, 0, 0}, {0, std::sin(y), 0, std::cos(y)}}, pitch{{0, 0, 0}, {std::sin(p), 0, 0, std::cos(p)}},
-                roll{{0, 0, 0}, {0, 0, std::sin(z), std::cos(z)}};
-            t.rot = (yaw * pitch * roll).rot;
-        }
-        return t;
-    };
+    const auto place = x4::plan_place;
     for (int lod = std::clamp(wanted, 0, kMaxLod); lod <= kMaxLod; ++lod) {
         try {
             SceneWriter w;
@@ -904,6 +890,27 @@ json pads_request(const ModelContext& ctx) {
     return r;
 }
 
+// what a station plan's page needs of each module: where others dock, and a name for those no ware sells
+json snaps_request(const ModelContext& ctx, const json& params) {
+    json r = json::object();
+    const auto macros = params.value("macros", std::vector<std::string>());
+    if (macros.size() > 2000) throw x4::Error("too many modules at once");
+    for (auto& macro : macros) {
+        if (r.contains(macro)) continue;
+        auto& to = r[macro] = nullptr;
+        std::optional<x4::SnapModule> m;
+        try {
+            m = x4::load_snaps(*ctx.game, *ctx.index, macro);
+        } catch (const x4::Error&) {
+        }
+        if (!m) continue;
+        json points = json::array();
+        for (auto& p : m->points) points.push_back({{"name", p.name}, {"tags", p.tags}, {"at", p.at.pos}, {"turn", p.at.rot}});
+        to = {{"class", m->cls}, {"name", m->name.empty() ? "" : ctx.resolve_text(m->name)}, {"points", std::move(points)}};
+    }
+    return r;
+}
+
 // --- what flight and fire are worked out from (frontend/src/play.ts)
 
 void take_number(json& to, const std::string& key, const pugi::xml_attribute& a) {
@@ -1122,6 +1129,7 @@ json handle_model(const ModelContext& ctx, const std::string& method, const json
     if (method == "model.slots") return slots_request(ctx, params);
     if (method == "model.equipment") return equipment_request(ctx);
     if (method == "model.pads") return pads_request(ctx);
+    if (method == "model.snaps") return snaps_request(ctx, params);
     if (method == "model.play") return play_request(ctx, params);
     if (method == "model.search") return search_request(ctx, params);
     throw x4::Error("unknown method " + method);

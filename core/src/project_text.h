@@ -29,9 +29,10 @@ std::string escape_text(std::string_view text);
 
 // Writes `raw` (already escaped) in `lang` and, when English has no wording yet, in English; returns its "{page,id}".
 // `current` a reference to one of the project's own texts: that text changes instead of a new one.
+// `spoken`: a new text goes to the page of spoken ones.
 // `game` (with the project): a new text then takes no number the project uses in any other language.
 std::string write_project_text(EditedFiles& files, const DocumentSource& document, const std::string& project,
-                               const std::string& current, const std::string& raw, int lang, const GameFs* game = nullptr);
+                               const std::string& current, const std::string& raw, int lang, const GameFs* game = nullptr, bool spoken = false);
 
 // The same where something else names the text, too: `shared` gives the place a text of its own. That one keeps the old
 // one's wording in the project's other languages; `current` stays as it is.
@@ -41,6 +42,10 @@ std::string change_project_text(EditedFiles& files, const DocumentSource& docume
 // The page X4Kit writes the project's texts on, 0 when there is none yet: the one it made (named after the project, from
 // 900000 on), else the first only the project has. So a page the author adds by hand does not hide the texts of the other.
 std::uint32_t project_text_page(const DocumentSource& document, const std::string& project);
+
+// Texts the game may speak stand on a page of their own with voice="yes": on such a page an object's name without a recording
+// is silent, where the game would else say what kind of ship it is. Its number, whether it is there already or not
+std::uint32_t project_voice_page(const DocumentSource& document, const std::string& project);
 
 // Which texts the project names and how often: its XML files and patches, its Lua, and the notes of its menus and panels
 // (read from the disk; what is made of them does not count again). `game`: with the project. `without`: sources to leave

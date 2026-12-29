@@ -151,7 +151,7 @@
 .patch-taken { border-left: 2px solid var(--danger); background: var(--code-removed-line); }
 
 /* the equipment column takes width from the 3D view: the box grows in height for it */
-:root { --entity-model-height: 340px; --entity-model-height-equipping: min(600px, 72vh); }
+:root { --entity-model-height: 340px; --entity-model-height-equipping: min(600px, 72vh); --mounts-side-width: 400px; }
 .entity-model:has(.equipment), .entity-model-ship { height: var(--entity-model-height-equipping); }
 .entity-model { height: var(--entity-model-height); display: flex; border-radius: var(--radius-card); overflow: hidden; }
 
@@ -199,6 +199,12 @@
 .translations-lang { color: var(--text-dim); }
 .translations-missing { color: var(--warning); }
 
+/* the recordings of a spoken name (Recordings.tsx) */
+.recordings-row { display: grid; grid-template-columns: minmax(80px, auto) minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-8); }
+.recordings-state { color: var(--text-dim); }
+.recordings-new { color: var(--accent); }
+.recordings-new-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); margin-top: var(--space-8); }
+
 /* hearing a cluster's music (MusicPlayer.tsx) */
 .music-now { flex: 1 0 100%; display: flex; align-items: center; gap: var(--space-8); min-width: 0; color: var(--text-dim); }
 .music-now > span:first-child, .music-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
@@ -221,6 +227,10 @@
 /* a ship's places below its 3D view (Mounts.tsx), and a gun's range (RangeWidget.tsx) */
 :root { --mounts-height: 320px; --angle-field: 84px; }
 .mounts { padding-top: var(--space-12); }
+/* the large view of a ship keeps its places beside it, so that they can be set by numbers there, too */
+.entity-model-ship:has(> .view-large) ~ .mounts-side:has(.mounts) { position: fixed; top: 0; right: 0; bottom: 0; width: var(--mounts-side-width); z-index: var(--large-view-layer); overflow: auto; padding: 0 var(--space-12) var(--space-12); background: var(--pane); border-left: 1px solid var(--border); }
+.entity-model-ship:has(+ .mounts-side .mounts, ~ .mounts-side .mounts) > .view-large.view-large.view-large.view-large { right: var(--mounts-side-width); }
+.entity-model-ship:has(> .view-large) ~ .mounts-side .mounts-lists { grid-template-columns: 1fr; max-height: none; }
 .mounts-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-8); }
 .fold-title { display: flex; align-items: center; gap: var(--space-8); min-height: var(--height-field); cursor: pointer; }
 .fold-title > .form-note { margin: 0; }

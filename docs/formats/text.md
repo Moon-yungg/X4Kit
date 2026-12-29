@@ -107,3 +107,22 @@ the chosen language.
 - Mods' own text patches on real data.
 - The 30 dangling references of Egosoft's data, e.g. `{1026,3906}` -> `{1002,21008}`, come out as `=ReadText...=` by the code
   (`125e4a0`); not looked at in the game.
+
+## Spoken names
+
+What the ship's computer says when an object is chosen is no speech made while the game runs but recordings, one per text:
+`voice-l<language>/<page>/{normal,comm,comm_npc,comm_broadcast}/<id>.ogg` (Vorbis, mono, 44.1 kHz; Nova = `20101/10301`, 0.82 s, **offline**).
+
+- Which text (**code**, X4.exe 9.00, `U::Object::GetSpokenName` `6d5630`, `U::Station::GetSpokenName` `7fc060`): that of the object's own name,
+  when the name is a reference `{page,id}` and the page has `voice="yes"`; else that of its type. A name typed as plain words has none.
+- Which exist (9.00, German, **offline**): 426 texts of page 20101 (ships), 147 of 20102 (stations), 331 of 20201 (wares), letters, numbers.
+  A put-together name (`{20101,10301} {20111,1101}`) has no recording of its own but its pieces do.
+- How the page's recordings are found: by the sounds `<page>_normal` and `<page>_comm` of `libraries/sound_library.xml`. Those of the
+  pages of names both start at `voice\<page>\normal` (with a reverb), so the three other kinds of file are there but no sound names
+  them (**offline**). A page without these sounds stays silent, with a line in the log (`14e9030`, **code**; ANIMATIONS.md).
+- A mod's own (`x4::EntityStore::set_spoken`, `core/src/sound_file.cpp`): the text on a page of its own with `voice="yes"` ("<mod> (spoken)", id from 990000),
+  apart from the mod's other texts: on a voiced page a name without a recording is silent instead of falling back to its type's. The two
+  sounds of the page, copied from 20101's, and four `.ogg` a language in `subst/`. A name of the game keeps its text; its recording is replaced
+  in place. **Not tried in the game.**
+- The radio kinds are made to measure (28 English names of page 20101, **offline**): `comm` = 420 to 7800 Hz; `comm_npc` = rising from
+  450 Hz to 3 kHz, cut at 4.3 kHz; `comm_broadcast` = as `comm`, 6 dB more above 3.4 kHz; loudness (RMS) 0.13 / 0.125 / 0.102 / 0.122.

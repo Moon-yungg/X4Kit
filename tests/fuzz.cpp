@@ -40,6 +40,9 @@
 #include "x4/report.h"
 #include "x4/voice.h"
 #include "x4/xac.h"
+#include "x4/station.h"
+#include "x4/station_check.h"
+#include "x4/sound_file.h"
 #include "x4/xmf.h"
 #include "x4/scene.h"
 #include "x4/ship.h"
@@ -71,19 +74,19 @@ const Bytes* g_current = nullptr;
 const char* g_target = "";
 
 #ifdef _WIN32
-[[noreturn]] void died(unsigned long code) {
+[[noreturn]] void died(unsigned long code, const void* where = nullptr) {
     std::FILE* f = nullptr;
     if (fopen_s(&f, "x4kit-fuzz-crash.bin", "wb") == 0 && f) {
         if (g_current && !g_current->empty()) std::fwrite(g_current->data(), 1, g_current->size(), f);
         std::fclose(f);
     }
-    std::fprintf(stderr, "CRASH 0x%08lx in %s (%zu bytes): input saved to x4kit-fuzz-crash.bin\n",
-                 code, g_target, g_current ? g_current->size() : 0);
+    std::fprintf(stderr, "CRASH 0x%08lx at +0x%llx in %s (%zu bytes): input saved to x4kit-fuzz-crash.bin\n", code,  // (the place: link with /MAP)
+                 where ? static_cast<unsigned long long>(static_cast<const char*>(where) - reinterpret_cast<const char*>(GetModuleHandleW(nullptr))) : 0ull, g_target, g_current ? g_current->size() : 0);
     std::fflush(stderr);
     TerminateProcess(GetCurrentProcess(), 3);
     std::abort();
 }
-LONG WINAPI on_crash(EXCEPTION_POINTERS* e) { died(e->ExceptionRecord->ExceptionCode); }
+LONG WINAPI on_crash(EXCEPTION_POINTERS* e) { died(e->ExceptionRecord->ExceptionCode, e->ExceptionRecord->ExceptionAddress); }
 
 std::size_t peak_memory() {
     PROCESS_MEMORY_COUNTERS c{};
@@ -333,6 +336,8 @@ void game_seeds(std::vector<Target>& t, const x4::GameFs& fs, std::mt19937_64& r
     };
     sample(shapes, 40, [&](auto& vf) { target("jcs").seeds.push_back(fs.read(*vf.base)); });
     sample(xmf, 60, [&](auto& vf) { target("xmf").seeds.push_back(fs.read(*vf.base)); });
+    for (auto path : {"voice-l044/20101/normal/10301.ogg", "voice-l049/20101/comm_npc/10301.ogg"})
+        if (const auto* vf = fs.find(path); vf && vf->base) target("ogg").seeds.push_back(fs.read(*vf->base));
     sample(parts, 30, [&](auto& vf) { target("ani").seeds.push_back(fs.read(*vf.base)); });
     sample(motions, 40, [&](auto& vf) {
         auto b = fs.read(*vf.base);
@@ -426,6 +431,14 @@ int main(int argc, char** argv) {
         });
         x4::script_literals(as_text(b).substr(0, 20'000));
     }});
+    // a file of station plans somebody hands to the import
+    targets.push_back({"plans", {}, [](const Bytes& b) {
+        const auto d = x4::parse_xml(as_text(b), "fuzz");
+        for (auto p : d->document_element().children("plan")) {
+            x4::known_part_of_plan(*d, p.attribute("id").value(), [](std::string_view m) { return m.size() % 5 != 0; });
+            break;
+        }
+    }});
     targets.push_back({"patch", {}, [&](const Bytes& b) {
                            auto d = x4::parse_xml(as_text(b), "fuzz");
                            auto doc = x4::clone(*patch_base);
@@ -472,6 +485,7 @@ int main(int argc, char** argv) {
     targets.push_back({"xmf", {}, [](const Bytes& b) {
                            // what reads is written again byte for byte (x4kit-cli mesh --rewrite proves it on the game's files)
                            const auto f = x4::read_xmf(b);
+                           if (const std::array meshes{x4::xmf_mesh(f)}; !meshes[0].indices.empty()) x4::make_solid(meshes, std::array{x4::Transform{}});
                            if (f.data_end == b.size() && f.notes.empty() && x4::write_xmf(f) != b && x4::read_xmf(x4::write_xmf(f)).buffers.size() != f.buffers.size())
                                throw std::runtime_error("written again, it reads otherwise");
                        }});
@@ -485,6 +499,39 @@ int main(int argc, char** argv) {
                            for (auto& x : t) x4::ani_pose(x);
                            if (x4::write_ani(t) != b) throw std::runtime_error("written again, it differs");
                        }});
+    // a recording from anywhere: read, made into the game's four files, and those read again
+    const auto fuzz_recording = [](const Bytes& b) {
+        auto r = x4::read_recording(b);
+        if (r.samples.size() > 20000) r.samples.resize(20000);  // (longer ones only take longer)
+        try {
+            for (auto& f : x4::spoken_files(r)) x4::read_recording(f);
+        } catch (const x4::Error&) {  // (silence)
+        }
+    };
+    {
+        x4::Recording tone{8000, std::vector<float>(1600)};
+        for (std::size_t i = 0; i < tone.samples.size(); ++i) tone.samples[i] = 0.4f * std::sin(static_cast<float>(i) * 0.5f);
+        targets.push_back({"wav", {x4::write_wav(tone)}, fuzz_recording});
+        // each page's checksum is put right first: the reader drops a changed page otherwise, and its packets stay untried
+        targets.push_back({"ogg", {x4::write_ogg(tone)}, [fuzz_recording](const Bytes& b) {
+                               auto whole = b;
+                               for (std::size_t at = 0; at + 27 <= whole.size() && !std::memcmp(&whole[at], "OggS", 4);) {
+                                   std::size_t size = 27u + whole[at + 26];
+                                   if (at + size > whole.size()) break;
+                                   for (std::size_t i = 27, n = size; i < n; ++i) size += whole[at + i];
+                                   if (at + size > whole.size()) break;
+                                   std::fill_n(whole.begin() + static_cast<std::ptrdiff_t>(at + 22), 4, std::uint8_t{0});
+                                   std::uint32_t crc = 0;
+                                   for (std::size_t i = 0; i < size; ++i) {
+                                       crc ^= std::uint32_t{whole[at + i]} << 24;
+                                       for (int k = 0; k < 8; ++k) crc = crc & 0x80000000u ? (crc << 1) ^ 0x04c11db7u : crc << 1;
+                                   }
+                                   for (int k = 0; k < 4; ++k) whole[at + 22 + k] = static_cast<std::uint8_t>(crc >> (8 * k));
+                                   at += size;
+                               }
+                               fuzz_recording(whole);
+                           }});
+    }
     targets.push_back({"fbx", {}, [](const Bytes& b) { x4::read_scene(b, x4::SceneFormat::Fbx); }});
     // own floors (x4/walkmap.h): any corners in any order, stretched as a model file may stretch them
     targets.push_back({"walk", {}, [](const Bytes& b) {

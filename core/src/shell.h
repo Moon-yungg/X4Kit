@@ -52,6 +52,9 @@ const ShellPart* stood_for(const ShipTemplate& like, const ShipImportOptions& op
 void build_shell(pugi::xml_node component, const ShipTemplate& like, const ShipImportOptions& options, const std::string& name, const std::string& hull);
 // a small ship's component with a new hull but the template's cockpit
 void build_with_cockpit(pugi::xml_node component, const ShipTemplate& like, const ShipFit& fit, const std::string& name, const std::string& hull);
+// with the template's cockpit: the room round the seat and the way down its ladder, where the new hull must not be solid
+std::vector<Bounds> cockpit_room(const pugi::xml_node& component, const ShipTemplate& like, const ShipFit& fit);
+bool on_ladder(std::string_view tags);  // where people climb in: a point that belongs to the cockpit, not to the hull
 // the component the hull lies in, which others may take parts of ("referenceable"); returns its part to be filled
 pugi::xml_node hull_component(pugi::xml_node components, const std::string& name, const std::string& geometry);
 

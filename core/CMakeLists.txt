@@ -1,4 +1,5 @@
 add_library(x4_core STATIC
+    src/base64.cpp
     src/catalog.cpp
     src/uses.cpp
     src/walkmap.cpp
@@ -42,6 +43,8 @@ add_library(x4_core STATIC
     src/mission_rewards.cpp
     src/mission_words.cpp
     src/model.cpp
+    src/station.cpp
+    src/station_check.cpp
     src/project.cpp
     src/zip.cpp
     src/project_text.cpp
@@ -70,6 +73,7 @@ add_library(x4_core STATIC
     src/entities/masterdata.cpp
     src/film.cpp
     src/sound.cpp
+    src/sound_file.cpp
     src/voice.cpp
     src/gltf.cpp
     src/image.cpp
@@ -85,7 +89,7 @@ add_library(x4_core STATIC
     src/weapon_parts.cpp
 )
 target_include_directories(x4_core PUBLIC include PRIVATE src)
-target_link_libraries(x4_core PUBLIC pugixml PRIVATE meshoptimizer zlib ufbx jolt)
+target_link_libraries(x4_core PUBLIC pugixml PRIVATE meshoptimizer zlib ufbx jolt vorbis)
 target_include_directories(x4_core SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_party/bcdec)  # header-only
 # glTF's JSON; PNG/JPEG reading and BC encoding for imported models (header-only)
 target_include_directories(x4_core SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_party/json/single_include

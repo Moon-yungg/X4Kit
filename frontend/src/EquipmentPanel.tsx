@@ -13,11 +13,14 @@ const PICTURE = 160;
 
 const kindLabel = { engine: "Engine", weapon: "Weapon", turret: "Turret", shield: "Shield" } as const;
 
-export function EquipmentPanel({ data, choices, onChange }: {
+// `saved`: the choices go into the mod (a station plan), which has nothing of the game's to go back to
+export function EquipmentPanel({ data, choices, onChange, saved }: {
   data: Slots;
   choices: Choices;
   onChange: (choices: Choices) => void;
+  saved?: boolean;
 }) {
+  const count = (slots: Slot[]) => slots.reduce((n, s) => n + (s.count ?? 1), 0);
   const groups = useMemo(() => groupSlots(data), [data]);
   const labels = slotLabels(data.slots);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
@@ -47,14 +50,14 @@ export function EquipmentPanel({ data, choices, onChange }: {
       <div className="equipment-head">
         <Button disabled={!gaps} onClick={() => onChange(fillEmpty(groups, data.macro, choices))}>{t("Fill empty slots")}</Button>
         <Button disabled={!filled} onClick={() => onChange(setSlots(data.slots, "", choices))}>{t("Empty all")}</Button>
-        <Button icon={Glyph.Reset} disabled={!Object.keys(choices).length} onClick={() => onChange({})}>{t("As in the game")}</Button>
+        {!saved && <Button icon={Glyph.Reset} disabled={!Object.keys(choices).length} onClick={() => onChange({})}>{t("As in the game")}</Button>}
       </div>
-      <div className="equipment-note">{t("Only for this view: your mod does not change.")}</div>
+      {!saved && <div className="equipment-note">{t("Only for this view: your mod does not change.")}</div>}
       <div className="equipment-list">
         {groups.map((g) => (
           <div key={g.key} className="equipment-group" data-group={`${g.kind}-${g.size}`}>
             <div className="equipment-title">
-              <span>{title(g)}{g.slots.length > 1 && ` \u00D7 ${g.slots.length}`}</span>
+              <span>{title(g)}{count(g.slots) > 1 && ` \u00D7 ${count(g.slots)}`}</span>
               {g.slots.length > 1 && (
                 <IconButton
                   icon={open.has(g.key) ? Glyph.ChevronUp : Glyph.ChevronDown}
@@ -71,7 +74,7 @@ export function EquipmentPanel({ data, choices, onChange }: {
             {pick(g, g.slots)}
             {open.has(g.key) && byLabel(g.slots, labels).map((s) => (
               <div key={s.name} className="equipment-slot" data-slot={s.name}>
-                <div className="equipment-slot-name" title={s.name}>{labels.get(s.name)}</div>
+                <div className="equipment-slot-name" title={s.name}>{labels.get(s.name)}{(s.count ?? 1) > 1 && ` \u00D7 ${s.count}`}</div>
                 {pick(g, [s])}
               </div>
             ))}

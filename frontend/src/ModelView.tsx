@@ -10,6 +10,7 @@ import { FireMap } from "./FireMap";
 import type { Aim, FiringRange, Sight } from "./firingRange";
 import { gameLanguage, t } from "./i18n";
 import { useLargeView } from "./LargeView";
+import { useAwake } from "./useAwake";
 import { PlayPanel, type PlayValues } from "./PlayPanel";
 import { loadTextures, type Paint } from "./gameMaterials";
 import { boundsOf, hasLight, heldBy, ModelScene, readParts, startsHidden, type LightSetting, type Mark, type MeshData, type ShownPart, type Stand, type Turns } from "./modelScene";
@@ -80,7 +81,6 @@ const kNoGone: ReadonlySet<string> = new Set();
 const kNoFlights: readonly Flight[] = [];
 
 const kNoTurns: Turns = new Map();
-const kSleep = 30_000;  // ms out of sight until a view gives its graphics memory back
 const kLosses = 3;      // how often a view the graphics card dropped comes back by itself
 
 // Whoever holds an arrow key in a list of ships passes dozens of them: one model on its own is read at once, one that
@@ -146,22 +146,9 @@ export default function ModelView({ name, path, plan, generation = 0, inside = f
   // Only a view that is seen reads its model and holds a WebGL context, of which the browser keeps few. A tab behind
   // another has no size; some time after that its scene goes, and comes back where the camera stood
   const root = useRef<HTMLElement>(null);
-  const [awake, setAwake] = useState(false);
+  const [awake, setAwake] = useAwake(root);
   const stood = useRef<{ view: string; stand: Stand } | null>(null);
   const losses = useRef(0);
-  useEffect(() => {
-    let timer = 0;
-    const watch = new ResizeObserver(([e]) => {
-      clearTimeout(timer);
-      if (e.contentRect.width > 0) setAwake(true);
-      else timer = window.setTimeout(() => setAwake(false), kSleep);
-    });
-    watch.observe(root.current!);
-    return () => {
-      clearTimeout(timer);
-      watch.disconnect();
-    };
-  }, []);
 
   const unticked = useRef((p: ShownPart) => startsHidden(p));
   unticked.current = (p) => startsHidden(p) && !(effects && p.light && !p.hidden);

@@ -43,7 +43,7 @@ if (port > 0 && port < 65536) {
 
 let win = null, host = null, updates = null;
 let closing = false, asked = false;  // the page has agreed to close; it was asked and has not answered
-let cameraUntil = 0;
+let cameraUntil = 0, microphoneUntil = 0;
 let exitCode = 0, restart = false;
 const picks = [], films = new Map(), lent = new Map();
 
@@ -196,7 +196,7 @@ function onMessage(text) {
   const message = JSON.parse(text), { type, method = "", name } = message;
   if (type === "request") {
     if (method === "dialog.pickFolder" || method === "dialog.pickFile") void pick(message);
-    else if (method === "capture.allow") void answer(message, () => { cameraUntil = Date.now() + 5000; return true; });
+    else if (method === "capture.allow") void answer(message, () => { if (message.params?.microphone) microphoneUntil = Date.now() + 5000; else cameraUntil = Date.now() + 5000; return true; });
     else if (method === "files.icon") void answer(message, () => icon(message.params ?? {}).catch(() => null));
     else if (method.startsWith("update.")) void answer(message, () => updates.request(method, message.params ?? {}));
     else toHost(text);
@@ -214,10 +214,11 @@ function guard(ses) {
   // (whatever is not https has no business here: the network stays out)
   ses.webRequest.onBeforeRequest((d, done) => done({ cancel: !/^(https|blob|data|devtools|chrome-extension):/.test(d.url) }));
   // the camera only for a moment after its button was pressed, the microphone never; nothing is remembered
-  const camera = () => Date.now() < cameraUntil && !(port > 0 && !valueOf("--fake-camera"));
+  // each only for a moment after its own button was pressed
+  const given = (kind) => Date.now() < (kind === "video" ? cameraUntil : kind === "audio" ? microphoneUntil : 0) && !(port > 0 && !valueOf("--fake-camera"));
   ses.setPermissionRequestHandler((_, what, done, d) =>
-    done(ours(d.requestingUrl) && (what === "media" ? d.mediaTypes?.length === 1 && d.mediaTypes[0] === "video" && camera() : what === "fullscreen" || what === "clipboard-sanitized-write" || what === "pointerLock")));
-  ses.setPermissionCheckHandler((_, what, origin, d) => ours(origin.endsWith("/") ? origin : origin + "/") && (what === "media" ? d.mediaType === "video" : what === "fullscreen" || what === "clipboard-sanitized-write" || what === "pointerLock"));
+    done(ours(d.requestingUrl) && (what === "media" ? d.mediaTypes?.length === 1 && given(d.mediaTypes[0]) : what === "fullscreen" || what === "clipboard-sanitized-write" || what === "pointerLock")));
+  ses.setPermissionCheckHandler((_, what, origin, d) => ours(origin.endsWith("/") ? origin : origin + "/") && (what === "media" ? d.mediaType === "video" || d.mediaType === "audio" : what === "fullscreen" || what === "clipboard-sanitized-write" || what === "pointerLock"));
 }
 
 // right after the start, before anything could be edited

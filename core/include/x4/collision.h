@@ -27,6 +27,10 @@ std::vector<std::uint8_t> write_mesh_jcs(std::span<const float> positions, std::
 std::vector<std::vector<float>> convex_pieces(std::span<const float> positions, std::span<const std::uint32_t> indices, std::size_t max_pieces,
                                               const std::function<bool(const std::vector<float>&)>& closes = {});
 
+// What of a triangle mesh lies outside the boxes, cut along their faces, in groups that each lie on one side of every box:
+// the convex hull of a group reaches into none (room for a pilot in an own hull, docs/SHIPS.md)
+std::vector<Mesh> outside_boxes(const Mesh& mesh, std::span<const Bounds> boxes);
+
 // The layout changed with 9.00 (32-bit sizes, one more word in a mesh's tree), under the same names and without a mark: a
 // game that reads the other one crashes. Which one a file has: 800, 900, or 0 when it is neither
 int jcs_layout(std::span<const std::uint8_t> file);

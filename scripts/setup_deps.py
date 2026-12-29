@@ -28,6 +28,9 @@ SOURCES = [
     ("ufbx", "https://github.com/ufbx/ufbx.git", "v0.25.0", "29903ab594e6c569e41ec1bf683aff23a5356116"),
     # collision shapes: the game's *.jcs files are Jolt 5.0.0's own (docs/formats/jcs.md); MIT. Not a newer version:
     # the files' layout changed with 5.1
+    # the game's spoken lines are Ogg Vorbis: read and written by core/src/sound_file.cpp
+    ("libogg", "https://github.com/xiph/ogg.git", "v1.3.5", "e1774cd77f471443541596e09078e78fdc342e4f"),
+    ("libvorbis", "https://github.com/xiph/vorbis.git", "v1.3.7", "0657aee69dec8508a0011f47f3b69d7538e9d262"),
     ("jolt", "https://github.com/jrouwe/JoltPhysics.git", "v5.0.0", "f2d1175432f8225450dea252322ba2dbaa83a370"),
 ]
 

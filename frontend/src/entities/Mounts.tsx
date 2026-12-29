@@ -249,6 +249,7 @@ export function ShipView({ id, macro, group, value, game, onChange, play, motion
           return turnsOf(next ? [...rows, ...next] : [...gripped(name, to), ...padRows]);
         }} /></Suspense></div>
       {motions && <Motions {...motions} scene={moving.scene} error={moving.error} />}
+      <div className="mounts-side">
       {groups.length > 0 && (
         <div className="mounts">
           <FoldHead id="mounts" title={t("Places for equipment")} count={rows.length} changed={taken.length > 0 || rows.some(changed)} open={shownPlaces} onOpen={(to) => {
@@ -328,6 +329,7 @@ export function ShipView({ id, macro, group, value, game, onChange, play, motion
         </div>
       )}
       <Pads state={pads} scene={moving.scene} onAdd={() => (select(""), setAdding(null))} />
+      </div>
     </>
   );
 }

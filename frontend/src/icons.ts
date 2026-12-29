@@ -77,6 +77,8 @@ export const Glyph = {
   PersonEdit: 0xe92e,
   Unlink: 0xe773,
   Play: 0xf605,
+  Speaker: 0xeb42, // speaker_2_20_regular
+  Mic: 0xe7f9, // mic_20_regular
   Flag: 0xf40b,  // flag: the end of a quest (story view)
   Pause: 0xf5a1,
   Stop: 0xf75a,

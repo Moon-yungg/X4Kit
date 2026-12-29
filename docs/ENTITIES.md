@@ -363,6 +363,9 @@ game's elements whole and takes away what an edit left empty, so that no patch r
 Labels are marked `L("...")`; `npm run test` then asks for them in every language. `compare` names the fields that begin as columns of its table. A section with a `widget` gets a
 special editor from `frontend/src/entities/widgets.tsx` (price, recipes, relations ...), others plain fields.
 
+`Field::spoken`: a name the ship's computer says (formats/text.md, "Spoken names"). Its value may bring `voice`: new recordings by language, part of the draft like the
+words, so undo and saving hold for both; `frontend/src/entities/Recordings.tsx` makes any sound file or the microphone into a WAV, the core the game's files.
+
 Lookup kinds stand in `core/src/entities/lookups.cpp` (goods of baskets, sets of station modules and floating containers beside the kinds that name them): symbols, banners and colours of factions, films, voices, paint
 themes. Films have no library: `film_library` (`x4/film.h`) reads them from the scenes as the virtual file
 `x4kit/films.xml`. `quoted` marks a reference the file writes as a script text (`'ter_defence'`). `share` marks a weight in

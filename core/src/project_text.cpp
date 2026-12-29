@@ -151,7 +151,26 @@ std::uint32_t free_id(const GameFs& game, const std::string& project, std::uint3
     return id;
 }
 
+std::string voice_title(const std::string& project) { return project + " (spoken)"; }
+
+// a number derived from the project's id: stable, so that two mods of different ids do not meet
+std::uint32_t new_page(const DocumentSource& document, const std::string& project, std::uint32_t first, std::uint32_t count) {
+    std::uint32_t h = 2166136261u;  // FNV-1a
+    for (unsigned char c : project) h = (h ^ c) * 16777619u;
+    std::uint32_t page = first + h % count;
+    const auto english = document(TextDb::path_for(kEnglish), true);
+    while (english->document_element().find_child_by_attribute("page", "id", std::to_string(page).c_str())) ++page;
+    return page;
+}
+
 }  // namespace
+
+std::uint32_t project_voice_page(const DocumentSource& document, const std::string& project) {
+    const auto title = voice_title(project);
+    for (auto p : document(TextDb::path_for(kEnglish), true)->document_element().children("page"))
+        if (const auto id = p.attribute("id").as_uint(); id >= 990000 && title == p.attribute("title").value()) return id;
+    return new_page(document, project, 990000, 9000);
+}
 
 std::uint32_t project_text_page(const DocumentSource& document, const std::string& project) {
     const auto now = document(TextDb::path_for(kEnglish), true), before = document(TextDb::path_for(kEnglish), false);
@@ -160,7 +179,7 @@ std::uint32_t project_text_page(const DocumentSource& document, const std::strin
     std::uint32_t first = 0, ours = 0;
     for (auto p : now->document_element().children("page")) {
         const auto id = p.attribute("id").as_uint();
-        if (!id || game.contains(id)) continue;
+        if (!id || game.contains(id) || voice_title(project) == p.attribute("title").value()) continue;
         if (!first || id < first) first = id;
         if (id >= 900000 && project == p.attribute("title").value() && (!ours || id < ours)) ours = id;
     }
@@ -248,23 +267,15 @@ std::string change_project_text(EditedFiles& files, const DocumentSource& docume
 }
 
 std::string write_project_text(EditedFiles& files, const DocumentSource& document, const std::string& project,
-                               const std::string& current, const std::string& raw, int lang, const GameFs* game) {
-    // the project's own page: the one its earlier names are on, else a new number derived from its id (stable, so two
-    // mods of different ids do not meet)
+                               const std::string& current, const std::string& raw, int lang, const GameFs* game, bool spoken) {
+    // the project's own page: the one its earlier names are on, else a new number
     if (project.empty()) throw Error("no project is open");
-    std::uint32_t page = project_text_page(document, project);
+    const auto key = parse_text_ref(current);
+    const std::uint32_t voice = project_voice_page(document, project);
+    spoken |= key && key->page == voice;
+    std::uint32_t page = spoken ? voice : project_text_page(document, project);
     const bool made = !page;
-    if (made) {
-        std::uint32_t h = 2166136261u;  // FNV-1a
-        for (unsigned char c : project) h = (h ^ c) * 16777619u;
-        page = 900000 + h % 90000;
-        auto taken = [&](std::uint32_t p) {
-            auto doc = document(TextDb::path_for(kEnglish), true);
-            return static_cast<bool>(doc->document_element().find_child_by_attribute("page", "id", std::to_string(p).c_str()));
-        };
-        while (taken(page)) ++page;
-    }
-    auto key = parse_text_ref(current);
+    if (made) page = new_page(document, project, 900000, 90000);
     std::uint32_t id = 0;
     if (key && key->page == page) id = key->id;  // this name is the project's already: change its text
     std::vector<int> langs{lang};
@@ -284,7 +295,8 @@ std::string write_project_text(EditedFiles& files, const DocumentSource& documen
         if (!p) {
             p = root.append_child("page");
             p.append_attribute("id").set_value(page);
-            p.append_attribute("title").set_value(project.c_str());
+            p.append_attribute("title").set_value(spoken ? voice_title(project).c_str() : project.c_str());
+            if (spoken) p.append_attribute("voice").set_value("yes");
         }
         auto t = p.find_child_by_attribute("t", "id", std::to_string(id).c_str());
         // English keeps its own wording once it has one; the language the user works in gets the new text

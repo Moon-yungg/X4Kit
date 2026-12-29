@@ -47,6 +47,8 @@ const native: Record<string, { name: string; license: string }> = {
   meshoptimizer: { name: "meshoptimizer", license: "MIT" },
   stb: { name: "stb (stb_image, stb_dxt)", license: "MIT OR Unlicense" },
   ufbx: { name: "ufbx", license: "MIT OR Unlicense" },
+  libogg: { name: "libogg", license: "BSD-3-Clause" },
+  libvorbis: { name: "libvorbis", license: "BSD-3-Clause" },
   jolt: { name: "Jolt Physics", license: "MIT" },
 };
 export function nativeComponents(webview2: string | undefined, electron?: string): Component[] {

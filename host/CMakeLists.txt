@@ -42,6 +42,7 @@ add_library(x4_backend STATIC
     gametest.cpp
     blender.cpp
     models.cpp
+    stations.cpp
     missions.cpp
     scripts.cpp
     characters.cpp

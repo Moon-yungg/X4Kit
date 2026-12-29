@@ -91,6 +91,7 @@ h2 { font-size: var(--size); color: var(--text-dim); margin: 12px 0 6px; }
   --model-side-width: 280px;
   --model-mark: #ffc83d;
   --model-chosen: #4dc3ff;
+  --model-wrong: #ff5d52;
   --model-range: #4dc3ff;
   --model-arrival: #4dc3ff;
   --model-departure: #7ddc6a;

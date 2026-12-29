@@ -40,6 +40,8 @@ export class Grips {
   // the grip under the mouse: "move X", "turn Y" ...
   get over(): string | null { return this.move.axis ? `move ${this.move.axis}` : this.turn.axis ? `turn ${this.turn.axis}` : null; }
 
+  // the rings go by steps of so many degrees; 0: freely
+  steps(degrees: number) { this.turn.setRotationSnap(degrees ? (degrees * Math.PI) / 180 : null); }
   // still: it has no direction, only a place
   hold(object: Object3D | null, still = false) {
     this.object = object;
@@ -91,7 +93,10 @@ export class Grips {
     const r = this.dom.getBoundingClientRect();
     const at: Vector2Like = { x: ((e.clientX - r.left) / r.width) * 2 - 1, y: 1 - ((e.clientY - r.top) / r.height) * 2 };
     (this.move as unknown as { pointerHover(p: Vector2Like): void }).pointerHover(at);
-    this.turn.enabled = !this.move.axis && !this.still;
-    if (this.move.axis) this.turn.axis = null;
+    const past = e.ctrlKey || e.metaKey;  // (a click for one more goes through the grips)
+    this.move.enabled = !past;
+    if (past) this.move.axis = null;
+    this.turn.enabled = !past && !this.move.axis && !this.still;
+    if (past || this.move.axis) this.turn.axis = null;
   };
 }
