@@ -454,6 +454,95 @@ TEST(entity_ship_changes_its_hangar) {
     CHECK_EQ(room("ship_l"), std::string("12"));
 }
 
+// Terraforming, diplomacy and the rules of the game: rows four levels deep, a file that is one page, scripts a copy joins
+TEST(entity_world_rules) {
+    World w;
+    std::vector<x4::CatalogInput> in;
+    auto add = [&](const char* path, const std::string& text) {
+        const auto src = "src/r" + std::to_string(in.size());
+        w.put(src, text);
+        in.push_back({path, w.root / src});
+    };
+    add("libraries/terraforming.xml", "<terraforming><stats><stat id='oxygen' name='{20101,1}' default='1'><range end='3' state='0' r='1' g='2' b='3'/><range end='9' state='1' r='4' g='5' b='6'/></stat></stats>"
+                                      "<projectgroups><projectgroup id='water' name='{20101,1}'/></projectgroups><projects>"
+                                      "<project id='rain' group='water' name='{20101,1}' version='1'><effects><effect stat='oxygen' change='1'/></effects><resources price='100'><ware ware='ore' amount='2'/></resources></project>"
+                                      "<project id='rain_more' group='water' name='{20101,1}'/></projects></terraforming>");
+    add("libraries/diplomacy.xml", "<diplomacy><events><event id='a' name='{20101,1}'><options><option id='a_1' name='{20101,1}'><success weight='80'/></option></options></event>"
+                                   "<event id='b' name='{20101,1}'><options><option id='b_1' name='{20101,1}'><success weight='20'/></option></options></event></events>"
+                                   "<gifts><defaults negative='-5' positive='10'/></gifts></diplomacy>");
+    add("libraries/parameters.xml", "<parameters><missions limit='10' limitenabled='false'/><god><factor production='1.0'/></god></parameters>");
+    add("md/worlds.xml", "<mdscript name='Worlds'><cues><cue name='A'><actions><add_terraforming_project cluster='$C' id=\"'rain'\"><predecessors><predecessor id=\"'rain_more'\"/></predecessors></add_terraforming_project>"
+                         "<add_terraforming_project cluster='$C' id=\"'rain_more'\"/><append_to_list name='$L' exact=\"'rain'\"/></actions></cue></cues></mdscript>");
+    x4::write_catalog(w.root / "02.cat", in);
+    w.reload();
+    auto now = [&](const char* k, const char* id, const char* field) { return w.store().read(kind(k), id, 44)->values[field].text; };
+
+    // an answer of the second event; what stands in the first stays
+    w.save(w.store().edit(kind("diplomacyoption"), "b_1", {{"weight", val("35")}}, 44));
+    CHECK_EQ(now("diplomacyoption", "a_1", "weight") + " " + now("diplomacyoption", "b_1", "weight"), std::string("80 35"));
+
+    CHECK_EQ(w.store().list(kind("diplomacyoption"), 44)[1].group, std::string("b"));  // (headed by its event)
+
+    // two pages of settings: listed, told, back again, never taken out
+    CHECK_EQ(w.store().list(kind("gamerules"), 44).size(), std::size_t(1));
+    w.save(w.store().edit(kind("gamerules"), "parameters", {{"mission_limit", val("3")}, {"mission_limit_on", val("true")}, {"production", val("1.5")}}, 44));
+    CHECK_EQ(now("gamerules", "parameters", "mission_limit") + now("gamerules", "parameters", "mission_limit_on") + now("gamerules", "parameters", "production"), std::string("3true1.5"));
+    CHECK_THROWS(w.store().edit(kind("gamerules"), "parameters", {{"mission_limit", val("3.5")}}, 44));
+    CHECK_THROWS(w.store().remove(kind("gamerules"), "parameters"));
+    CHECK_THROWS(w.store().duplicate(kind("gamerules"), "parameters", "second", "Second", 44));
+    w.save(w.store().edit(kind("diplomacyrules"), "diplomacy", {{"gift_negative", val("-20")}}, 44));
+    CHECK_EQ(w.store().project_changes(44).size(), std::size_t(5));
+    // (back as the page does it: each field gets the game's value)
+    auto back = [&](const char* k, const char* id) {
+        std::vector<x4::EntityChange> changes;
+        for (auto& [key, v] : w.store().read(kind(k), id, 44)->game_values)
+            if (!x4::find_field(kind(k), key)->readonly) changes.push_back({key, v});
+        w.save(w.store().edit(kind(k), id, changes, 44));
+    };
+    back("gamerules", "parameters");
+    CHECK_EQ(now("gamerules", "parameters", "mission_limit") + now("diplomacyrules", "diplomacy", "gift_negative"), std::string("10-20"));
+    back("diplomacyrules", "diplomacy");
+    CHECK(!w.store().list(kind("diplomacyrules"), 44)[0].modified);  // the changed answer is not its business
+    back("diplomacyoption", "b_1");
+    CHECK(w.store().project_changes(44).empty());
+
+    // a copied project is offered where the original is, and only that one; and goes without a trace
+    w.save(w.store().duplicate(kind("terraforming"), "rain", "rain_own", "Own rain", 44));
+    auto script = [&] {
+        std::string out;
+        for (auto& n : w.store().document("md/worlds.xml")->select_nodes("//actions/*")) out += std::string(n.node().name()).substr(0, 3) + n.node().attribute(n.node().attribute("id") ? "id" : "exact").value();
+        return out;
+    };
+    CHECK_EQ(script(), std::string("add'rain'add'rain_own'add'rain_more'app'rain'app'rain_own'"));
+    CHECK_EQ(w.store().project_changes(44).size(), std::size_t(1));  // (the script goes with it)
+    w.save(w.store().remove(kind("terraforming"), "rain_own"));
+    CHECK_EQ(script(), std::string("add'rain'add'rain_more'app'rain'"));
+    CHECK(w.store().project_changes(44).empty());
+}
+
+// A point added to a curve comes to stand between its neighbours: the game reads them in order
+TEST(entity_curve_points_in_order) {
+    World w;
+    std::vector<x4::CatalogInput> in;
+    auto add = [&](const char* path, const std::string& text) {
+        const auto src = "src/v" + std::to_string(in.size());
+        w.put(src, text);
+        in.push_back({path, w.root / src});
+    };
+    add("libraries/wares.xml", "<wares><ware id='ship_l' name='{20101,1}' transport='ship'><component ref='ship_l_macro'/></ware></wares>");
+    add("index/macros.xml", "<index><entry name='ship_l_macro' value='assets\\macros\\ship_l_macro'/></index>");
+    add("assets/macros/ship_l_macro.xml", "<macros><macro name='ship_l_macro' class='ship_m'><properties><hull max='1'/><steeringcurve><point position='1.01' value='1'/>"
+                                          "<point position='2.7' value='0.2'/></steeringcurve></properties></macro></macros>");
+    x4::write_catalog(w.root / "02.cat", in);
+    w.reload();
+    x4::EntityValue curve;
+    for (auto [at, v] : {std::pair("1.01", "1"), std::pair("2.7", "0.2"), std::pair("1.6", "0.8")}) curve.rows.push_back({{"position", val(at)}, {"value", val(v)}});
+    w.save(w.store().edit(kind("ship"), "ship_l", {{"steering", curve}}, 44));
+    std::string got;
+    for (auto& r : w.store().read(kind("ship"), "ship_l", 44)->values["steering"].rows) got += r.at("position").text + "=" + r.at("value").text + " ";
+    CHECK_EQ(got, std::string("1.01=1 1.6=0.8 2.7=0.2 "));
+}
+
 // Variants share the cargo hold, too, and it has two fields: it goes back to the game's only when both are the game's again
 TEST(entity_ship_changes_its_cargo_hold) {
     World w;

@@ -3,6 +3,16 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.36]
+
+- **Terraforming** (Universe): all 107 projects with price, wares, drones, duration, conditions, effects and side effects, and the values of the worlds with their steps. A copy of a project is offered wherever the original is. A savegame takes a changed project only when its version is raised.
+- **Diplomacy** (the area is now called "Factions and diplomacy"): actions, events and their answers, gifts, and the rules behind them: costs, duration, chance, risk, how much dearer it gets with influence.
+- **Rules of the game** (Basic data): the values that hold everywhere and are asked for most, on one page: loot, mining, workforce, building, recycling, highways, scans, the equipment of other ships, and combat the player does not see.
+- **Ships:** turning at speed, software, prestige.
+- **Weapons and missiles:** shots that go through, bounce off, stick or repair, recoil; missiles that follow their target, fly as a swarm, spread over several targets or can be targeted.
+- **Engines:** braking and strafing at speed.
+- None of this is tried in the running game yet.
+
 ## [0.9.35]
 
 - **Cargo capacity of ships:** a ship's page has it under "Hull and crew", with the kinds of wares it can load. If other ships have the same hold, the changed one gets its own; ships that already fly in a savegame then keep the old one. Not tried in the running game yet.

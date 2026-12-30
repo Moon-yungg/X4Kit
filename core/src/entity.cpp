@@ -41,7 +41,7 @@ namespace x4 {
 const std::vector<EntityKind>& entity_kinds() {
     static const std::vector<EntityKind> kinds = [] {
         std::vector<EntityKind> all;
-        for (auto* add : {add_economy_kinds, add_ship_kinds, add_station_kinds, add_job_kinds, add_faction_kinds, add_universe_kinds, add_gamestart_kinds, add_masterdata_kinds, add_lookup_kinds, add_interface_kinds}) add(all);
+        for (auto* add : {add_economy_kinds, add_ship_kinds, add_station_kinds, add_job_kinds, add_faction_kinds, add_universe_kinds, add_gamestart_kinds, add_masterdata_kinds, add_world_rule_kinds, add_lookup_kinds, add_interface_kinds}) add(all);
         for (auto& k : all)
             for (auto& s : k.sections) add_help(k.id, "*", s.fields);
         return all;
@@ -701,7 +701,7 @@ std::optional<std::string> get_path(const pugi::xml_node& element, std::string_v
         if (s.text) return direct_text(n);
         if (s.angles) return angles_text(rotation_of(n.child("quaternion")));
         if (s.named) return n.name();
-        n = child(n, s);
+        n = s.name == ".." ? n.parent() : child(n, s);  // (only read: what a row stands in is not its to change)
     }
     return n ? std::optional<std::string>(direct_text(n)) : std::nullopt;
 }
@@ -860,7 +860,7 @@ static std::vector<pugi::xml_node> rows_of_kind(const pugi::xml_document& doc, c
 pugi::xml_node EntityStore::find_row(const pugi::xml_document& doc, const EntityKind& kind, std::string_view id) const {
     if (kind.rows.ends_with("*")) {
         for (auto r : rows_of_kind(doc, kind))
-            if (id == r.attribute(kind.id_attribute.c_str()).value()) return r;
+            if (id == row_id(kind, r)) return r;
         return {};
     }
     auto slash = kind.rows.rfind('/');
@@ -870,7 +870,7 @@ pugi::xml_node EntityStore::find_row(const pugi::xml_document& doc, const Entity
     // names compare without case where the game does (zones and sectors in god.xml, jobs.xml)
     const std::string want = lower_ascii(kind.alias(id));
     for (auto r : parent.children(kind.rows.substr(slash + 1).c_str()))
-        if (lower_ascii(r.attribute(kind.id_attribute.c_str()).value()) == want) return r;
+        if (lower_ascii(row_id(kind, r)) == want) return r;
     return {};
 }
 
@@ -921,7 +921,7 @@ std::vector<std::string> EntityStore::patch_lines(const EntityKind& kind, std::s
         bool hit = false;
         // an add of the row itself
         for (auto c : op.children())
-            hit = hit || ((row_name == "*" || row_name == c.name()) && std::string_view(c.attribute(kind.id_attribute.c_str()).value()) == id);
+            hit = hit || ((row_name == "*" || row_name == c.name()) && std::string_view(row_id(kind, c)) == id);
         for (auto& [doc, row] : rows) {
             if (hit) break;
             try {
@@ -1198,7 +1198,7 @@ std::string EntityStore::name_of(const EntityKind& kind, const pugi::xml_node& r
             if (d) name = readable(get_path(d, k->name).value_or(""), lang);
         }
     }
-    return name.empty() ? std::string(row.attribute(kind.id_attribute.c_str()).value()) : name;
+    return name.empty() ? std::string(row_id(kind, row)) : name;
 }
 
 // A number or one of several words as the game takes it: files of mods have "0.75 ", and jobs.xml "class.ship_m" beside "ship_m"
@@ -1274,6 +1274,21 @@ bool same_element(const pugi::xml_node& a, const pugi::xml_node& b) {
     return a == b || xml_equal(a, b);
 }
 
+// Rows within a row are not its own: an event holds its answers, a page of settings what other kinds show of its file
+bool same_row(const EntityKind& kind, const pugi::xml_node& a, const pugi::xml_node& b) {
+    if (!kind.holds_others || !a || !b || same_element(a, b)) return same_element(a, b);
+    auto own = [&](const pugi::xml_node& row, pugi::xml_document& out) {
+        auto copy = out.append_copy(row);
+        const std::string above = (kind.only.empty() ? kind.rows : "/" + std::string(row.name())) + "/";
+        for (auto& k : entity_kinds())
+            if (k.file == kind.file && k.rows.starts_with(above))
+                for (auto& n : copy.select_nodes(k.rows.substr(above.size()).c_str())) n.node().parent().remove_child(n.node());
+    };
+    pugi::xml_document x, y;
+    own(a, x), own(b, y);
+    return xml_equal(x.document_element(), y.document_element());
+}
+
 }  // namespace
 
 std::vector<EntitySummary> EntityStore::list(const EntityKind& kind, int lang) const {
@@ -1293,9 +1308,9 @@ std::vector<EntitySummary> EntityStore::list(const EntityKind& kind, int lang) c
     std::map<std::string_view, pugi::xml_node> base_rows;
     if (project)
         for (auto r : rows_of_kind(*base, kind))
-            base_rows.emplace(r.attribute(kind.id_attribute.c_str()).value(), r);
+            base_rows.emplace(row_id(kind, r), r);
     for (auto row : rows_of_kind(*doc, kind)) {
-        std::string id = row.attribute(kind.id_attribute.c_str()).value();
+        std::string id = row_id(kind, row);
         if (id.empty() || (kind.accept && !kind.accept(row))) continue;
         EntitySummary s;
         s.id = id;
@@ -1328,7 +1343,7 @@ std::vector<EntitySummary> EntityStore::list(const EntityKind& kind, int lang) c
         if (project) {
             auto it = base_rows.find(id);
             s.added = it == base_rows.end();
-            s.modified = !s.added && !same_element(row, it->second);
+            s.modified = !s.added && !same_row(kind, row, it->second);
         }
         out.push_back(std::move(s));
     }
@@ -1416,7 +1431,7 @@ std::optional<EntityData> EntityStore::read(const EntityKind& kind, std::string_
                 if (f.part == 5) hangars.try_emplace(f.hangar, hangar_of(macro, f.hangar, true), base_macro ? hangar_of(base_macro, f.hangar, false) : Hangar());
     for (auto& [size, h] : hangars) d.summary.modified |= base_row && base_macro && !same_element(h.first.macro, h.second.macro);
     if (motion && base_motion && base_row && !same_element(motion->document_element(), base_motion->document_element())) d.summary.modified = true;
-    d.summary.modified |= base_row && (!same_element(row, base_row) || !same_element(macro, base_macro) || !same_element(component, base_component) || !same_element(shot, base_shot));
+    d.summary.modified |= base_row && (!same_row(kind, row, base_row) || !same_element(macro, base_macro) || !same_element(component, base_component) || !same_element(shot, base_shot));
 
     for (auto& s : kind.sections)
         for (auto& f : s.fields) {
@@ -1468,7 +1483,7 @@ std::vector<EntitySummary> EntityStore::same_shot(const EntityKind& kind, std::s
         if (!is_missile(macro_element(*shot_doc, mine))) return out;  // (shot_to_edit)
     }
     for (auto row : rows_of_kind(*doc, kind)) {
-        const std::string other = row.attribute(kind.id_attribute.c_str()).value();
+        const std::string other = row_id(kind, row);
         if (other.empty() || other == id || (kind.accept && !kind.accept(row)) || shot_of(row, nullptr) != mine) continue;
         EntitySummary s;
         s.id = other;
@@ -1489,7 +1504,7 @@ EntityTable EntityStore::table(const EntityKind& kind, const std::vector<std::st
     auto rows_of = [&](const pugi::xml_document& d) {
         std::map<std::string_view, pugi::xml_node> rows;
         for (auto r : rows_of_kind(d, kind))
-            rows.emplace(r.attribute(kind.id_attribute.c_str()).value(), r);
+            rows.emplace(row_id(kind, r), r);
         return rows;
     };
     const auto doc = document(kind.file), base_doc = document(kind.file, false);
@@ -2095,7 +2110,7 @@ bool EntityStore::hangar_in_use(std::string_view name, std::string_view but_for_
 }
 
 // A savegame names the macro of each ship's hold, so a hold of its own reaches only ships built afterwards. Changed where it is, it
-// reaches all of them, and that is right as long as no other ship has it (214 of the game's 230)
+// reaches all of them, and that is right as long as no other ship has it (215 of the game's 230)
 bool EntityStore::hold_shared(const EditedFiles& files, std::string_view name, std::string_view but_for_ship) const {
     const auto hold = lower_ascii(name), ship = lower_ascii(but_for_ship);
     auto has = [&](const pugi::xml_document& doc) {
@@ -3003,7 +3018,7 @@ static void check_cell(const EntityStore& store, const EditedFiles& files, const
     if (it == files.end() || !it->second) return;
     auto row = [&](const pugi::xml_document& doc) {
         const auto all = rows_of_kind(doc, kind);
-        const auto it = std::find_if(all.begin(), all.end(), [&](auto& r) { return id == r.attribute(kind.id_attribute.c_str()).value(); });
+        const auto it = std::find_if(all.begin(), all.end(), [&](auto& r) { return id == row_id(kind, r); });
         return it == all.end() ? pugi::xml_node() : *it;
     };
     const auto here = row(*it->second), there = row(*store.document(kind.file));
@@ -3543,9 +3558,9 @@ std::vector<EntitySummary> EntityStore::removed(const EntityKind& kind, int lang
     if (game_ == base_ || kind.lookup) return out;
     std::set<std::string, std::less<>> there;
     const auto now = document(kind.file), base = document(kind.file, false);
-    for (auto row : rows_of_kind(*now, kind)) there.insert(row.attribute(kind.id_attribute.c_str()).value());
+    for (auto row : rows_of_kind(*now, kind)) there.insert(row_id(kind, row));
     for (auto row : rows_of_kind(*base, kind)) {
-        const std::string id = row.attribute(kind.id_attribute.c_str()).value();
+        const std::string id = row_id(kind, row);
         if (id.empty() || (kind.accept && !kind.accept(row)) || !there.insert(id).second) continue;
         EntitySummary s;
         s.id = id;
@@ -3588,7 +3603,7 @@ EditedFiles EntityStore::put_back(const EntityKind& kind, std::string_view id) c
     // at its old place: behind the nearest neighbour before it that is still there
     for (auto n = old.previous_sibling(); n; n = n.previous_sibling()) {
         if (n.type() != pugi::node_element) continue;
-        if (auto here = find_row(doc, kind, n.attribute(kind.id_attribute.c_str()).value())) {
+        if (auto here = find_row(doc, kind, row_id(kind, n))) {
             here.parent().insert_copy_after(old, here);
             with_it();
             return files;
@@ -3619,6 +3634,7 @@ EditedFiles EntityStore::create(const EntityKind& kind, std::string_view new_id,
 }
 
 EditedFiles EntityStore::remove(const EntityKind& kind, std::string_view id) const {
+    if (!kind.only.empty()) throw Error(kind.id + " is not taken out: its values are");
     // places and gates hang together with other files
     if (kind.id == "gate") return remove_gate(*this, id);
     if (kind.id == "cluster" || kind.id == "sector") return remove_place(*this, id);
@@ -3746,7 +3762,7 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
         for (auto row : doc->select_node(kind.rows.substr(0, slash).c_str()).node().children(kind.rows.substr(slash + 1).c_str())) {
             if (kind.accept && !kind.accept(row)) continue;
             auto path = macro_path(kind, row, nullptr);
-            if (!path.empty()) macro_owners[path].emplace_back(&kind, row.attribute(kind.id_attribute.c_str()).value());
+            if (!path.empty()) macro_owners[path].emplace_back(&kind, row_id(kind, row));
         }
     }
     // entities of a list by name, each once: a row often names a race and its faction alike ("Boron")
@@ -4090,12 +4106,12 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
             if (known) continue;
         }
         for (auto& kind : entity_kinds()) {  // (and so are the scripts it joined)
-            if (!kind.leave_scripts || !(path.starts_with("md/") || path.find("/md/") != path.npos) || own_file(path)) continue;
+            if (!kind.leave_scripts || !game_->find(kind.file) || !(path.starts_with("md/") || path.find("/md/") != path.npos) || own_file(path)) continue;
             pugi::xml_document rest;
             rest.reset(*document(path));
             auto now = document(kind.file), before = document(kind.file, false);
             for (auto n : rows_of_kind(*now, kind))
-                if (const std::string id = n.attribute(kind.id_attribute.c_str()).value(); !find_row(*before, kind, id))
+                if (const std::string id = row_id(kind, n); !find_row(*before, kind, id))
                     kind.leave_scripts(rest, *document(path, false), id);
             only_companions |= xml_equal(rest.document_element(), document(path, false)->document_element());
         }
@@ -4133,12 +4149,12 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
             auto rows = [&](const pugi::xml_document& d) {
                 std::map<std::string, pugi::xml_node> r;
                 for (auto n : rows_of_kind(d, kind))
-                    if (!kind.accept || kind.accept(n)) r.emplace(n.attribute(kind.id_attribute.c_str()).value(), n);
+                    if (!kind.accept || kind.accept(n)) r.emplace(row_id(kind, n), n);
                 return r;
             };
             auto a = rows(*before), b = rows(*now);
             for (auto& [id, n] : b)
-                if (auto it = a.find(id); it == a.end() || !same_element(n, it->second)) entity_changes(kind, id, path, 0);
+                if (auto it = a.find(id); it == a.end() || !same_row(kind, n, it->second)) entity_changes(kind, id, path, 0);
             for (auto& [id, n] : a)
                 if (!b.contains(id)) entity_changes(kind, id, path, 0);
         }

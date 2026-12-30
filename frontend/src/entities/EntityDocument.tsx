@@ -31,7 +31,7 @@ import { PlainFields, RowsWidget, widgets } from "./widgets";
 import { ShipView } from "./Mounts";
 import { PaintPreview } from "./paint";
 import { rangeOf } from "./RangeWidget";
-import { shotFieldShown } from "./ShotWidget";
+import { sameSort, shotFieldShown } from "./ShotWidget";
 import { Cards } from "./Cards";
 import { UsedBy } from "./uses";
 
@@ -296,7 +296,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
         <ToolbarSpacer />
         {!kind?.noCopy && <Button icon={Glyph.Duplicate} variant="quiet" disabled={dirty || working} onClick={() => setDialog("duplicate")}>{t("Duplicate")}</Button>}
         {!added && changed && <Button icon={Glyph.Reset} variant="quiet" disabled={dirty || working} onClick={() => void remove()}>{t("Reset to game")}</Button>}
-        {(added || !fixedPlaces.has(kindId)) && (
+        {(added || !fixedPlaces.has(kindId)) && !kind.only && (
           <Button icon={Glyph.Delete} variant="quiet" disabled={dirty || working} onClick={() => void (added ? remove() : takeOut())}>{added ? t("Remove from mod") : t("Remove from the game")}</Button>
         )}
         {!added && kindId === "cluster" && <Button icon={Glyph.Delete} variant="quiet" disabled={dirty || working} onClick={() => setDialog("remove")}>{t("Delete cluster")}</Button>}
@@ -361,7 +361,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
             const fields = s.fields.filter((f) => s.widget === "shot" ? shotFieldShown(f.key, value, (k) => entity.game[k]) || f.key in draft.changes : (!f.ifThere || value(f.key).text !== "" || f.key in draft.changes) && (own || f.type === "rows" || !s.widget || ["price", "place", "colour", "factionlook", "paintpattern"].includes(s.widget) || value(f.key).text !== "" || (entity.game[f.key]?.text ?? "") !== ""));
             if (!fields.length) return null;
             // values its file does not name are left out so that the card stays short: each can be added
-            const more = s.widget === "stats" ? s.fields.filter((f) => !f.ifThere && !f.readonly && !fields.includes(f) && !wanted.includes(f.key)) : [];
+            const more = s.widget === "stats" || s.widget === "shot" ? s.fields.filter((f) => !f.ifThere && !f.readonly && !fields.includes(f) && !wanted.includes(f.key) && (s.widget === "stats" || sameSort(f.key, fields.map((x) => x.key)))) : [];
             fields.push(...s.fields.filter((f) => wanted.includes(f.key) && !fields.includes(f)));
             fields.sort((a, b) => s.fields.indexOf(a) - s.fields.indexOf(b));
             // the planets a sector's workers come from are those of its cluster

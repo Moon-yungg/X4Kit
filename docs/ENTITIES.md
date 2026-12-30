@@ -100,7 +100,7 @@ the extra damage to shields and hull. Writing a value of the other sort is refus
 - A copy (Duplicate) gets a bullet of its own with the first such change, `bullet_<its macro>.xml`, with an entry in
   `index/macros.xml`. Removing the copy takes it out. A missile stays shared: it is a ware that the launcher is loaded with.
 
-Not covered: impact and muzzle effects, ricochet, disruption, self-destruction, damage multipliers.
+Not covered: impact and muzzle effects, how strongly a ricochet springs back (`restitution`), disruption, self-destruction, damage multipliers.
 
 ## Hangars: how many ships fit inside
 
@@ -115,7 +115,7 @@ one. How the game uses it: formats/docking.md.
 - A ship without one gets it with a number: the macro as above (`assets/props/surfaceelements/macros/`), a place
   `con_x4kithangar_<ship>_s` in the component, the connection in the ship's macro. Empty takes such a one out again.
 - The cargo hold goes the same way (`Field::hangar` = `cargo_hold`): the ship's macro of class `storage`, `cargo/@max` and `cargo/@tags`. In 9.00 with all
-  DLCs no ship has more than one and 16 of 230 are shared by variants (**data**). One that no other ship has is changed where it is; a shared one becomes
+  DLCs no ship has more than one and 15 of 230 are shared, by the builders of several races for one (**data**); an imported ship shares its template's. One that no other ship has is changed where it is; a shared one becomes
   `shipstorage_<ship>_hold_macro.xml`, and the game's comes back once both fields are the game's again. The reason: a savegame writes the hold as a component
   with the name of its macro (**data**), so a hold of its own can only reach ships built afterwards. A ship without one (drones, some Xenon and Kha'ak) shows no
   field and gets none.
@@ -296,6 +296,24 @@ Not covered: cutscene, intro, loading screen, timeline, encyclopedia, budget par
 scenario scores, hidden regions. All of it survives an edit. The facts in the menu are text: they do not follow the ship,
 money or place. Not tried in the running game.
 
+## Terraforming, diplomacy, rules of the game
+
+`core/src/entities/world_rules.cpp`. Meanings are those of the schemas and the use in the data (**data**); nothing here is tried in the running game.
+
+- **Terraforming projects** (`libraries/terraforming.xml`, 107). Which world offers one is not in that file: `md/terraforming.xml` and the DLCs' scripts
+  add it (`<add_terraforming_project id="'x'">`, `<add_terraforming_event>`, lists they draw from). A copy joins right behind its original in all of
+  them (`EntityKind::join_scripts`) and leaves again when it is removed. A project named only as somebody's predecessor is not added there.
+  `version`: by the schema a savegame that knows the project takes a change only when it is raised; the form says so, X4Kit does not raise it by itself.
+- **Values of worlds** (15): name, usual value, text and colour of each step. Steps are neither added nor taken out: conditions count them.
+- **Diplomacy** (`libraries/diplomacy.xml`): actions (22), events (16), their answers (42, a kind of their own under the event's name), gifts (11), and one
+  page for the rest. None is copied: what an action or answer does stands in `md/diplomacy.xml`, by its id.
+- **Rules of the game** (`libraries/parameters.xml`): 57 of about 2,600 values, picked by hand. The others are cameras, looks, controls, docking distances.
+- `EntityKind::only` makes a file one page: its root is the row, the id is made up. `holds_others`: rows of other kinds stand within its own, and a
+  change to them is not counted as one of its own (an event and its answers, the diplomacy page and all others).
+
+Not covered: terraforming per world (starting values, which projects), `text` conditions and side effects that change a value, ranks of ships in diplomacy
+(`ship/bonuses/curves`), the experience table of agents.
+
 ## Jobs and stations of a mod: which sectors
 
 `location/@matchextension` is on when a job (`jobs.xml`) or a start station (`god.xml`) does not say it. By the schemas the entry then uses only places
@@ -403,12 +421,11 @@ modifications, paints, ship selections, crews, roles, posts, kinds of rooms and 
 of its topic; the area `basics` holds only what belongs to none. `rows` may end in `/*/*` where the file names its rows
 after what they do (`equipmentmods.xml`); a list may end in `/*` and have the row's own name as a column, `name()` (the extra
 effects of a modification, `bonus/*`). A choice with a `group` is offered only for entities of that group (`group_of`): the game's
-file has every extra effect under one of weapon, engine, shield and ship only. Not covered: `diplomacy.xml`,
-`terraforming.xml`, `experiences.xml`, `parameters.xml`.
+file has every extra effect under one of weapon, engine, shield and ship only. Not covered: `experiences.xml`.
 
 Left out on purpose, after going through `entity --coverage` (2026-12, 9.00): effects, sounds and icons of single parts,
 short names and names of factories, `dismantlefactor`, the ware a module is researched with, licences only one threshold of a ware's use names,
-the prestige and threat score a handful of ships have, several drawn wares in one entry of a loot content (22 entries),
+the threat score a handful of ships have, several drawn wares in one entry of a loot content (22 entries),
 known objects and entries of the encyclopedia in a game start, moons, and everything only a schema knows. They stay as they are when the entity is saved.
 
 ## Versions of the game

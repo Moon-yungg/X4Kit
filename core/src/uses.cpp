@@ -189,7 +189,7 @@ std::shared_ptr<const EntityStore::FileUses> EntityStore::read_uses(const std::s
             for (auto& k : entity_kinds()) {
                 if (k.lookup != lookup || k.file != path || k.id == "blueprint") continue;  // (nearly any ware is one)
                 for (auto& n : doc->select_nodes(k.rows.c_str())) {
-                    const std::string id = n.node().attribute(k.id_attribute.c_str()).value();
+                    const std::string id = row_id(k, n.node());
                     if (id.empty() || row_of.contains(n.node()) || (k.accept && !k.accept(n.node()))) continue;
                     row_of.emplace(n.node(), static_cast<std::uint32_t>(out->rows.size()));
                     out->rows.push_back({&k, id});

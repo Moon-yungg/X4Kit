@@ -108,6 +108,10 @@ Field whole_shot(const char* key, const char* label, const char* path, const cha
     return f;
 }
 
+Field shot_yes(const char* key, const char* label, const char* path, const char* help = "") {
+    return {.key = key, .label = label, .type = FieldType::Bool, .path = std::string("properties/") + path, .part = 3, .help = help, .fallback = "false"};
+}
+
 // how far a gun goes to each side of straight ahead, and up and down: in the component, so for every weapon with that model
 Field limit(const char* key, const char* label, const char* type, const char* end) {
     return {.key = key, .label = label, .type = FieldType::Number, .path = std::string("//restriction[@type='") + type + "']/limits/" + end + "/@value", .part = 2,
@@ -208,6 +212,25 @@ static Field hold(Field f) {
     return f;
 }
 
+// A curve over the speed: 0 to 1 is the usual top speed, 1 to 2 boost, 2 to 3 travel (docs/formats/flight.md)
+static Section curve(const char* key, const char* label, const char* path, const char* value, const char* help) {
+    return {key, label, "rows", {
+        {.key = key, .label = label, .type = FieldType::Rows, .path = path, .part = 1, .help = help,
+         .settle = [](pugi::xml_node owner) {  // (a new point belongs between its neighbours)
+             for (auto name : {"steeringcurve", "decelerationcurve", "strafecurve"}) {
+                 auto c = owner.child("properties").child(name);
+                 std::vector<pugi::xml_node> points;
+                 for (auto p : c.children("point")) points.push_back(p);
+                 const auto before = [](auto& a, auto& b) { return a.attribute("position").as_double() < b.attribute("position").as_double(); };
+                 if (std::is_sorted(points.begin(), points.end(), before)) continue;
+                 std::stable_sort(points.begin(), points.end(), before);
+                 for (auto p : points) c.append_move(p);
+             }
+         },
+         .columns = {{.key = "position", .label = L("Speed"), .type = FieldType::Number, .path = "@position", .min = 0, .max = 3},
+                     {.key = "value", .label = value, .type = FieldType::Number, .path = "@value", .min = 0}}}}};
+}
+
 void add_ship_kinds(std::vector<EntityKind>& kinds) {
     auto ship = ware_with_macro("ship", L("Ship"), L("Ships"), "Ship");
     ship.accept = [](const pugi::xml_node& w) { return ware_is(w, {"ship"}); };
@@ -250,6 +273,7 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
             whole("deployables", L("Deployable storage"), "storage/@deployable"),
             stat("gas", L("Gas gathering rate"), "gatherrate/@gas"),
             whole("secrecy", L("Secrecy level"), "secrecy/@level"),
+            or_else(whole("prestige", L("Prestige"), "ship/@prestige", "", L("Counts when the ship helps an agent with a diplomatic action.")), "0"),
             stat("explosion", L("Explosion damage"), "explosiondamage/@value", L("MJ"), L("Damage to its surroundings when it is destroyed.")),
             stat("explosion_shield", L("Explosion damage to shields"), "explosiondamage/@shield", L("MJ")),
             or_else(whole("explosion_disruption", L("Explosion: shield disruption"), "explosiondamage/@shielddisruption"), "0"),
@@ -301,6 +325,15 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
             stat("jerk_travel_ratio", L("Jerk: travel drive ratio"), "jerk/forward_travel/@ratio"),
             part_of("jerk_strafe", L("Jerk: strafing"), "jerk/strafe/@value"),
             part_of("jerk_angular", L("Jerk: turning"), "jerk/angular/@value"),
+        }},
+        curve("steering", L("Turning at speed"), "properties/steeringcurve/point", L("Turn rate"),
+              L("Speed 0 to 1 is up to the usual top speed, 1 to 2 with boost, 2 to 3 with the travel drive. Turn rate 1 is the full one, 0.2 a fifth; between two points it changes evenly.")),
+        {"software", L("Software"), "rows", {
+            {.key = "software", .label = L("Software"), .type = FieldType::Rows, .path = "properties/software/software", .part = 1,
+             .help = L("What the ship can use at all, and what it always comes with."),
+             .columns = {{.key = "ware", .label = L("Software"), .type = FieldType::Ref, .path = "@ware", .ref = "software"},
+                         {.key = "compatible", .label = L("Fits"), .type = FieldType::Bool, .path = "@compatible"},
+                         {.key = "default", .label = L("Always there"), .type = FieldType::Bool, .path = "@default"}}},
         }},
         {"mounts", L("Places for equipment"), "mounts", {
             {.key = "mounts", .label = L("Places for equipment"), .type = FieldType::Rows, .path = "connections/connection", .part = 2,
@@ -407,6 +440,12 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
             shot("shot_angle", L("Spread"), "bullet/@angle", L("°")),
             shot("shot_charge", L("Charging time"), "bullet/@chargetime", L("s")),
             shot("shot_heat", L("Heat per shot"), "heat/@value"),
+            shot_yes("shot_repair", L("Repairs instead of harming"), "damage/@repair", L("The damage counts as repair of what it hits.")),
+            or_else(whole_shot("shot_hits", L("Goes through"), "bullet/@maxhits", "", L("How many targets one shot can hit. Empty: 1.")), "1"),
+            {.key = "shot_ricochet", .label = L("Bounces off"), .type = FieldType::Number, .path = "properties/bullet/@ricochet", .part = 3,
+             .help = L("How likely a shot flies on from the hull it hits."), .fallback = "0", .min = 0, .max = 1, .percent = true, .bar = true},
+            shot("shot_stick", L("Sticks to the target for"), "bullet/@sticktime", L("s")),
+            or_else(shot("shot_recoil", L("Recoil"), "bullet/@recoil", "", L("Pushes the ship that fires backwards.")), "0"),
             shot("shot_heat_initial", L("Heat of the first shot"), "heat/@initial"),
             shot("missile_hp", L("Missile hull"), "hull/@max", L("MJ")),
             shot("lock_time", L("Locks on in"), "lock/@time", L("s")),
@@ -414,6 +453,10 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
             or_else(shot("lock_angle", L("Locks on within"), "lock/@angle", L("°"), L("How far off the nose the target may be while the missile locks on. Empty: 15.")), "15"),
             {.key = "missile_retarget", .label = L("Finds a new target"), .type = FieldType::Bool, .path = "properties/missile/@retarget", .part = 3,
              .help = L("Looks for another target when its own is gone."), .fallback = "false"},
+            shot_yes("missile_guided", L("Follows its target"), "missile/@guided", L("Off: it flies straight on.")),
+            shot_yes("missile_swarm", L("Flies as a swarm"), "missile/@swarm", L("For weapons that fire several at once.")),
+            shot_yes("missile_distribute", L("Spreads over several targets"), "missile/@distribute", L("For weapons that fire several at once.")),
+            shot_yes("missile_targetable", L("Can be targeted"), "missile/@targetable"),
             {.key = "missile_resilience", .label = L("Resists countermeasures"), .type = FieldType::Number, .path = "properties/countermeasure/@resilience", .part = 3,
              .help = L("The chance that a flare does not lead it astray."), .fallback = "0.9", .min = 0, .max = 1, .percent = true},
         }},
@@ -481,6 +524,10 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
             or_else(stat("travel_attack", L("Travel drive: time to full thrust"), "travel/@attack", L("s")), "0"),
             or_else(stat("travel_release", L("Travel drive: time to fade"), "travel/@release", L("s")), "0"),
         }},
+        curve("braking", L("Braking at speed"), "properties/decelerationcurve/point", L("Braking force"),
+              L("Speed 0 to 1 is up to the usual top speed, 1 to 2 with boost, 2 to 3 with the travel drive. Below a point's speed its factor counts, up to the next one below.")),
+        curve("strafing", L("Strafing at speed"), "properties/strafecurve/point", L("Sideways force"),
+              L("Speed 0 to 1 is up to the usual top speed, 1 to 2 with boost, 2 to 3 with the travel drive. Below a point's speed its factor counts, up to the next one below.")),
         ware_price_section(), ware_recipes_section(), ware_owners_section(),
     };
     add_hull(engine.sections[1]);

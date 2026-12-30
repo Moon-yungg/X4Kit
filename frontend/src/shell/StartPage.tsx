@@ -54,7 +54,7 @@ export function StartPage() {
     { glyph: Glyph.Import, title: t("Your own cockpit, bridge or room"), text: t("Bring in a 3D model of your own as a bridge, a cockpit or a room"), run: () => openDocument("newcockpit:new") },
     { glyph: Glyph.Factory, title: t("Stations"), text: t("Modules, construction cost and what the factions build"), run: area("stations") },
     { glyph: Glyph.Timer, title: t("Jobs"), text: t("How many ships each faction sends out, which ones and what they do"), run: area("jobs") },
-    { glyph: Glyph.Flag, title: t("Factions"), text: t("Names, relations, licences and races"), run: area("factions") },
+    { glyph: Glyph.Flag, title: t("Factions and diplomacy"), text: t("Names, relations, licences and races"), run: area("factions") },
     { glyph: Glyph.People, title: t("NPCs"), text: t("Look at the game's people, and bring in 3D NPCs of your own"), run: area("characters") },
     { glyph: Glyph.Planet, title: t("Universe"), text: t("The galaxy map, sectors, sunlight and resources"), run: () => { area("universe")(); openDocument("map"); } },
     { glyph: Glyph.Play, title: t("Game starts"), text: t("Who the player is, with which ship and money, and where it begins"), run: area("gamestarts") },

@@ -393,17 +393,17 @@ function RowsGrid({ field, group, rows, onChange }: { field: Field; group?: stri
                     </td>
                   );
                 })}
-                <td className="rows-remove"><IconButton icon={Glyph.Delete} label={t("Remove")} onClick={() => onChange(rows.filter((_, k) => k !== i))} /></td>
+                <td className="rows-remove">{!field.fixedRows && <IconButton icon={Glyph.Delete} label={t("Remove")} onClick={() => onChange(rows.filter((_, k) => k !== i))} />}</td>
               </tr>
             ))}
           </tbody>
         </table>
       )}
-      {(first?.type === "ref" || lists) && first.ref
+      {field.fixedRows ? null : (first?.type === "ref" || lists) && first.ref
         ? <Button variant="quiet" icon={Glyph.Add} onClick={() => setPicking(true)}>{lists ? t("Add row") : t("Add")}</Button>
         : left.length ? <Button variant="quiet" icon={Glyph.Add} onClick={() => setPicking(true)}>{t("Add")}</Button>
-        : first?.type === "integer" ? <div className="rows-add"><AddWord label={t(first.label)} onAdd={(word) => add(textValue(word))}
-          fits={(word) => /^\d+$/.test(word) && Number(word) >= (first.min ?? 0) && Number(word) <= (first.max ?? Infinity) && !taken.has(String(Number(word)))} /></div>
+        : first?.type === "integer" || first?.type === "number" ? <div className="rows-add"><AddWord label={t(first.label)} onAdd={(word) => add(textValue(word))}
+          fits={(word) => (first.type === "integer" ? /^\d+$/ : /^\d+(\.\d+)?$/).test(word) && Number(word) >= (first.min ?? 0) && Number(word) <= (first.max ?? Infinity) && !taken.has(String(Number(word)))} /></div>
         : first?.type === "text" ? <div className="rows-add"><AddWord label={t(first.label)} offered={first.choices?.filter((c) => c.value)} onAdd={(word) => add(textValue(word))} /></div>
         : !rows.length && <p className="form-note rows-note">{t("The game has nothing set here.")}</p>}
       {picking && left.length > 0 && (

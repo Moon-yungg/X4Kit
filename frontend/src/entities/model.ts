@@ -18,6 +18,7 @@ export interface Field {
   refByMacro?: boolean;  // the value is the macro of what it points to, not the id
   help?: string;
   fallback?: string;  // what the game takes when the value is not there
+  fixedRows?: boolean;  // the rows are the game's: neither more nor fewer
   readonly?: boolean;
   standing?: boolean;  // a relation, shown in the menu's points: -30 to 30
   percent?: boolean;  // 1 in the file is the whole: shown as 100 %
@@ -51,6 +52,7 @@ export interface Kind {
   glyph: keyof typeof Glyph;
   macro: boolean;
   canCreate?: boolean;  // a plain new one is possible, without a template
+  only?: string;  // the one page of a kind of settings: neither copied nor taken out
   noCopy?: boolean;  // stands for something made elsewhere (a place on the map): no second one from here
   lookup?: boolean;  // only to name and pick references: no page of its own
   sections: Section[];

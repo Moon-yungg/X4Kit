@@ -149,6 +149,9 @@ struct EntityKind {
     bool lookup = false;
     // its rows stand for something made elsewhere (a place on the map, a place of the interface): a second one would be of nothing
     bool no_copy = false;
+    // the file itself is the one row (`rows` = "/*") and this its id: a page of settings, neither copied nor taken out
+    std::string only;
+    bool holds_others = false;  // rows of other kinds stand within its own: a change to them is not one of its
     // "New" without a template: a copy of this plain one of the game less these children and attributes ("@tags"); empty: only copies
     std::string blank;
     std::vector<std::string> blank_without;
@@ -177,6 +180,10 @@ struct EntityKind {
 // every kind X4Kit can edit, in navigator order (core/src/entities/*.cpp)
 const std::vector<EntityKind>& entity_kinds();
 const EntityKind* find_entity_kind(std::string_view id);
+// (not from the result of a call: it points into the row or the kind)
+inline const char* row_id(const EntityKind& kind, const pugi::xml_node& row) {
+    return !row ? "" : kind.only.empty() ? row.attribute(kind.id_attribute.c_str()).value() : kind.only.c_str();
+}
 
 // The ships a job's <ship><select faction tags size> can spawn: the entries of libraries/ships.xml whose <category> has
 // every tag, names the faction (or none) and has the size, then their groups in libraries/shipgroups.xml. `tags` as

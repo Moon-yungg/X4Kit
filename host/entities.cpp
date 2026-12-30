@@ -88,6 +88,7 @@ json kind_json(const x4::EntityKind& k, int game, const x4::EntityStore& store, 
               {"macro", !k.macro_ref.empty()}, {"compare", k.compare}, {"sections", sections}};
     if (k.lookup) j["lookup"] = true;
     if (k.no_copy) j["noCopy"] = true;
+    if (!k.only.empty()) j["only"] = k.only;
     if (!k.blank.empty()) j["canCreate"] = true;
     return j;
 }

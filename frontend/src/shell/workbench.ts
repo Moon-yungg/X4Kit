@@ -17,7 +17,7 @@ export const areas: Area[] = [
   { id: "stations", label: "Stations", glyph: Glyph.Factory },
   { id: "universe", label: "Universe", glyph: Glyph.Planet },
   { id: "missions", label: "Missions", glyph: Glyph.Quest },
-  { id: "factions", label: "Factions", glyph: Glyph.Flag },
+  { id: "factions", label: "Factions and diplomacy", glyph: Glyph.Flag },
   { id: "jobs", label: "Jobs", glyph: Glyph.Timer },
   { id: "characters", label: "NPCs", glyph: Glyph.People },
   { id: "scripts", label: "Scripts", glyph: Glyph.Code },

@@ -15,6 +15,7 @@ void add_faction_kinds(std::vector<EntityKind>& kinds);
 void add_gamestart_kinds(std::vector<EntityKind>& kinds);
 void add_lookup_kinds(std::vector<EntityKind>& kinds);
 void add_masterdata_kinds(std::vector<EntityKind>& kinds);
+void add_world_rule_kinds(std::vector<EntityKind>& kinds);
 std::string colour_text(const pugi::xml_node& c);         // a <color>'s r, g, b as "#0055a0"
 std::string mapped_colour(const pugi::xml_node& mapping);  // what a <mapping> of colors.xml ends at
 void add_interface_kinds(std::vector<EntityKind>& kinds);

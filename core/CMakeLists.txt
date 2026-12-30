@@ -71,6 +71,7 @@ add_library(x4_core STATIC
     src/summary.cpp
     src/entities/lookups.cpp
     src/entities/masterdata.cpp
+    src/entities/world_rules.cpp
     src/film.cpp
     src/sound.cpp
     src/sound_file.cpp

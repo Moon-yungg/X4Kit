@@ -10,6 +10,9 @@ import { PlainFields, type WidgetProps } from "./widgets";
 export const shotFieldShown = (key: string, value: (key: string) => Value | undefined, game: (key: string) => Value | undefined) =>
   !!value(key)?.text || !!game(key)?.text || ((key === "shot_shield" || key === "shot_hull") && (!!value("shot_damage")?.text || !!game("shot_damage")?.text));
 
+// a bullet has other values than a missile: only those of its own sort can be added
+export const sameSort = (key: string, shown: string[]) => shown.some((k) => k.split("_")[0] === key.split("_")[0]);
+
 export function SameShot({ kind, others }: { kind: string; others: { id: string; name: string }[] }) {
   if (!others.length) return null;
   return (
