@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "../core/src/own_meshes.h"
 #include "../core/src/own_motion.h"
 #include "../core/src/weapon_parts.h"
 #include "check.h"
@@ -192,6 +193,45 @@ TEST(scene_obj_with_mtl_and_picture) {
     CHECK(std::abs(g.materials[0].base_color[0] - 0.5f) < 1e-3f);
     CHECK(g.materials[0].base_image >= 0 && !g.images[static_cast<std::size_t>(g.materials[0].base_image)].bytes.empty());
     CHECK(!x4::scene_has_skeleton(g));
+}
+
+TEST(scene_reads_the_games_own_models) {
+    Folder f;
+    x4::Mesh m;
+    m.positions = {0, 0, 0, 0, 2, 0, 3, 0, 0, 0, 0, 1}, m.normals = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1}, m.uvs = {0, 0, 0, 1, 1, 0, 0, 0};
+    m.indices = {0, 1, 2, 0, 2, 3}, m.groups = {{"", 0, 6}};
+    m.colors = {10, 20, 30, 255, 1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 9, 9}, m.masks = {200, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    f.put("mod/content.xml", std::string("<content id='other'/>"));
+    f.put("mod/libraries/material_library.xml", std::string("<diff><add sel='/materiallibrary'><collection name='own'><material name='skin' shader='P1_complex_surface.fx' blendmode='NONE'><properties/></material></collection></add></diff>"));
+    f.put("mod/assets/units/hull_data/part_main-lod0.xmf", x4::hull_xmf(m, {"own.skin"}));
+    f.put("mod/assets/units/hull_data/part_box-lod0.xmf", x4::hull_xmf(m, {"nobody.knows"}));
+    f.put("mod/assets/units/hull.xml", std::string(
+        "<components><component name='hull' class='ship_s'><source geometry='extensions\\other\\assets\\units\\hull_data'/><connections>"
+        "<connection name='c1' tags='part'><offset><position x='10' y='0' z='0'/></offset><parts><part name='part_main'/></parts></connection>"
+        "<connection name='c2' tags='part' parent='part_main'><offset><position x='0' y='5' z='0'/></offset><parts><part name='part_box'/><part name='part_gone'/><part name='../../../x'/></parts></connection>"
+        "<connection name='c3' tags='part collisiononly'><parts><part name='part_box'/></parts></connection>"
+        "<connection name='con_engine_01' tags='engine' parent='part_main'><offset><position x='1' y='0' z='-4'/></offset></connection></connections></component></components>"));
+    f.put("mod/assets/units/macros/hull_macro.xml", std::string("<macros><macro name='hull_macro' class='ship_s'><component ref='hull'/></macro></macros>"));
+    for (auto file : {"hull.xml", "macros/hull_macro.xml"}) {
+        const auto g = x4::read_scene(f.root / "mod/assets/units" / file);
+        CHECK_EQ(g.meshes.size(), std::size_t(2));
+        const auto& p = g.meshes.at(0).primitives.at(0);
+        CHECK(p.positions[0] == -10 && p.positions[3] == -10 && p.positions[4] == 2 && p.positions[6] == -13);  // x mirrored
+        CHECK(p.indices == std::vector<std::uint32_t>({0, 1, 2, 0, 2, 3}));
+        CHECK(p.colors == m.colors && p.masks == m.masks);
+        CHECK(g.meshes[1].primitives.at(0).positions[1] == 5 && g.meshes[1].primitives[0].positions[0] == -10);  // on its parent
+        const auto at = std::ranges::find_if(g.nodes, [](auto& n) { return n.name == "con_engine_01"; });
+        CHECK(at != g.nodes.end() && at->mesh < 0 && at->local[12] == -11 && at->local[14] == -4);
+        CHECK_EQ(g.notes.size(), std::size_t(2));  // a part without a file, a material nobody has
+    }
+    const auto alone = x4::read_scene(f.root / "mod/assets/units/hull_data/part_main-lod0.xmf");
+    CHECK(alone.nodes.size() == 1 && alone.nodes[0].name == "part_main" && alone.materials.at(0).name == "own.skin");
+    f.put("lone.xml", std::string("<components><component name='a'><connections><connection name='x'><parts><part name='p'/></parts></connection></connections></component></components>"));
+    CHECK_THROWS(x4::read_scene(f.root / "lone.xml"));
+    f.put("other.xml", std::string("<wares/>"));
+    CHECK_THROWS(x4::read_scene(f.root / "other.xml"));
+    f.put("bad.xmf", std::string("XUMF"));
+    CHECK_THROWS(x4::read_scene(f.root / "bad.xmf"));
 }
 
 TEST(scene_refuses_files_outside_the_model_folder) {

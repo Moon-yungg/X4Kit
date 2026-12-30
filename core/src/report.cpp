@@ -14,6 +14,7 @@
 #include "x4/icons.h"
 #include "x4/map.h"
 #include "x4/map_edit.h"
+#include "x4/model.h"
 
 namespace x4 {
 
@@ -121,12 +122,18 @@ Report balance_ships(const EntityStore& store, int lang) {
         std::map<std::string, int> places;
         try {
             if (auto d = store.read(kind, s.summary.id, lang))
-                for (auto& m : d->values.at("mounts").rows)
+            {
+                const auto mounts = d->values.find("mounts");
+                // (an imported ship has no such list on its page)
+                if (mounts == d->values.end())
+                    for (auto& s : equipment_slots(store.game(), store.index(), d->macro).slots) ++places[s.kind];
+                else for (auto& m : mounts->second.rows)
                     for (auto w : {"engine", "turret", "weapon", "shield"})
-                        if ((" " + m.at("tags").text + " ").find(std::string(" ") + w + " ") != std::string::npos) {
+                        if ((" " + (m.contains("tags") ? m.at("tags").text : std::string()) + " ").find(std::string(" ") + w + " ") != std::string::npos) {
                             ++places[w];
                             break;
                         }
+            }
         } catch (const Error&) {  // a ship whose files cannot be read has its price at least
         }
         const auto price = ships.num(s, "price_average"), hull = ships.num(s, "hull"), drag = ships.num(s, "drag_forward");
@@ -153,21 +160,27 @@ Report balance_weapons(const EntityStore& store, int lang) {
     r.notes = {L("Usual is the median of the game's weapons of the same size and kind. A percentage says how far a weapon is from it."), L("Where your mod brings most of a class, its own count for the median, too.")};
     Fields w(store, "weapon", {"price_average", "rotation", "hull", "shot_damage", "shot_shield", "shot_hull", "area_damage", "area_shield", "area_hull", "missile_damage",
                                "missile_shield", "missile_hull", "shot_rate", "shot_time", "shot_clip", "shot_clip_reload", "shot_charge", "shot_range", "shot_speed", "shot_lifetime", "missile_range",
-                               "shot_amount", "shot_barrels", "missile_amount", "missile_barrels"}, lang);
+                               "shot_amount", "shot_barrels", "missile_amount", "missile_barrels", "shot_noshield", "shot_beam"}, lang);
     for (auto& s : w.rows()) {
         auto v = [&](const char* key) { return w.or_zero(s, key); };
         const bool missile = w.num(s, "missile_damage").has_value();
-        // as the page counts it (frontend/src/play.ts fireOf)
-        double damage = v("area_damage") + v("area_shield") + v("area_hull");
-        damage += missile ? v("missile_damage") + v("missile_shield") + v("missile_hull") : v("shot_damage") + v("shot_shield") + v("shot_hull");
+        // as the page counts it (frontend/src/play.ts fireOf, docs/formats/flight.md)
+        const auto& attached = w.at(s, "shot_beam").text;
+        const bool beam = attached == "1" || attached == "true";
+        const double life = w.num(s, "shot_lifetime").value_or(1);
+        const double shield = v("area_shield") + v(missile ? "missile_shield" : "shot_shield"), bare = missile ? 0 : v("shot_noshield");
+        double damage = v("area_damage") + v("area_hull") + v(missile ? "missile_damage" : "shot_damage") + v(missile ? "missile_hull" : "shot_hull") + std::max(shield, bare);
+        if (beam) damage *= life;
         damage *= std::max(1.0, v(missile ? "missile_amount" : "shot_amount")) * std::max(1.0, v(missile ? "missile_barrels" : "shot_barrels"));
         auto per = [](double x) { return x > 0 ? 1 / x : 0; };
         double pause = v("shot_time");
-        if (pause <= 0) pause = per(v("shot_rate"));  // (a weapon's own reload time counts for nothing, X4.exe 9.00)
-        pause += v("shot_charge");
+        if (pause <= 0) pause = per(w.num(s, "shot_rate").value_or(1));  // (a weapon's own reload time counts for nothing, X4.exe 9.00)
+        if (beam) pause = std::max(pause, life);
+        const double charge = std::max(0.0, v("shot_charge")), between = pause;
+        pause += charge;
         double shots = per(pause);
-        if (const double clip = v("shot_clip"), reload = v("shot_clip_reload"); clip > 0 && reload > 0) shots = clip / ((clip - 1) * pause + reload);
-        const double range = missile ? v("missile_range") : v("shot_range") > 0 ? v("shot_range") : v("shot_speed") * v("shot_lifetime");
+        if (const double clip = v("shot_clip"), reload = v("shot_clip_reload"); clip > 0 && reload > 0) shots = clip / ((clip - 1) * pause + std::max(between, reload) + charge);
+        const double range = missile ? v("missile_range") : v("shot_range") > 0 && (beam || v("shot_speed") <= 0) ? v("shot_range") : v("shot_speed") * life;
         auto some = [](double x) { return x > 0 ? std::optional(x) : std::nullopt; };
         ReportRow row{.id = s.summary.id, .group = {s.summary.group_name, s.summary.id.starts_with("turret_") ? L("Turrets") : L("Weapons")}, .mine = mine(s.summary)};
         row.cells = {link("weapon", s.summary.id, s.summary.name), figure(w.num(s, "price_average")), figure(some(damage * shots)), figure(some(damage)), figure(some(range)),

@@ -32,6 +32,7 @@ struct GltfMaterial {
     bool double_sided = false;
     bool alpha = false;  // alpha mode MASK or BLEND
     bool blend = false;  // written as BLEND (see-through by its alpha), not MASK
+    bool of_game = false;  // `name` is a material of the game: an import wears that one (x4/scene.h, the game's own models)
 };
 
 // what one morph target moves: only the vertices it moves, in rising order
@@ -47,6 +48,7 @@ struct GltfPrimitive {
     std::vector<float> uvs;        // 2 per vertex (the first set), or empty
     std::vector<float> uvs1;       // 2 per vertex (the second set), or empty
     std::vector<std::uint8_t> colors;  // r g b a per vertex (the first set of vertex colours), or empty
+    std::vector<std::uint8_t> masks;   // of a model of X4 alone: Mesh::masks; then `colors` is Mesh::colors, sRGB
     std::uint32_t influences = 0;  // per vertex, a multiple of 4; 0: not skinned
     std::vector<std::uint16_t> joints;  // influences per vertex, into the skin's joints
     std::vector<float> weights;

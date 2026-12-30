@@ -4,16 +4,21 @@
 export type Numbers = Readonly<Record<string, number>>;
 export type Curve = readonly (readonly [number, number])[];
 
+// what X4 before 9.00 reckons differently (docs/formats/flight.md, "8.00"); game.ts sets it by the game that is open
+export const rules = { before9: false };
+
 export interface Shot {
   macro: string;
   missile: boolean;
   attached: boolean;  // a beam
   speed?: number; lifetime?: number; range?: number; amount?: number; barrelamount?: number; chargetime?: number; angle?: number;
+  scaled?: boolean;  // stretched to its range
   clip?: number; clip_reload?: number;
   rate?: number; time?: number;
   heat?: number; heat_initial?: number;
   damage_value?: number; damage_shield?: number; damage_hull?: number;
-  damage_noshield?: number;  // instead of damage_hull when it is the larger one
+  damage_noshield?: number;  // on top of damage_hull once the shield is down
+  disruption?: number;
 }
 export interface PlayItem {
   macro: string;
@@ -26,6 +31,7 @@ export interface PlayItem {
 export interface PlayData {
   macro: string;
   class: string;
+  type?: string;  // what it is for: "fighter", "freighter"
   ship?: Numbers;
   steering?: Curve;
   jerk?: Numbers;  // what the ship itself does not say, from its class
@@ -56,20 +62,22 @@ export function flightOf(ship: Numbers, engines: readonly PlayItem[], thruster: 
   const sum = (key: string) => engines.reduce((n, e) => n + (e.values[key] ?? 0), 0);
   const forward = sum("thrust_forward"), back = sum("thrust_reverse");
   const e = engines[0].values, j = thruster?.values ?? {};
+  const turn = (way: string) => (j[`thrust_${way}`] ?? 0) + sum(`thrust_${way}`);  // (drones and space suits turn by their engines)
   const jerk = (value: string, ratio: string): Jerk | undefined => (ship[value] === undefined ? undefined : { value: ship[value], ratio: ship[ratio] ?? 1 });
-  const travelThrust = e.travel_thrust ?? 0;
+  // (a push below 1 counts as 1: X4.exe `7d5e10`, `6d9b90`)
+  const least1 = (v: number | undefined) => Math.max(1, v ?? 1), boosts = (e.boost_duration ?? 0) > 0, travels = e.travel_thrust !== undefined, travelThrust = travels ? least1(e.travel_thrust) : 0;
   const speed = per(forward, ship.drag_forward), acceleration = per(forward, ship.mass) * (ship.acc_forward ?? 1);
   return {
     speed, acceleration,
     reverse: per(back, ship.drag_reverse), braking: per(back, ship.mass) * (ship.acc_reverse ?? 1),
-    boost: speed * (e.boost_thrust ?? 0), boostAcceleration: acceleration * (e.boost_acceleration ?? e.boost_thrust ?? 0),
+    boost: boosts ? speed * least1(e.boost_thrust) : 0, boostAcceleration: boosts ? acceleration * least1(e.boost_acceleration) : 0,
     boostTime: e.boost_duration ?? 0, boostRecharge: e.boost_recharge ?? 0,
     travel: speed * travelThrust, travelCharge: e.travel_charge ?? 0,
     // (the push is top speed * thrust / attack all the way: X4.exe 9.00 `6d9be0`)
     travelAttack: travelThrust > 1 ? Math.max(1, e.travel_attack ?? 0) * (1 - 1 / travelThrust) : 0,
-    yaw: per(j.thrust_yaw, ship.drag_yaw), pitch: per(j.thrust_pitch, ship.drag_pitch), roll: per(j.thrust_roll, ship.drag_roll),
-    yawAcc: per(j.thrust_yaw, ship.inertia_yaw), pitchAcc: per(j.thrust_pitch, ship.inertia_pitch), rollAcc: per(j.thrust_roll, ship.inertia_roll),
-    strafe: per(j.thrust_strafe, ship.drag_horizontal),
+    yaw: per(turn("yaw"), ship.drag_yaw), pitch: per(turn("pitch"), ship.drag_pitch), roll: per(turn("roll"), ship.drag_roll),
+    yawAcc: per(turn("yaw"), ship.inertia_yaw), pitchAcc: per(turn("pitch"), ship.inertia_pitch), rollAcc: per(turn("roll"), ship.inertia_roll),
+    strafe: Math.min(per(turn("strafe"), ship.drag_horizontal), rules.before9 ? Infinity : 0.95 * speed),  // (parameters.xml, strafespeedlimit)
     brakingCurve: engines[0].braking ?? [], steering,
     jerk: {
       accel: jerk("jerk_forward_accel", "jerk_forward_ratio"), decel: jerk("jerk_forward_decel", "jerk_forward_ratio"),
@@ -89,16 +97,20 @@ export function onCurve(curve: Curve, at: number): number {
   return curve[curve.length - 1][1];
 }
 
-// where a speed stands for the curves: up to the usual top speed 0 to 1, up to boost 1 to 2, up to travel 2 to 3
-// (the other way round when boost is the faster one)
+// the braking curve goes in steps: the value of the first point the speed is still below (X4.exe `6a0470`)
+export const inSteps = (curve: Curve, at: number): number => (curve.length ? (curve.find(([x]) => at < x) ?? curve[curve.length - 1])[1] : 1);
+
+// where a speed stands for the curves: up to the usual top speed 0 to 1, up to the slower of boost and travel 1 to 2, up to
+// the faster one 2 to 3 (X4.exe `6daeb0`, with its own numbers for a ship that lacks one or where both are close)
 export function band(f: Flight, v: number): number {
-  const top = Math.max(f.speed, 1e-6);
-  if (v <= top) return Math.max(0, v) / top;
-  const steps = [f.boost, f.travel].filter((x) => x > top).sort((a, b) => a - b);
-  if (!steps.length) return 1;
-  if (steps.length === 1) return 1 + Math.min(1, (v - top) / (steps[0] - top)) * (f.travel > top ? 1 : 2);
-  if (v <= steps[0]) return 1 + (v - top) / (steps[0] - top);
-  return 2 + (steps[1] > steps[0] ? Math.min(1, (v - steps[0]) / (steps[1] - steps[0])) : 1);
+  const top = Math.max(f.speed, 1e-6), a = Math.max(top, f.boost), b = Math.max(top, f.travel), same = (x: number, y: number) => Math.abs(x - y) < 1e-4;
+  let low = Math.min(a, b), high = Math.max(a, b);
+  if (!same(top, low)) low = 0.85 * high < low ? Math.max((high + top) / 2, 0.85 * high) : low;
+  else if (!same(low, high)) low = (high + top) / 2;
+  else [low, high] = [1.25 * top, 1.5 * top];
+  if (v < top) return Math.max(0, v) / top;
+  if (v < low) return 1 + (v - top) / (low - top);
+  return v < high ? 2 + (v - low) / (high - low) : 3;
 }
 
 export interface Steer {
@@ -147,7 +159,7 @@ export function fly(f: Flight, m: Motion, s: Steer, dt: number): Motion {
   // what is left of the charge once it has its usual top speed goes into the rise
   const rise = f.travelAttack + Math.max(0, f.travelCharge - runUp(f).time);
   const up = travelling && m.speed >= f.speed * 0.99 && rise ? (f.travel - f.speed) / rise : boosting ? f.boostAcceleration : f.acceleration;
-  const down = (f.braking || f.acceleration) * onCurve(f.brakingCurve, band(f, m.speed));
+  const down = (f.braking || f.acceleration) * inSteps(f.brakingCurve, band(f, m.speed));
   const agile = onCurve(f.steering, band(f, m.speed));
   const faster = goal > m.speed && m.speed >= 0;
   // (while travelling its own jerk would only soften the first of many seconds: left out)
@@ -205,6 +217,11 @@ export function halfTurn(rate: number, acc: number, degrees = 180): number {
   return ramps >= degrees ? 2 * Math.sqrt(degrees / acc) : degrees / rate + rate / acc;
 }
 
+const kFlight = /^(mass|drag_|inertia_|acc_|jerk_)/;
+export const flightKeys = (v: Numbers): Numbers => Object.fromEntries(Object.entries(v).filter(([k]) => kFlight.test(k)));
+// the host's numbers hold the saved changes: a value the game does not have must not stay from there
+export const withoutForm = (v: Numbers): Numbers => Object.fromEntries(Object.entries(v).filter(([k]) => !kFlight.test(k)));
+
 // --- guns
 
 // a gun with the values of its form laid over its projectile's (keys: core/src/entities/ships.cpp, section "shot"). The
@@ -220,6 +237,7 @@ export function withShot(item: PlayItem, values: Numbers): PlayItem {
       speed: v("shot_speed"), lifetime: v(`${kind}_lifetime`), range: v(`${kind}_range`), amount: v(`${kind}_amount`), barrelamount: v(`${kind}_barrels`),
       chargetime: v("shot_charge"), angle: v("shot_angle"), clip: v("shot_clip"), clip_reload: v("shot_clip_reload"), rate: v("shot_rate"), time: v("shot_time"),
       heat: v("shot_heat"), heat_initial: v("shot_heat_initial"),
+      disruption: Math.max(v("shot_disruption") ?? 0, v("missile_disruption") ?? 0),
       damage_value: damage("damage"), damage_shield: damage("shield"), damage_hull: damage("hull"), damage_noshield: noShieldOf(kind, v),
     },
   };
@@ -228,7 +246,17 @@ export function withShot(item: PlayItem, values: Numbers): PlayItem {
 // (only a projectile's own damage has it in the form)
 const noShieldOf = (kind: string, v: (key: string) => number | undefined) => (kind === "shot" ? v("shot_noshield") : undefined);
 
+export interface Cooling {
+  limit: number; reenable: number; rate: number;
+  first: number;                   // what the first shot adds
+  between: number; after: number;  // seconds of silence before it cools, and those once it has overheated
+}
+// how a beam goes: it loads up for `charge` seconds, burns for `life` and pauses until its interval is over. Only while it burns it
+// heats (X4.exe `816620`: `heat` a second, asked for while its projectile exists)
+export interface Burn { life: number; charge: number; first: number; again: boolean; heat: number }
 export interface Fire {
+  cooling: Cooling;
+  listed: { burst: number; sustained: number };  // what the game's encyclopedia says
   damage: number;      // of one shot, all its pellets, hull and shield damage together; a beam's while it burns once
   burst: number;       // damage a second until it is hot
   sustained: number;   // over whole rounds of heating up and cooling down
@@ -243,49 +271,73 @@ export interface Fire {
   hot: number;         // seconds of fire until it overheats; 0: never
   cool: number;        // seconds it is silent then, until it has cooled down
   beam: boolean; missile: boolean;
+  burn?: Burn;         // of a beam
+  parts: { value: number; shield: number; hull: number; noshield: number };  // of `burst`, as the file has them: how a hit is shared out needs all four (combat/endurance.ts)
 }
 
-export function fireOf(gun: PlayItem): Fire | null {
+// `aboard`: how many main guns with heat the ship carries, and its factor for their heat
+export function fireOf(gun: PlayItem, aboard: { guns?: number; heat?: number } = {}): Fire | null {
   const b = gun.shot;
   if (!b) return null;
   const pellets = Math.max(1, b.amount ?? 1) * Math.max(1, b.barrelamount ?? 1);
   // (a bullet's own `value` hurts both; `shield` and `hull` come on top)
   const beam = b.attached, life = b.lifetime ?? 1;
   // a beam's damage and heat are for a second, and it burns for its lifetime (the game's own sum, docs/formats/flight.md)
-  const times = pellets * (beam ? life : 1), onHull = Math.max(b.damage_hull ?? 0, b.damage_noshield ?? 0);
-  const value = b.damage_value ?? 0, damage = (value + (b.damage_shield ?? 0) + onHull) * times;
-  const reload = b.time || per(1, b.rate) || 0;
+  const times = pellets * (beam ? life : 1), extra = Math.max(b.damage_shield ?? 0, b.damage_noshield ?? 0);  // (never both: one needs a shield, the other none; X4.exe `52a220`)
+  const value = b.damage_value ?? 0, damage = (value + (b.damage_hull ?? 0) + extra) * times;
+  const reload = b.time || 1 / (b.rate || 1);
   const pause = beam && reload > 0 ? Math.max(reload, life) : reload, charge = Math.max(0, b.chargetime ?? 0);
   const interval = pause + charge;
   const shots = interval > 0 ? 1 / interval : 0;
   const clip = b.clip && b.clip > 0 && b.clip_reload ? b.clip : 0;
   const clipReload = clip ? Math.max(pause, b.clip_reload!) + charge : 0;  // (never shorter than between two shots)
   const perSecond = clip ? clip / ((clip - 1) * interval + clipReload) : shots;
-  const speed = b.speed ?? 0, range = b.range || speed * (b.lifetime ?? 0);
+  const speed = b.speed ?? 0, range = b.range && (b.attached || b.scaled || !(speed > 0)) ? b.range : speed * (b.lifetime ?? 1);
   const burst = damage * perSecond;
   // the heat of the first shot comes again with each that is loaded up, and with each burst of a beam that goes out between
-  const again = charge > 0 || (beam && life < interval), first = b.heat_initial ?? 0;
-  const heat = (b.heat ?? 0) * times + (again ? first : 0);
-  const { hot, cool, fired } = heatRound(gun.values, beam, heat, again ? 0 : first, interval, clip, clipReload);
+  const again = charge > 0, factor = rules.before9 ? 1 : (aboard.heat ?? 1), first = Math.trunc((b.heat_initial ?? 0) * factor);
+  // (a beam's: for each second)
+  const heat = Math.trunc((b.heat ?? 0) * factor) * pellets + (again ? first : 0);
+  const g = gun.values, cooldelay = g.cooldelay ?? 0, slow = beam ? 0.1 : Math.max(b.clip_reload ?? 0, reload), between = !rules.before9 && cooldelay > 0 ? cooldelay : slow;
+  const cooling: Cooling = {
+    limit: g.overheat ?? 10000, reenable: g.reenable ?? 7500, first: again ? 0 : first,
+    rate: (g.coolrate ?? 200) / (rules.before9 ? Math.max(1, aboard.guns ?? 1) : 1 + 0.32 * Math.max(0, (aboard.guns ?? 1) - 1)),  // (parameters.xml, coolingpenalty)
+    between, after: rules.before9 ? cooldelay : between + (g.overheat_cooldelay ?? 0),
+  };
+  const burn = beam ? { life, charge, first, again, heat: heat - (again ? first : 0) } : undefined;
+  const { hot, cool, fired } = heatRound(cooling, heat, interval, clip, clipReload, burn);
+  // the encyclopedia's sums: averages, without the cooling between shots (X4.exe `81f820`)
+  const average = interval + (clip ? (rules.before9 ? (clip > 1 ? b.clip_reload! : 0) : Math.max(0, b.clip_reload! - pause)) / clip : 0), plain = average > 0 ? damage / average : 0;
+  const till = heat > 0 && cooling.rate > 0 ? ((cooling.limit - cooling.first) / heat) * (beam ? 1 : average) : 0, silent = cooldelay + (rules.before9 ? 0 : (g.overheat_cooldelay ?? 0)) + cooling.limit / cooling.rate;
   return {
     damage, burst, perSecond, interval, heat, clip, clipReload, range, beam, missile: b.missile,
     speed: beam ? 0 : speed || (b.lifetime ? range / b.lifetime : 0), flight: beam ? 0 : speed ? range / speed : (b.lifetime ?? 0),
-    hot, cool, sustained: hot ? (fired * damage) / (hot + cool) : burst,
-    shield: (value + (b.damage_shield ?? 0)) * times * perSecond, hull: (value + onHull) * times * perSecond,
+    hot, cool, sustained: hot ? (fired * damage) / (hot + cool) : burst, cooling, burn,
+    listed: { burst: plain, sustained: till > 0 ? (plain * ((rules.before9 ? 0 : charge) + till)) / (till + silent) : plain },
+    parts: { value: value * times * perSecond, shield: (b.damage_shield ?? 0) * times * perSecond, hull: (b.damage_hull ?? 0) * times * perSecond, noshield: (b.damage_noshield ?? 0) * times * perSecond },
+    shield: (value + (b.damage_shield ?? 0)) * times * perSecond, hull: (value + (b.damage_hull ?? 0) + (b.damage_noshield ?? 0)) * times * perSecond,
   };
 }
 
 // one round: from cold until it overheats, then silent until it is cold again. The pause is both delays and the whole
 // heat; so the sums of the published tables come out to the last digit (play.test.ts). In a fight it fires again from
 // "ready again at" on, hotter.
-function heatRound(g: Numbers, beam: boolean, heat: number, first: number, interval: number, clip: number, clipReload: number): { hot: number; cool: number; fired: number } {
+function heatRound(c: Cooling, heat: number, interval: number, clip: number, clipReload: number, beam?: Burn): { hot: number; cool: number; fired: number } {
   const none = { hot: 0, cool: 0, fired: 0 };
-  const limit = g.overheat ?? 0, rate = g.coolrate ?? 0, delay = g.cooldelay ?? 0;
+  const { limit, rate, first, between: delay } = c;
   if (!limit || !rate || (!heat && !first) || !interval) return none;
-  const cool = delay + (g.overheat_cooldelay ?? 0) + limit / rate;
+  const cool = c.after + limit / rate;
   if (beam) {
-    const hot = heat > 0 ? Math.max(0, limit - first) / heat * interval : 0;
-    return hot ? { hot, cool, fired: hot / interval } : none;
+    let have = 0;
+    for (let n = 0; n <= 20000; ++n) {
+      have += n === 0 || beam.again ? beam.first : 0;
+      const till = have >= limit ? 0 : beam.heat > 0 ? (limit - have) / beam.heat : Infinity;
+      if (till <= beam.life) return { hot: n * interval + beam.charge + till, cool, fired: n + till / beam.life };
+      const cold = Math.max(0, have + beam.heat * beam.life - Math.max(0, interval - beam.life - delay) * rate);
+      if (cold === 0 && n > 0) return none;  // (every pause cools it down)
+      have = cold;
+    }
+    return none;
   }
   let have = 0, time = 0;
   for (let n = 1; n <= 20000; ++n) {
@@ -306,30 +358,41 @@ export class Firing {
   private wait = 0;      // until the next shot
   private quiet = 1e9;   // since the last
   private inClip = 0;
+  private phase = 0;     // of a beam: seconds since it began to load up or to burn
   constructor(readonly gun: PlayItem, readonly fire: Fire) {}
 
   // how far the next shot is loaded, 0 to 1
   get ready() { return this.fire.interval > 0 ? 1 - Math.max(0, this.wait) / Math.max(this.fire.interval, this.fire.clipReload, this.wait) : 0; }
-  get limit() { return this.gun.values.overheat ?? 0; }
+  get limit() { return this.fire.cooling.limit; }
 
   // the shots of the next dt seconds, as how long ago each left; a beam: one entry while it burns
   step(dt: number, trigger: boolean): number[] {
-    const g = this.gun.values, b = this.gun.shot!, out: number[] = [];
-    const delay = (g.cooldelay ?? 0) + (this.overheated ? (g.overheat_cooldelay ?? 0) : 0);
+    const c = this.fire.cooling, out: number[] = [];
+    const delay = this.overheated ? c.after : c.between;
     this.quiet += dt;
-    if (this.quiet > delay && this.heat > 0) this.heat = Math.max(0, this.heat - Math.min(dt, this.quiet - delay) * (g.coolrate ?? 0));
-    if (this.overheated && this.heat <= (g.reenable ?? 0)) this.overheated = false;
+    if (this.quiet > delay && this.heat > 0) this.heat = Math.max(0, this.heat - Math.min(dt, this.quiet - delay) * c.rate);
+    if (this.overheated && this.heat <= c.reenable) this.overheated = false;
     const warm = (more: number) => {
       if (!this.limit) return;
       this.heat = Math.min(this.limit, this.heat + more);
       if (this.heat >= this.limit) this.overheated = true;
     };
     if (this.fire.beam) {
-      if (!trigger || this.overheated) return out;
-      if (this.quiet > dt * 1.5 && (b.lifetime ?? 1) >= this.fire.interval) warm(b.heat_initial ?? 0);
-      warm(this.fire.heat * (dt / this.fire.interval || 0));
+      if (!trigger || this.overheated) {
+        this.phase = this.phase > 0 && this.phase < this.fire.interval - dt ? this.phase + dt : 0;  // (the pause runs on; then it starts anew)
+        return out;
+      }
+      const { burn, interval } = this.fire;
+      if (!burn || !(interval > 0)) return out;
+      const from = burn.charge, till = burn.charge + burn.life, was = this.phase;
+      this.phase += dt;
+      const lit = Math.min(this.phase, till) - Math.max(was, from);  // seconds of this step it burns
+      if (this.phase >= interval) this.phase %= interval;
+      if (lit <= 0) return out;
+      if (was <= from && (burn.again || this.quiet > c.between)) warm(burn.first);
+      warm(lit * burn.heat);
       this.quiet = 0;
-      this.shots += dt / this.fire.interval || 0;
+      this.shots += lit / burn.life;
       return [0];
     }
     this.wait -= dt;

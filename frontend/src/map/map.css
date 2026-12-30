@@ -35,7 +35,7 @@
 .map-body { flex: 1; min-height: 0; display: flex; }
 .map-box { flex: 1; min-width: 0; position: relative; overflow: hidden; background: var(--view); cursor: grab; touch-action: none; }
 .map-box:active { cursor: grabbing; }
-.map-box svg { position: absolute; inset: 0; display: block; }
+.map-box > svg { position: absolute; display: block; max-width: none; will-change: transform; }
 .map-picking { cursor: crosshair; }
 .map-picking .map-sector { cursor: crosshair; }
 .map-ghost { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2px; vector-effect: non-scaling-stroke; pointer-events: none; }

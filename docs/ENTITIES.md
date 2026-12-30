@@ -20,7 +20,7 @@ X4Kit finds the files behind it and writes the patches.
 | `moduleplan` | `libraries/modules.xml` | how factions plan their own stations with a module: who, who else (the DLCs' factions and races), how many, together with what |
 | `startstation` | `libraries/god.xml` | owner, place, position, design and number of the stations a new game starts with |
 | `job` | `libraries/jobs.xml`, jobs with a `<ship>` | number of ships, which ship, where, task and its settings, escorts |
-| `sector`, `cluster` | `libraries/mapdefaults.xml` | names, sunlight, economy, security, rules; planets ([MAP.md](MAP.md)) |
+| `sector`, `cluster` | `libraries/mapdefaults.xml` | names, sunlight, economy, security, rules; planets and their moons ([MAP.md](MAP.md)) |
 | `region` | `libraries/region_definitions.xml`, those with resources; until 8.00 | wares and yields, density, size by shape |
 | `asteroidfield` | `libraries/region_definitions.xml`, those with asteroids or nebulae; since 9.00 | density, size by shape |
 | `resourceyield`, `gatherspeed`, `resourcesize` | `libraries/regionyields.xml`, since 9.00 (`regionyield` until 8.00) | what a yield, a mining speed and a size of a sector's resource areas mean |
@@ -316,11 +316,22 @@ money or place. Not tried in the running game.
   and animals). Written as a patch of the script. New rows take `cluster` over from the ones beside them (`Field::along`); a field whose packet
   the world does not call is left out (`Field::within`). The cue runs once, when terraforming is unlocked: a running game does not notice a later
   change (**data**). Emperor's Pride is set up inside a mission and is not listed. Neither are other packets a world calls (Ocean of Fantasy).
+- **A world of one's own** (`x4/terraform_world.h`, dialog "New world", CLI `world new`): a cue beside `Signal_Terraforming_Cues` with values, packet and projects copied
+  from another world, offered by the scientist, done with the chosen project and population. It waits for the state `complete` of that cue, so it should
+  join a game that has terraforming already (**data**, not tried). 81 planets can be chosen; two change their looks (they have a terraformed model).
 - **Diplomacy** (`libraries/diplomacy.xml`): actions (22), events (16), their answers (42, a kind of their own under the event's name), gifts (11), and one
-  page for the rest. None is copied: what an action or answer does stands in `md/diplomacy.xml`, by its id.
+  page for the rest. No action is copied: what it does stands in `md/diplomacy.xml`, by its id.
+  Events and answers can be new (below).
 - **Rules of the game** (`libraries/parameters.xml`): 57 of about 2,600 values, picked by hand. The others are cameras, looks, controls, docking distances.
 - `EntityKind::only` makes a file one page: its root is the row, the id is made up. `holds_others`: rows of other kinds stand within its own, and a
   change to them is not counted as one of its own (an event and its answers, the diplomacy page and all others).
+
+**New events and answers** (`x4/diplomacy_event.h`, CLI `event`). The script `GenerateDiplomaticEvent` (`md/diplomacy.xml`) draws an
+event's id from five lists, `<do_any>` with one `<set_value name="$EventAlly" exact="'id'"/>` each per relation (ally, friend, neutral,
+enemy, hostile); all that follows it reads from the event's data. So a new event is a copy of another in the library plus a line beside
+that one's. The menu (`ui/addons/ego_detailmonitor/menu_diplomacy.lua`) has three columns, `menuposition` -1, 0 and 1: three answers at most, and a new one takes
+the free place (`_cooperation`, `_statusquo`, `_escalation`). Removing an event takes its line along, the game's own too; the last of
+a list stays, and so does an event's last answer. Read in script and data, not tried in the game.
 
 Not covered: new worlds to terraform, `text` conditions and side effects that change a value, ranks of ships in diplomacy
 (`ship/bonuses/curves`), the experience table of agents.
@@ -445,3 +456,78 @@ One X4Kit serves 8.00 and 9.00. `since` and `until` of an `EntityKind`, `Section
 (`version.dat`: 800, 900); `entity.kinds` leaves out what the game read does not have, and the page asks again when another
 game is read. A field whose time is over (a job's `loadout/level`) is still shown where it is filled. A path like `@ref#2` is one
 part of an id made of four, the resource areas' `<size>_<ware>_<yield>_<speed>`.
+
+## What reaches a savegame
+
+`core/src/entities/in_save.cpp` (`x4::in_save`): for each kind and the fields that differ, one of `now`, `later` (only what is made from now on), `newgame`,
+`unsure`, each with its reason. The form shows the strictest of its unsaved changes beside Save, "My mod" one sign per change, the CLI `entity --changes`. What it rests on
+is in KNOWLEDGE.md, "What a savegame holds". A new kind needs its row there (unit test `in_save_knows_every_kind...`).
+
+## The bar of a long page
+
+`JumpBar.tsx`, part of `Cards`: pages with more than three cards that are longer than the view by a third show their names under the head. It reads them from the cards on the page, so a new
+section needs nothing. Lists without entries keep their card: its explanation is what tells a modder that they exist.
+
+## How a diplomatic event ends
+
+X4.exe 9.00 draws one of an event's answers (`6f35b0`; code, read in the decompiled game): each weighs its `success/@weight`
+(100 if missing, less than 0 counts as 0), the one the player supports `selectionweightbonus` (20) times the `eventbonus` of
+the agent's rank more, cut to a whole number. Nothing asks for a sum of 100. `guaranteed` on the supported answer skips the
+draw. With a sum of 0 there is no outcome. The menu's chance (`6f38f0`, `GetDiplomacyEventOptionChance`) is the same share, cut
+to whole percent, but divides by 100 at least and always counts the bonus of the lowest rank: with weights below 100 together
+it promises less than comes. `frontend/src/entities/outcomes.ts` counts as the draw does.
+
+The events `neutral_illegal_activity` and `neutral_territorial_claim` call their answers `neutral_trade_dispute_...`, as the
+event of that name does (data). An answer not called after its event is therefore `event/answer` in X4Kit
+(`EntityKind::id_of`); the game looks an answer up within its event and needs no such thing.
+
+The page of one answer shows the same bars (`OutcomeFields`): its own unsaved weights, the others as the event's page has them.
+
+The bars can be dragged. "Nobody steps in" moves weight between two neighbours, their sum stays (`dragged`). "Player supports"
+sets that answer's bonus alone, for the rank chosen above (`bonusAt`): the weights are the other bars' too. Less than 0 it cannot be,
+and beyond 99 % it is `guaranteed`.
+
+## Entities that belong to another
+
+`EntityKind::under` names the kind whose entities the rows belong to, `group` holds the owner's id (an event's answers). The
+navigator then has no entry for the kind of its own and lists its entities below their owner, in the file's order. The search
+finds both: a hit below shows its owner, a word of the owner's name shows all of its own.
+
+A sector's cluster is read from the galaxy's files (`map.members`, `of`), as a mod's names need not tell it. Owners with one
+entry are folded at first (106 of the game's 128 clusters have one sector, often of the same name); what is opened from the
+map unfolds its owner. A sector no listed cluster holds stands at the end by itself.
+
+## Making a thing where it is chosen
+
+`EntityPicker` offers one's own in the list itself, in two ways:
+
+- **Small** (`OwnThings.tsx`): pictures (`pictureKinds`), music and a faction's colour. A small form takes the place of the
+  preview. Pictures and music are written to the mod at once (`ui.setPicture`, `ui.addMusic`), a colour is a value of the form.
+  A new picture gets the size of the one that was chosen (`like`), as the game's pictures of a kind share one.
+- **Large** (`making.ts`): every kind that can be created and is reached through a field with `forField`. "New…" opens the
+  dialog of that kind, the thing gets its own tab, and `MakingBanner` says there what it is for. The picker stays mounted but
+  unseen: when the new id is in the list, it calls its own `onPick`, so the entry goes through the same checks as a choice by
+  hand. The form it is entered in is changed, not saved. One at a time; "Do not enter it" ends it.
+
+What makes a thing calls `madeNew(kind, id, doc, at)`; a thing made elsewhere meanwhile is not taken for it.
+
+## Moons
+
+`planets` of a cluster has the rows `moons` (`moons/moon`: name, geology, atmosphere, settlements, population, part). A row
+that is renamed keeps its identity through `EntityValue::from`, otherwise a rename would be a removal and a new row, and the
+fields the form does not show would be lost. A moon's population is written as the game does: a number with the text for it,
+or "Uninhabited". Moons are offered as places a sector's workers come from, as in the game's own files (**data**).
+
+## What the cards reckon with
+
+Read in X4.exe 9.00 and 8.00 (code), the same in both unless said; nothing measured in the running game. Ships, guns and shields: docs/formats/flight.md.
+
+- **Ware**: units per run = `amount` · product of the effects, cut off once; an effect is 1 + `product` · (x − 1), x = 1 + share of the workforce, or the
+  sunlight. The workforce does not raise what is used up. Price by stock: average − f · (max − average, over half full average − min), f = (10t − 3t³) / 7,
+  t = −1 (empty) to 1 (full): not a straight line. Full (`403b80`) is for a product its stock limit less what is reserved, at most goods for `<product factor>` /
+  average price; for a resource the window between `<resource min max>` seconds of use.
+- **Loot**: each `drop` rolls its `chance` (default 100), then `min` to `max` containers (default 1), and every container draws from the contents anew: with
+  `selection="random"` one `select` by weight (0 or none counts as 1), else everything listed.
+- **Job**: the game fills up to `galaxy`; `maxgalaxy` (default twice that) never makes ships, over it old ones are removed. An escort's `wing` is per leader
+  and per `subordinate` entry; with `variation` V it is wing − V to wing + V − 1. Cluster, sector and zone are limits per place. `friendgroup` is 9.00 only: the ships of
+  friends that are switched off count too (`f00360`), those of active ones only with `activefriendsaffectquotas`, which no job has. So the card's numbers hold.

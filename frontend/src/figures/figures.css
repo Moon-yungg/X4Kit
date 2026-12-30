@@ -1,0 +1,41 @@
+/* cards that say what numbers come to: figures on a line, bars with borders to drag */
+.outcome-border { position: absolute; top: -3px; bottom: -3px; width: 15px; margin-left: -8px; cursor: ew-resize; touch-action: none; outline: none; }
+.outcome-border::after { content: ""; position: absolute; left: 5px; top: 0; bottom: 0; width: 5px; border-radius: 3px; background: var(--text-dim); }
+.outcome-border:is(:hover, :active, :focus-visible)::after { background: var(--accent); }
+.flight { container-type: inline-size; display: flex; flex-direction: column; }
+.flight-with { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-12); margin: var(--space-8) 0 var(--space-12); }
+.flight-with label { display: flex; flex-direction: column; gap: 2px; min-width: 0; max-width: 260px; }
+.flight-with label > span { color: var(--text-dim); font-size: var(--font-12); }
+.flight-row { display: grid; grid-template-columns: 160px 150px minmax(120px, 1fr) 110px 190px; gap: var(--space-16); align-items: center; padding: var(--space-8) 0; border-top: 1px solid var(--border); }
+.flight-figure .ui-input { width: 84px; }
+.flight-figure small, .flight-ends, .flight-rank, .flight-values { color: var(--text-dim); font-size: var(--font-12); }
+.flight-values span { display: block; }
+.flight-changed .flight-label { color: var(--accent); }
+.flight-ends { display: flex; justify-content: space-between; }
+.flight-track { position: relative; height: 24px; margin: 0 10px; cursor: ew-resize; touch-action: none; }
+.flight-track::before { content: ""; position: absolute; left: 0; right: 0; top: 11px; height: 2px; background: var(--border-strong); }
+.flight-track i { position: absolute; top: 8px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; background: var(--text-dim); opacity: 0.4; }
+.flight-middle { position: absolute; top: 2px; height: 20px; width: 1px; background: var(--text-dim); }
+.flight-way { position: absolute; top: 10px; height: 4px; background: var(--accent); }
+.flight-was, .flight-now { position: absolute; top: 4px; width: 16px; height: 16px; margin-left: -8px; box-sizing: border-box; border-radius: 50%; }
+.flight-was { border: 1px solid var(--text-dim); background: var(--card); }
+.flight-now { border: 2px solid var(--card); background: var(--accent); box-shadow: 0 0 0 1px var(--accent); outline: none; }
+.flight-now:focus-visible { box-shadow: 0 0 0 3px var(--accent); }
+@container (max-width: 760px) { .flight-row { grid-template-columns: 130px 120px minmax(100px, 1fr); } .flight-rank, .flight-values { grid-row: 2; } .flight-values { grid-column: 3; } .flight-rank { grid-column: 1 / 3; } }
+.figure-wide { grid-template-columns: 160px minmax(120px, 1fr) 150px; }
+.flight-figure small { display: block; }
+.figure-dim { color: var(--text-dim); }
+.figure-profit { --part: var(--success); }
+.figure-rail { border-radius: 3px; background: var(--field); }
+.figure-was { position: absolute; top: 2px; bottom: 2px; width: 1px; background: var(--text-dim); }
+.loot-head { align-items: center; justify-content: space-between; margin: 0 0 var(--space-8); }
+.loot-row { display: grid; grid-template-columns: 200px minmax(120px, 1fr) 90px 70px 270px; gap: var(--space-16); align-items: center; padding: var(--space-4) 0; border-top: 1px solid var(--border); }
+.loot-row > .flight-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.loot-titles { color: var(--text-dim); font-size: var(--font-12); }
+.loot-dice { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; }
+.loot-dice > span { height: 22px; line-height: 22px; border-radius: 3px; text-align: center; background: var(--field); }
+.loot-dice > .loot-hit { background: color-mix(in srgb, var(--outcome-good) 34%, transparent); }
+.loot-contents { margin-top: var(--space-16); }
+.job-total { display: grid; grid-template-columns: 220px minmax(120px, 1fr) 60px; gap: var(--space-16); align-items: center; padding: 2px 0; }
+.job-total .outcome-bar { height: 16px; }
+@container (max-width: 760px) { .figure-wide { grid-template-columns: 130px minmax(100px, 1fr) 100px; } .figure-wide > .flight-rank { grid-row: 1; grid-column: 3; } .loot-row { grid-template-columns: 140px minmax(100px, 1fr) 70px 60px; } .loot-row > :last-child { display: none; } .job-total { grid-template-columns: 150px minmax(100px, 1fr) 40px; } }

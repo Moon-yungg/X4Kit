@@ -187,11 +187,13 @@ int jcs_check(const x4::GameFs& fs, const std::string& filter) {
 }
 
 // what X4Kit reads from a model file of any format: the import's first step, shown alone
-int cmd_scene(const CommandLine& a) {
-    if (a.pos.size() < 2) throw x4::Error("usage: scene <model.glb|.gltf|.fbx|.obj> [--allow-outside]");
+int cmd_scene(const CommandLine& a, const x4::GameFsOptions& options) {
+    if (a.pos.size() < 2) throw x4::Error("usage: scene <model.glb|.gltf|.fbx|.obj|.xmf|.xml> [--allow-outside] [--no-game]");
     x4::SceneOptions o;
     o.allow_outside = a.has("allow-outside");
     o.clips = a.has("clips");
+    std::unique_ptr<x4::GameFs> game;
+    if (const auto e = x4::utf8_path(a.pos[1]).extension(); (e == ".xmf" || e == ".xml") && !a.has("no-game")) game = x4::GameFs::open(options), o.game = game.get();  // (its materials may be the game's)
     const auto t0 = std::chrono::steady_clock::now();
     const auto g = x4::read_scene(x4::utf8_path(a.pos[1]), o);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -486,7 +488,7 @@ int cmd_ship(const CommandLine& a, const x4::GameFsOptions& options) {
         const auto file = x4::utf8_path(o.invisible ? "" : a.pos[2]);
         const auto t0 = std::chrono::steady_clock::now();
         x4::SceneOptions so;
-        so.allow_outside = o.allow_outside, so.clips = true;
+        so.allow_outside = o.allow_outside, so.clips = true, so.game = v.with.get();
         const auto model = o.invisible ? x4::GltfFile() : x4::read_scene(file, so);
         const auto like = x4::pad_template(x4::read_ship_template(*v.with, *v.index, o.like, kind_option(a, x4::own_kind_of(*v.with, *v.index, o.like)), x4::own_cockpits(v.folder)), o);
         if ((o.bare || o.invisible) && like.kind != x4::OwnKind::Pad) throw x4::Error("--bare and --invisible are for landing pads");

@@ -1,10 +1,13 @@
 // What the player does with whole worlds and powers, and the numbers the game goes by everywhere: terraforming, diplomacy, the
 // picked values of libraries/parameters.xml. docs/ENTITIES.md, "Terraforming, diplomacy, rules of the game"
+#include <algorithm>
+#include <cctype>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "entities.h"
+#include "x4/diplomacy_event.h"
 
 namespace x4 {
 
@@ -45,6 +48,30 @@ Field chance(const char* key, const char* label, const char* path, const char* h
 
 Field name(const char* key, const char* label, const char* path, const char* help = "") {
     return {.key = key, .label = label, .type = FieldType::Name, .path = path, .help = help};
+}
+
+// libraries/diplomacy.xml, ship/bonuses/curves: points of a curve, its input and the bonus there
+Field ship_curve(const char* key, const char* label, const char* points, const char* input, const char* help) {
+    return {.key = key, .label = label, .type = FieldType::Rows, .path = std::string("ship/bonuses/curves/") + points, .help = help,
+            .columns = {number("position", input, "@position"), share("value", L("Bonus"), "@value")}};
+}
+
+// The limit of warming stands twice in a world's step: for the projects handed out at once, and in a table for gases that come later
+void warm_later(pugi::xml_node world, const std::string& value) {
+    auto setup = world.child("actions").child("do_if");
+    for (auto n : setup.children("set_value"))
+        if (std::string_view(n.attribute("name").value()).starts_with("$GlobalWarmingLimitTable")) {
+            auto exact = n.attribute("exact") ? n.attribute("exact") : n.append_attribute("exact");
+            if (value.empty() && std::string_view(n.attribute("comment").value()) == "X4Kit") setup.remove_child(n);
+            else exact = value.empty() ? "null" : value.c_str();
+            return;
+        }
+    const auto begin = setup.child("initialise_terraforming");
+    if (value.empty() || !begin) return;
+    auto n = setup.insert_child_after("set_value", begin);
+    n.append_attribute("name") = ("$GlobalWarmingLimitTable.{" + std::string(begin.attribute("cluster").value()) + "}").c_str();
+    n.append_attribute("exact") = value.c_str();
+    n.append_attribute("comment") = "X4Kit";
 }
 
 Field yes(const char* key, const char* label, const char* path, const char* fallback, const char* help = "") {
@@ -195,7 +222,10 @@ void add_terraforming(std::vector<EntityKind>& kinds) {
     world.name_text = [](const pugi::xml_node& c, const std::function<std::string(const char*, std::string_view)>& name) {
         const std::string_view macro = c.child("actions").child("do_if").child("find_cluster").attribute("macro").value();
         if (!macro.starts_with("macro.")) return std::string();
-        const std::string id(macro.substr(6));
+        const std::string_view written = c.child("actions").child("do_if").child("find_cluster").attribute("comment").value();
+        std::string id(macro.substr(6));
+        // (X4Kit's own worlds say beside it how the map writes the macro: terraform_world.cpp)
+        if (written.size() == id.size() && std::ranges::equal(written, id, [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); })) id = written;
         const auto as_written = name("cluster", id);
         return as_written != id ? as_written : name("cluster", "C" + id.substr(1));  // (scripts write names small, the map does not)
     };
@@ -207,9 +237,29 @@ void add_terraforming(std::vector<EntityKind>& kinds) {
     energy.type = FieldType::Ref, energy.ref = "terraforming", energy.quoted = true;
     auto warming = packet("warming", L("Greenhouse gas warms up to"), "GlobalWarmingLimit");
     warming.type = FieldType::Integer, warming.min = 0, warming.max = 10;
+    warming.with_value = [](pugi::xml_node c, const std::string& value, const GameFs&, const AssetIndex&) { warm_later(c, value); };
     auto nature = packet("biosphere", L("With plants and animals"), "Biosphere");
     nature.type = FieldType::Bool, nature.fallback = "true";
+    const auto offer = [](const char* key, const char* label, const char* attribute) {
+        return Field{.key = key, .label = label, .type = FieldType::Name, .path = std::string("cues/cue/actions/create_offer/") + attribute, .within = "cues/cue/actions/create_offer"};
+    };
+    // these stand only in the worlds X4Kit made; the game's missions ask for several things, each in its own steps
+    const auto own = [](Field f, const char* ending) {
+        const std::string at = std::string("actions/do_if/set_value[@name$='") + ending + "']";
+        f.path = at + "/@exact", f.within = at;
+        // (a set_value without a value counts as 1)
+        f.with_value = [](pugi::xml_node, const std::string& value, const GameFs&, const AssetIndex&) {
+            if (value.empty()) throw MessageError({L("This needs a value: the mission reads it."), {}});
+        };
+        return f;
+    };
     world.sections = {
+        {"mission", L("Mission"), "", {
+            offer("mission", L("Name of the mission"), "@name"), offer("mission_text", L("Description"), "@description"),
+            own({.key = "goal", .label = L("Complete with project"), .type = FieldType::Ref, .ref = "terraforming", .quoted = true}, "_Goal"),
+            own(whole("people", L("Complete with people"), ""), "_HousingTargetAmount"),
+            own(whole("reward", L("Reward"), "", L("Cr")), "_Reward"),
+        }},
         {"stats", L("The world at the beginning"), "rows", {
             {.key = "stats", .label = L("The world at the beginning"), .type = FieldType::Rows, .path = "actions/do_if/set_terraforming_stat", .along = "cluster",
              .columns = {{.key = "stat", .label = L("Value"), .type = FieldType::Ref, .path = "@id", .ref = "terraformingstat", .quoted = true},
@@ -244,6 +294,25 @@ void add_terraforming(std::vector<EntityKind>& kinds) {
         }},
     };
     kinds.push_back(stat);
+}
+
+// an answer's part in how its event ends: on its own page and beside the event's other answers
+Field answer_weight() {
+    auto f = or_else(whole("weight", L("Weight"), "success/@weight", "", L("How likely this becomes the outcome by itself, compared to the event's other answers.")), "100");
+    f.min = 0;  // (the game counts less as 0)
+    return f;
+}
+Field answer_bonus() {
+    return {.key = "bonus", .label = L("Extra weight when chosen"), .path = "success/@selectionweightbonus",
+            .help = L("Added to the weight when the player supports this answer, more with a better agent. “guaranteed”: then it always happens."), .fallback = "20",
+            .with_value = [](pugi::xml_node, const std::string& value, const GameFs&, const AssetIndex&) {
+                if (value != "guaranteed" && value.find_first_not_of("0123456789") != std::string::npos)
+                    throw MessageError({L("%1 is no weight: a whole number from 0, or “guaranteed”."), {value}});
+            }};
+}
+Field answer_relation() {
+    return {.key = "relation", .label = L("Relation of the two factions afterwards"), .type = FieldType::Number, .path = "relation/@value",
+            .help = L("How the two factions of the event stand to each other when this is the outcome."), .min = -1, .max = 1, .standing = true};
 }
 
 void add_diplomacy(std::vector<EntityKind>& kinds) {
@@ -285,9 +354,20 @@ void add_diplomacy(std::vector<EntityKind>& kinds) {
     event.description = "@description";
     event.no_copy = true;
     event.holds_others = true;
+    event.leave_scripts = leave_event_draw;
     event.sections = {{"general", L("General"), "", {
         name("name", L("Name"), "@name"), name("short", L("Short description"), "@shortdescription"), name("description", L("Description"), "@description"),
         number("duration", L("Duration"), "@duration", L("s"), L("How long the player has to take part.")),
+    }},
+    // which answer comes out is drawn among all of them (docs/ENTITIES.md, "How a diplomatic event ends"): side by side here
+    {"outcomes", L("How it ends"), "outcomes", {
+        {.key = "answers", .label = L("How it ends"), .type = FieldType::Rows, .path = "options/option", .help = L("The game draws one answer: the higher its weight, the likelier. The weights do not have to add up to 100."),
+         .fixed_rows = [](const pugi::xml_node&) { return true; },
+         .columns = {{.key = "id", .label = L("Id"), .path = "@id", .readonly = true},
+                     {.key = "name", .label = L("Answer"), .type = FieldType::Name, .path = "@name", .readonly = true},
+                     answer_weight(), answer_bonus(), answer_relation(),
+                     {.key = "money", .label = L("Money"), .type = FieldType::Integer, .path = "cost/@money", .unit = L("Cr"), .readonly = true},
+                     {.key = "influence", .label = L("Influence"), .type = FieldType::Integer, .path = "cost/@influence", .readonly = true}}},
     }}};
     event.compare = {"duration"};
     kinds.push_back(event);
@@ -297,6 +377,12 @@ void add_diplomacy(std::vector<EntityKind>& kinds) {
     option.description = "@description";
     option.no_copy = true;
     option.group = "../../@id";
+    option.under = "diplomacyevent";
+    // Three events name their answers alike (neutral_trade_dispute_...): one that is not called after its event says whose it is
+    option.id_of = [](const pugi::xml_node& row) {
+        const std::string id = row.attribute("id").value(), of = row.parent().parent().attribute("id").value();
+        return id.empty() || of.empty() || id.starts_with(of) ? id : of + "/" + id;
+    };
     option.sections = {
         {"general", L("General"), "", {
             name("name", L("Name"), "@name"), name("description", L("Description"), "@description"),
@@ -307,11 +393,8 @@ void add_diplomacy(std::vector<EntityKind>& kinds) {
             {.key = "risk", .label = L("Risk for the agent"), .type = FieldType::Choice, .path = "agent/@risk", .choices = risks()},
         }},
         {"wares", L("Wares it takes"), "rows", {cost_wares("cost/wares/ware")}},
-        {"outcome", L("Outcome"), "", {
-            or_else(whole("weight", L("Weight"), "success/@weight", "", L("How likely this becomes the outcome by itself, compared to the event's other answers.")), "100"),
-            {.key = "bonus", .label = L("Extra weight when chosen"), .path = "success/@selectionweightbonus",
-             .help = L("Added to the weight when the player supports this answer, more with a better agent. “guaranteed”: then it always happens."), .fallback = "20"},
-            {.key = "relation", .label = L("Relation of the two factions afterwards"), .type = FieldType::Number, .path = "relation/@value", .min = -1, .max = 1, .standing = true},
+        {"outcome", L("Outcome"), "outcome", {
+            answer_weight(), answer_bonus(), answer_relation(),
             name("conclusion", L("What happened"), "conclusion/@text"), name("result", L("Result in the menu"), "result/@text"),
         }},
     };
@@ -350,10 +433,18 @@ void add_diplomacy(std::vector<EntityKind>& kinds) {
             share("ship_faster", L("Shortens actions by, at most"), "ship/bonuses/actions/@maxdurationreduction"),
             factor("ship_longer", L("Lengthens useful actions to, at most"), "ship/bonuses/actions/@maxdurationbenefitincrease", L("For actions that are better the longer they last.")),
         }},
+        {"ship_dps", L("Help by firepower"), "rows", {ship_curve("ship_dps", L("Help by firepower"), "dpscurve/dps", L("Damage per second"), L("How much a ship's firepower helps, from this value on."))}},
+        {"ship_prestige", L("Help by prestige"), "rows", {ship_curve("ship_prestige", L("Help by prestige"), "prestigecurve/prestige", L("Prestige"), L("How much a ship's prestige helps, from this value on."))}},
+        {"ship_speed", L("Help by speed"), "rows", {ship_curve("ship_speed", L("Help by speed"), "speedcurve/speed", L("Travel speed [m/s]"), L("How much a ship's highest speed with travel drive helps, from this value on."))}},
         {"curve", L("Dearer with more influence"), "rows", {
             {.key = "curve", .label = L("Dearer with more influence"), .type = FieldType::Rows, .path = "influencecostcurve/influence",
              .fixed_rows = [](const pugi::xml_node&) { return true; },
              .columns = {{.key = "position", .label = L("Influence"), .path = "@position", .readonly = true}, number("value", L("Factor"), "@value")}},
+        }},
+        {"levels", L("Experience of agents"), "rows", {
+            {.key = "levels", .label = L("Experience of agents"), .type = FieldType::Rows, .path = "experience/level", .help = L("What the game calls an agent from this much experience on."),
+             .fixed_rows = [](const pugi::xml_node&) { return true; },
+             .columns = {whole("from", L("From experience"), "@value", "", L("The lowest level begins at 0.")), name("name", L("Name"), "@name")}},
         }},
         {"ranks", L("Ranks of agents"), "rows", {
             {.key = "ranks", .label = L("Ranks of agents"), .type = FieldType::Rows, .path = "rank/level",

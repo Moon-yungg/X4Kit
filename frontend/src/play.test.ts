@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { atRest, band, braking, drift, Firing, fireOf, flightOf, fly, halfTurn, onCurve, runUp, setsInAfter, withShot, type Motion, type Numbers, type PlayItem, type Shot } from "./play";
+import { atRest, band, braking, drift, Firing, fireOf, flightOf, fly, halfTurn, inSteps, onCurve, rules, runUp, setsInAfter, withShot, type Motion, type Numbers, type PlayItem, type Shot } from "./play";
 
 const gun = (values: Numbers, shot: Partial<Shot>): PlayItem => ({ macro: "g", class: "weapon", values, shot: { macro: "b", missile: false, attached: false, ...shot } });
 const heat = (coolrate: number, cooldelay = 1, reenable = 8000): Numbers => ({ overheat: 10000, cooldelay, overheat_cooldelay: 2, coolrate, reenable });
@@ -47,8 +47,50 @@ describe("damage a second", () => {
     expect([rail.heat, rail.hot]).toEqual([8000, 4.3]);
     // each projectile heats the gun
     expect(of(heat(2000), { amount: 4, rate: 2.5, heat: 124, damage_value: 56 }).heat).toBe(496);
-    // of the two that only hurt the hull the larger counts
-    expect(of({}, { time: 1, damage_value: 10, damage_hull: 5, damage_noshield: 20 })).toMatchObject({ burst: 30, hull: 30, shield: 10 });
+    // what only counts with a shield and what only counts without one never come together: the larger one stands in the total
+    expect(of({}, { time: 1, damage_value: 10, damage_hull: 5, damage_noshield: 20 })).toMatchObject({ burst: 35, hull: 35, shield: 10 });
+  });
+  it("knows what the encyclopedia says", () => {
+    const listed = (i: number) => fireOf(guns[i][1])!.listed;
+    expect(listed(0).sustained).toBeCloseTo(78.3, 0);
+    expect(listed(2).sustained).toBeLessThan(fireOf(guns[2][1])!.sustained * 0.8);  // it cools while it reloads
+  });
+  it("cools more slowly beside others, and heats as its ship says", () => {
+    const g = guns[0][1], one = fireOf(g)!, four = fireOf(g, { guns: 4 })!, cool = fireOf(g, { heat: 0.5 })!;
+    expect(four.cooling.rate).toBeCloseTo(one.cooling.rate / 1.96, 6);
+    expect(four.burst).toBe(one.burst);
+    // a beam that loads up 2 s and burns 1 s: 1500 for the start and 500 burning, and of each pause it cools 1 s (1000)
+    const beam = fireOf(gun(heat(1000), { attached: true, chargetime: 2, lifetime: 1, time: 1, heat: 500, heat_initial: 1500, damage_value: 900 }))!;
+    expect(beam.hot).toBeCloseTo(8 * 3 + 3, 6);
+    expect(beam.sustained).toBeCloseTo((beam.damage * 9) / (27 + 13), 6);
+    // one that burns on overheats without a pause; one that burns 4 s of 6 in its first burst, or never when the pause is long enough
+    const burning = (heat_: number, time: number, values = heat(1780, 2.5)) => fireOf(gun(values, { attached: true, lifetime: 4, time, heat: heat_, damage_value: 100 }))!;
+    expect(burning(2520, 4).hot).toBeCloseTo(10000 / 2520, 6);
+    expect(burning(2520, 6).hot).toBeCloseTo(10000 / 2520, 6);
+    expect(burning(2000, 4).hot).toBeCloseTo(5, 6);
+    expect(burning(2000, 6, heat(1000, 0)).hot).toBeCloseTo(6 + 10000 / 2000 - 4 + 1.0 * (1.9 * 1000) / 2000, 1);
+    expect(burning(2000, 14).hot).toBe(0);
+    // moment by moment the same: how long until it overheats while the trigger is held
+    for (const f of [beam, burning(2520, 6), burning(2000, 4), burning(2000, 6, heat(1000, 1))]) {
+      const shown = new Firing(gun(heat(1000), {}), f);
+      let at = 0;
+      while (!shown.overheated && at < 100) shown.step(0.005, true), at += 0.005;
+      expect(at).toBeCloseTo(f.hot, 1);
+    }
+    expect(beam.listed.sustained).toBeCloseTo((beam.burst * 7) / 18, 6);  // (the game reckons as if it burned on, and forgets the loading in the length of a round)
+    expect(cool.heat).toBe(82);  // whole numbers
+  });
+  it("reckons as 8.00 does for a game of that version", () => {
+    rules.before9 = true;
+    try {
+      const f = fireOf(guns[4][1])!, bolt = fireOf(guns[2][1], { guns: 2 })!;
+      expect(f.cool).toBeCloseTo(1 + 10000 / 1700, 6);  // no delay of its own once it is hot
+      expect(bolt.cooling).toMatchObject({ rate: 550, between: 3.4, after: 1 });
+      expect(flightOf({ ...nova, drag_horizontal: 1 }, [engine], { ...thruster, values: { thrust_strafe: 200 } })!.strafe).toBe(200);
+    } finally {
+      rules.before9 = false;
+    }
+    expect(flightOf({ ...nova, drag_horizontal: 1 }, [engine], { ...thruster, values: { thrust_strafe: 200 } })!.strafe).toBeCloseTo(0.95 * 121.2, 0);
   });
   it("fires as it is reckoned", () => {
     for (const [name, g] of guns) {
@@ -72,7 +114,7 @@ describe("damage a second", () => {
     expect(fireOf({ macro: "g", class: "weapon", values: {}, shot: null })).toBeNull();
     const f = fireOf(gun({}, {}))!;
     expect([f.burst, f.sustained, f.range, f.hot]).toEqual([0, 0, 0, 0]);
-    expect(new Firing(gun({}, {}), f).step(1, true)).toEqual([]);
+    expect(f.interval).toBe(1);  // the game's own default
   });
 });
 
@@ -153,6 +195,15 @@ describe("flight", () => {
     expect([swift, boost, fast]).toEqual([0.5, 2, 3]);
     expect(onCurve([[1, 1], [2, 3]], 1.5)).toBe(2);
     expect(onCurve([], 5)).toBe(1);
+    const at = [1, 1.01, 1.5, 2.5, 3].map((x) => inSteps([[1.01, 1], [1.2, 3], [2.5, 10]], x));
+    expect(at).toEqual([1, 3, 10, 10, 10]);
+  });
+  it("knows where a speed stands when a drive is missing or both are close", () => {
+    const with_ = (boost: number, travel: number, v: number) => band({ ...f, speed: 100, boost, travel }, v);
+    expect(with_(0, 400, 200)).toBeCloseTo(1 + 100 / 150, 6);
+    expect(with_(0, 0, 120)).toBeCloseTo(1.8, 6);
+    expect(with_(0, 0, 150)).toBe(3);
+    expect(with_(380, 400, 340)).toBeCloseTo(2, 6);  // over 85 % of the faster one: the border lies lower
   });
 });
 

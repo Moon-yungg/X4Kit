@@ -32,6 +32,7 @@ struct EntityValue {
     bool nowhere = false;   // the file has no place for it (Field::within)
     std::string source;     // Name: the text to edit where it has forms by gender ("[mp:Herold|fp:Heroldin]"), else empty
     std::vector<std::map<std::string, EntityValue>> rows;  // Rows
+    std::string from = {};  // only on the way in: the name a row had before it was renamed, so that it stays the same row
     // Field::spoken, only on the way in: new recordings (.wav or .ogg) by language; an empty one takes the mod's out
     std::map<int, std::vector<std::uint8_t>> voice = {};
 };

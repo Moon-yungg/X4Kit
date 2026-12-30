@@ -1,10 +1,12 @@
-// "Import a ship", "a station module", "a weapon", "a cockpit, bridge or room", "New landing pad": a model of one's own (.glb, .gltf, .fbx, .obj) becomes the hull of a
+// "Import a ship", "a station module", "a weapon", "a cockpit, bridge or room", "New landing pad": a model of one's own (.glb, .gltf, .fbx, .obj, or X4's .xmf and component .xml) becomes the hull of a
 // thing of the game. One page for the five: the file, the template it borrows everything else from, front, top and size,
 // a 3D view beside the template with the points to drag, a weapon's moving parts, checks in plain words, and the name.
 // host ship.* (docs/SHIPS.md, docs/MODELS.md)
 import { useEffect, useMemo, useRef, useState } from "react";
 import { openInBlender, useBlender } from "../blender";
 import { on, request } from "../bridge";
+import { madeNew } from "../entities/making";
+import { MakingBanner } from "../entities/MakingBanner";
 import { entityDoc, setUnfinished } from "../entities/drafts";
 import { gameLanguage, gameState, useGeneration } from "../game";
 import { GameIcon } from "../GameIcon";
@@ -402,7 +404,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
     change({ points });
   };
   const pick = async () => {
-    const file = await request<string | null>("dialog.pickFile", { title: t("Choose your model"), kind: t("3D models (glTF, FBX, OBJ)"), patterns: "*.glb;*.gltf;*.fbx;*.obj" });
+    const file = await request<string | null>("dialog.pickFile", { title: t("Choose your model"), kind: t("3D models (glTF, FBX, OBJ, X4)"), patterns: "*.glb;*.gltf;*.fbx;*.obj;*.xmf;*.xml" });
     if (file) choose(file);
   };
   const save = async () => {
@@ -430,6 +432,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
         { kind, again, path: o.invisible ? "" : source, options: { ...o, id }, picture, lang: gameLanguage() });
       for (const n of r.notes) toast(say(n), { severity: "info" });
       toast(t("%1 is in your mod now", o.name || id), { severity: "success" });
+      madeNew(kind, r.ware, entityDoc(kind, r.ware), doc);
       closeDocument(doc);
       if (pad || gate) openDocument(`${pad ? "landingpad" : "gatemodel"}:${r.ware}_macro`);
       else if (kind !== "cockpit") openDocument(entityDoc(kind, r.ware));
@@ -457,6 +460,7 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
         <Button variant="quiet" icon={Glyph.Discard} disabled={busy} onClick={() => void requestClose(doc)}>{t("Discard")}</Button>
       </Toolbar>
       <div className="entity-scroll">
+        <MakingBanner doc={doc} />
         <header className="entity-head">
           <div className="entity-title">
             <h1>{again ? t("Change %1", o.name || page) : text.title}</h1>
@@ -478,10 +482,10 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
               </div></div>
             )}
             {!o.invisible && <div className="form-row"><span className="form-label">{t("File")}</span><div className="form-control">
-              <TextField value={typed} onChange={setTyped} ariaLabel={t("File")} placeholder={t("a .glb, .gltf, .fbx or .obj file")} disabled={again && !pad && !gate}
+              <TextField value={typed} onChange={setTyped} ariaLabel={t("File")} placeholder={t("a .glb, .gltf, .fbx, .obj, .xmf or .xml file")} disabled={again && !pad && !gate}
                 onBlur={() => choose(typed.trim())} onKeyDown={(e) => e.key === "Enter" && choose(typed.trim())} />
               {(!again || pad || gate) && <Button icon={Glyph.Folder} onClick={() => void pick().catch(fail)}>{t("Choose\u2026")}</Button>}
-              <Button icon={Glyph.Cube} disabled={!source} title={t("Every save there shows here at once")} onClick={() => void openInBlender(source).catch(fail)}>{t("Open in Blender")}</Button>
+              <Button icon={Glyph.Cube} disabled={!source || /\.(xmf|xml)$/i.test(source)} title={t("Every save there shows here at once")} onClick={() => void openInBlender(source).catch(fail)}>{t("Open in Blender")}</Button>
             </div></div>}
             <div className="form-row"><span className="form-label">{t("Name")}</span><div className="form-control">
               <TextField value={o.name} onChange={(name) => change({ name })} ariaLabel={t("Name")} placeholder={text.example} disabled={again && !pad && !gate} />

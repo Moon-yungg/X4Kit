@@ -701,6 +701,7 @@ std::vector<std::uint8_t> write_glb(const GltfFile& g) {
             if (!p.normals.empty()) at["NORMAL"] = add(p.normals, 3, "VEC3", 5126, 34962);
             if (!p.tangents.empty()) at["TANGENT"] = add(p.tangents, 4, "VEC4", 5126, 34962);
             if (!p.uvs.empty()) at["TEXCOORD_0"] = add(p.uvs, 2, "VEC2", 5126, 34962);
+            if (p.colors.size() == p.vertex_count() * 4) at["COLOR_0"] = add(p.colors, 4, "VEC4", 5121, 34962), accessors.back()["normalized"] = true;
             if (p.influences == 4) {
                 at["JOINTS_0"] = add(p.joints, 4, "VEC4", 5123, 34962);
                 at["WEIGHTS_0"] = add(p.weights, 4, "VEC4", 5126, 34962);

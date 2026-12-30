@@ -1,4 +1,4 @@
-# Models from other programs: glTF, FBX, OBJ
+# Models from other programs: glTF, FBX, OBJ; and of X4 itself
 
 ## Status
 
@@ -14,6 +14,20 @@
 - FBX animation stacks, sampled 30 times a second into glTF-shaped clips (for the animation import, ANIMATIONS.md):
   **offline, read only**: a Blender rig's two stacks and Max's take come out with their lengths; that the game's skeleton
   moves right with them is not checked.
+
+- `.xmf` and a component's `.xml` (or its macro's): `core/src/scene_x4.cpp`, see below. **Offline**: the Nova Vanguard imported from its
+  XML has the size of the original and looks like it in the editor. Not flown in the game.
+
+## Models of X4
+
+The component XML holds places and names only; the geometry lies in the `.xmf` files of `<source geometry>`. They are looked for in the
+mod the file lies in (its root: the folder with `content.xml`), beside the XML, then in the game.
+
+- The finest level (`-lod0`) of every visible part, placed by its connections, x mirrored into glTF's space. Left out: collision, effects,
+  shadows, additive materials, parts that belong to other components (named in the notes), the finer levels are made anew.
+- Connections without parts become empty nodes, so points of the same name as the template's are placed by them.
+- Materials: one of the game with a plain surface or glass shader stays the game's by name; others and those of the mod are copied as
+  pictures (smoothness turned into roughness), and their see-through becomes solid. Tint and paint masks of the points come along.
 
 ## The scene
 

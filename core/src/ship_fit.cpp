@@ -955,6 +955,14 @@ ShipFit fit_ship(const GltfFile& model, const ShipTemplate& like, const ShipImpo
                 }
                 if (p.uvs.size() == p.vertex_count() * 2) fit.hull.uvs.insert(fit.hull.uvs.end(), {p.uvs[v * 2], p.uvs[v * 2 + 1]});
             }
+            // a model of X4 brings the tint and the places for paint in its points; beside it others are white without paint
+            if (p.masks.size() == p.vertex_count() * 4 && p.colors.size() == p.masks.size()) {
+                fit.hull.colors.resize(std::size_t(base) * 4, 255), fit.hull.masks.resize(std::size_t(base) * 4, 0);
+                fit.hull.colors.insert(fit.hull.colors.end(), p.colors.begin(), p.colors.end());
+                fit.hull.masks.insert(fit.hull.masks.end(), p.masks.begin(), p.masks.end());
+            } else if (!fit.hull.colors.empty()) {
+                fit.hull.colors.resize(fit.hull.vertex_count() * 4, 255), fit.hull.masks.resize(fit.hull.vertex_count() * 4, 0);
+            }
             // a primitive without normals or texture coordinates leaves the hull's lists ragged: filled below
             if (fit.hull.normals.size() != fit.hull.positions.size()) fit.hull.normals.resize(fit.hull.positions.size(), 0);
             if (fit.hull.uvs.size() != fit.hull.vertex_count() * 2) fit.hull.uvs.resize(fit.hull.vertex_count() * 2, 0);

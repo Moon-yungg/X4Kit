@@ -1,6 +1,6 @@
 // One entity as a page: who it is, then its sections as cards. The XML stays out of sight ("What gets written" shows
 // the patch for those who want it).
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
+import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { request } from "../bridge";
 import { gameLanguage, gameState, useGame, useGeneration } from "../game";
 import { ClusterRemoval } from "../map/ClusterRemoval";
@@ -23,9 +23,18 @@ import { EntityIcon } from "./EntityIcon";
 import { EntityPicker } from "./EntityPicker";
 import { idFrom } from "./newId";
 import { Refused } from "./fields";
+import { reachOf, SaveNote } from "./InSave";
 import { FactionJobs } from "./FactionJobs";
+import { FlightCard } from "../ships/FlightCard";
+import { ShieldEndurance, ShipEndurance } from "../combat/EnduranceCard";
+import { GunCard } from "../combat/GunCard";
+import { JobCard } from "../economy/JobCard";
+import { ContentsCard, LootCard } from "../economy/LootCard";
+import { ProfitCard } from "../economy/ProfitCard";
 import { JobShips } from "./JobShips";
 import { Buildable, VariantDialog } from "./ShipExtras";
+import { madeNew } from "./making";
+import { MakingBanner } from "./MakingBanner";
 import { EntityPlace } from "./Translations";
 import { kindById, plainEntity, sameValue, useEntities, useKinds, useRemoved, type Entity, type Field, type Value } from "./model";
 import { startWidgets } from "./starts";
@@ -68,25 +77,28 @@ export const restore = (kind: string, id: string, name: string) =>
   untilReloaded(entityDoc(kind, id), () => request("entity.revert", { kind, id, lang: gameLanguage() })).then(() => void toast(t("%1 is back in the game", name), { severity: "success" }), fail);
 
 // a new one: plain, or like a template
-export function NewEntityDialog({ kind, onClose }: { kind: string; onClose: () => void }) {
-  const [like, setLike] = useState<{ id: string; name: string } | null>(null);
+// (a kind without a plain one needs a template; `onModel`: from a 3D model instead)
+export function NewEntityDialog({ kind, start, onModel, onClose }: { kind: string; start?: { id: string; name: string }; onModel?: () => void; onClose: () => void }) {
+  const plain = !!kindById(kind)?.canCreate;
+  const [like, setLike] = useState<{ id: string; name: string } | null>(plain ? null : start ?? null);
   const [picking, setPicking] = useState(false);
   const { entity, error } = useEntity(kind, like?.id ?? "");
   const template = like && entity?.summary.id === like.id ? entity : null;
   return (
     <>
-      <MakeDialog kind={kind} entity={template} fresh waiting={!!like && !template && !error} onClose={onClose} row={(
-          <div className="form-row"><span className="form-label">{t("Template")}</span><div className="form-control new-template" data-new-template>
-            <Button variant="quiet" onClick={() => setPicking(true)}>{like ? like.name : t("Without a template")}</Button>
-            {like && <IconButton icon={Glyph.Cancel} label={t("Without a template")} onClick={() => setLike(null)} />}
-          </div></div>
+      <MakeDialog kind={kind} entity={template} fresh waiting={like ? !template && !error : !plain} onClose={onClose} row={(
+          <>{onModel && <div className="form-row"><span className="form-label" /><div className="form-control"><Button icon={Glyph.Import} data-own-model onClick={onModel}>{t("From your own 3D model\u2026")}</Button></div></div>}
+          <div className="form-row"><span className="form-label">{plain ? t("Template") : t("Built like")}</span><div className="form-control new-template" data-new-template>
+            <Button variant="quiet" onClick={() => setPicking(true)}>{like ? like.name : plain ? t("Without a template") : t("Choose\u2026")}</Button>
+            {like && plain && <IconButton icon={Glyph.Cancel} label={t("Without a template")} onClick={() => setLike(null)} />}
+          </div></div></>
         )} />
       {picking && <EntityPicker kind={kind} current={like?.id} title={t("Template")} onCancel={() => setPicking(false)} onPick={(id, name) => (setLike({ id, name }), setPicking(false))} />}
     </>
   );
 }
 
-export const newLabel = (kind: string) => (kind === "stationplan" ? t("New station plan") : t("New game start"));
+export const newLabel = (kind: string) => (kind === "stationplan" ? t("New station plan") : kind === "gamestart" ? t("New game start") : t("New: %1", t(kindById(kind)?.label ?? kind)));
 
 function MakeDialog({ kind, entity, fresh = false, waiting = false, row, onClose }: { kind: string; entity: Entity | null; fresh?: boolean; waiting?: boolean; row?: ReactNode; onClose: () => void }) {
   const { project } = useGame();
@@ -114,6 +126,7 @@ function MakeDialog({ kind, entity, fresh = false, waiting = false, row, onClose
     untilReloaded(entityDoc(kind, id), () => entity ? request("entity.duplicate", { kind, id: entity.summary.id, newId: id, name: named ? name.trim() : "", without, lang: gameLanguage() })
       : request("entity.create", { kind, newId: id, name: name.trim(), lang: gameLanguage() })).then(
       () => {
+        madeNew(kind, id, entityDoc(kind, id));
         onClose();
         openDocument(entityDoc(kind, id));
       },
@@ -216,8 +229,8 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
   const place = useMemo(() => ({ kind: kindId, id }), [kindId, id]);
 
   // the numbers "Try out" in the 3D view works with: as typed, and as the game has them
-  const play = useMemo(() => {
-    if (!loaded || (kindId !== "ship" && kindId !== "weapon")) return null;
+  const figures = useMemo(() => {
+    if (!loaded || !["ship", "weapon", "shield", "ware"].includes(kindId)) return null;
     const saved = { ...loaded, values: { ...loaded.values, ...justSaved(doc) } };
     const numbers = (of: (key: string) => Value | undefined) =>
       Object.fromEntries(Object.keys(loaded.values).flatMap((k) => {
@@ -226,6 +239,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
       }));
     return { now: numbers((k) => currentValue(saved, draft, k)), game: loaded.summary.added ? null : numbers((k) => loaded.game[k]) };
   }, [loaded, draft, kindId, doc]);
+  const play = kindId === "ship" || kindId === "weapon" ? figures : null;
 
   const gone = useRemoved(missing ? kindId : undefined).find((r) => r.id === id);
   if (gone)
@@ -294,6 +308,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
         <Button icon={Glyph.Discard} variant="quiet" disabled={!dirty || saving} onClick={() => discard(doc)}>{t("Discard")}</Button>
         <IconButton icon={Glyph.Undo} label={t("Undo")} disabled={!draft.past.length} onClick={() => undo(doc)} />
         <IconButton icon={Glyph.Redo} label={t("Redo")} disabled={!draft.future.length} onClick={() => redo(doc)} />
+        {dirty && <SaveNote reach={reachOf(kind, Object.keys(draft.changes), added)} />}
         {working && <ToolbarText><Spinner /> {t("X4Kit reads the game with the change")}</ToolbarText>}
         <ToolbarSpacer />
         {kindId === "ship" && <Button icon={Glyph.Add} variant="quiet" data-variant disabled={dirty || working} onClick={() => setDialog("variant")}>{t("New variant")}</Button>}
@@ -307,6 +322,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
         <IconButton icon={Glyph.Code} label={t("What gets written")} onClick={async () => (!("places" in draft.changes) || gameState().project || (await askForMod())) && setDialog("patch")} />
       </Toolbar>
       <Refused.Provider value={refusalOf(doc)}><div className="entity-scroll" inert={working}>
+        <MakingBanner doc={doc} />
         <header className="entity-head">
           <EntityIcon kind={kindId} icon={entity.summary.icon} size={64} />
           <div className="entity-title">
@@ -361,7 +377,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
             if (s.widget === "mounts" || s.widget === "motions") return null;  // below the 3D model
             if (s.id === "worlds" && plan && !plan.planets.length && !value("worlds").rows?.length) return null;  // no planet to choose
             if ((s.id === "resources" || s.id === "bounds") && (plan === undefined || plan?.canPlace)) return null;  // beside the view from above
-            const fields = s.fields.filter((f) => s.widget === "shot" ? shotFieldShown(f.key, value, (k) => entity.game[k]) || f.key in draft.changes : !value(f.key).nowhere && (!f.ifThere || value(f.key).text !== "" || f.key in draft.changes) && (own || f.type === "rows" || !s.widget || ["price", "place", "colour", "factionlook", "paintpattern"].includes(s.widget) || value(f.key).text !== "" || (entity.game[f.key]?.text ?? "") !== ""));
+            const fields = s.fields.filter((f) => s.widget === "shot" ? shotFieldShown(f.key, value, (k) => entity.game[k]) || f.key in draft.changes : !value(f.key).nowhere && (!f.ifThere || value(f.key).text !== "" || f.key in draft.changes) && (own || f.type === "rows" || !s.widget || ["price", "place", "colour", "factionlook", "paintpattern", "outcome"].includes(s.widget) || value(f.key).text !== "" || (entity.game[f.key]?.text ?? "") !== ""));
             if (!fields.length) return null;
             // values its file does not name are left out so that the card stays short: each can be added
             const more = s.widget === "stats" || s.widget === "shot" ? s.fields.filter((f) => !f.ifThere && !f.readonly && !fields.includes(f) && !wanted.includes(f.key) && (s.widget === "stats" || sameSort(f.key, fields.map((x) => x.key)))) : [];
@@ -371,13 +387,24 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
             if (plan?.planets.length && s.id === "worlds")
               fields.forEach((f, i) => (fields[i] = { ...f, columns: f.columns?.map((c) => (c.key === "part" ? { ...c, type: "choice", choices: plan.planets.map((p) => ({ value: p.part, label: p.name })) } : c)) }));
             const Widget = own?.widget ?? (s.widget ? (widgets[s.widget] ?? RowsWidget) : PlainFields);
-            return (
+            const card = (
               <Section key={s.id} title={t(s.label)} className={cx("entity-section", !own?.narrow && s.widget !== "owners" && s.fields.some((f) => f.type === "rows") && "entity-section-wide")}>
-                <Widget section={{ ...s, fields }} value={value} game={game} dirty={(k) => k in draft.changes} onChange={change} onChanges={changeAll} sameShot={entity.sameShot} saved={(k) => entity.values[k] ?? { text: "" }} labelOf={labelOf} group={entity.summary.group} />
+                <Widget section={{ ...s, fields }} value={value} game={game} dirty={(k) => k in draft.changes} onChange={change} onChanges={changeAll} sameShot={entity.sameShot} saved={(k) => entity.values[k] ?? { text: "" }} labelOf={labelOf} id={id} group={entity.summary.group} />
                 {more.length > 0 && <MoreValues fields={more} onAdd={(key) => setWanted([...wanted, key])} />}
                 {sky && cluster && s.id === "general" && <SkyRowOfCluster cluster={cluster} name={plan ? plan.clusterName : plainText(name)} doc={doc} sky={sky} resting={dirty || saving || working} />}
               </Section>
             );
+            // what the numbers of a card come to stands above it
+            const about = { macro: entity.macro, group: entity.summary.group, onChanges: changeAll };
+            const helper = figures && entity.macro && kindId === "ship" && s.id === "flight" ? <FlightCard {...about} numbers={figures} />
+              : figures && entity.macro && kindId === "ship" && s.fields.some((f) => f.key === "hull") ? <ShipEndurance {...about} numbers={figures} />
+              : figures && entity.macro && kindId === "weapon" && s.widget === "shot" ? <GunCard id={id} {...about} numbers={figures} />
+              : figures && entity.macro && kindId === "shield" && s.fields.some((f) => f.key === "capacity") ? <ShieldEndurance {...about} numbers={figures} />
+              : figures && kindId === "ware" && s.widget === "recipes" ? <ProfitCard id={id} field={s.fields[0]} value={value(s.fields[0].key)} numbers={figures} onChanges={changeAll} />
+              : kindId === "droplist" && s.id === "drops" ? <LootCard value={value("drops")} game={game("drops")} onChange={(v) => change("drops", v)} />
+              : kindId === "lootbasket" && s.id === "wares" ? <ContentsCard value={value("wares")} onChange={(v) => change("wares", v)} />
+              : kindId === "job" && s.id === "quota" ? <JobCard id={id} value={value} game={game} onChanges={changeAll} /> : null;
+            return helper ? <Fragment key={s.id}>{helper}{card}</Fragment> : card;
           })}
           {kindId === "job" && <JobShips values={{ faction: value("faction"), ship_faction: value("ship_faction"), ship_tags: value("ship_tags"), ship_size: value("ship_size") }} />}
           {kindId === "ship" && <Buildable id={id} />}

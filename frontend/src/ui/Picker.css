@@ -4,6 +4,17 @@
 .ui-picker-with-preview {
   width: min(var(--picker-wide), 94vw);
 }
+.ui-picker-search {
+  display: flex;
+  gap: var(--space-8);
+}
+.ui-picker-search > .ui-input {
+  flex: 1;
+  min-width: 0;
+}
+.ui-picker-search > button {
+  flex: none;
+}
 .ui-picker-body {
   display: flex;
   gap: var(--space-8);

@@ -9,7 +9,7 @@ import { chosen, type Choices, type Slots } from "./equipment";
 import type { FiringRange } from "./firingRange";
 import { gameLanguage, t } from "./i18n";
 import type { ModelScene } from "./modelScene";
-import { braking, fireOf, flightOf, halfTurn, runUp, withShot, type Fire, type Flight, type Numbers, type PlayData, type PlayItem } from "./play";
+import { braking, fireOf, flightKeys, flightOf, halfTurn, runUp, withoutForm, withShot, type Fire, type Flight, type Numbers, type PlayData, type PlayItem } from "./play";
 import type { Controls, PlayGun, PlayStage, PlayState } from "./playStage";
 import { Button, cx, formatDecimal, Picker, Select, Spinner } from "./ui";
 import "./PlayPanel.css";
@@ -173,8 +173,9 @@ export function PlayPanel({ scene, name, title, equipment, equip, values, range,
   const guns = useMemo<PlayGun[]>(() => {
     if (!data) return [];
     const about = (macro: string) => equipment?.items.find((i) => i.macro.toLowerCase() === macro.toLowerCase());
+    const aboard = data.ship ? { guns: hung.filter((h) => (data.items[h.macro]?.shot?.heat ?? 0) > 0).length, heat: { ...data.ship, ...values?.now }.weapon_heat } : {};
     const of = (slot: string, item: PlayItem | null | undefined, turns: FiringRange | null): PlayGun[] => {
-      const fire = item && fireOf(item);
+      const fire = item && fireOf(item, aboard);
       return item && fire ? [{ slot, item, fire, range: turns }] : [];
     };
     if (!data.ship) return Object.values(data.items).flatMap((i) => of("", i && withShot({ ...i, values: { ...i.values, ...values?.now }, name: title }, values?.now ?? {}), range));
@@ -333,8 +334,3 @@ export function PlayPanel({ scene, name, title, equipment, equip, values, range,
     </>
   );
 }
-
-const kFlight = /^(mass|drag_|inertia_|acc_|jerk_)/;
-const flightKeys = (v: Numbers): Numbers => Object.fromEntries(Object.entries(v).filter(([k]) => kFlight.test(k)));
-// the host's numbers hold the saved changes: a value the game does not have must not stay from there
-const withoutForm = (v: Numbers): Numbers => Object.fromEntries(Object.entries(v).filter(([k]) => !kFlight.test(k)));

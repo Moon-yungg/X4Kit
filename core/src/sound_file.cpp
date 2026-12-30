@@ -244,6 +244,25 @@ std::vector<std::uint8_t> write_ogg(const Recording& r) {
     return out;
 }
 
+const char* music_ending(std::span<const std::uint8_t> b) {
+    if (tag(b, 0, "RIFF") && tag(b, 8, "WAVE")) {
+        for (std::size_t at = 12; at + 24 <= b.size(); at += 8 + std::size_t{u32(b, at + 4)} + (u32(b, at + 4) & 1))
+            if (tag(b, at, "fmt ")) {
+                const auto format = u16(b, at + 8), channels = u16(b, at + 10), rate = u32(b, at + 12), bits = u16(b, at + 22);
+                if (format != 1 || bits != 16 || channels < 1 || channels > 2 || rate < 8000 || rate > 96000) throw Error("wav: save it as 16 bit PCM with one or two channels, or as .ogg");
+                return ".wav";
+            }
+        throw Error("wav: bad header");
+    }
+    // the first page of an Ogg stream holds the identification header alone (Vorbis I, 4.2.2)
+    const std::size_t head = b.size() > 27 ? 27 + std::size_t{b[26]} : 0;
+    if (!head || !tag(b, 0, "OggS")) throw Error("this is neither an .ogg nor a .wav file");
+    if (!tag(b, head, "\x01vorbis") || b.size() < head + 16) throw Error("ogg: this is no Vorbis sound (Opus and FLAC are not played by the game)");
+    const auto rate = u32(b, head + 12);
+    if (b[head + 11] < 1 || b[head + 11] > 2 || rate < 8000 || rate > 96000) throw Error("ogg: one or two channels, please");
+    return ".ogg";
+}
+
 Recording at_rate(const Recording& r, int rate) {
     if (r.rate == rate || r.samples.empty()) return r;
     if (r.rate <= 0 || rate <= 0) throw Error("bad sample rate");

@@ -5,6 +5,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { t, useCatalog } from '../services/i18n';
+import { Glyph } from '../icons';
 import { Button } from './Button';
 import { cx } from './cx';
 import { Dialog } from './Dialog';
@@ -42,6 +43,8 @@ export interface PickerProps<E extends PickerEntry = PickerEntry> {
   // the host searches: every typed text goes here and `entries` are its (already matching) hits, not filtered again
   onFilter?: (text: string) => void;
   busy?: boolean;  // the pick is running: OK off, Enter / double click ignored
+  action?: { label: string; on?: boolean; onClick: (highlighted: string | undefined) => void };  // beside the search line: make a new one
+  aside?: ReactNode;  // in the place of the preview: a small form of that action
 }
 
 const defaultMatch = (e: PickerEntry, words: string[]) => {
@@ -73,7 +76,7 @@ export function pickerScore(e: PickerEntry, words: string[]): number {
   return score - Math.min(label.length, 99) / 100;
 }
 
-export function Picker<E extends PickerEntry>({ title, placeholder, entries, current, onPick: pick, multiple, initialSelected, onPickMany, onCancel, loading, error, preview, renderLabel, matches = defaultMatch, score, okLabel, hint, empty, onFilter, busy }: PickerProps<E>) {
+export function Picker<E extends PickerEntry>({ title, placeholder, entries, current, onPick: pick, multiple, initialSelected, onPickMany, onCancel, loading, error, preview, renderLabel, matches = defaultMatch, score, okLabel, hint, empty, onFilter, busy, action, aside }: PickerProps<E>) {
   useCatalog();
   const [filter, setFilter] = useState('');
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set(initialSelected));
@@ -141,7 +144,7 @@ export function Picker<E extends PickerEntry>({ title, placeholder, entries, cur
     <Dialog
       title={title}
       onClose={onCancel}
-      className={cx('ui-picker', preview && 'ui-picker-with-preview')}
+      className={cx('ui-picker', !!(preview || aside) && 'ui-picker-with-preview')}
       onKeyDown={keys}
       footer={
         <>
@@ -154,7 +157,7 @@ export function Picker<E extends PickerEntry>({ title, placeholder, entries, cur
     >
       {hint && <div className="ui-picker-note-line">{hint}</div>}
       {multiple && <div className="ui-picker-note-line">{t('%1 items selected', selectedKeys.size)}</div>}
-      <input
+      <div className="ui-picker-search"><input
         className="ui-input"
         autoFocus
         spellCheck={false}
@@ -168,6 +171,8 @@ export function Picker<E extends PickerEntry>({ title, placeholder, entries, cur
           onFilter?.(e.target.value);
         }}
       />
+      {action && <Button icon={Glyph.Add} aria-pressed={action.on} data-picker-action onClick={() => action.onClick(index >= 0 ? shown[index]?.key : undefined)}>{action.label}</Button>}
+      </div>
       <div className="ui-picker-body">
         {/* (a listbox holds options only: while it shows a note instead - reading, an error, nothing found - it is a group) */}
         <div ref={list} id={`${base}-list`} className="ui-picker-list" role={shown.length ? 'listbox' : 'group'} aria-label={title} aria-multiselectable={multiple || undefined} tabIndex={0}>
@@ -205,7 +210,9 @@ export function Picker<E extends PickerEntry>({ title, placeholder, entries, cur
             })}
           </div>
         </div>
-        {preview && <div className="ui-picker-preview">{highlighted && preview(highlighted)}</div>}
+        {/* (Enter in the form is the form's, not the list's) */}
+        {aside ? <div className="ui-picker-preview" onKeyDown={(e) => e.key !== 'Escape' && e.key !== 'Tab' && e.stopPropagation()}>{aside}</div>
+          : preview && <div className="ui-picker-preview">{highlighted && preview(highlighted)}</div>}
       </div>
     </Dialog>
   );

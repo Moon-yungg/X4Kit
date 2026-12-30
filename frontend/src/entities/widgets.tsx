@@ -11,8 +11,11 @@ import { EntityIcon } from "./EntityIcon";
 import { EntityPicker } from "./EntityPicker";
 import { FieldControl, FieldLabel, FieldRow, numberText, showNumber, unitOf } from "./fields";
 import { shareText } from "../ui/numbers";
+import { Planets } from "./Planets";
+import { OutcomeFields, Outcomes } from "./EventOutcomes";
 import { fromPoints, toPoints } from "./loadout";
 import { ColourInput } from "./ColourInput";
+import { OwnColour } from "./OwnThings";
 import { channels, freeColour, namedColour, ownColour } from "./colour";
 import { pageOf, sameValue, textValue, twinsLeft, useSummary, type Entity, type Field, type Row, type Section, type Value } from "./model";
 import { PaintPattern } from "./paint";
@@ -31,6 +34,7 @@ export interface WidgetProps {
   saved?: (key: string) => Value;  // as the mod has it, without the unsaved edits
   labelOf?: (key: string) => string;  // of any field of the entity
   sameShot?: Entity["sameShot"];
+  id?: string;  // of the entity
   group?: string;  // the entity's group: some choices are for one only
 }
 
@@ -115,7 +119,7 @@ function FactionLook(p: WidgetProps) {
           )}
         </div>
       </div>
-      {picking && <EntityPicker kind="factioncolor" current={now.text} size={220} onCancel={() => setPicking(false)} onPick={(id, name) => (setPicking(false), p.onChanges(namedColour(id, name)))} />}
+      {picking && <EntityPicker kind="factioncolor" current={now.text} size={220} own={{ label: t("Own colour\u2026"), form: <OwnColour now={shown} onTake={(hex) => (setPicking(false), p.onChanges(freeColour(hex)))} /> }} onCancel={() => setPicking(false)} onPick={(id, name) => (setPicking(false), p.onChanges(namedColour(id, name)))} />}
     </>
   );
 }
@@ -234,7 +238,7 @@ function RecipesWidget({ section, value, onChange }: WidgetProps) {
               </div>
             </div>
             {adding === i && (
-              <EntityPicker kind={goods} exclude={parts.map((p) => p.ware.text)} onCancel={() => setAdding(null)}
+              <EntityPicker kind={goods} exclude={parts.map((p) => p.ware.text)} forField={t(field.label)} onCancel={() => setAdding(null)}
                 onPick={(id, name) => {
                   setAdding(null);
                   setParts([...parts, { ware: textValue(id, name), amount: textValue("10") }]);
@@ -274,7 +278,7 @@ function OwnersWidget({ section, value, onChange }: WidgetProps) {
       ))}
       <Button variant="quiet" icon={Glyph.Add} onClick={() => setAdding(true)}>{t("Add faction")}</Button>
       {adding && (
-        <EntityPicker kind="faction" exclude={rows.map((r) => r.faction.text)} onCancel={() => setAdding(false)}
+        <EntityPicker kind="faction" exclude={rows.map((r) => r.faction.text)} forField={t(section.fields[0].label)} onCancel={() => setAdding(false)}
           onPick={(id, name) => {
             setAdding(false);
             set([...rows, { faction: textValue(id, name) }]);
@@ -319,7 +323,7 @@ function RelationsWidget({ section, value, game, onChange, onChanges }: WidgetPr
       })}
       <Button variant="quiet" icon={Glyph.Add} onClick={() => setAdding(true)}>{t("Add relation")}</Button>
       {adding && (
-        <EntityPicker kind="faction" exclude={rows.map((r) => r.faction.text)} onCancel={() => setAdding(false)}
+        <EntityPicker kind="faction" exclude={rows.map((r) => r.faction.text)} forField={t(section.fields[0].label)} onCancel={() => setAdding(false)}
           onPick={(id, name) => {
             setAdding(false);
             set([...rows, { faction: textValue(id, name), relation: textValue("0") }]);
@@ -415,7 +419,7 @@ function RowsGrid({ field, group, rows, onChange }: { field: Field; group?: stri
           }} />
       )}
       {picking && first.ref && (
-        <EntityPicker kind={first.ref} exclude={lists || field.repeats ? [] : rows.map((r) => r[first.key]?.text ?? "")} onCancel={() => setPicking(false)}
+        <EntityPicker kind={first.ref} exclude={lists || field.repeats ? [] : rows.map((r) => r[first.key]?.text ?? "")} forField={t(field.label)} onCancel={() => setPicking(false)}
           onPick={(id, name) => {
             setPicking(false);
             add(lists ? textValue(id) : textValue(id, name));
@@ -498,5 +502,8 @@ export const widgets: Record<string, ComponentType<WidgetProps>> = {
   shot: ShotWidget,
   factionlook: FactionLook,
   colour: ColourFields,
+  outcomes: Outcomes,
+  planets: Planets,
+  outcome: OutcomeFields,
   paintpattern: PaintPattern,
 };

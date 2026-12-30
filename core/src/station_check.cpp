@@ -85,7 +85,7 @@ Solid make_solid(std::span<const Mesh> meshes, std::span<const Transform> places
     auto cube = [&](const std::array<float, 3>& p) -> std::uint8_t& {
         std::size_t at = 0, step = 1;
         for (std::size_t k = 0; k < 3; ++k) {
-            at += static_cast<std::size_t>(std::clamp(static_cast<int>((p[k] - s.from[k]) / s.cell), 0, s.size[k] - 1)) * step;
+            at += static_cast<std::size_t>(std::clamp(static_cast<int>((p[k] - s.from[k]) / s.cell), 1, s.size[k] - 2)) * step;  // (never the rim, where rounding may put the outermost points: below, neighbours are read without a check)
             step *= static_cast<std::size_t>(s.size[k]);
         }
         return s.filled[at];

@@ -130,6 +130,7 @@ std::vector<std::uint8_t> hull_xmf(const Mesh& m, const std::vector<std::string>
     v.elements = {{kFloat3, kPosition, 0, 0}, {kD3dColor, kNormal, 0, 12}, {kD3dColor, kTangent, 0, 16},
                   {kFloat2, kTexcoord, 0, 20}, {kD3dColor, kColor, 0, 28}, {kD3dColor, kColor, 1, 32}};
     v.data.reserve(std::size_t(v.item_count) * 36);
+    const bool tinted = m.colors.size() == m.vertex_count() * 4 && m.masks.size() == m.colors.size();
     for (std::size_t i = 0; i < m.vertex_count(); ++i) {
         const auto* p = reinterpret_cast<const std::uint8_t*>(&m.positions[i * 3]);
         v.data.insert(v.data.end(), p, p + 12);
@@ -137,8 +138,9 @@ std::vector<std::uint8_t> hull_xmf(const Mesh& m, const std::vector<std::string>
         put_frame(v.data, tan[i], 255);
         const auto* uv = reinterpret_cast<const std::uint8_t*>(&m.uvs[i * 2]);
         v.data.insert(v.data.end(), uv, uv + 8);
-        v.data.insert(v.data.end(), {255, 255, 255, 255});  // tint: white, the textures' own colours
-        v.data.insert(v.data.end(), {0, 0, 0, 0});          // masks: no paint, no dirt
+        // (a D3DCOLOR lies as b g r a)
+        if (tinted) for (auto* c : {&m.colors[i * 4], &m.masks[i * 4]}) v.data.insert(v.data.end(), {c[2], c[1], c[0], c[3]});
+        else v.data.insert(v.data.end(), {255, 255, 255, 255, 0, 0, 0, 0});  // tint: white, the textures' own colours; masks: no paint, no dirt
     }
     XmfBuffer ix;
     ix.type = 30, ix.compressed = true, ix.sections = 1, ix.item_count = f.index_count;
@@ -185,6 +187,13 @@ std::vector<std::uint8_t> collision_xmf(const Mesh& c) {
 
 namespace {
 
+void copy_tint(Mesh& to, const Mesh& from, std::uint32_t v) {
+    if (from.colors.size() != from.vertex_count() * 4 || from.masks.size() != from.colors.size()) return;
+    const auto at = static_cast<std::ptrdiff_t>(v) * 4;
+    to.colors.insert(to.colors.end(), from.colors.begin() + at, from.colors.begin() + at + 4);
+    to.masks.insert(to.masks.end(), from.masks.begin() + at, from.masks.begin() + at + 4);
+}
+
 // a simpler hull: every material group alone, its open edges kept so that groups still meet
 Mesh simplified(const Mesh& m, float share) {
     Mesh out;
@@ -202,6 +211,7 @@ Mesh simplified(const Mesh& m, float share) {
                 out.positions.insert(out.positions.end(), {m.positions[i * 3], m.positions[i * 3 + 1], m.positions[i * 3 + 2]});
                 out.normals.insert(out.normals.end(), {m.normals[i * 3], m.normals[i * 3 + 1], m.normals[i * 3 + 2]});
                 out.uvs.insert(out.uvs.end(), {m.uvs[i * 2], m.uvs[i * 2 + 1]});
+                copy_tint(out, m, i);
             }
             out.indices.push_back(used[i]);
         }
@@ -388,6 +398,7 @@ Mesh part_mesh(const ShipFit& fit, const WeaponPart& part, const std::vector<std
                 out.positions.insert(out.positions.end(), p.begin(), p.end());
                 out.normals.insert(out.normals.end(), n.begin(), n.end());
                 out.uvs.insert(out.uvs.end(), {fit.hull.uvs[v * 2], fit.hull.uvs[v * 2 + 1]});
+                copy_tint(out, fit.hull, v);
             }
             out.indices.push_back(it->second);
         }
@@ -945,6 +956,11 @@ std::vector<std::string> write_materials(const MaterialOutput& to, const std::ve
             continue;
         }
         const GltfMaterial m = mi >= 0 && mi < static_cast<int>(to.model.materials.size()) ? to.model.materials[static_cast<std::size_t>(mi)] : GltfMaterial{"", {0.7f, 0.7f, 0.7f, 1}, 0, 0.6f};
+        if (m.of_game) {  // (a model of X4 in a material of the game, which the reader has looked up: no copy)
+            material_names.push_back(m.name);
+            made[mi] = m.name;
+            continue;
+        }
         std::string mname;
         for (char c : m.name.empty() ? std::string("hull") : m.name)
             mname += std::isalnum(static_cast<unsigned char>(c)) ? static_cast<char>(std::tolower(static_cast<unsigned char>(c))) : '_';

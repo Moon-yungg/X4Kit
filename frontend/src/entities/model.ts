@@ -8,6 +8,9 @@ import { Glyph } from "../icons";
 
 export type FieldType = "text" | "name" | "number" | "integer" | "bool" | "choice" | "ref" | "tags" | "rows";
 
+// what a change does to a game begun before it (core: x4::in_save)
+export interface InSave { reach: "now" | "later" | "unsure" | "newgame"; why: string }
+
 export interface Field {
   key: string;
   label: string;  // catalog key
@@ -37,6 +40,7 @@ export interface Field {
   max?: number;
   choices?: { value: string; label: string; group?: string }[];  // group: only for entities of this group
   columns?: Field[];
+  inSave?: InSave;  // where it differs from the kind's
 }
 export interface Section {
   id: string;
@@ -53,9 +57,11 @@ export interface Kind {
   macro: boolean;
   canCreate?: boolean;  // a plain new one is possible, without a template
   only?: string;  // the one page of a kind of settings: neither copied nor taken out
+  under?: string;  // its entities belong to one of this kind each (`group`): the navigator lists them below it
   noCopy?: boolean;  // stands for something made elsewhere (a place on the map): no second one from here
   lookup?: boolean;  // only to name and pick references: no page of its own
   sections: Section[];
+  inSave: InSave;
   compare?: string[];  // the table's columns to begin with (columns.ts)
 }
 export interface Value {

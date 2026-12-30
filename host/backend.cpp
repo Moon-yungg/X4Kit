@@ -2,6 +2,7 @@
 
 #include <set>
 
+#include "x4/ui.h"
 #include "x4/entity.h"
 #include "x4/gamelog.h"
 #include "blender.h"
@@ -665,7 +666,12 @@ json Backend::handle(const std::string& method, const json& params) {
     if (method == "media.list" || method == "media.remove") {
         if (!project) return json::array();
         if (method == "media.remove") {
-            x4::remove_media(*v.game, *v.base, *project, params.value("path", std::string()));
+            const auto path = params.value("path", std::string()), own = "extensions/" + x4::normalize_path(project->dir) + "/";
+            const auto store = entities(v, project->id);
+            const auto music = x4::own_music(*store);  // (its entry in the library goes along)
+            if (const auto m = std::ranges::find_if(music, [&](auto& x) { return own + x.file == x4::normalize_path(path); }); m != music.end())
+                x4::write_picture(*v.base, project->folder, x4::remove_music(*store, m->id));
+            else x4::remove_media(*v.game, *v.base, *project, path);
             reload(false);
             return json::array();
         }

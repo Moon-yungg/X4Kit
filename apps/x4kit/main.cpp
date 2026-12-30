@@ -26,7 +26,11 @@
 #include "x4/blender.h"
 #include "x4/summary.h"
 #include "x4/entity.h"
+#include "x4/effect.h"
 #include "x4/faction.h"
+#include "x4/in_save.h"
+#include "x4/diplomacy_event.h"
+#include "x4/terraform_world.h"
 #include "x4/error.h"
 #include "x4/gamefs.h"
 #include "x4/gamelog.h"
@@ -134,7 +138,9 @@ interface (colours, pictures, own menus and panels, the HUD; docs/formats/ui.md;
   ui colour <place> #rrggbb[aa] [--glow G]
                                      a colour of its own for one place, e.g. crosshair_crosshair, in the one --project
   ui pictures [--find <text>]        the interface's pictures: name, size, file; * replaced, + added by the project
-  ui picture <name> <file.png> | --reset    your picture there (or a new name), or the game's again
+  ui picture <name> <file.png> | --reset    your picture there (or a new name), or the game's again; --like <name>: a
+                                     new one gets that picture's size
+  ui music <music_id> <file.ogg|wav> [--name <text>] | --reset    your own music, or it goes again
   ui menus | menu <id> [--from <file.json> | --remove]
                                      the project's own menus; --from writes one from its JSON; ui pages: what a button
                                      can open
@@ -203,6 +209,14 @@ map (the galaxy: clusters, sectors, gates; docs/MAP.md)
   map template <cluster | sector>    what a copy of it would take along, and which stations are one of a kind and stay
   map copy <cluster | sector> <name> <column> <row> [--like <cluster>] [--no-conditions] [--no-resources] [--stations] [--jobs]
                                      a new cluster from it, sectors with zones and highways, but without gates
+  event                             diplomatic events and the relation they come up in
+  event new <id> --name N --like <event> [--description T]
+                                    an event of one's own: comes up where the other does, with answers like its
+  event answer <event> --name N [--description T]
+                                    another answer (three at most)
+  world                             planets that can still be made a world to terraform: cluster, part, names
+  world new <id> --name N --cluster <macro> --part <part> --like <world> --goal <project> [--description T] [--people N] [--reward Cr]
+                                    such a world with its mission; it begins with the values and projects of another
   job new <id> --name N --faction F --task T --size S [--ship <id>] [--sector <macro>] [--count 5]
                                      ships of a faction that fly by themselves; --ship: always this one
   media [remove <path>]              the pictures, recordings and films of the --project, and which of its files name each
@@ -288,6 +302,7 @@ models (*.xmf geometry, *.xac characters; OBJ is right-handed, y up; docs/format
   station --saved [<file>]            the plans you drew in the game's own planner (or those in another file)
   station --import <plan> --id <new id> --name <name> [<file>]
                                       one of them as a station plan of the open mod
+  model --effect <name>              what an effect of libraries/effects.xml shows (a muzzle flash, a hit), and when
   model <ship> --slots [--lang N]    the ship's equipment slots, what the game puts there, and every engine, weapon,
                                      turret and shield that fits (* no ware sells it)
 
@@ -1765,7 +1780,25 @@ int landing_pads(int lang) {
     return 0;
 }
 
+// what an effect of libraries/effects.xml shows, and when
+int effect_models(const std::string& effect) {
+    auto& fs = game();
+    const auto index = x4::AssetIndex::load(fs);
+    for (auto& l : x4::effect_layers(fs, effect)) {
+        std::size_t triangles = 0;
+        std::string wrong;
+        try {
+            for (auto& m : x4::load_model(fs, index, l.macro, {}).meshes) triangles += m.indices.size() / 3;
+        } catch (const x4::Error& e) {
+            wrong = e.what();
+        }
+        std::cout << std::format("{:<48} from {:g} s for {:g} s, fades {:g} s, x{:g}, {:g} %\t{}\n", l.macro, l.delay, l.duration, l.fadeout, l.scale, l.chance, wrong.empty() ? std::to_string(triangles) + " triangles" : wrong);
+    }
+    return 0;
+}
+
 int cmd_model(const Args& a) {
+    if (a.has("effect")) return effect_models(a.get("effect"));
     if (a.has("pads")) return landing_pads(number_opt(a, "lang", x4::kEnglish));
     if (a.pos.size() < 2) throw x4::Error("usage: model <macro or component> [-o out.obj] [--lod N] [--collision] [--no-connected] [--loadout id|none] [--equip slot=macro] [--doors] [--moves] | --slots; model --pads");
     if (a.has("snaps")) {
@@ -2441,6 +2474,7 @@ int cmd_entity(const Args& a) {
             std::cout << c.action << "\t" << (c.kind.empty() ? c.path : c.kind + " " + c.id + (c.name == c.id ? "" : " (" + c.name + ")"));
             if (!c.where.empty()) std::cout << "\t" << c.where;
             if (!c.label.empty()) std::cout << "\t" << c.label << ": " << c.before << " -> " << c.after;
+            if (!c.kind.empty()) std::cout << "\t[savegame: " << x4::in_save_name(x4::in_save(c.kind, c.field, c.action).reach) << "]";
             std::cout << "\n";
         }
         return 0;
@@ -3059,6 +3093,42 @@ int cmd_media(const Args& a) {
     return 0;
 }
 
+// event [new <id> --name N --like <event> | answer <event> --name N]
+int cmd_event(const Args& a) {
+    const int lang = static_cast<int>(number_opt(a, "lang", x4::kEnglish));
+    if (a.pos.size() == 1) {
+        const ProjectStore opened;
+        for (auto& [id, mood] : x4::event_moods(*opened.store)) std::cout << id << "\t" << mood << "\n";
+        return 0;
+    }
+    if (a.pos.size() != 3 || (a.pos[1] != "new" && a.pos[1] != "answer"))
+        throw x4::Error("usage: event | event new <id> --name N --like <event> [--description T] | event answer <event> --name N [--description T]");
+    if (g_fs_options.extension_folders.size() != 1) throw x4::Error("this needs exactly one --project <dir>");
+    const ProjectStore opened;
+    if (a.pos[1] == "new") return opened.write(x4::add_event(*opened.store, {a.pos[2], a.get("name"), a.get("description"), a.get("like")}, lang));
+    std::string id;
+    auto files = x4::add_answer(*opened.store, {a.pos[2], a.get("name"), a.get("description")}, lang, &id);
+    std::cout << id << "\n";
+    return opened.write(std::move(files));
+}
+
+// world [new <id> --name N --cluster <macro> --part <part> --like <world> --goal <project> ...]
+int cmd_world(const Args& a) {
+    const int lang = static_cast<int>(number_opt(a, "lang", x4::kEnglish));
+    if (a.pos.size() == 1) {
+        const ProjectStore opened;
+        for (auto& c : x4::world_places(*opened.store, lang))
+            for (auto& p : c.planets) std::cout << c.cluster << "\t" << p.part << "\t" << c.name << "\t" << p.name << (p.changes ? "\tchanges its looks" : "") << "\n";
+        return 0;
+    }
+    if (a.pos.size() != 3 || a.pos[1] != "new")
+        throw x4::Error("usage: world | world new <id> --name N --cluster <macro> --part <part> --like <world> --goal <project> [--description T] [--people N] [--reward Cr]");
+    if (g_fs_options.extension_folders.size() != 1) throw x4::Error("this needs exactly one --project <dir>");
+    const ProjectStore opened;
+    return opened.write(x4::add_world(*opened.store, {a.pos[2], a.get("name"), a.get("description"), a.get("cluster"), a.get("part"), a.get("like"), a.get("goal"),
+                                                     static_cast<std::int64_t>(number_opt(a, "people", 0)), static_cast<std::int64_t>(number_opt(a, "reward", 0))}, lang));
+}
+
 // job new <id> --name N --faction F --task T [--size S | --ship <id>] [--sector <macro>] [--count N]
 int cmd_job(const Args& a) {
     if (a.pos.size() != 3 || a.pos[1] != "new") throw x4::Error("usage: job new <id> --name N --faction F --task Patrol|TradeRoutine|MiningRoutine|Recon|Plunder --size ship_s|ship_m|ship_l|ship_xl [--ship <id>] [--sector <macro>] [--count 5]");
@@ -3076,14 +3146,15 @@ bool changes_project(const Args& a) {
     auto one_of = [&](std::initializer_list<std::string_view> words) { return std::find(words.begin(), words.end(), what) != words.end(); };
     if (c == "entity") return n > 3 || a.has("duplicate") || a.has("remove") || a.has("new") || a.has("say");
     if (c == "pad") return n > 2 || a.has("reset");
-    if (c == "faction" || c == "job") return what == "new";
+    if (c == "faction" || c == "job" || c == "world") return what == "new";
+    if (c == "event") return one_of({"new", "answer"});
     if (c == "media") return what == "remove";
     if (c == "motion") return is_animation_command(a) ? one_of({"import", "remove"}) && !a.has("dry-run") : n > 2 && !a.has("check");
     if (c == "mission") return n > 2 || a.has("revert");
     if (c == "script") return !a.has("check") && !a.has("references") && !a.has("describe") && !a.has("texts") && (n > 2 || a.has("revert") || a.has("from"));
     if (c == "map") return what == "sky" ? n > 3 : what == "fields" ? n > 2 : one_of({"new-cluster", "copy", "new-sector", "system", "gate", "no-gate", "way", "no-way", "bend-way", "ways-original", "lead", "model", "turn", "highway-look", "gate-look", "gate-original", "region", "own-region", "no-region", "fill", "bend", "place", "unplace", "place-anew", "remove", "take-out", "put-back"});
     if (c == "sky") return one_of({"copy", "edit", "add", "remove"});
-    if (c == "ui") return (what == "colour" && n > 3) || (what == "picture" && (n > 3 || a.has("reset"))) || (one_of({"menu", "panel", "hud"}) && (a.has("from") || a.has("remove")));
+    if (c == "ui") return (what == "colour" && n > 3) || ((what == "picture" || what == "music") && (n > 3 || a.has("reset"))) || (one_of({"menu", "panel", "hud"}) && (a.has("from") || a.has("remove")));
     if (c == "voice") return a.has("remove");
     if (c == "ship") return one_of({"import", "remove"}) && !a.has("dry-run");
     if (c == "character") return one_of({"import", "remove", "set", "reset", "duplicate"}) && !a.has("dry-run");
@@ -3131,6 +3202,7 @@ int main(int argc, char** argv) {
             } else if (s == "--mod" || s == "--top" || s == "--lod" || s == "--loadout" || s == "--size" || s == "--mip" ||
                        s == "--layer" || s == "--share" || s == "--import") a.opt[s.substr(2)] = value();
             else if (s == "--textures") a.opt["textures"] = value();
+            else if (s == "--effect" || s == "--cluster" || s == "--part" || s == "--goal" || s == "--people" || s == "--reward") a.opt[s.substr(2)] = value();  // world new
             else if (s == "--task" || s == "--ship" || s == "--sector" || s == "--count" || s == "--faction") a.opt[s.substr(2)] = value();  // job new
             else if (s == "--stations" && !a.pos.empty() && a.pos[0] == "faction") a.opt["stations"] = value();  // (map copy: a switch)
             else if (s == "--equip") a.opt["equip"] += value() + "\n";  // repeatable
@@ -3215,12 +3287,14 @@ int main(int argc, char** argv) {
         if (c == "map") return cmd_map(a);
         if (c == "faction") return cmd_faction(a);
         if (c == "job") return cmd_job(a);
+        if (c == "world") return cmd_world(a);
+        if (c == "event") return cmd_event(a);
         if (c == "media") return cmd_media(a);
         if (c == "sky") return cmd_sky(a);
         if (c == "report") return cmd_report(a);
         if (c == "macro") return cmd_macro(a);
         if (c == "mesh") return cmd_mesh(a);
-        if (c == "scene") return cmd_scene({a.pos, a.opt, {}, {}});
+        if (c == "scene") return cmd_scene({a.pos, a.opt, {}, {}}, g_fs_options);
         if (c == "ship") return cmd_ship({a.pos, a.opt, {}, {}}, g_fs_options);
         if (c == "model") return cmd_model(a);
         if (c == "station") return cmd_station(a);

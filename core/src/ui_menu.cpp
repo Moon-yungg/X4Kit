@@ -1,6 +1,7 @@
 // Menus of the mod's own (docs/formats/ui.md, "Own menus"): the note in .x4kit/menus/<id>.json is what the editor edits;
 // ui/x4kit_menus.lua, md/x4kit_menus.xml and the line in ui.xml are made from all of them anew at every save
 #include <algorithm>
+#include <iterator>
 #include <cmath>
 #include <fstream>
 #include <map>
@@ -454,6 +455,29 @@ std::vector<ProjectChange> with_ui_changes(const EntityStore& store, const std::
         c.name = store.readable(m.title, lang);
         c.action = "added";
         changes.push_back(std::move(c));
+    }
+    if (const auto music = own_music(store); !music.empty()) {
+        for (auto& m : music) {
+            ProjectChange c;
+            c.kind = "ownmusic";
+            c.id = m.id;
+            c.name = m.name.empty() ? m.id : m.name;
+            c.path = own + m.file;
+            c.action = "added";
+            changes.push_back(std::move(c));
+        }
+        // the library stays listed where it holds something else of the mod's
+        const auto sounds = [&](bool with) {
+            std::multiset<std::string> out;
+            for (auto n : store.document("libraries/sound_library.xml", with)->document_element().children()) out.insert(to_string(n));
+            return out;
+        };
+        const auto now = sounds(true), before = sounds(false);
+        std::vector<std::string> differ;
+        std::set_symmetric_difference(now.begin(), now.end(), before.begin(), before.end(), std::back_inserter(differ));
+        std::erase_if(changes, [&](auto& c) {
+            return c.kind.empty() && (c.path.starts_with(own + "music/x4kit/") || (c.path == "libraries/sound_library.xml" && differ.size() <= music.size()));
+        });
     }
     const std::string pictures_at = own + "assets/textures/ui/x4kit/";
     if (std::error_code ec; !std::filesystem::is_directory(project / "assets/textures/ui/x4kit", ec)) return changes;

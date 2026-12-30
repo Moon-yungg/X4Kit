@@ -10,6 +10,8 @@
 #include "x4/entity.h"
 #include "x4/error.h"
 #include "x4/project.h"
+#include "x4/sound.h"
+#include "x4/sound_file.h"
 #include "x4/ui.h"
 
 namespace {
@@ -34,6 +36,7 @@ struct Game {
         add("libraries/icons.xml",
             "<icons><icon name='menu_info' texture='assets\\ui\\info.tga' height='32' width='32'/>"
             "<icon name='ship_*' texture='assets\\ui\\ships\\*.tga' height='256' width='256'/></icons>");
+        add("libraries/sound_library.xml", "<soundlibrary/>");
         add("ui/core/lua/monitors.lua", "\xEF\xBB\xBFlocal C\nlocal private = { monitorExtents = {} }\nlocal initScale\nfunction initScale(a)\nend\n");
         const auto picture = x4::write_dds({8, 8, std::vector<std::uint8_t>(256, 200)}, x4::TextureKind::ColorAlpha);
         const std::string dds(picture.begin(), picture.end());
@@ -150,6 +153,44 @@ TEST(ui_a_picture_is_replaced_and_comes_back) {
     CHECK(!g.has("assets"));
     CHECK_THROWS(x4::reset_picture(g.store(), "menu_info"));
     CHECK_THROWS(x4::replace_picture(g.store(), "../x", red));
+}
+
+TEST(ui_a_new_picture_takes_the_size_of_another) {
+    Game g;
+    const x4::Image red{2, 4, std::vector<std::uint8_t>(32, 255)};
+    x4::write_picture(*g.base, g.mod(), x4::replace_picture(g.store(), "my_new", red, "menu_info"));
+    g.reload();
+    const auto all = x4::ui_pictures(g.store());
+    const auto size = [&](std::string_view name) { return std::ranges::find(all, name, &x4::UiPicture::name)->width; };
+    CHECK_EQ(size("my_new"), size("menu_info"));
+}
+
+TEST(ui_own_music_comes_and_goes) {
+    Game g;
+    x4::Recording tone{8000, std::vector<float>(800, 0.2f)};
+    const auto ogg = x4::write_ogg(tone), wav = x4::write_wav(tone);
+    x4::write_picture(*g.base, g.mod(), x4::add_music(g.store(), "music_mine", "Mine", ogg));
+    g.reload();
+    x4::write_picture(*g.base, g.mod(), x4::add_music(g.store(), "music_other", "Other", wav));
+    g.reload();
+    const auto mine = x4::own_music(g.store());
+    CHECK_EQ(mine.size(), std::size_t(2));
+    CHECK(mine.size() == 2 && mine[0].name == "Mine" && mine[0].file == "music/x4kit/music_mine.ogg" && mine[1].file == "music/x4kit/music_other.wav");
+    CHECK_EQ(g.store().list(kind("music"), 44).size(), std::size_t(2));
+    const auto tracks = x4::sound_tracks(*g.game, *g.store().document("libraries/sound_library.xml"), "music_mine");
+    CHECK(tracks.size() == 1 && !tracks[0].path.empty());
+    const auto told = x4::with_ui_changes(g.store(), g.mod(), g.store().project_changes(44), 44);
+    CHECK(told.size() == 2 && told[0].kind == "ownmusic" && told[1].kind == "ownmusic");
+    CHECK_THROWS(x4::add_music(g.store(), "music_mine", "", ogg));
+    CHECK_THROWS(x4::add_music(g.store(), "mine", "", ogg));
+    CHECK_THROWS(x4::add_music(g.store(), "music_x", "", std::vector<std::uint8_t>(40, 7)));
+    CHECK_THROWS(x4::remove_music(g.store(), "music_nobody"));
+    for (auto id : {"music_mine", "music_other"}) {
+        x4::write_picture(*g.base, g.mod(), x4::remove_music(g.store(), id));
+        g.reload();
+    }
+    CHECK(!g.has("libraries/sound_library.xml"));
+    CHECK(!g.has("music"));
 }
 
 TEST(ui_a_menu_becomes_lua_a_script_and_an_addon) {

@@ -24,6 +24,7 @@
 #include "x4/edited.h"  // L()
 #include "x4/error.h"
 #include "x4/message.h"
+#include "scene_x4.h"
 
 namespace x4 {
 namespace {
@@ -578,12 +579,14 @@ const char* to_string(SceneFormat f) {
     case SceneFormat::Gltf: return "glTF";
     case SceneFormat::Fbx: return "FBX";
     case SceneFormat::Obj: return "OBJ";
+    case SceneFormat::Xmf: return "XMF";
+    case SceneFormat::Component: return "X4 component";
     default: return "unknown";
     }
 }
 
 const std::vector<std::string>& scene_extensions() {
-    static const std::vector<std::string> e = {".glb", ".gltf", ".fbx", ".obj"};
+    static const std::vector<std::string> e = {".glb", ".gltf", ".fbx", ".obj", ".xmf", ".xml"};
     return e;
 }
 
@@ -591,11 +594,14 @@ SceneFormat scene_format(const std::filesystem::path& file, std::span<const std:
     auto starts = [&](std::string_view s) { return head.size() >= s.size() && std::memcmp(head.data(), s.data(), s.size()) == 0; };
     if (starts("glTF")) return SceneFormat::Glb;
     if (starts("Kaydara FBX Binary")) return SceneFormat::Fbx;
+    if (starts("XUMF")) return SceneFormat::Xmf;
     const auto e = lower(utf8(file.extension()));
     if (e == ".glb") return SceneFormat::Glb;
     if (e == ".gltf") return SceneFormat::Gltf;
     if (e == ".fbx") return SceneFormat::Fbx;
     if (e == ".obj") return SceneFormat::Obj;
+    if (e == ".xmf") return SceneFormat::Xmf;
+    if (e == ".xml") return SceneFormat::Component;
     return SceneFormat::Unknown;
 }
 
@@ -605,7 +611,8 @@ GltfFile read_scene(const std::filesystem::path& given, const SceneOptions& opti
     const auto bytes = read_capped(file, kMaxFile);
     const auto format = scene_format(file, bytes);
     if (format == SceneFormat::Unknown)
-        throw MessageError({L("%1 is no model X4Kit reads: use .glb, .gltf, .fbx or .obj."), {utf8(file.filename())}});
+        throw MessageError({L("%1 is no model X4Kit reads: use .glb, .gltf, .fbx or .obj, or a model of X4: .xmf or its .xml."), {utf8(file.filename())}});
+    if (format == SceneFormat::Xmf || format == SceneFormat::Component) return read_x4_scene(file, format, options.game);
     GltfFile g;
     Files files{file.parent_path(), options.allow_outside, &g.notes};
     if (format == SceneFormat::Glb || format == SceneFormat::Gltf) {

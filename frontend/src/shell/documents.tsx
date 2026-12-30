@@ -49,16 +49,16 @@ import { ResearchTree } from "../research/ResearchTree";
 import { ScriptDocument } from "../scripts/ScriptDocument";
 import { ScriptTexts } from "../scripts/ScriptTexts";
 import { TextView } from "../TextView";
-import { Button, cx, Dialog, IconButton, toast, Boundary } from "../ui";
+import { Button, ContextMenu, cx, Dialog, IconButton, toast, Boundary } from "../ui";
 import { AboutPage } from "./AboutPage";
 import { CheckPage } from "./CheckPage";
 import { GameTestPage } from "./GameTestPage";
 import { MediaPage } from "./MediaPage";
 import { SettingsPage } from "./SettingsPage";
 import { StartPage } from "./StartPage";
-import { commitTyping } from "./commands";
+import { commitTyping, shortcutText } from "./commands";
 import { askForMod } from "./ModDialogs";
-import { closeDocument, dockApi, pinDocument, useWorkbench } from "./workbench";
+import { canReopen, closeByUser, dockApi, openDocument, pinDocument, reopenDocument, tabsBeside, useWorkbench } from "./workbench";
 
 export const fail = (e: Error) => void toast(e.message, { severity: "danger", duration: 0 });
 
@@ -82,37 +82,56 @@ export async function saveAll(): Promise<boolean> {
   return saveDocuments(dirtyDocs());
 }
 
-let ask: ((doc: string) => void) | null = null;
+let ask: ((docs: string[]) => void) | null = null;
 // what closing a tab would lose: of a page over many entities (a table) the edits that no form of their own holds open
 const lost = (doc: string) => draftsOf(doc).filter((d) => d === doc || !dockApi()?.getPanel(d));
 const isUnfinished = (doc: string) => unfinishedDocs().includes(doc);
 export async function requestClose(doc: string) {
   commitTyping();
   await whenOperated();
-  if ((lost(doc).length || isUnfinished(doc)) && ask) ask(doc);
-  else closeDocument(doc);
+  if ((lost(doc).length || isUnfinished(doc)) && ask) {
+    openDocument(doc);  // what the question is about, in sight; without one the page one is on stays
+    ask([doc]);
+  } else closeByUser(doc);
+}
+// several at once: those with nothing to lose go, one question is for the rest
+export async function requestCloseAll(docs: string[]) {
+  commitTyping();
+  await whenOperated();
+  const kept = docs.filter((d) => lost(d).length || isUnfinished(d));
+  docs.filter((d) => !kept.includes(d)).forEach(closeByUser);
+  if (!kept.length || !ask) return;
+  if (kept.length === 1) openDocument(kept[0]);
+  ask(kept);
 }
 export function CloseDialog() {
-  const [doc, setDoc] = useState("");
+  const [docs, setDocs] = useState<string[]>([]);
   const saving = useSaving();
-  ask = setDoc;
-  if (!doc) return null;
-  const form = isUnfinished(doc);  // an import: there is nothing yet that could be saved
+  ask = setDocs;
+  if (!docs.length) return null;
+  const forms = docs.filter(isUnfinished);  // imports: there is nothing yet that could be saved
+  const edits = () => [...new Set(docs.flatMap(lost))].filter((d) => !forms.includes(d));
+  const form = !edits().length, count = docs.length;
   const close = () => {
-    lost(doc).concat(form ? doc : []).forEach(discard);
-    closeDocument(doc);
-    setDoc("");
+    edits().concat(forms).forEach(discard);
+    docs.forEach(closeByUser);
+    setDocs([]);
+  };
+  const save = async () => {
+    if (await saveDocuments(edits())) docs.filter((d) => !lost(d).length && !isUnfinished(d)).forEach(closeByUser);
+    setDocs([]);
   };
   return (
-    <Dialog title={form ? t("Close without finishing?") : t("Save your changes?")} size="narrow" onClose={saving ? null : () => setDoc("")}
+    <Dialog title={form ? t("Close without finishing?") : t("Save your changes?")} size="narrow" onClose={saving ? null : () => setDocs([])}
       footer={
         <>
-          <Button disabled={saving} onClick={() => setDoc("")}>{t("Cancel")}</Button>
+          <Button disabled={saving} onClick={() => setDocs([])}>{t("Cancel")}</Button>
           <Button variant="danger" disabled={saving} onClick={close}>{t("Discard")}</Button>
           {/* (what fails says why; the page stays open with its edits) */}
-          {!form && <Button variant="primary" disabled={saving} onClick={() => void saveDocuments(lost(doc)).then((ok) => (ok && !lost(doc).length && closeDocument(doc), setDoc("")))}>{t("Save")}</Button>}
+          {!form && <Button variant="primary" disabled={saving} onClick={() => void save()}>{t("Save")}</Button>}
         </>
       }>
+      {count > 1 && <p>{t("Tabs with unsaved work: %1", count)}</p>}
       <p>{form ? t("What you filled in here is not in your mod yet. Closed, it is lost.") : t("Without saving, your edits are lost.")}</p>
     </Dialog>
   );
@@ -232,9 +251,22 @@ export function DocumentTab(props: IDockviewPanelHeaderProps) {
   const { preview } = useWorkbench();
   const kind = id.split(":")[0];
   const file = kind === "file" ? id.slice(5) : "";
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const row = menu ? tabsBeside(id) : [], right = row.slice(row.indexOf(id) + 1), others = row.filter((d) => d !== id);
   return (
     <div className={cx("doc-tab", preview === id && "doc-tab-preview")} title={file || undefined} onDoubleClick={() => pinDocument(id)}
+      onContextMenu={(e) => (e.preventDefault(), setMenu({ x: e.clientX, y: e.clientY }))}
       onAuxClick={(e) => e.button === 1 && void requestClose(id)}>
+      {/* (a portal's events reach the tab as well: a press in the menu must not switch to it) */}
+      {menu && <span onPointerDown={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+        <ContextMenu at={menu} label={t("Tab")} onClose={() => setMenu(null)} items={[
+          { id: "close", label: t("Close tab"), keys: shortcutText("Ctrl+W"), run: () => void requestClose(id) },
+          { id: "others", label: t("Close other tabs"), disabled: !others.length, run: () => void requestCloseAll(others) },
+          { id: "right", label: t("Close tabs to the right"), disabled: !right.length, run: () => void requestCloseAll(right) },
+          { id: "all", label: t("Close all tabs"), run: () => void requestCloseAll(row) },
+          { id: "reopen", label: t("Reopen closed tab"), keys: shortcutText("Ctrl+Shift+T"), disabled: !canReopen(), line: true, run: reopenDocument },
+        ]} />
+      </span>}
       {kind === "table" ? <TableTitle doc={id} /> : kind === "map" ? <MapTitle /> : kind === "entity" ? <EntityTitle doc={id} />
         : kind === "mission" ? <MissionTitle doc={id} />
         : kind === "uicolours" ? <ColoursTab /> : kind === kResearchTree ? <ResearchTab /> : kind === "uimenu" ? <MenuTab doc={id} /> : kind === "uipanel" ? <PanelTab doc={id} /> : kind === kHud ? <HudTab />
@@ -245,7 +277,7 @@ export function DocumentTab(props: IDockviewPanelHeaderProps) {
         : kind === "sky" ? <SkyTitle doc={id} />
         : file ? <FileTitle path={file} />
         : <PageTitle doc={id} />}
-      <IconButton className="doc-tab-close" icon={Glyph.Cancel} label={t("Close")} onMouseDown={(e) => e.stopPropagation()}
+      <IconButton className="doc-tab-close" icon={Glyph.Cancel} label={t("Close")} onPointerDown={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()}  // (pressed on a tab, dockview switches to it)
         onClick={(e) => {
           e.stopPropagation();
           void requestClose(id);

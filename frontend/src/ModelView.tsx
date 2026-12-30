@@ -95,6 +95,7 @@ function pause(): Promise<void> {
 export interface ModelViewProps {
   name?: string;  // a macro or component, or a character macro (libraries/character_macros.xml)
   path?: string;  // or a virtual path: .xmf, .xac, or an XML file defining macros or components
+  effect?: string;  // or an effect of libraries/effects.xml: a muzzle flash, a hit
   plan?: string;  // or a whole station: a construction plan's id (libraries/constructionplans.xml), its modules put together
   generation?: number;  // a new value reads the model again (the game was reloaded)
   inside?: boolean;  // begin inside: a cockpit, a bridge, a room
@@ -118,7 +119,7 @@ export interface ModelViewProps {
 }
 
 // Stands alone: it asks the host itself, and fills the box it is put in, which has to have a height
-export default function ModelView({ name, path, plan, generation = 0, inside = false, panel = true, pads, equip: given, wearing, range, mount, gone = kNoGone, places, onPlace, onDragged, marks = kNoMarks, flights = kNoFlights, onChoose, play, onScene, onSpot = null, turns = kNoTurns }: ModelViewProps) {
+export default function ModelView({ name, path, plan, effect, generation = 0, inside = false, panel = true, pads, equip: given, wearing, range, mount, gone = kNoGone, places, onPlace, onDragged, marks = kNoMarks, flights = kNoFlights, onChoose, play, onScene, onSpot = null, turns = kNoTurns }: ModelViewProps) {
   // an XML file may define several macros or components: the first unless another is picked
   const [picked, setPicked] = useState("");
   const [info, setInfo] = useState<Info | null>(null);
@@ -130,9 +131,10 @@ export default function ModelView({ name, path, plan, generation = 0, inside = f
   const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set());
   const [wireframe, setWireframe] = useState(false);
   const [grid, setGrid] = useState(true);
-  const [effects, setEffects] = useState(false);  // what the game draws as light
+  const [effects, setEffects] = useState(!!effect);  // what the game draws as light
   const [textured, setTextured] = useState(true);
-  const [light, setLight] = useState<LightSetting>("neutral");
+  const [light, setLight] = useState<LightSetting>(effect ? "space" : "neutral");
+  const [pace, setPace] = useState(1);
   const [owners, setOwners] = useState<Owner[]>([]);
   const [owner, setOwner] = useState({ id: "", paint: 0 });  // "": the maker; the paint: one of the owner's
   const [walking, setWalking] = useState(false);
@@ -154,7 +156,7 @@ export default function ModelView({ name, path, plan, generation = 0, inside = f
   unticked.current = (p) => startsHidden(p) && !(effects && p.light && !p.hidden);
 
   useEffect(() => setPicked(""), [name, path]);
-  const target = useMemo(() => ({ name: picked || name || "", path: path ?? "", plan: plan ?? "" }), [picked, name, path, plan]);
+  const target = useMemo(() => ({ name: picked || name || "", path: path ?? "", plan: plan ?? "", effect: effect ?? "" }), [picked, name, path, plan, effect]);
   const view = JSON.stringify([target, generation]);
   const data = model?.view === view ? model : null;
   // choices belong to the model they were made for
@@ -350,6 +352,7 @@ export default function ModelView({ name, path, plan, generation = 0, inside = f
       if (stood.current?.view === data.view) s.standAt(stood.current.stand);
       stood.current = null;
     }
+    if (effect && data && laid.current.key !== data.key) setPace(s.setCues(data.parts));
     if (data) laid.current = { view: data.view, key: data.key };
     s.setSpot(playing ? null : onSpot);
     s.setMarks(data && !playing ? marks : kNoMarks);
@@ -477,7 +480,7 @@ export default function ModelView({ name, path, plan, generation = 0, inside = f
   return (
     <section ref={root} className={large ? "model-view view-large" : nothing && !panel ? "model-view model-view-empty" : "model-view"}>
       <div className="model-main">
-        <div className="model-tools">
+        {!effect && <div className="model-tools">
           <button className="action" disabled={!triangles} onClick={leave}>{t("model.fit")}</button>
           <button className="action" disabled={!triangles} onClick={() => (scene.current?.stopWalking(), scene.current?.fit())} title={t("model.fitVisibleHint")}>{t("model.fitVisible")}</button>
           {(info?.inside || info?.class === "room") && <button className="action" data-inside disabled={!triangles || playing || walking} onClick={enter}>{t("From inside")}</button>}
@@ -541,9 +544,10 @@ export default function ModelView({ name, path, plan, generation = 0, inside = f
               {info.names.map((n) => <option key={n} value={n}>{n}</option>)}
             </select>
           )}
-        </div>
+        </div>}
         {error && <p className="error">{error}</p>}
-        {nothing && <p className="note">{t("model.empty")}</p>}
+        {nothing && <p className="note">{effect ? t("This effect is only sparks, light or sound: X4Kit cannot show those.") : t("model.empty")}</p>}
+        {effect && !nothing && pace < 1 && <p className="note">{t("Shown %1 times slower than in the game. Sparks, light and sound are missing.", Math.max(2, Math.round(1 / pace)))}</p>}
         {data?.reduced && <p className="note">{t("model.reduced", { lod: data.lod ?? 0 })}</p>}
         {data?.left === "all" && <p className="note">{t("Too large with everything attached: showing the hull alone.")}</p>}
         {data?.left === "nested" && <p className="note">{t("Too large with everything attached: the docking bays are left out.")}</p>}

@@ -33,7 +33,7 @@ public:
     nlohmann::json handle(const ShipContext& ctx, const std::string& method, const nlohmann::json& params);
 
 private:
-    std::shared_ptr<const x4::GltfFile> model(const std::string& path, bool allow_outside);
+    std::shared_ptr<const x4::GltfFile> model(const ShipContext& ctx, const std::string& path, bool allow_outside);
     std::shared_ptr<const x4::ShipTemplate> like(const ShipContext& ctx, const std::string& ware, x4::OwnKind kind);
 
     std::mutex mutex_;  // guards what is kept

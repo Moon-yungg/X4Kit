@@ -1,7 +1,7 @@
 // One field of an entity form: its control by type, its unit, whether the mod changes it, and the way back to the
 // game's own value
 import { Translations } from "./Translations";
-import { createContext, useContext, useId, useState } from "react";
+import { createContext, useContext, useId, useState, type ReactNode } from "react";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { openDocument } from "../shell/workbench";
@@ -12,6 +12,7 @@ import { EntityPicker } from "./EntityPicker";
 import { joinTags, splitTags } from "./tags";
 import { kindById, pageOf, refId, refText, sameValue, textValue, useSummary, type Field, type Value } from "./model";
 import { FilmButton } from "./FilmPlayer";
+import { EffectButton } from "./EffectView";
 import { MusicButton } from "./MusicPlayer";
 import { isTextRef, RecordingsButton } from "./Recordings";
 import { fromPoints, toPoints } from "./loadout";
@@ -107,12 +108,14 @@ export function RefInput({ field, value, onChange }: { field: Field; value: Valu
       )}
       {field.optional && value.text && <IconButton icon={Glyph.Cancel} label={t("Remove %1", value.display || value.text)} onClick={() => onChange(textValue(""))} />}
       {(known.id === "music" || known.id === "voicesequence") && target && <MusicButton kind={known.id} id={target} />}
+      {known.id === "shoteffect" && target && <EffectButton id={target} name={value.display || target} />}
       {known.id === "film" && target && <FilmButton id={target} name={value.display || target} />}
       {picking && (
         <EntityPicker
           kind={known.id}
           current={row?.id ?? target}
           size={pictured.has(known.id) ? 220 : undefined}
+          forField={t(field.label)}
           onCancel={() => setPicking(false)}
           onPick={(id, name, picked) => {
             setPicking(false);
@@ -148,7 +151,7 @@ function EntityTags({ field, value, onChange }: { field: Field; value: Value; on
       {ids.map((id) => <EntityChip key={id} kind={field.ref!} id={id} onRemove={() => set(ids.filter((x) => x !== id))} />)}
       <Button variant="quiet" icon={Glyph.Add} onClick={() => setAdding(true)}>{t("Add")}</Button>
       {adding && (
-        <EntityPicker kind={field.ref!} exclude={ids} onCancel={() => setAdding(false)}
+        <EntityPicker kind={field.ref!} exclude={ids} forField={t(field.label)} onCancel={() => setAdding(false)}
           onPick={(id) => {
             setAdding(false);
             set([...ids, id]);
@@ -237,7 +240,7 @@ export function FieldControl({ field, value, onChange, bar }: { field: Field; va
       );
     }
     default:
-      return <TextField ariaLabel={label} value={value.text} readOnly={field.readonly} onCommit={(v) => onChange(textValue(v))} />;
+      return <TextField ariaLabel={label} value={value.text} readOnly={field.readonly} placeholder={t("not set")} onCommit={(v) => onChange(textValue(v))} />;
   }
 }
 
@@ -266,13 +269,14 @@ export function FieldLabel({ field, label }: { field?: Field; label?: string }) 
 
 // Every control has the same width; right of it stands a slot of fixed width for the unit or the languages, and what
 // differs from the game goes on a line of its own, so that no box moves when a value changes
-export function FieldRow({ field, value, game, dirty, onChange, own = false }: {
+export function FieldRow({ field, value, game, dirty, onChange, own = false, control }: {
   field: Field;
   value: Value;
   game?: Value;
   dirty: boolean;
   onChange: (v: Value) => void;
   own?: boolean;  // a field of the page's entity itself (not of a row in it): a name can be translated
+  control?: ReactNode;  // instead of the usual one
 }) {
   const changed = game !== undefined && !sameValue(value, game);
   const refused = useContext(Refused), why = own && refused?.key === field.key ? refused.message : "";
@@ -281,7 +285,7 @@ export function FieldRow({ field, value, game, dirty, onChange, own = false }: {
     <div className={cx("form-row", changed && "form-row-changed", dirty && "form-row-dirty")} data-field={field.key}>
       <FieldLabel field={field} />
       <div className="form-control form-control-field">
-        <div className="form-box"><FieldControl field={field} value={value} onChange={onChange} bar /></div>
+        <div className="form-box">{control ?? <FieldControl field={field} value={value} onChange={onChange} bar />}</div>
         <div className="form-slot">
           {unitOf(field) ? <span className="form-unit">{unitOf(field)}</span> : own && field.type === "name" && <Translations field={field.key} label={t(field.label)} multiline={(value.source ?? value.display ?? value.text).length > 70} />}
         </div>

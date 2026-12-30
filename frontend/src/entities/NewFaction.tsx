@@ -15,6 +15,7 @@ import { Button, Dialog, IconButton, Picker, SelectField, Skeleton, Spinner, Tex
 import { ColourInput } from "./ColourInput";
 import { useEntities, useRemoved } from "./model";
 import { entityDoc } from "./drafts";
+import { madeNew } from "./making";
 import { suggested, withSectors, type StartStation } from "./factionStations";
 import { factionId, prefixFrom } from "./newId";
 
@@ -68,7 +69,7 @@ export function NewFactionDialog({ onClose }: { onClose: () => void }) {
       newId: id, name: name.trim(), prefix: prefix.trim(), like: like!.id, sectors: homes.map((h) => h.macro), stations, strength: Number(strength),
       colour: [1, 3, 5].map((i) => parseInt(colour.slice(i, i + 2), 16)), lang: gameLanguage(),
     }).then((made) => toast(t("%1 begins with %2 stations, %3 sorts of factories and %4 jobs", name.trim(), made.stations, made.factories, made.jobs), { severity: "success" }))).then(
-      () => (onClose(), openDocument(doc)),
+      () => (madeNew("faction", id, doc), onClose(), openDocument(doc)),
       (e: Error) => (setBusy(false), fail(e)),
     );
   };

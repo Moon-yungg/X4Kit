@@ -14,12 +14,14 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <random>
 #include <string>
 #include <vector>
 
+#include "../core/src/own_meshes.h"
 #include "x4/ani.h"
 #include "x4/catalog.h"
 #include "x4/character.h"
@@ -233,6 +235,10 @@ void synthetic_seeds(std::vector<Target>& t) {
     // models of other programs (x4/scene.h): an OBJ quad with two materials, an ASCII FBX triangle with a material
     add("obj", to_bytes("mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvn 0 0 1\n"
                         "usemtl a\nf 1/1/1 2/2/1 3/3/1\nusemtl b\nf 1/1/1 3/3/1 4/1/1\no second\nf 4 3 2 1\n"));
+    add("component", to_bytes("<components><component name='a' class='ship_s'><source geometry='a_data'/><connections>"
+                              "<connection name='c1' tags='part'><offset><position x='10' y='0' z='1'/><quaternion qx='0' qy='0' qz='0' qw='1'/></offset><parts><part name='p'/></parts></connection>"
+                              "<connection name='c2' parent='p' tags='engine'/><connection name='c3' parent='p' tags='part'><parts><part name='p'/><part name='q'/></parts></connection>"
+                              "</connections></component></components>"));
     add("fbx", to_bytes("; FBX 7.4.0 project file\nFBXHeaderExtension:  {\n FBXHeaderVersion: 1003\n FBXVersion: 7400\n}\n"
                         "GlobalSettings:  {\n Version: 1000\n Properties70:  {\n  P: \"UpAxis\", \"int\", \"Integer\", \"\",2\n"
                         "  P: \"UnitScaleFactor\", \"double\", \"Number\", \"\",100\n }\n}\nObjects:  {\n"
@@ -501,6 +507,10 @@ int main(int argc, char** argv) {
                        }});
     // a recording from anywhere: read, made into the game's four files, and those read again
     const auto fuzz_recording = [](const Bytes& b) {
+        try {
+            x4::music_ending(b);
+        } catch (const x4::Error&) {
+        }
         auto r = x4::read_recording(b);
         if (r.samples.size() > 20000) r.samples.resize(20000);  // (longer ones only take longer)
         try {
@@ -532,6 +542,21 @@ int main(int argc, char** argv) {
                                fuzz_recording(whole);
                            }});
     }
+    // models of X4 (core/src/scene_x4.cpp): a component's XML beside a sound mesh
+    targets.push_back({"component", {}, [](const Bytes& b) {
+                           static const auto folder = [] {
+                               const auto at = std::filesystem::temp_directory_path() / ("x4kit-fuzz-" + std::to_string(std::random_device{}()));
+                               std::filesystem::create_directories(at / "a_data");
+                               x4::Mesh m;
+                               m.positions = {0, 0, 0, 0, 2, 0, 3, 0, 0}, m.normals = {0, 0, 1, 0, 0, 1, 0, 0, 1}, m.uvs = {0, 0, 0, 1, 1, 0}, m.indices = {0, 1, 2}, m.groups = {{"", 0, 3}};
+                               const auto mesh = x4::hull_xmf(m, {"a.b"});
+                               std::ofstream(at / "a_data/p-lod0.xmf", std::ios::binary).write(reinterpret_cast<const char*>(mesh.data()), static_cast<std::streamsize>(mesh.size()));
+                               static struct Gone { std::filesystem::path at; ~Gone() { std::error_code e; std::filesystem::remove_all(at, e); } } gone{at};
+                               return at;
+                           }();
+                           std::ofstream(folder / "a.xml", std::ios::binary).write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
+                           x4::read_scene(folder / "a.xml");
+                       }});
     targets.push_back({"fbx", {}, [](const Bytes& b) { x4::read_scene(b, x4::SceneFormat::Fbx); }});
     // own floors (x4/walkmap.h): any corners in any order, stretched as a model file may stretch them
     targets.push_back({"walk", {}, [](const Bytes& b) {

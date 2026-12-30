@@ -117,6 +117,8 @@ struct EntityKind {
     std::string file;            // "libraries/wares.xml"
     std::string rows;            // XPath of the row elements in it: "/wares/ware"
     std::string id_attribute = "id";
+    // instead of the attribute alone: the id of a row whose attribute is not unique (the answers of three diplomatic events)
+    std::function<std::string(const pugi::xml_node&)> id_of;
     bool lower_macros = false;         // the game finds the macros and places these rows name only in lower case
     std::string name = "@name";        // where the readable name is (a text reference)
     std::string description;           // likewise, for the header
@@ -126,6 +128,8 @@ struct EntityKind {
     std::string group;                 // XPath of the value the navigator groups by
     // instead of `group`: a catalog key per row (ships by size)
     std::function<const char*(const pugi::xml_node&)> group_of;
+    std::string under;                 // the kind whose entities its rows belong to: listed below them there. `group` holds
+                                       // their id; a sector's cluster is told by the map (map.members)
     // another spelling of a row's id: tried when no row has the id itself (a zone macro stands for its sector)
     std::function<std::string(std::string_view)> alias;
     // instead of `icon`: worked out per row
@@ -165,9 +169,8 @@ struct EntityKind {
 // every kind X4Kit can edit, in navigator order (core/src/entities/*.cpp)
 const std::vector<EntityKind>& entity_kinds();
 const EntityKind* find_entity_kind(std::string_view id);
-// (not from the result of a call: it points into the row or the kind)
-inline const char* row_id(const EntityKind& kind, const pugi::xml_node& row) {
-    return !row ? "" : kind.only.empty() ? row.attribute(kind.id_attribute.c_str()).value() : kind.only.c_str();
+inline std::string row_id(const EntityKind& kind, const pugi::xml_node& row) {
+    return !row ? "" : !kind.only.empty() ? kind.only : kind.id_of ? kind.id_of(row) : row.attribute(kind.id_attribute.c_str()).value();
 }
 
 // The ships a job's <ship><select faction tags size> can spawn: the entries of libraries/ships.xml whose <category> has

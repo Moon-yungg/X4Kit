@@ -84,6 +84,10 @@
   --subtitle-bg: #14181c;            /* the game's subtitle box in the scene player */
   --subtitle-text: #ffffff;
   --playhead: #f04843;
+  --outcome-keep: #8a8f98;           /* how a diplomatic event ends: stays, better, worse, any other */
+  --outcome-good: #3987e5;
+  --outcome-bad: #d95926;
+  --outcome-other: #9b70d1;
   --scene-body: #4991cf;             /* the scene player's timeline clips by track kind (ScenePanel.tsx) */
   --scene-camera: #c18643;
   --scene-face: #bc69aa;

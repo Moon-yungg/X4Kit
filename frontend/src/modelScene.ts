@@ -53,6 +53,7 @@ export interface Part {
   // this one; game space
   like?: number;
   door?: PartDoor;
+  cue?: { delay: number; duration: number; fadeout: number; chance: number };  // of an effect: when it is seen, in seconds
   motions?: PartMotion[];
   place?: { at: [number, number, number]; turn: Quat };
   loose?: boolean;  // its bounds are its own: where it stands say the scene's turns alone (a station's modules)
@@ -957,11 +958,37 @@ export class ModelScene {
   // Plumes, holograms and screens move only while they are asked for ("Light effects"), textured, and to be seen; else
   // no frame is drawn that nothing asked for
   private moves(): boolean {
+    if (this.cued && this.held === null && this.seen && !document.hidden && this.meshes.size) return true;
     if (this.wireframe) return false;  // (edges show no texture)
     if (this.held !== null || !this.seen || document.hidden || !this.textured || !this.light.visible || !this.game) return false;
     for (const { part, mesh } of this.meshes.values())
       if (mesh.visible && part.groups.some((g) => g.count && this.game!.moving(g.material, part.moves))) return true;
     return false;
+  }
+
+  // An effect (libraries/effects.xml) again and again, its parts coming and going. Most are over in a tenth of a second: those run slower.
+  // `pace`: how much, 1 as in the game
+  private cued: { pace: number; length: number; at: number; there: Map<number, boolean> } | null = null;
+  setCues(parts: readonly ShownPart[] | null): number {
+    const cues = parts?.flatMap((p) => (p.cue && p.count ? [p.cue] : [])) ?? [];
+    const length = Math.max(0, ...cues.map((c) => c.delay + c.duration + c.fadeout));
+    if (this.cued && !length) for (const [id, { mesh }] of this.meshes) mesh.visible = !this.hiddenNow.has(id);
+    this.cued = length ? { pace: Math.min(1, length / 1.5), length, at: 0, there: new Map() } : null;
+    this.cue(0);
+    this.move();
+    return this.cued?.pace ?? 1;
+  }
+  private hiddenNow: ReadonlySet<number> = new Set();
+  private cue(dt: number) {
+    const c = this.cued;
+    if (!c) return;
+    c.at += dt;
+    if (c.at > c.length * 1.25) c.at = 0, c.there.clear();  // a short pause between two
+    for (const [id, { part, mesh }] of this.meshes) {
+      if (!part.cue) continue;
+      if (!c.there.has(id)) c.there.set(id, Math.random() * 100 < part.cue.chance);
+      mesh.visible = !this.hiddenNow.has(id) && c.there.get(id)! && c.at >= part.cue.delay && c.at < part.cue.delay + part.cue.duration + part.cue.fadeout;
+    }
   }
 
   private move = () => {
@@ -972,7 +999,10 @@ export class ModelScene {
       if (!this.moves()) return;
       // 30 frames a second, as the game's animations are keyed; a pause is not caught up with
       if (now - this.last >= 32) {
-        this.game!.advance((this.seconds += Math.min((now - this.last) / 1000, 0.1)));
+        const dt = Math.min((now - this.last) / 1000, 0.1) * (this.cued?.pace ?? 1);
+        this.seconds += dt;
+        this.game?.advance(this.seconds);
+        if (this.cued) this.cue(dt);
         this.last = now;
         this.render();
       }
@@ -1194,6 +1224,7 @@ export class ModelScene {
   private takenOut: ReadonlySet<string> = new Set();
 
   show(hidden: ReadonlySet<number>, effects: boolean, wireframe: boolean, grid: boolean, textured: boolean) {
+    this.hiddenNow = hidden;
     // (the range asks what is in the way, which costs a look around: only when that changed)
     for (const [id, { part, mesh }] of this.meshes) {
       const on = !hidden.has(id) && !(part.slot && this.takenOut.has(part.slot.split("/")[0].toLowerCase()));

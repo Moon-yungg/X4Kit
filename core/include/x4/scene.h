@@ -1,7 +1,7 @@
 #pragma once
 // Models from other programs, whatever the file format: .glb, .gltf (with its own files beside it), .fbx (binary and
 // ASCII, 2006 on) and .obj with .mtl, read into one scene in glTF's shape and space (x4/gltf.h: right-handed, y up,
-// metres, counter-clockwise front faces, v down). Characters and ships are imported from it. docs/formats/models_in.md
+// metres, counter-clockwise front faces, v down); also the game's own .xmf and component .xml. Characters and ships are imported from it. docs/formats/models_in.md
 #include <cstdint>
 #include <filesystem>
 #include <span>
@@ -12,12 +12,14 @@
 
 namespace x4 {
 
-enum class SceneFormat { Unknown, Glb, Gltf, Fbx, Obj };
+class GameFs;
+
+enum class SceneFormat { Unknown, Glb, Gltf, Fbx, Obj, Xmf, Component };
 
 // by the file's first bytes, else its extension
 SceneFormat scene_format(const std::filesystem::path& file, std::span<const std::uint8_t> head);
-const char* to_string(SceneFormat f);  // "glTF Binary", "glTF", "FBX", "OBJ"
-// what a file picker offers: ".glb", ".gltf", ".fbx", ".obj"
+const char* to_string(SceneFormat f);  // "glTF Binary", "glTF", "FBX", "OBJ", "XMF", "X4 component"
+// what a file picker offers: ".glb", ".gltf", ".fbx", ".obj", ".xmf", ".xml"
 const std::vector<std::string>& scene_extensions();
 
 struct SceneOptions {
@@ -29,6 +31,8 @@ struct SceneOptions {
     bool find_textures = true;
     // the animations too (GltfFile::clips): FBX stacks sampled 30 times a second, glTF clips as read_gltf gives them
     bool clips = false;
+    // of an .xmf or component .xml: where materials, textures and geometry come from that are not in its own mod
+    const GameFs* game = nullptr;
 };
 
 // reads a model file; throws Error (MessageError with words for the user) for what cannot be read. Everything a

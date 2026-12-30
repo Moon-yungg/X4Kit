@@ -89,6 +89,7 @@ void add_universe_kinds(std::vector<EntityKind>& kinds) {
     const Field description{.key = "description", .label = L("Description"), .type = FieldType::Name, .path = "properties/identification/@description"};
 
     auto sector = place("sector", L("Sector"), L("Sectors"), "Planet");
+    sector.under = "cluster";
     sector.accept = [](const pugi::xml_node& d) { return map_place_of(d) == MapPlace::Sector; };
     // since 9.00 what can be mined belongs to the sector; the id names all four sides of an area (regionyields.xml)
     const std::vector<FieldChoice> steps = {{"verylow", L("Very low")}, {"low", L("Low")}, {"medium", L("Medium")}, {"high", L("High")}, {"veryhigh", L("Very high")}};
@@ -157,6 +158,24 @@ void add_universe_kinds(std::vector<EntityKind>& kinds) {
         const std::string at = "@" + std::string(key);
         return Field{.key = key, .label = label, .type = FieldType::Choice, .path = at, .found_in = "libraries/mapdefaults.xml|/defaults/dataset/properties/system//planet/" + at};
     };
+    const auto moon_word = [&](const char* key, const char* label) {  // (a moon may be called what a planet is, and the other way round)
+        auto f = word(key, label);
+        f.found_in += " | /defaults/dataset/properties/system//moon/@" + std::string(key);
+        return f;
+    };
+    cluster.order["planet"] = {"moons", "shaderparams"};
+    // The encyclopedia shows the text in @population, never the number itself: "$POPULATION$" ({1042,10021}) stands for it
+    const auto told_population = [](pugi::xml_node dataset) {
+        for (auto& found : dataset.select_nodes("properties/system/planets/planet | properties/system/planets/planet/moons/moon")) {
+            auto world = found.node();
+            const bool people = world.attribute("maxpopulation").as_llong() > 0;
+            auto text = world.attribute("population");
+            const std::string_view now = text.value();
+            const bool number = now.starts_with("{1042,10021}"), nobody = now.starts_with("{1042,10011}") || now.starts_with("{1042,16011}");
+            if (!now.empty() && (people ? !nobody : !number)) continue;  // (said already, or in words of a mod)
+            (text ? text : world.append_attribute("population")).set_value(people ? "{1042,10021}" : "{1042,16011}(Uninhabited)");
+        }
+    };
     cluster.sections = {
         {"general", L("General"), "", {name, description,
             {.key = "music", .label = L("Music"), .type = FieldType::Ref, .path = "properties/sounds/music/@ref", .ref = "music", .optional = true},
@@ -168,12 +187,17 @@ void add_universe_kinds(std::vector<EntityKind>& kinds) {
             share("economy", L("Economy"), "properties/area/@economy", L("For each sector without a value of its own: how busy it is, from 0 to 100 %.")),
             share("security", L("Security"), "properties/area/@security", L("For each sector without a value of its own: how safe it is, from 0 to 100 %.")),
         }},
-        {"planets", L("Planets"), "rows", {
-            {.key = "planets", .label = L("Planets"), .type = FieldType::Rows, .path = "properties/system/planets/planet",
+        {"planets", L("Planets and moons"), "planets", {
+            {.key = "planets", .label = L("Planets"), .type = FieldType::Rows, .path = "properties/system/planets/planet", .settle = told_population,
              .columns = {{.key = "name", .label = L("Name"), .type = FieldType::Name, .path = "@name"},
                          {.key = "part", .label = L("Internal name"), .path = "@part", .help = L("By this name a sector says that the planet is its own.")},
                          word("class", L("Kind")), word("geology", L("Surface")), word("atmosphere", L("Atmosphere")), word("settlements", L("Settlements")),
-                         {.key = "maxpopulation", .label = L("Population"), .type = FieldType::Integer, .path = "@maxpopulation", .min = 0}}},
+                         {.key = "maxpopulation", .label = L("Population"), .type = FieldType::Integer, .path = "@maxpopulation", .min = 0},
+                         {.key = "moons", .label = L("Moons"), .type = FieldType::Rows, .path = "moons/moon",
+                          .columns = {{.key = "name", .label = L("Name"), .type = FieldType::Name, .path = "@name"},
+                                      {.key = "part", .label = L("Internal name"), .path = "@part"},
+                                      moon_word("geology", L("Surface")), moon_word("atmosphere", L("Atmosphere")), moon_word("settlements", L("Settlements")),
+                                      {.key = "maxpopulation", .label = L("Population"), .type = FieldType::Integer, .path = "@maxpopulation", .min = 0}}}}},
         }},
     };
     cluster.compare = {"music", "sunlight", "economy", "security"};

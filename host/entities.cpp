@@ -6,10 +6,13 @@
 #include "json_text.h"
 #include "map.h"
 #include "models.h"
+#include "x4/in_save.h"
 #include "x4/base64.h"
 #include "x4/entity.h"
 #include "x4/voice.h"
 #include "x4/faction.h"
+#include "x4/diplomacy_event.h"
+#include "x4/terraform_world.h"
 #include "x4/error.h"
 #include "x4/map_edit.h"
 #include "x4/model.h"
@@ -42,6 +45,8 @@ const char* type_name(x4::FieldType t) {
         default: return "rows";
     }
 }
+
+json reach_json(const x4::SaveReach& r) { return {{"reach", x4::in_save_name(r.reach)}, {"why", r.why}}; }
 
 json field_json(const x4::Field& f, int game, const x4::EntityStore& store, int lang) {
     json j = {{"key", f.key}, {"label", f.label}, {"type", type_name(f.type)}};
@@ -79,19 +84,24 @@ json field_json(const x4::Field& f, int game, const x4::EntityStore& store, int 
 }
 
 json kind_json(const x4::EntityKind& k, int game, const x4::EntityStore& store, int lang) {
+    const auto whole = x4::in_save(k.id);
     json sections = json::array();
     for (auto& s : k.sections) {
         if (game && s.since > game) continue;
         json fields = json::array();
         for (auto& f : s.fields)
-            if (!game || f.since <= game) fields.push_back(field_json(f, game, store, lang));
+            if (!game || f.since <= game) {
+                fields.push_back(field_json(f, game, store, lang));
+                if (auto r = x4::in_save(k.id, f.key); r.reach != whole.reach || r.why != whole.why) fields.back()["inSave"] = reach_json(r);
+            }
         sections.push_back({{"id", s.id}, {"label", s.label}, {"widget", s.widget}, {"fields", fields}});
     }
     json j = {{"id", k.id}, {"label", k.label}, {"plural", k.plural}, {"area", k.area}, {"glyph", k.glyph},
-              {"macro", !k.macro_ref.empty()}, {"compare", k.compare}, {"sections", sections}};
+              {"macro", !k.macro_ref.empty()}, {"compare", k.compare}, {"sections", sections}, {"inSave", reach_json(whole)}};
     if (k.lookup) j["lookup"] = true;
     if (k.no_copy) j["noCopy"] = true;
     if (!k.only.empty()) j["only"] = k.only;
+    if (!k.under.empty()) j["under"] = k.under;
     if (!k.blank.empty()) j["canCreate"] = true;
     return j;
 }
@@ -126,6 +136,7 @@ x4::EntityValue value_from(const json& j, int depth = 0) {
     if (depth > 4 || !j.is_object()) throw x4::Error("bad value");
     v.text = j.value("text", std::string());
     v.display = j.value("display", std::string());
+    v.from = j.value("from", std::string());
     if (auto rows = j.find("rows"); rows != j.end() && rows->is_array())
         for (auto& row : *rows) {
             std::map<std::string, x4::EntityValue> cells;
@@ -194,6 +205,7 @@ json changes_json(const std::vector<x4::ProjectChange>& changes) {
     for (auto& c : changes) {
         json j = {{"kind", c.kind}, {"id", c.id}, {"name", c.name}, {"path", c.path}, {"field", c.field},
                   {"label", c.label}, {"action", c.action}, {"before", c.before}, {"after", c.after}};
+        if (!c.kind.empty()) j["inSave"] = reach_json(x4::in_save(c.kind, c.field, c.action));
         if (!c.where.empty()) j["where"] = c.where;
         if (c.kind == "highway") j["target"] = c.target;  // (its sector: the page that shows it)
         out.push_back(std::move(j));
@@ -236,6 +248,27 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
                         params.value("size", std::string()), params.value("ship", std::string()), params.value("sector", std::string()), params.value("count", 5)};
         return write(x4::add_job(store, what, lang));
     }
+    if (method == "entity.eventMoods") return x4::event_moods(store);
+    if (method == "entity.addEvent")
+        return write(x4::add_event(store, {params.value("newId", std::string()), params.value("name", std::string()), params.value("description", std::string()), params.value("like", std::string())}, lang));
+    if (method == "entity.addAnswer") {
+        std::string made;
+        write(x4::add_answer(store, {params.value("event", std::string()), params.value("name", std::string()), params.value("description", std::string())}, lang, &made));
+        return {{"id", made}};
+    }
+    if (method == "entity.worldPlaces") {
+        json out = json::array();
+        for (auto& c : x4::world_places(store, lang)) {
+            json planets = json::array();
+            for (auto& p : c.planets) planets.push_back({{"part", p.part}, {"name", p.name}, {"changes", p.changes}});
+            out.push_back({{"cluster", c.cluster}, {"name", c.name}, {"planets", std::move(planets)}});
+        }
+        return out;
+    }
+    if (method == "entity.addWorld")
+        return write(x4::add_world(store, {params.value("newId", std::string()), params.value("name", std::string()), params.value("description", std::string()), params.value("cluster", std::string()),
+                                           params.value("part", std::string()), params.value("like", std::string()), params.value("goal", std::string()), params.value("people", std::int64_t{0}),
+                                           params.value("reward", std::int64_t{0})}, lang));
     if (method == "entity.buildable") {
         json out = json::array();
         for (auto& c : x4::ship_buildable(store, params.value("id", std::string()), lang)) out.push_back({{"id", c.id}, {"state", c.state == x4::BuildCheck::Yes ? "yes" : c.state == x4::BuildCheck::No ? "no" : "look"}, {"message", message_json(c.message)}});

@@ -38,7 +38,7 @@ int cmd_character(const CommandLine& a, x4::GameFs& fs);  // character.cpp
 int cmd_motion(const CommandLine& a, x4::GameFs& fs);     // motion.cpp
 int ani_rewrite(const x4::GameFs& fs, const std::string& filter);
 int xmf_rewrite(const x4::GameFs& fs, const std::string& filter);  // ship.cpp
-int cmd_scene(const CommandLine& a);
+int cmd_scene(const CommandLine& a, const x4::GameFsOptions& options);
 int cmd_ship(const CommandLine& a, const x4::GameFsOptions& options);
 int xmf_frames(const x4::GameFs& fs, const std::string& filter);
 int jcs_check(const x4::GameFs& fs, const std::string& filter);

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -45,10 +46,21 @@ struct UiPictureFiles {
     std::string file;                 // in the project's folder
     std::vector<std::uint8_t> bytes;  // empty: the file goes
 };
-// `picture` takes the place of the icon `name`, or makes a new one; only a-z, 0-9 and _ for a new name
-UiPictureFiles replace_picture(const EntityStore& store, std::string_view name, const Image& picture);
+// `picture` takes the place of the icon `name`, or makes a new one; only a-z, 0-9 and _ for a new name. A new one gets the
+// size of the picture `like`: a banner is drawn in another shape than a symbol
+UiPictureFiles replace_picture(const EntityStore& store, std::string_view name, const Image& picture, std::string_view like = {});
 UiPictureFiles reset_picture(const EntityStore& store, std::string_view name);
 void write_picture(const GameFs& base, const std::filesystem::path& project, const UiPictureFiles& files);
+
+// --- music of the mod's own (libraries/sound_library.xml, docs/ENTITIES.md) ------------------------------------------------
+
+struct OwnMusic {
+    std::string id, name, file;  // file: in the project's folder
+};
+std::vector<OwnMusic> own_music(const EntityStore& store);  // those add_music made
+// a new sound of the library that plays `sound` (.ogg Vorbis or .wav, taken as it is) again and again, as the clusters' music
+UiPictureFiles add_music(const EntityStore& store, std::string_view id, std::string_view name, std::span<const std::uint8_t> sound);
+UiPictureFiles remove_music(const EntityStore& store, std::string_view id);
 
 // --- menus of the mod's own ------------------------------------------------------------------------------------------------
 

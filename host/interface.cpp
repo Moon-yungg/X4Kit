@@ -6,6 +6,7 @@
 #include <mutex>
 
 #include "json_text.h"
+#include "x4/base64.h"
 #include "x4/catalog.h"
 #include "x4/entity.h"
 #include "x4/project.h"
@@ -92,10 +93,16 @@ static json handle(const InterfaceContext& ctx, const std::string& method, const
         c.glow = params.value("glow", 0.0);
         x4::write_project_files(*ctx.base, folder, x4::own_place_colour(store, params.value("place", std::string()), c));
     } else if (method == "ui.setPicture") {
-        const auto picture = x4::decode_image(picture_file(params.value("path", std::string())));
-        x4::write_picture(*ctx.base, folder, x4::replace_picture(store, params.value("name", std::string()), picture));
+        // (`data`: a file dropped on the page, which knows its bytes but not where it lies)
+        const auto data = params.value("data", std::string());
+        const auto picture = x4::decode_image(data.empty() ? picture_file(params.value("path", std::string())) : x4::from_base64(data));
+        x4::write_picture(*ctx.base, folder, x4::replace_picture(store, params.value("name", std::string()), picture, params.value("like", std::string())));
     } else if (method == "ui.resetPicture") {
         x4::write_picture(*ctx.base, folder, x4::reset_picture(store, params.value("name", std::string())));
+    } else if (method == "ui.addMusic") {
+        x4::write_picture(*ctx.base, folder, x4::add_music(store, params.value("id", std::string()), params.value("name", std::string()), picture_file(params.value("path", std::string()))));
+    } else if (method == "ui.removeMusic") {
+        x4::write_picture(*ctx.base, folder, x4::remove_music(store, params.value("id", std::string())));
     } else if (method == "ui.saveMenu") {
         x4::save_ui_menu(store, *ctx.base, folder, x4::read_ui_menu(params.at("menu").dump()), lang);
     } else if (method == "ui.removeMenu") {

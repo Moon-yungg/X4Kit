@@ -11,6 +11,7 @@
 #include "x4/entity.h"
 #include "x4/files.h"
 #include "x4/icons.h"
+#include "x4/sound_file.h"
 #include "x4/ui.h"
 
 namespace x4 {
@@ -182,7 +183,7 @@ std::vector<UiPicture> ui_pictures(const EntityStore& store) {
     return list;
 }
 
-UiPictureFiles replace_picture(const EntityStore& store, std::string_view name, const Image& picture) {
+UiPictureFiles replace_picture(const EntityStore& store, std::string_view name, const Image& picture, std::string_view like) {
     if (store.project().empty()) throw Error("no project is open");
     if (!simple_name(name)) throw MessageError({L("A picture's name may only have letters, digits and _: %1"), {std::string(name)}});
     if (!picture.width || !picture.height) throw Error("an empty picture");
@@ -194,8 +195,9 @@ UiPictureFiles replace_picture(const EntityStore& store, std::string_view name, 
     const std::string target = shown.entry && !shown.entry->wildcard ? shown.entry->name : std::string(name);
     if (!simple_name(target)) throw Error("bad icon name: " + target);
     std::uint32_t width = 256, height = 256;  // of the texture
-    if (!shown.file.empty()) try {
-            auto bytes = read_whole(store.game(), shown.file);
+    const auto model = shown.file.empty() && !like.empty() ? index.find(like) : shown;
+    if (!model.file.empty()) try {
+            auto bytes = read_whole(store.game(), model.file);
             const auto was = dds_info(is_gzip(bytes) ? gunzip(bytes) : bytes);
             width = std::clamp<std::uint32_t>(was.width, 1, kMaxSide);
             height = std::clamp<std::uint32_t>(was.height, 1, kMaxSide);
@@ -213,8 +215,8 @@ UiPictureFiles replace_picture(const EntityStore& store, std::string_view name, 
         row = covered ? icons.document_element().prepend_child("icon") : icons.document_element().append_child("icon");
         row.append_attribute("name") = target.c_str();
         row.append_attribute("texture") = "";
-        row.append_attribute("height") = shown.entry && shown.entry->height ? shown.entry->height : height;
-        row.append_attribute("width") = shown.entry && shown.entry->width ? shown.entry->width : width;
+        row.append_attribute("height") = model.entry && model.entry->height ? model.entry->height : height;
+        row.append_attribute("width") = model.entry && model.entry->width ? model.entry->width : width;
     }
     std::string texture = "extensions/" + store.project_dir() + "/" + out.file.substr(0, out.file.size() - 3) + ".tga";
     std::replace(texture.begin(), texture.end(), '/', '\\');  // (as the game's own entries are written)
@@ -247,6 +249,69 @@ void write_picture(const GameFs& base, const std::filesystem::path& project, con
     std::error_code ec;
     for (auto p = disk.parent_path(); p != project && p.has_relative_path(); p = p.parent_path())
         if (!std::filesystem::remove(p, ec)) break;  // (only when empty)
+}
+
+// --- music ---------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+constexpr const char* kSounds = "libraries/sound_library.xml";
+constexpr const char* kMusicFolder = "music/x4kit/";
+
+// the file a sound plays, where that is one add_music made; empty: another's
+std::string own_music_file(const EntityStore& store, const pugi::xml_node& sound) {
+    const std::string at = "extensions/" + normalize_path(store.project_dir()) + "/", start = normalize_path(sound.child("sample").attribute("start").value());
+    if (store.project().empty() || !start.starts_with(at + kMusicFolder)) return {};
+    for (const char* ending : {".ogg", ".wav"})
+        if (store.exists(start + ending)) return start.substr(at.size()) + ending;
+    return {};
+}
+
+}  // namespace
+
+std::vector<OwnMusic> own_music(const EntityStore& store) {
+    std::vector<OwnMusic> out;
+    if (!store.exists(kSounds)) return out;
+    for (auto s : store.document(kSounds)->document_element().children("sound"))
+        if (auto file = own_music_file(store, s); !file.empty()) out.push_back({s.attribute("id").value(), s.attribute("description").value(), std::move(file)});
+    return out;
+}
+
+UiPictureFiles add_music(const EntityStore& store, std::string_view id, std::string_view name, std::span<const std::uint8_t> sound) {
+    if (store.project().empty()) throw Error("no project is open");
+    if (!simple_name(id) || !id.starts_with("music_")) throw Error("an id of music is music_ and letters, digits or _");
+    const std::string ending = music_ending(sound);
+    UiPictureFiles out;
+    auto& library = editable_document(out.documents, documents_of(store), kSounds);
+    auto root = library.document_element();
+    if (root.find_child_by_attribute("sound", "id", std::string(id).c_str())) throw MessageError({L("There is a sound of that name already."), {}});
+    out.file = kMusicFolder + lower(id) + ending;
+    out.bytes.assign(sound.begin(), sound.end());
+    // (as the library writes a cluster's music: over and over, quieter than speech, faded in and out)
+    auto row = root.append_child("sound");
+    row.append_attribute("id") = std::string(id).c_str();
+    row.append_attribute("description") = std::string(name).c_str();
+    row.append_attribute("repeat") = "-1";
+    row.append_attribute("is3d") = "0";
+    row.append_attribute("preload") = "0";
+    std::string start = "extensions/" + store.project_dir() + "/" + out.file.substr(0, out.file.size() - ending.size());
+    std::replace(start.begin(), start.end(), '/', '\\');
+    row.append_child("sample").append_attribute("start") = start.c_str();
+    row.append_child("volume").append_attribute("start") = "0.3";
+    auto fade = row.append_child("effects").append_child("fade");
+    fade.append_attribute("in") = "1.66667";
+    fade.append_attribute("out") = "0.666667";
+    return out;
+}
+
+UiPictureFiles remove_music(const EntityStore& store, std::string_view id) {
+    UiPictureFiles out;
+    auto& library = editable_document(out.documents, documents_of(store), kSounds);
+    auto row = library.document_element().find_child_by_attribute("sound", "id", std::string(id).c_str());
+    out.file = own_music_file(store, row);
+    if (out.file.empty()) throw Error("the mod has no such music: " + std::string(id.substr(0, 200)));
+    row.parent().remove_child(row);
+    return out;
 }
 
 }  // namespace x4

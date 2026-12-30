@@ -163,7 +163,7 @@ geometry is 106 MB; as text in a message it took about 1.3 s longer to show (23 
 | `entity.factionTemplates`, `entity.addFaction` | `{lang}`; `{newId, name, prefix, like, sectors, colour?, strength?, stations?: [{kind, sector}], description?, lang}` | the templates; written patches and what it begins with |
 | `entity.duplicate`, `entity.remove`, `entity.revert` | `{kind, id, newId?, name?, without?, field?, lang}` | written patches |
 | `entity.orders` | `{lang}` | the tasks ships can have, by id: `{name, settings:[{name, type, text, comment, fallback, min, max}]}` |
-| `project.changes` | `{lang}` | every change of the project in entity terms; a mission's as kind `mission` with `where` (the step) |
+| `project.changes` | `{lang}` | every change of the project in entity terms, with `inSave: {reach, why}` (ENTITIES.md, "What reaches a savegame"); a mission's as kind `mission` with `where` (the step) |
 | `script.list` | `{lang}` | `[{id, name, file, group, groupName?, own?, modified?, mission?, ai?}]`: every script, `id` the path (SCRIPTS.md) |
 | `script.get` | `{id, lang}` | `{summary, text, version}`: the merged script as text; `version` goes back with a save |
 | `script.analyze` | `{id, text, lang}` | `{readable, problems:[{line, column, length, element, message, args[], known}], marks:[[line, column, length, key, cue]], things:{key: {kind, id, name}}}`; any text, however broken; columns in UTF-16 units |
@@ -195,7 +195,8 @@ geometry is 106 MB; as text in a message it took about 1.3 s longer to show (23 
 | `map.get` | `{lang}` | the galaxy ([MAP.md](MAP.md)) |
 | `icon.get`, `icon.many` | `{name}` / `{names}`, `size?` | PNGs as base64, null where the game has none; a name `texture:<path>` is a texture itself |
 | `model.patterns` | | `{patterns: [{value, file}]}`: the pictures for a paint |
-| `model.mesh` | `{name | path, lod?}` | `{positions, normals, indices, vertices, triangles, bounds, parts[], unit, lod, reduced}` ("Models" below) |
+| `entity.worldPlaces`, `entity.addWorld` | `{lang}`; `{newId, name, description?, cluster, part, like, goal, people?, reward?, lang}` | the planets a world to terraform can stand on; written patches |
+| `model.mesh` | `{name | path | plan | effect, lod?}` | `{positions, normals, indices, vertices, triangles, bounds, parts[], unit, lod, reduced}` ("Models" below) |
 | `model.info` | `{name | path, lang}` | `{kind: macro|component|file, name, display, class, component, names[], files:[{role,path,source}], parts:[{name,parent,ref}]}`; `names`: every macro or component the XML file at `path` defines |
 | `capture.allow` | `{microphone?}` | `true`: the camera, or the microphone, is given to this page for 5 s (its button was pressed; answered by the window, host/capture.h) |
 | `capture.faces` | `{prefer?[], heads?[], check?}` | the first character macro (of `prefer`, then those the character groups pick, then all; first with a head of `heads`) whose face can be seen as the game builds it with the active mods: a head whose skin the sounds of speech move, nothing standing more than 0.5 cm in front of it (1.5 cm for the head model's own meshes: lashes); `check: id` gives why not |
@@ -245,6 +246,28 @@ Status: **working** (2026-12-21, background driver, offscreen; WebGL renders and
 Every 3D view moves the same way (`frontend/src/freeFlight.ts`, as in Unreal Engine and Unity): left button turns, middle button shifts,
 wheel zooms; while the **right** button is held the mouse looks around, W A S D fly, Q E go down and up, Shift is four times as fast and
 the wheel sets the speed. Keys count by their place, and only while that button is held, so they do not clash with "Try out".
+
+**How it flies** (`ships/FlightCard.tsx`, sums in `ships/flightGoals.ts` and `play.ts`): a ship's figures on a line with all ships of its size, all
+with the same engine and thrusters, so that the hulls are compared. A figure dragged or typed is solved for the value behind it by halving
+(speed: `drag_forward`; run-up: `acc_forward`; stopping: `acc_reverse`; turning: `drag_yaw` and `inertia_yaw` by one factor; nose: the same
+for pitch; rolling: `drag_roll`). While one drags only the card moves; letting go is one step to undo.
+
+**The cards that say what numbers come to** share `figures/` (`scale.ts`: the line and the way back to a value; `FigureRow.tsx`; `Border.tsx`: a
+handle in a bar). Each stands above the card with the values, which stay as they are:
+
+| Page | Card | Sums | Dragging writes |
+| --- | --- | --- | --- |
+| weapon | How it fires, `combat/GunCard.tsx` | `gunGoals.ts`, `play.ts` `fireOf` | all damage fields by one factor; `coolrate`; `shot_heat`; range or lifetime; speed (the lifetime shrinks along, the range stays) |
+| ship | How much it takes, `combat/EnduranceCard.tsx` | `endurance.ts` | `hull` |
+| shield | the same | the same | `capacity`, `rate` |
+| ware | What it brings, `economy/ProfitCard.tsx` | `profit.ts`, the others from the report "economy" | `price_min`, `price_average` |
+| loot list | What comes out, `economy/LootCard.tsx` | `loot.ts` | `chance` of a row |
+| loot contents | the same | `outcomes.ts` `dragged` | the weights |
+| job | So many fly, `economy/JobCard.tsx` | `jobCounts.ts` | `quota_galaxy`, `quota_maxgalaxy` |
+
+Guns of a size are read in one request (`model.guns`), ships by `model.flights`. A line whose best is over 30 times its worst has even steps in
+times, not in units. The dice of a loot list keep falling the same while one drags. Launchers without a projectile of their own have no card.
+What the sums rest on in the game's code: `docs/formats/flight.md`.
 (On foot the mouse is held by the view and Esc gives it back; where that is refused, dragging looks around.) The "?"
 beside "Large view" lists them (`LargeView.tsx`) and stays open in every view until it is shut; a line at the bottom always has the most important ones.
 
@@ -378,7 +401,7 @@ Licence: three.js is MIT; its notice is in the About page ("Licences" below).
 ## Ships of one's own
 
 "Import a ship" in the ships area (button above the list, Start page "Your own ship", command): file (`.glb`, `.gltf`,
-`.fbx`, `.obj`), name, description, the template chosen by its picture (picker of all 257), front and top, as long as the
+`.fbx`, `.obj`, or a model of X4: `.xmf`, a component's `.xml`), name, description, the template chosen by its picture (picker of all 257), front and top, as long as the
 template or as the file says, a slider; a 3D view with the model's own pictures beside the template (or over it,
 see-through), every point as a dot coloured by kind (`--ship-point-*` tokens), a click chooses one, a gizmo (three.js
 TransformControls) drags it, both sides together; the points listed by kind with "back to where the template has it";
@@ -430,7 +453,7 @@ Bridge. `Field::with_value` sets what belongs to a value beside it, here the bri
 
 Requests: `ui.panels` `{lang}` (panels, what they can show, the HUD), `ui.savePanel` `{panel, lang}`, `ui.removePanel`
 `{id}`, `ui.saveHud` `{parts}`; `ui.pictures`, `ui.menus` `{lang}`; with an open project `ui.placeColour` `{place, r, g, b, a, glow}`,
-`ui.setPicture` `{name, path}`, `ui.resetPicture` `{name}`, `ui.saveMenu` `{menu, lang}`, `ui.removeMenu` `{id}`. A refusal
+`ui.setPicture` `{name, path | data, like?}`, `ui.addMusic` `{id, name, path}`, `ui.removeMusic` `{id}`, `ui.resetPicture` `{name}`, `ui.saveMenu` `{menu, lang}`, `ui.removeMenu` `{id}`. A refusal
 the user can act on comes as `{error: {text, args}}` and is translated by the page (`uiRequest`).
 
 ## Animations
@@ -549,6 +572,10 @@ or a requirement picked in the side bar edits the `needs` of the research's own 
 A connection that would make two researches wait for each other is refused.
 
 ## Open tabs
+
+The menu of a tab (`ui/ContextMenu.tsx`) and the keys of a browser (`App.tsx`; `also` holds a command's further keys): `requestCloseAll`
+in `shell/documents.tsx` closes what has nothing to lose and asks once for the rest. `workbench.ts` keeps what the user closed with its
+place (`closeByUser`, `reopenDocument`); Ctrl+1 to 9 stay with the areas.
 
 `shell/session.ts` keeps the open tabs, their arrangement and the active one in the page's local storage (`x4kit.tabs`) and
 brings them back once at the first start, when the same mod is open. Forms for something new and the camera pages are left

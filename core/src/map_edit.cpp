@@ -1661,8 +1661,13 @@ SectorPlan sector_plan(const EntityStore& store, std::string_view sector, int la
     const auto defaults = store.document(kDefaultsFile);
     const auto of_cluster = named(defaults->document_element(), "dataset", "macro", t.cluster).child("properties");
     out.cluster_name = store.readable(of_cluster.child("identification").attribute("name").value(), lang);
-    for (auto p : of_cluster.child("system").child("planets").children("planet"))
-        if (const std::string part = p.attribute("part").value(); !part.empty()) out.planets.emplace_back(part, store.readable(p.attribute("name").value(), lang));
+    const auto world = [&](const pugi::xml_node& w) {
+        if (const std::string part = w.attribute("part").value(); !part.empty()) out.planets.emplace_back(part, store.readable(w.attribute("name").value(), lang));
+    };
+    for (auto p : of_cluster.child("system").child("planets").children("planet")) {
+        world(p);
+        for (auto m : p.child("moons").children("moon")) world(m);  // (the game's sectors have workers from moons as well)
+    }
     std::map<std::string, pugi::xml_node> boundaries;
     std::shared_ptr<const pugi::xml_document> regions;
     if (store.exists(kRegionsFile)) {

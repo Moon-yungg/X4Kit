@@ -18,6 +18,10 @@
 #include "x4/model.h"
 #include "x4/project.h"
 #include "x4/faction.h"
+#include "x4/effect.h"
+#include "x4/in_save.h"
+#include "x4/diplomacy_event.h"
+#include "x4/terraform_world.h"
 #include "x4/report.h"
 #include "x4/ship.h"
 #include "x4/sky.h"
@@ -468,7 +472,7 @@ TEST(entity_world_rules) {
                                       "<project id='rain' group='water' name='{20101,1}' version='1'><effects><effect stat='oxygen' change='1'/></effects><resources price='100'><ware ware='ore' amount='2'/></resources></project>"
                                       "<project id='rain_more' group='water' name='{20101,1}'/></projects></terraforming>");
     add("libraries/diplomacy.xml", "<diplomacy><events><event id='a' name='{20101,1}'><options><option id='a_1' name='{20101,1}'><success weight='80'/></option></options></event>"
-                                   "<event id='b' name='{20101,1}'><options><option id='b_1' name='{20101,1}'><success weight='20'/></option></options></event></events>"
+                                   "<event id='b' name='{20101,1}'><options><option id='b_1' name='{20101,1}'><success weight='20'/></option></options></event><event id='c' name='{20101,1}'><options><option id='a_1' name='{20101,1}'><success weight='20'/></option></options></event></events>"
                                    "<gifts><defaults negative='-5' positive='10'/></gifts></diplomacy>");
     add("libraries/parameters.xml", "<parameters><missions limit='10' limitenabled='false'/><god><factor production='1.0'/></god></parameters>");
     add("md/worlds.xml", "<mdscript name='Worlds'><cues><cue name='A'><actions><add_terraforming_project cluster='$C' id=\"'rain'\"><predecessors><predecessor id=\"'rain_more'\"/></predecessors></add_terraforming_project>"
@@ -482,6 +486,19 @@ TEST(entity_world_rules) {
     CHECK_EQ(now("diplomacyoption", "a_1", "weight") + " " + now("diplomacyoption", "b_1", "weight"), std::string("80 35"));
 
     CHECK_EQ(w.store().list(kind("diplomacyoption"), 44)[1].group, std::string("b"));  // (headed by its event)
+    // the third event calls its answer as the first does, as three of the game's do: both have a page, and each its own values
+    CHECK_EQ(w.store().list(kind("diplomacyoption"), 44)[2].id, std::string("c/a_1"));
+    w.save(w.store().edit(kind("diplomacyoption"), "c/a_1", {{"weight", val("55")}}, 44));
+    CHECK_EQ(now("diplomacyoption", "a_1", "weight") + " " + now("diplomacyoption", "c/a_1", "weight"), std::string("80 55"));
+    CHECK_THROWS(w.store().edit(kind("diplomacyoption"), "a_1", {{"bonus", val("often")}}, 44));
+    // all answers of an event at once; what changed is told as the answer's
+    auto answers = w.store().read(kind("diplomacyevent"), "c", 44)->values["answers"];
+    CHECK_EQ(answers.rows.size(), std::size_t(1));
+    answers.rows[0]["weight"] = val("40"), answers.rows[0]["bonus"] = val("guaranteed");
+    w.save(w.store().edit(kind("diplomacyevent"), "c", {{"answers", answers}}, 44));
+    CHECK_EQ(now("diplomacyoption", "a_1", "weight") + " " + now("diplomacyoption", "c/a_1", "weight") + " " + now("diplomacyoption", "c/a_1", "bonus"), std::string("80 40 guaranteed"));
+    CHECK(!w.store().list(kind("diplomacyevent"), 44)[2].modified);
+    w.save(w.store().edit(kind("diplomacyoption"), "c/a_1", {{"weight", val("20")}, {"bonus", val("")}}, 44));
 
     // two pages of settings: listed, told, back again, never taken out
     CHECK_EQ(w.store().list(kind("gamerules"), 44).size(), std::size_t(1));
@@ -998,6 +1015,44 @@ TEST(entity_rows_keep_what_the_form_does_not_show) {
     CHECK_EQ(std::string(doc.select_node("//production/primary/ware[@ware='ice']/@amount").attribute().value()), std::string("7"));
     CHECK(doc.select_node("//production/primary/ware[@ware='cells']"));
     CHECK_EQ(w.save(files), std::size_t(2));
+}
+
+TEST(entity_moons_of_a_planet) {
+    World w;
+    w.put("map", "<defaults><dataset macro='Cluster_01_macro'><properties><identification name='Two'/><system><planets>"
+                 "<planet name='{20201,1}(Cells)' population='{1042,10011}(None)'><shaderparams><param/></shaderparams></planet>"
+                 "<planet name='Big' part='p' population='{1042,10021}' maxpopulation='5'><moons>"
+                 "<moon name='Small' population='{1042,16011}(Uninhabited)'><shaderparams><param/></shaderparams></moon><moon name='{20201,2}'/></moons></planet>"
+                 "</planets></system></properties></dataset></defaults>");
+    x4::write_catalog(w.root / "02.cat", {{"libraries/mapdefaults.xml", w.root / "map"}});
+    w.reload();
+    auto s = w.store();
+    auto planets = s.read(kind("cluster"), "Cluster_01_macro", 44)->values["planets"];
+    CHECK(planets.rows.size() == 2 && planets.rows[0]["moons"].rows.empty() && planets.rows[1]["moons"].rows.size() == 2);
+    CHECK_EQ(planets.rows[1]["moons"].rows[1]["name"].display, std::string("Ice"));
+    auto edited = [&] {
+        auto files = s.edit(kind("cluster"), "Cluster_01_macro", {{"planets", planets}}, 44);
+        return std::move(files.at("libraries/mapdefaults.xml"));
+    };
+    auto has = [](const auto& doc, const char* what) { return doc->select_nodes((std::string("//planets/") + what).c_str()).size(); };
+    // a moon for a planet without any, before what the schema wants behind it; another one's people get their text
+    planets.rows[0]["moons"].rows.push_back({{"name", val("Mine")}, {"maxpopulation", val("12")}});
+    planets.rows[1]["moons"].rows.erase(planets.rows[1]["moons"].rows.begin() + 1);
+    planets.rows[1]["maxpopulation"] = val("");
+    auto doc = edited();
+    CHECK_EQ(has(doc, "planet[1]/moons[following-sibling::shaderparams]/moon[@maxpopulation='12'][@population='{1042,10021}']"), 1u);
+    CHECK_EQ(has(doc, "planet[2][not(@maxpopulation)][starts-with(@population,'{1042,16011}')]/moons/moon[shaderparams]"), 1u);
+    // renamed, planet and moon stay the elements they were
+    auto renamed = val("Bigger"), moon = val("Smaller");
+    renamed.from = "Big", moon.from = "Small";
+    planets.rows[1]["name"] = renamed;
+    planets.rows[1]["moons"].rows[0]["name"] = moon;
+    planets.rows.erase(planets.rows.begin());
+    doc = edited();
+    CHECK_EQ(has(doc, "planet"), 1u);
+    CHECK_EQ(has(doc, "planet[@part='p'][not(@name='Big')]/moons/moon[shaderparams][not(@name='Small')]"), 1u);
+    planets.rows[0]["moons"].rows.clear();
+    CHECK_EQ(has(edited(), "planet//moon"), 0u);
 }
 
 TEST(entity_duplicate_remove_and_refusals) {
@@ -3077,6 +3132,32 @@ TEST(report_tables) {
     CHECK(cell(x4::make_report(s, "balance:ship", 49), "ship_a", "hull").number == 3100);
 }
 
+TEST(report_reckons_beams_as_the_page_does) {
+    World w;
+    add_guns(w);
+    auto of = [&](const char* id, std::size_t cell) {
+        for (auto& r : x4::make_report(w.store(), "balance:weapon", 44).rows)
+            if (r.id == id) return r.cells.at(cell).number.value_or(-1);
+        return -2.0;
+    };
+    CHECK_EQ(of("weapon_a", 2), 40.0);
+    CHECK_EQ(of("weapon_a", 4), 200.0);
+    // a beam burns its two seconds without a break, and what counts without a shield is part of the total
+    w.put("mod/assets/macros/bullet_a_macro.xml", "<diff><add sel='//bullet' type='@attach'>1</add><add sel='//bullet' type='@range'>500</add><add sel='//damage' type='@noshield'>30</add></diff>");
+    w.reload();
+    CHECK_EQ(of("weapon_a", 3), 80.0);
+    CHECK_EQ(of("weapon_a", 2), 40.0);
+    CHECK_EQ(of("weapon_a", 4), 500.0);
+}
+
+TEST(report_counts_imported_ships) {
+    World w;
+    w.put("mod/libraries/wares.xml", "<diff><add sel='/wares'><ware id='ship_own_s_mine' name='Mine' transport='ship'><component ref='ship_a_macro'/></ware></add></diff>");
+    w.reload();
+    CHECK(!w.store().read(kind("ship"), "ship_own_s_mine", 44)->values.contains("mounts"));  // (what once broke the whole table)
+    CHECK_EQ(x4::make_report(w.store(), "balance:ship", 44).rows.size(), std::size_t(2));
+}
+
 TEST(galaxy_remembered_from_another_mod) {
     const std::string main(x4::kGalaxyMacro);
     CHECK_EQ(x4::chosen_galaxy({{"swi_galaxy_macro", 6}}, main), std::string("swi_galaxy_macro"));  // no start uses the game's own any more
@@ -3821,6 +3902,109 @@ TEST(entity_lists_say_which_mod_brings_a_row) {
     CHECK(std::ranges::any_of(all, [](auto& s) { return s.id == "my_cells" && !s.source.empty(); }));
 }
 
+TEST(entity_makes_a_world_to_terraform_and_takes_it_out_again) {
+    World w;
+    w.put("tf", "<mdscript name='Terraforming'><cues><cue name='Start'><cues><cue name='Signal_Terraforming_Cues'/><cue name='Terraforming_A'><actions><do_if value='not $A_Completed?'>"
+                "<find_cluster name='$C_A' macro='macro.cluster_01_macro'/><initialise_terraforming cluster='$C_A' partname=\"'planet'\"/><set_terraforming_stat cluster='$C_A' id=\"'temperature'\" value='6'/>"
+                "<set_terraforming_stat cluster='$C_AB' id=\"'oxygen'\" value='6'/><run_actions ref='SetupGeneralProjects'><param name='Cluster' value='$C_A'/><param name='GlobalWarmingLimit' value='6'/></run_actions>"
+                "<add_terraforming_project cluster='$C_A' id=\"'zoo'\"/></do_if></actions><cues><cue><actions><create_offer faction='faction.argon' name='x'/></actions></cue></cues></cue></cues></cue></cues></mdscript>");
+    w.put("lib", "<terraforming><projects><project id='zoo'/><project id='wheat'/></projects></terraforming>");
+    w.put("map", "<defaults><dataset macro='Cluster_01_macro'><properties><system><planets><planet name='One' part='planet'/></planets></system></properties></dataset>"
+                 "<dataset macro='Cluster_02_macro'><properties><identification name='Two'/><system><planets><planet name='Big'><moons><moon name='Small' part='moon1'><shaderparams><shaderparam/></shaderparams></moon></moons></planet>"
+                 "</planets></system></properties></dataset></defaults>");
+    x4::write_catalog(w.root / "02.cat", {{"md/terraforming.xml", w.root / "tf"}, {"libraries/terraforming.xml", w.root / "lib"}, {"libraries/mapdefaults.xml", w.root / "map"}});
+    w.reload();
+    const auto places = x4::world_places(w.store(), 44);
+    CHECK_EQ(places.size(), 1u);  // (the first is a world already)
+    if (places.empty()) return;
+    CHECK(places[0].cluster == "Cluster_02_macro" && places[0].planets.size() == 1 && places[0].planets[0].part == "moon1" && places[0].planets[0].changes);
+    const x4::NewWorld what{"Mine", "Wake up", "", "Cluster_02_macro", "moon1", "Terraforming_A", "wheat", 1000, 5};
+    auto wrong = [&](auto change) {
+        auto bad = what;
+        change(bad);
+        CHECK_THROWS(x4::add_world(w.store(), bad, 44));
+    };
+    wrong([](auto& b) { b.id = "1x"; });
+    wrong([](auto& b) { b.id = "terraforming_a"; });
+    wrong([](auto& b) { b.name = ""; });
+    wrong([](auto& b) { b.cluster = "Cluster_01_macro"; });
+    wrong([](auto& b) { b.part = "planet"; });
+    wrong([](auto& b) { b.like = "Other"; });
+    wrong([](auto& b) { b.goal = "none"; });
+    wrong([](auto& b) { b.reward = -1; });
+    w.save(x4::add_world(w.store(), what, 44));
+    const auto made = w.store().document("md/terraforming.xml");
+    auto there = [&](const char* path) { return static_cast<bool>(made->select_node(path)); };
+    CHECK(there("//cue[@name='Mine']//set_terraforming_stat[@cluster='$Cluster_Mine'][@id=\"'temperature'\"]") && !there("//cue[@name='Mine']//set_terraforming_stat[@id=\"'oxygen'\"]"));
+    CHECK(there("//cue[@name='Mine']//set_value[@name='$GlobalWarmingLimitTable.{$Cluster_Mine}'][@exact='6']") && there("//cue[@name='Mine_CreateOffer']//create_offer[@faction='faction.argon']"));
+    std::string text;
+    for (auto& x : made->select_nodes("//cue[@name='Mine']//@*")) text += x.attribute().value();
+    CHECK(text.find('%') == text.npos);  // every place is filled in
+    auto s = w.store();
+    const auto read = s.read(kind("terraformingworld"), "Mine", 44);
+    CHECK(read && read->values.at("goal").text == "'wheat'" && read->values.at("people").text == "1000" && read->values.at("reward").text == "5" && s.readable(read->values.at("mission").text, 44) == "Wake up");
+    CHECK_THROWS(s.edit(kind("terraformingworld"), "Mine", {{"goal", val("zoo")}}, 44));  // (a script's text stands between ')
+    CHECK_THROWS(s.edit(kind("terraformingworld"), "Mine", {{"reward", val("")}}, 44));
+    CHECK(s.read(kind("terraformingworld"), "Terraforming_A", 44)->values.at("goal").nowhere);
+    // the limit of warming stands in two places
+    w.save(s.edit(kind("terraformingworld"), "Mine", {{"warming", val("")}, {"goal", val("'zoo'")}}, 44));
+    const auto cool = w.store().document("md/terraforming.xml");
+    CHECK(!cool->select_node("//cue[@name='Mine']//set_value[contains(@name,'Warming')]") && cool->select_node("//cue[@name='Mine']//set_value[@name='$Mine_Goal'][@exact=\"'zoo'\"]"));
+    CHECK(x4::world_places(w.store(), 44).empty());
+    w.save(w.store().remove(kind("terraformingworld"), "Mine"));
+    CHECK(!w.store().document("md/terraforming.xml")->select_node("//cue[@name='Mine']"));
+}
+
+TEST(entity_makes_diplomatic_events_and_answers) {
+    World w;
+    w.put("lib", "<diplomacy><events>"
+                 "<event id='ally_x' name='{20101,1}' duration='5'><options><option id='ally_x_statusquo' name='{20101,1}' menuposition='0'><cost money='7'/><conclusion text='a'/><relation value='0.75'/><success weight='80' selectionweightbonus='guaranteed'/></option>"
+                 "<option id='ally_x_escalation' name='{20101,1}' menuposition='1'><success weight='20'/></option></options></event>"
+                 "<event id='war_y' name='{20101,1}'><options><option id='other_cooperation' menuposition='-1'/><option id='other_statusquo' menuposition='0'/><option id='other_escalation' menuposition='1'/></options></event>"
+                 "<event id='loose' name='{20101,1}'><options><option id='loose_statusquo'/></options></event></events></diplomacy>");
+    w.put("md", "<mdscript name='Diplomacy'><cues><library name='L'><actions><do_any><set_value name='$EventAlly' exact=\"'ally_x'\"/><set_value name='$EventAlly' exact=\"'ally_z'\"/></do_any>"
+                "<do_any><set_value name='$EventHostile' exact=\"'war_y'\"/></do_any></actions></library></cues></mdscript>");
+    x4::write_catalog(w.root / "02.cat", {{"libraries/diplomacy.xml", w.root / "lib"}, {"md/diplomacy.xml", w.root / "md"}});
+    w.reload();
+    const auto moods = x4::event_moods(w.store());
+    CHECK(moods.at("ally_x") == "ally" && moods.at("war_y") == "hostile" && !moods.contains("loose"));
+    for (const x4::NewEvent& bad : {x4::NewEvent{"1x", "N", "", "ally_x"}, {"mine", "", "", "ally_x"}, {"mine", "N", "", "none"}, {"mine", "N", "", "loose"}, {"ally", "N", "", "ally_x"}, {"war_y", "N", "", "ally_x"}})
+        CHECK_THROWS(x4::add_event(w.store(), bad, 44));
+    w.save(x4::add_event(w.store(), {"mine", "Feast", "A feast", "war_y"}, 44));
+    CHECK_EQ(x4::event_moods(w.store()).at("mine"), std::string("hostile"));
+    auto ids = [&](const char* event) {
+        std::string out;
+        for (auto& r : w.store().read(kind("diplomacyevent"), event, 44)->values.at("answers").rows) out += r.at("id").text + " ";
+        return out;
+    };
+    CHECK_EQ(ids("mine"), std::string("mine_cooperation mine_statusquo mine_escalation "));
+    CHECK_EQ(w.store().readable(w.store().read(kind("diplomacyevent"), "mine", 44)->values.at("name").text, 44), std::string("Feast"));
+    CHECK_THROWS(x4::add_answer(w.store(), {"mine", "More", ""}, 44));  // (three is all the menu has room for)
+    // the answers begin with the game's words: another one is only the copy's
+    w.save(w.store().edit(kind("diplomacyevent"), "ally_x", {{"duration", val("9")}}, 44));
+    std::string made;
+    w.save(x4::add_answer(w.store(), {"ally_x", "Mend it", ""}, 44, &made));
+    CHECK_EQ(made, std::string("ally_x_cooperation"));
+    CHECK_EQ(ids("ally_x"), std::string("ally_x_statusquo ally_x_escalation ally_x_cooperation "));
+    const auto answer = w.store().read(kind("diplomacyoption"), made, 44);
+    CHECK(answer->summary.added && answer->values.at("money").text == "7" && answer->values.at("weight").text == "20" && answer->values.at("bonus").text == "80");
+    CHECK_EQ(w.store().readable(answer->values.at("conclusion").text, 44), std::string("Mend it"));
+    w.save(w.store().remove(kind("diplomacyoption"), made));
+    w.save(w.store().remove(kind("diplomacyevent"), "mine"));
+    CHECK(!x4::event_moods(w.store()).contains("mine"));
+    // the game's own: the script no longer draws it, and does again once it is back
+    CHECK_THROWS(w.store().remove(kind("diplomacyevent"), "war_y"));  // (nothing else to draw)
+    w.save(w.store().remove(kind("diplomacyevent"), "ally_x"));
+    CHECK(!x4::event_moods(w.store()).contains("ally_x"));
+    w.save(w.store().put_back(kind("diplomacyevent"), "ally_x"));
+    CHECK(x4::event_moods(w.store()).contains("ally_x"));
+    // an answer goes back to its own event, also when it was the first there; the last one stays
+    w.save(w.store().remove(kind("diplomacyoption"), "war_y/other_cooperation"));
+    w.save(w.store().put_back(kind("diplomacyoption"), "war_y/other_cooperation"));
+    CHECK_EQ(ids("war_y"), std::string("other_cooperation other_statusquo other_escalation "));
+    CHECK_THROWS(w.store().remove(kind("diplomacyoption"), "loose_statusquo"));
+}
+
 TEST(entity_worlds_to_terraform_are_steps_of_a_script) {
     World w;
     w.put("tf", "<mdscript name='Terraforming'><cues><cue name='Start'><cues><cue name='Other'/><cue name='Terraforming_A'><actions><do_if value='not $A_Completed?'>"
@@ -3853,4 +4037,26 @@ TEST(entity_worlds_to_terraform_are_steps_of_a_script) {
     w.save(w.store().edit(kind("terraformingworld"), "Terraforming_A", {{"biosphere", val("")}}, 44));
     const auto on = w.store().document("md/terraforming.xml");
     CHECK(!on->select_node("//param[@name='Biosphere']"));
+}
+
+// each kind has its answer: a new one is decided, not left to "not certain" by accident
+TEST(in_save_knows_every_kind_and_the_fields_a_savegame_holds) {
+    for (auto& k : x4::entity_kinds())
+        if (x4::in_save(k.id).why.empty()) throw std::runtime_error("no answer for " + k.id);
+    CHECK(x4::in_save("ship", "hull").reach == x4::InSave::Now && x4::in_save("ship", "cargo").reach == x4::InSave::Later);
+    CHECK(x4::in_save("faction", "relations/faction").reach == x4::InSave::NewGame && x4::in_save("faction", "color").reach == x4::InSave::Now);
+    CHECK(x4::in_save("startstation", "x").reach == x4::InSave::NewGame && x4::in_save("ware", "", "removed").reach == x4::InSave::Unsure);
+    CHECK(x4::in_save("nonsense").reach == x4::InSave::Unsure && x4::in_save("").reach == x4::InSave::Unsure);
+}
+
+TEST(effect_tells_its_models_with_those_of_the_effects_it_names) {
+    World w;
+    w.put("fx", "<effects><effect name='flash'><references><reference effect='more' delay='0.2'/></references><elements><element ref='a_macro' duration='0.1' fadeout='0.05' minscale='1' maxscale='3'/></elements></effect>"
+                "<effect name='more'><references><reference effect='flash'/></references><elements><element ref='b_macro' delay='0.3'/></elements></effect></effects>");
+    x4::write_catalog(w.root / "02.cat", {{"libraries/effects.xml", w.root / "fx"}});
+    w.reload();
+    const auto layers = x4::effect_layers(*w.game, "flash");
+    CHECK(layers.size() > 1 && layers.size() <= 64 && layers.back().macro == "a_macro" && layers.back().delay == 0 && std::abs(layers.back().fadeout - 0.05) < 1e-6 && layers.back().scale == 2);
+    CHECK(std::ranges::any_of(layers, [](auto& l) { return l.macro == "b_macro" && std::abs(l.delay - 0.5) < 1e-6 && l.duration > 1; }));  // (without an end: a while)
+    CHECK(x4::effect_layers(*w.game, "none").empty());
 }

@@ -1,6 +1,6 @@
 // The galaxy as a map: clusters on their hexagons, sectors coloured by owner or by what one asks for, gates and
 // superhighways. A click shows a sector, "Move clusters" drags them to free cells; saving goes through the drafts.
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 import { request } from "../bridge";
 import { discard, draftOf, draftsOf, entityDoc, forgetSaved, justSaved, kMap, redo, setTableField, tableSteps, undo, useDraftVersion, useSaving } from "../entities/drafts";
 import { textValue, useEntities, useKinds } from "../entities/model";
@@ -76,6 +76,11 @@ async function change<T>(method: string, params: Record<string, unknown>, done: 
 
 type Tool = "" | "move" | "cluster" | "gate" | "system";
 interface View { x: number; y: number; scale: number }  // the map point in the middle, pixels per unit
+// Drawing the map anew for every movement of the mouse is too much for a large window. It is drawn wider than it is seen,
+// and while one drags or turns the wheel only that picture is moved and stretched, which the graphics card does by itself.
+// It is drawn again when that rests, or when the picture does not reach or suit any more
+const kMargin = 0.35;  // of the view's width and height, on every side
+const kRest = 140;  // ms
 
 export function MapView({ onSave }: { onSave: () => void }) {
   // the galaxy shown: "" lets the host take the one most game starts use
@@ -107,6 +112,19 @@ export function MapView({ onSave }: { onSave: () => void }) {
   const [skyFor, setSkyFor] = useState<Cluster | null>(null);
   const [drag, setDrag] = useState<{ cluster: string; at: Point; free: boolean } | null>(null);
   const [view, setView] = useState<View | null>(null);
+  const live = useRef<View | null>(null), resting = useRef(0);  // where a movement is now, before it is drawn
+  const drawn = useRef<View | null>(null), svg = useRef<SVGSVGElement>(null);
+  const look = (to: View | null) => {
+    live.current = null;
+    window.clearTimeout(resting.current);
+    setView(to);
+  };
+  const stretch = () => {
+    const from = drawn.current, to = live.current;
+    if (svg.current) svg.current.style.transform = from && to ? `translate(${(from.x - to.x) * to.scale}px, ${(from.y - to.y) * to.scale}px) scale(${to.scale / from.scale})` : "";
+  };
+  useLayoutEffect(stretch);
+  useEffect(() => () => window.clearTimeout(resting.current), []);
   const [size, setSize] = useState({ w: 800, h: 600 });
   const box = useRef<HTMLDivElement>(null);
   const press = useRef<{ x: number; y: number; view: View; cluster?: Cluster; from?: Point; moved: boolean } | null>(null);
@@ -160,13 +178,20 @@ export function MapView({ onSave }: { onSave: () => void }) {
   // another page wants a cluster shown
   const focus = useMapFocus(), focused = useRef(0);
   useEffect(() => {
+    if (focus.make === "cluster" && galaxy && focus.nth !== focused.current) {
+      focused.current = focus.nth;
+      setLike(null);
+      setTool("cluster");
+      return;
+    }
     const c = focus.nth !== focused.current && galaxy?.clusters.find((x) => x.macro.toLowerCase() === focus.cluster.toLowerCase());
     if (!c) return;
     focused.current = focus.nth;
     const at = places.get(c.connection)!;
     setSelected((c.sectors.find((s) => s.macro.toLowerCase() === focus.sector.toLowerCase()) ?? c.sectors[0])?.macro ?? "");
-    setView({ x: at.x, y: at.y, scale: 7 });
+    look({ x: at.x, y: at.y, scale: 7 });
     head(at);
+    if (focus.make === "sector") setCreating({ cluster: c });
   }, [focus, galaxy, places]);
 
   if (error && !galaxy) return <ErrorState title={t("The map could not be read")} error={error} />;
@@ -179,6 +204,16 @@ export function MapView({ onSave }: { onSave: () => void }) {
     return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, scale: Math.min(size.w / (x1 - x0), size.h / (y1 - y0)) };
   };
   const v = view ?? whole();
+  drawn.current = v;
+  const now = () => live.current ?? v;
+  const goto = (to: View) => {
+    live.current = to;
+    window.clearTimeout(resting.current);
+    const k = to.scale / v.scale, reach = (0.5 + kMargin) * k - 0.5;
+    if (k > 1.8 || Math.abs(to.x - v.x) * to.scale > reach * size.w || Math.abs(to.y - v.y) * to.scale > reach * size.h) return look(to);
+    stretch();
+    resting.current = window.setTimeout(() => look(to), press.current ? 1000 : kRest);
+  };
   const ware = mode.startsWith("ware:") ? mode.slice(5) : "";
   const order = yields.map((y) => y.value);
   const amount = (s: Sector) => (mode === "sunlight" ? s.sunlight : mode === "economy" ? s.economy : s.security);
@@ -213,7 +248,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
   const hits = words.length ? [...placed.values()].filter(hit) : [];
   const show = (p: Placed) => {
     setSelected(p.sector.macro);
-    setView({ x: p.at.x, y: p.at.y, scale: Math.max(v.scale, 7) });
+    look({ x: p.at.x, y: p.at.y, scale: Math.max(now().scale, 7) });
     head(p.at);
   };
 
@@ -234,11 +269,12 @@ export function MapView({ onSave }: { onSave: () => void }) {
     e.currentTarget.setPointerCapture(e.pointerId);
     const id = (e.target as Element).closest("[data-cluster]")?.getAttribute("data-cluster");
     const cluster = moving ? galaxy.clusters.find((c) => c.connection === id) : undefined;
-    press.current = { x: e.clientX, y: e.clientY, view: v, cluster, from: cluster && places.get(cluster.connection), moved: false };
+    press.current = { x: e.clientX, y: e.clientY, view: now(), cluster, from: cluster && places.get(cluster.connection), moved: false };
   };
   const cellFree = (at: Point, but = "") => ![...places].some(([id, other]) => id !== but && sameCell(other, at));
   const mapPoint = (e: { clientX: number; clientY: number }): Point => {
     const r = box.current!.getBoundingClientRect();
+    const v = now();
     return { x: v.x + (e.clientX - r.left - size.w / 2) / v.scale, y: v.y + (e.clientY - r.top - size.h / 2) / v.scale };
   };
   const move = (e: ReactPointerEvent) => {
@@ -252,10 +288,11 @@ export function MapView({ onSave }: { onSave: () => void }) {
     if (!p.moved && Math.hypot(dx, dy) < 4) return;
     p.moved = true;
     if (p.cluster && p.from) {
-      const at = snap({ x: p.from.x + dx / v.scale, y: p.from.y + dy / v.scale });
+      const at = snap({ x: p.from.x + dx / p.view.scale, y: p.from.y + dy / p.view.scale });
+      if (drag && sameCell(drag.at, at)) return;
       const free = cellFree(at, p.cluster.connection);
       setDrag({ cluster: p.cluster.connection, at, free });
-    } else setView({ ...p.view, x: p.view.x - dx / p.view.scale, y: p.view.y - dy / p.view.scale });
+    } else goto({ ...p.view, x: p.view.x - dx / p.view.scale, y: p.view.y - dy / p.view.scale });
   };
   const choose = (macro: string) => {
     if (tool === "gate" && selected) {
@@ -276,6 +313,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
   const up = (e: ReactPointerEvent) => {
     const p = press.current;
     press.current = null;
+    if (live.current) look(live.current);
     if (p && !p.moved) {
       // (the capture sends the event to the box: what lies under the pointer is asked for)
       const macro = document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-sector]")?.getAttribute("data-sector");
@@ -298,9 +336,9 @@ export function MapView({ onSave }: { onSave: () => void }) {
   const wheel = (e: ReactWheelEvent) => {
     const r = box.current!.getBoundingClientRect();
     const dx = e.clientX - r.left - size.w / 2, dy = e.clientY - r.top - size.h / 2;
-    const scale = Math.min(60, Math.max(whole().scale * 0.8, v.scale * Math.exp(-e.deltaY / 500)));
+    const v = now(), scale = Math.min(60, Math.max(whole().scale * 0.8, v.scale * Math.exp(-e.deltaY / 500)));
     // the point under the pointer stays there
-    setView({ x: v.x + dx / v.scale - dx / scale, y: v.y + dy / v.scale - dy / scale, scale });
+    goto({ x: v.x + dx / v.scale - dx / scale, y: v.y + dy / v.scale - dy / scale, scale });
   };
 
   const moved = movedClusters(), steps = tableSteps(kMap);
@@ -309,7 +347,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
   // (one lies under the other: the name on top speaks for both)
   const bothNames = new Map(clashes.flatMap((c) => [c.a, c.b].map((s) => [s.connection, c.a.name === c.b.name ? c.a.name : `${c.a.name} / ${c.b.name}`] as const)));
   const here = current && clashes.filter((c) => c.a.connection === current.cluster.connection || c.b.connection === current.cluster.connection);
-  const names = v.scale >= 6.5;
+  const names = v.scale >= 6.5, wide = { w: size.w * (1 + 2 * kMargin), h: size.h * (1 + 2 * kMargin) };
   const systems = new Map<number, Cluster[]>();
   for (const c of galaxy.clusters) if (c.system) systems.set(c.system, [...(systems.get(c.system) ?? []), c]);
   for (const [n, members] of systems) if (members.length < 2) systems.delete(n);
@@ -366,7 +404,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
         <form className="map-search" onSubmit={(e) => { e.preventDefault(); if (hits[0]) show(hits[0]); }}>
           <SearchField value={query} onChange={setQuery} placeholder={t("Search the map")} />
         </form>
-        {!solid && <Button variant="quiet" onClick={() => setView(null)}>{t("Whole galaxy")}</Button>}
+        {!solid && <Button variant="quiet" onClick={() => look(null)}>{t("Whole galaxy")}</Button>}
       </Toolbar>
       <div className="map-body">
         {solid ? (
@@ -377,7 +415,7 @@ export function MapView({ onSave }: { onSave: () => void }) {
             {hint}
           </div>
         ) : <div ref={box} className={cx("map-box", moving && "map-moving", (tool === "cluster" || tool === "gate" || tool === "system") && "map-picking")} onPointerLeave={() => setGhost(null)} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onWheel={wheel}>
-          <svg width={size.w} height={size.h} viewBox={`${v.x - size.w / 2 / v.scale} ${v.y - size.h / 2 / v.scale} ${size.w / v.scale} ${size.h / v.scale}`} role="img" aria-label={t("Galaxy map")}>
+          <svg ref={svg} width={wide.w} height={wide.h} style={{ left: -size.w * kMargin, top: -size.h * kMargin }} viewBox={`${v.x - wide.w / 2 / v.scale} ${v.y - wide.h / 2 / v.scale} ${wide.w / v.scale} ${wide.h / v.scale}`} role="img" aria-label={t("Galaxy map")}>
             {galaxy.clusters.map((c) => {
               const at = drag?.cluster === c.connection ? drag.at : places.get(c.connection)!;
               return (

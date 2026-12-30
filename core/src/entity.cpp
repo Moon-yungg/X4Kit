@@ -20,6 +20,7 @@
 #include "entities/entities.h"
 #include "project_text.h"
 #include "x4/base64.h"
+#include "x4/diplomacy_event.h"
 #include "x4/faction.h"
 #include "x4/film.h"
 #include "x4/icons.h"
@@ -526,6 +527,7 @@ struct Step {
     std::string name;             // element name, or the attribute's
     std::string attr, value;      // [@attr='value']
     bool holds = false;           // [macro='bridge_']: has a <macro> child whose ref starts with the value
+    bool ends = false;            // [@name$='_Goal']: the attribute ends so; found, never created
     bool attribute = false;       // "@name"
     bool text = false;            // "text()"
     bool angles = false;          // "angles()"
@@ -546,6 +548,11 @@ Pieces id_pieces(std::string_view id) {
     }
     out[0] = id;
     return out;
+}
+
+bool has_value(const Step& s, const pugi::xml_node& n) {
+    const std::string_view v = n.attribute(s.attr.c_str()).value();
+    return s.attr.empty() || (s.ends ? v.ends_with(s.value) : v == s.value);
 }
 
 // the paths of the descriptions only: a/b[@k='v']/@c; a bad one is a programming error in a description
@@ -582,6 +589,7 @@ std::vector<Step> parse_steps(std::string_view path) {
             if ((part.substr(open, 2) != "[@" && !s.holds) || eq == std::string_view::npos || close == std::string_view::npos || close < eq + 2)
                 throw Error("bad path " + std::string(path));
             s.attr = s.holds ? part.substr(open + 1, eq - open - 1) : part.substr(open + 2, eq - open - 2);
+            if ((s.ends = s.attr.ends_with('$'))) s.attr.pop_back();
             s.value = part.substr(eq + 2, close - eq - 2);
         } else {
             s.name = part;
@@ -596,12 +604,17 @@ std::vector<Step> parse_steps(std::string_view path) {
 pugi::xml_node child(const pugi::xml_node& n, const Step& s) {
     if (s.deep)
         return n.find_node([&](const pugi::xml_node& c) {
-            return s.name == c.name() && (s.attr.empty() || s.value == c.attribute(s.attr.c_str()).value());
+            return s.name == c.name() && has_value(s, c);
         });
     if (s.attr.empty()) return n.child(s.name.c_str());
     if (s.holds) {
         for (auto c : n.children(s.name.c_str()))
             if (std::string_view(c.child(s.attr.c_str()).attribute("ref").value()).starts_with(s.value)) return c;
+        return {};
+    }
+    if (s.ends) {
+        for (auto c : n.children(s.name.c_str()))
+            if (has_value(s, c)) return c;
         return {};
     }
     return n.find_child_by_attribute(s.name.c_str(), s.attr.c_str(), s.value.c_str());
@@ -611,6 +624,7 @@ pugi::xml_node make_child(pugi::xml_node n, const Step& s) {
     if (auto c = child(n, s)) return c;
     if (s.deep) throw Error("there is no " + s.name + " " + s.value);
     if (s.holds) throw Error("there is no " + s.name + " with a " + s.attr + " " + s.value + "...");
+    if (s.ends) throw Error("there is no " + s.name + " whose " + s.attr + " ends with " + s.value);
     // (the game writes a connection's offset before its macro)
     auto c = s.name == "offset" ? n.prepend_child("offset") : n.append_child(s.name.c_str());
     if (!s.attr.empty()) c.append_attribute(s.attr.c_str()).set_value(s.value.c_str());
@@ -619,7 +633,7 @@ pugi::xml_node make_child(pugi::xml_node n, const Step& s) {
 
 // whether `n` is one of the rows a path ends in: "entry", "*", "entry[@type='warebasket']" (the others of that name are left alone)
 bool is_row(const pugi::xml_node& n, const Step& s) {
-    return n.type() == pugi::node_element && (s.name == "*" || s.name == n.name()) && (s.attr.empty() || s.value == n.attribute(s.attr.c_str()).value());
+    return n.type() == pugi::node_element && (s.name == "*" || s.name == n.name()) && has_value(s, n);
 }
 
 std::vector<pugi::xml_node> repeated(const pugi::xml_node& element, std::string_view path) {
@@ -1342,7 +1356,7 @@ std::vector<EntitySummary> EntityStore::list(const EntityKind& kind, int lang) c
             if (!kind.group.empty() && f.path == kind.group && f.type == FieldType::Ref) group_kind = find_entity_kind(f.ref), group_field = &f;
     std::map<std::string, std::string> group_names;
     std::set<std::string> shown;
-    std::map<std::string_view, pugi::xml_node> base_rows;
+    std::map<std::string, pugi::xml_node, std::less<>> base_rows;
     if (project)
         for (auto r : rows_of_kind(*base, kind))
             base_rows.emplace(row_id(kind, r), r);
@@ -1540,7 +1554,7 @@ EntityTable EntityStore::table(const EntityKind& kind, const std::vector<std::st
         t.fields.push_back(f);
     }
     auto rows_of = [&](const pugi::xml_document& d) {
-        std::map<std::string_view, pugi::xml_node> rows;
+        std::map<std::string, pugi::xml_node, std::less<>> rows;
         for (auto r : rows_of_kind(d, kind))
             rows.emplace(row_id(kind, r), r);
         return rows;
@@ -1651,6 +1665,8 @@ void check_value(const Field& f, const EntityValue& v) {
         if (*n > f.max) bad({L("%1 is too large: the most is %2."), {shown, limit(f.max)}});
     } else if (f.type == FieldType::Bool) {
         if (v.text != "0" && v.text != "1" && v.text != "true" && v.text != "false") bad({L("%1 is neither yes nor no."), {shown}});
+    } else if (f.quoted && !(v.text.size() > 2 && v.text.front() == '\'' && v.text.find('\'', 1) == v.text.size() - 1)) {
+        throw Error(f.key + ": the script writes this name between ': '" + shown + "'");
     }
 }
 
@@ -1749,7 +1765,7 @@ static void set_rows(pugi::xml_node element, const Field& f, const EntityValue& 
     for (std::size_t index = 0; index < v.rows.size(); ++index) {
         auto& row = v.rows[index];
         auto key_cell = row.find(f.columns[0].key);
-        const std::string key = key_cell == row.end() ? "" : key_cell->second.text;
+        const std::string key = key_cell == row.end() ? "" : f.columns[0].type == FieldType::Name && !key_cell->second.from.empty() ? key_cell->second.from : key_cell->second.text;
         // (the game has rows without the key attribute, modules.xml: they stay as they are)
         pugi::xml_node target;
         if (aligned) {
@@ -3303,7 +3319,7 @@ void EntityStore::edit_into(EditedFiles& files, const EntityKind& kind, std::str
         if (game_row && same_input(change.value, value_of(*f, game_row, lang))) {
             restore(element, game_row, *f, kind);
             prune_way(element, game_row, *f);
-            if (f->with_value && !change.value.text.empty()) f->with_value(element, change.value.text, *game_, *index_);
+            if (f->with_value && (!change.value.text.empty() || !f->within.empty())) f->with_value(element, change.value.text, *game_, *index_);
             continue;
         }
         if (f->with_value) f->with_value(element, change.value.text, *game_, *index_);
@@ -3641,6 +3657,7 @@ EditedFiles EntityStore::put_back(const EntityKind& kind, std::string_view id) c
                 if (auto a = now.attribute(key), b = was.attribute(key); a && b && std::string_view(a.value()) != b.value())
                     name_in(editable(files, *this, path)).attribute(key).set_value(b.value());
         }
+        if (kind.id == "diplomacyevent" && exists("md/diplomacy.xml")) rejoin_event_draw(editable(files, *this, "md/diplomacy.xml"), *document("md/diplomacy.xml", false), id);
         if (kind.id == "gate") put_back_gate_ends(*this, old, files), fit_gates(*this, files);
         if (kind.id == "clusterposition") check_cell(*this, files, kind, id), put_back_with_cluster(*this, old, files), fit_gates(*this, files);
     };
@@ -3649,6 +3666,15 @@ EditedFiles EntityStore::put_back(const EntityKind& kind, std::string_view id) c
         if (n.type() != pugi::node_element) continue;
         if (auto here = find_row(doc, kind, row_id(kind, n))) {
             here.parent().insert_copy_after(old, here);
+            with_it();
+            return files;
+        }
+    }
+    // (the first of its list: before the next that is there. Kinds whose rows stand in several lists would else land in the first)
+    for (auto n = old.next_sibling(); n; n = n.next_sibling()) {
+        if (n.type() != pugi::node_element) continue;
+        if (auto here = find_row(doc, kind, row_id(kind, n))) {
+            here.parent().insert_copy_before(old, here);
             with_it();
             return files;
         }
@@ -3679,7 +3705,7 @@ EditedFiles EntityStore::create(const EntityKind& kind, std::string_view new_id,
 
 EditedFiles EntityStore::remove(const EntityKind& kind, std::string_view id) const {
     if (!kind.only.empty()) throw Error(kind.id + " is not taken out: its values are");
-    if (kind.id == "terraformingworld") throw Error("a world to terraform is a step of the game's script that others start: only its values can be changed");
+    if (kind.id == "terraformingworld" && find_row(*document(kind.file, false), kind, id)) throw Error("a world to terraform is a step of the game's script that others start: only its values can be changed");
     // places and gates hang together with other files
     if (kind.id == "gate") return remove_gate(*this, id);
     if (kind.id == "cluster" || kind.id == "sector") return remove_place(*this, id);
@@ -3736,12 +3762,14 @@ EditedFiles EntityStore::remove(const EntityKind& kind, std::string_view id) con
             if (!game_->find(c.file) || companions_of(*document(c.file), c, id).empty()) continue;
             for (auto n : companions_of(editable(files, *this, c.file), c, id)) n.parent().remove_child(n);
         }
-    if (kind.leave_scripts && !find_row(*document(kind.file, false), kind, id))
+    // (an event the script still draws would be started without there being one: also when it is the game's)
+    if (kind.leave_scripts && (kind.id == "diplomacyevent" || !find_row(*document(kind.file, false), kind, id)))
         for (auto& path : scripts_naming(id)) {
             pugi::xml_document script;
             script.reset(*document(path));
             if (kind.leave_scripts(script, *document(path, false), id)) editable(files, *this, path).reset(script);
         }
+    if (kind.id == "diplomacyoption" && std::ranges::distance(row.parent().children("option")) < 2) throw MessageError({L("The last one cannot go: the game always draws one."), {}});
     row.parent().remove_child(row);
     // one of the project's own takes its ships, stations and jobs along; what names one of the game's stays for its return
     if (kind.id == "faction" && !find_row(*document(kind.file, false), kind, id)) drop_faction(*this, id, files);

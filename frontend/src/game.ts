@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from "react";
 import { on, request, setRequestMod } from "./bridge";
 import { gameLanguage, onLanguage } from "./i18n";
+import { rules } from "./play";
 import type { ProjectInfo } from "./project";
 
 export interface Installed {
@@ -35,6 +36,7 @@ function set(next: GameState) {
   // a reload after saving keeps the last good data on screen instead of blanking every view
   game = next.state === "loading" && game.state === "ready" ? { ...game, project: next.project ?? game.project } : next;
   if (next.state === "ready") generation++;
+  rules.before9 = parseFloat(game.version ?? "9") < 9;
   setRequestMod(game.project?.folder ?? "");
   listeners.forEach((l) => l());
 }

@@ -50,13 +50,24 @@ int cmd_ui(const CommandLine& a, const x4::EntityStore& store, const x4::GameFs&
     }
     if (what == "picture" && a.pos.size() == 4) {
         const auto bytes = read_all(a.pos[3]);
-        const auto files = x4::replace_picture(store, a.pos[2], x4::decode_image({reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()}));
+        const auto files = x4::replace_picture(store, a.pos[2], x4::decode_image({reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()}), a.get("like"));
         x4::write_picture(base, project(), files);
         std::cout << files.file << "\t" << files.bytes.size() << " bytes\n";
         return 0;
     }
     if (what == "picture" && a.pos.size() == 3 && a.has("reset")) {
         x4::write_picture(base, project(), x4::reset_picture(store, a.pos[2]));
+        return 0;
+    }
+    if (what == "music" && a.pos.size() == 4) {
+        const auto bytes = read_all(a.pos[3]);
+        const auto files = x4::add_music(store, a.pos[2], a.has("name") ? a.get("name") : a.pos[2], {reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()});
+        x4::write_picture(base, project(), files);
+        std::cout << files.file << "\t" << files.bytes.size() << " bytes\n";
+        return 0;
+    }
+    if (what == "music" && a.pos.size() == 3 && a.has("reset")) {
+        x4::write_picture(base, project(), x4::remove_music(store, a.pos[2]));
         return 0;
     }
     if (what == "menus") {

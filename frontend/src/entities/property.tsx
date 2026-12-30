@@ -113,7 +113,7 @@ export function PropertyShips(p: WidgetProps) {
         );
       })}
       <Button variant="quiet" icon={Glyph.Add} onClick={() => setAdding(true)}>{t("Add ship")}</Button>
-      {adding && <EntityPicker kind="ship" onCancel={() => setAdding(false)} onPick={(id, name, row) => void add((row?.macro ?? id).toLowerCase(), name)} />}
+      {adding && <EntityPicker kind="ship" forField={t(field.label)} onCancel={() => setAdding(false)} onPick={(id, name, row) => void add((row?.macro ?? id).toLowerCase(), name)} />}
     </div>
   );
 }
@@ -147,7 +147,7 @@ export function PropertyStations(p: WidgetProps) {
       })}
       <Button variant="quiet" icon={Glyph.Add} onClick={() => setAdding(true)}>{t("Add station")}</Button>
       {adding && (
-        <EntityPicker kind="stationplan" onCancel={() => setAdding(false)}
+        <EntityPicker kind="stationplan" forField={t(field.label)} onCancel={() => setAdding(false)}
           onPick={(plan, name) => {
             setAdding(false);
             const id = freeId("station", rows);

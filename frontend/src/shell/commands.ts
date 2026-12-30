@@ -8,6 +8,7 @@ export interface Command {
   group?: string;  // catalog key, shown before the label in the palette
   glyph?: number;
   shortcut?: string;  // "Ctrl+S"
+  also?: string[];  // further keys a browser has for it
   enabled?: () => boolean;
   run: () => void;
 }
@@ -41,7 +42,7 @@ export function installKeys(): () => void {
   const keys = (e: KeyboardEvent) => {
     if ((e.ctrlKey && e.altKey) || e.defaultPrevented) return;
     const key = combo(e);
-    const c = allCommands().find((x) => x.shortcut === key);
+    const c = allCommands().find((x) => x.shortcut === key || x.also?.includes(key));
     if (!c) return;
     const at = e.target instanceof Element ? e.target : null;
     if ((key === "Ctrl+Z" || key === "Ctrl+Y") && (typesIn(at) || at?.closest(".monaco-editor"))) return;
@@ -70,4 +71,4 @@ export function installSideButtons(step: (by: -1 | 1) => void): () => void {
 
 // key names as they stand on the user's keyboard
 export const shortcutText = (shortcut: string) =>
-  shortcut.split("+").map((k) => (k === "Ctrl" ? t("Ctrl") : k === "Shift" ? t("Shift") : k)).join("+");
+  shortcut.split("+").map((k) => (k === "Ctrl" ? t("Ctrl") : k === "Shift" ? t("Shift") : k === "ArrowLeft" ? "\u2190" : k === "ArrowRight" ? "\u2192" : k)).join("+");

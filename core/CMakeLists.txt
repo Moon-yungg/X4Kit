@@ -24,6 +24,9 @@ add_library(x4_core STATIC
     src/map.cpp
     src/map_edit.cpp
     src/faction.cpp
+    src/terraform_world.cpp
+    src/diplomacy_event.cpp
+    src/effect.cpp
     src/sky.cpp
     src/sky_json.cpp
     src/extension.cpp
@@ -72,6 +75,7 @@ add_library(x4_core STATIC
     src/entities/lookups.cpp
     src/entities/masterdata.cpp
     src/entities/world_rules.cpp
+    src/entities/in_save.cpp
     src/film.cpp
     src/media.cpp
     src/sound.cpp
@@ -82,6 +86,7 @@ add_library(x4_core STATIC
     src/ani.cpp
     src/collision.cpp
     src/scene.cpp
+    src/scene_x4.cpp
     src/ship_fit.cpp
     src/ship_project.cpp
     src/shell.cpp

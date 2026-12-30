@@ -20,6 +20,10 @@
 .nav-list { flex: 1; min-height: 0; overflow: auto; outline: none; }
 .nav-row, .nav-group { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: var(--space-8); padding: 0 var(--space-12) 0 var(--space-24); cursor: pointer; white-space: nowrap; }
 .nav-group { padding-left: var(--space-8); color: var(--text-dim); }
+.nav-row.nav-row-above { padding-left: var(--space-8); }
+.nav-row.nav-row-below { padding-left: 56px; }
+.nav-fold { padding: 0; border: 0; background: none; color: var(--text-dim); cursor: pointer; }
+.nav-fold:hover { color: var(--text); }
 .nav-row-gone .nav-name { color: var(--text-dim); text-decoration: line-through; }
 .nav-row-gone > .ui-icon-button { margin-left: auto; }
 .nav-row:hover, .nav-group:hover { background: var(--hover); }
@@ -40,9 +44,15 @@
 .entity-sub { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); margin-top: var(--space-4); color: var(--text-dim); }
 .entity-id { color: var(--text-disabled); font-family: var(--font-mono); font-size: var(--font-11); }
 .badge { margin: 0; padding: 1px 8px; border-radius: var(--radius-full); font-size: var(--font-11); color: var(--text); background: var(--raised); }
+.in-save { display: inline-flex; flex: none; align-items: center; gap: var(--space-4); color: var(--text-dim); font-size: var(--font-11); }
+.in-save[data-in-save=newgame], .in-save[data-in-save=unsure] { color: var(--warn); }
 .badge-changed { background: var(--accent-soft); }
 .badge-added { background: var(--success-soft); }
 .badge-removed { background: var(--danger-soft); }
+.jump-bar { position: sticky; top: 0; z-index: 4; display: flex; flex-wrap: wrap; gap: var(--space-4); padding: var(--space-4) var(--space-24); background: var(--pane); border-bottom: 1px solid var(--border); }
+.jump-to { border: 0; padding: 3px var(--space-8); border-radius: var(--radius-field); background: transparent; color: var(--text-dim); font: inherit; cursor: pointer; }
+.jump-to:hover { background: var(--hover); color: var(--text); }
+.jump-here { background: var(--accent-soft); color: var(--text); }
 .entity-sections { display: grid; grid-template-columns: 1fr; gap: var(--space-16); padding: var(--space-8) var(--space-24) var(--space-24); align-items: stretch; grid-auto-flow: dense; max-width: 1240px; }
 @container (min-width: 760px) {
   .entity-sections { grid-template-columns: 1fr 1fr; }
@@ -140,6 +150,8 @@
 .rows-grid { width: 100%; border-collapse: collapse; }
 .rows-cell .ui-input { min-width: 84px; }  /* a long text beside it must not squeeze a number to nothing */
 .rows-cell > .rows-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.entity-section:has(> * .entity-model > .model-view-empty), .entity-section:has(> .entity-model > .model-view-empty) { display: none; }  /* most shields and engines are part of the hull: no model, no card */
+.rows-cell .ui-number { max-width: 180px; }  /* a number needs no half page */
 .rows-grid-lists { table-layout: fixed; }
 .rows-grid-lists .rows-remove { width: 40px; }
 .rows-grid th { text-align: left; color: var(--text-dim); padding: var(--space-4) var(--space-8); }
@@ -189,6 +201,25 @@
 .compare-section { margin: var(--space-8) 0 var(--space-4); color: var(--text-dim); font-size: var(--font-11); }
 
 /* a job's ships: icon, name, share */
+.outcomes { container-type: inline-size; display: flex; flex-direction: column; gap: var(--space-4); }
+.outcome-case { display: flex; align-items: center; gap: var(--space-12); }
+.outcome-case > :first-child { flex: none; width: 240px; color: var(--text-dim); }
+.outcome-bar { position: relative; flex: 1; min-width: 0; display: flex; gap: 2px; height: 24px; }
+.outcome-part { min-width: 3px; box-sizing: border-box; overflow: hidden; display: flex; align-items: center; justify-content: space-between; gap: var(--space-8); padding: 0; border-radius: 3px; border-bottom: 3px solid var(--part); background: color-mix(in srgb, var(--part) 34%, transparent); white-space: nowrap; }
+/* (the space beside the words is theirs: padding of the part would shift the shares) */
+.outcome-part:not(.outcome-thin) > :first-child { margin-left: var(--space-8); }
+.outcome-part:not(.outcome-thin) > :last-child { margin-right: var(--space-8); }
+.outcome-part > :first-child { overflow: hidden; text-overflow: ellipsis; }
+.outcome-0 { --part: var(--outcome-keep); }
+.outcome-1 { --part: var(--outcome-good); }
+.outcome-2 { --part: var(--outcome-bad); }
+.outcome-3 { --part: var(--outcome-other); }
+.outcome-dot { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 2px; background: var(--part); }
+@container (max-width: 700px) { .outcomes .rows-grid :is(th, td):last-child { display: none; } .outcome-case > :first-child { width: 160px; } }  /* (the costs stand on the answer's page) */
+.outcome-part.outcome-other { opacity: 0.45; }
+.outcome-case > .outcome-mine { color: var(--text); }
+.outcomes .rows-dim { color: var(--text-dim); }
+.outcomes .rows-grid { margin-top: var(--space-12); }
 .job-ships { display: flex; flex-direction: column; gap: var(--space-4); }
 .job-ship { display: flex; align-items: center; gap: var(--space-8); }
 .job-ship-share { margin-left: auto; color: var(--text-dim); }
@@ -222,6 +253,7 @@
 .paint-pattern { display: inline-flex; flex: none; border: 1px solid var(--border); border-radius: 3px; overflow: hidden; }
 .film-box { display: block; width: 100%; aspect-ratio: 16 / 9; background: var(--film-back); border-radius: var(--radius-field); }
 .film-dialog .film-box { max-height: 66vh; }
+.effect-box { display: flex; width: 100%; height: min(420px, 60vh); }
 .rows-share { flex: none; min-width: 48px; text-align: right; color: var(--text-dim); font-variant-numeric: tabular-nums; }
 
 /* a ship's places below its 3D view (Mounts.tsx), and a gun's range (RangeWidget.tsx) */
@@ -284,3 +316,18 @@
 .build-yes { color: var(--ok); }
 .build-look { color: var(--warn); }
 .build-no { color: var(--error); }
+.planets .planets-moon { padding-left: var(--space-16); }  /* a moon stands under its planet */
+.planets-tools { display: flex; justify-content: flex-end; }
+.planets tbody tr + tr td { border-top-color: transparent; }
+.planets .ui-select { max-width: 200px; }
+.making-banner { margin-bottom: var(--space-16); }
+.own-thing { display: flex; flex-direction: column; gap: var(--space-12); }
+.own-thing h3 { margin: 0; font-weight: normal; }
+.own-drop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-8); height: 170px; padding: var(--space-8); border: 1px dashed var(--border-strong); border-radius: var(--radius-field); background: none; color: var(--text-dim); cursor: pointer; }
+.own-drop:hover, .own-drop-over { border-color: var(--accent); }
+.own-drop > * { pointer-events: none; }  /* the picture is no thing to drag, and entering it does not leave the frame */
+.own-drop img { max-width: 100%; max-height: 110px; object-fit: contain; }
+.own-drop .ui-glyph { font-size: 32px; }
+.own-file { max-width: 100%; overflow: hidden; text-overflow: ellipsis; text-align: center; }
+.own-colour { display: flex; align-items: center; gap: var(--space-12); }
+.outcomes-below { margin-top: var(--space-16); }

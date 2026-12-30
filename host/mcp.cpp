@@ -92,7 +92,7 @@ const std::vector<Tool>& tools() {
         {"used_in_scripts", "Used in scripts", "Which scripts name an entity (a ware, ship, faction, sector ...)", {{"kind", kind}, {"id", id}, {"lang", lang}}, {"kind", "id"}},
 
         {"model_templates", "Templates for own models", "The ships, station modules or weapons an own 3D model can be built like", {{"kind", model_kind}, {"find", find}, {"from", from}, {"limit", limit}, {"lang", lang}}, {}},
-        {"model_fit", "Try a model on", "How an own model (.glb, .gltf, .fbx, .obj) fits a template: points, checks, notes. Writes nothing", {{"kind", model_kind}, {"file", text("the model's file")}, {"options", options}}, {"file", "options"}},
+        {"model_fit", "Try a model on", "How an own model (.glb, .gltf, .fbx, .obj, or of X4: .xmf, the component's .xml) fits a template: points, checks, notes. Writes nothing", {{"kind", model_kind}, {"file", text("the model's file")}, {"options", options}}, {"file", "options"}},
         {"model_import", "Import a model", "An own 3D model into the open mod as a new ship, station module or weapon", {{"kind", model_kind}, {"file", text("the model's file")}, {"options", options}, {"again", flag("replace the import with the same id")}, {"lang", lang}}, {"file", "options"}, Does::Write},
 
         {"text_search", "Search the game's texts", "Texts of the game holding the words, with their {page,id}", {{"text", text("words, or a {page,id}")}, {"lang", lang}, {"limit", limit}}, {"text"}},

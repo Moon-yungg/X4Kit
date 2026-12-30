@@ -94,14 +94,56 @@ Left out: strafe limits, boost `attack` / `release` / `coast`, `strafe`, the pil
 The gun's macro names its projectile (`<bullet class>`), which holds damage, rate, clip and heat per shot; the gun's own
 holds the cooling.
 
-- One shot: (`damage/@value` + `@shield` + the larger of `@hull` and `@noshield`, with those of `areadamage` and `explosiondamage`)
+- One shot: (`damage/@value` + `@hull` + the larger of `@shield` and `@noshield`, with those of `areadamage` and `explosiondamage`)
   · `amount` · `barrelamount`. A beam (`attach="1"`): that much a second, for its `lifetime` (default 1).
 - Interval: `reload/@time`, or 1 / `reload/@rate`; a beam's at least its lifetime; `chargetime` is added for every shot. After a clip
   (`ammunition/@value`) comes `ammunition/@reload` instead, but never less than the interval.
-- Burst: shots per second · damage. The game counts at most as many barrels as the gun has muzzles; X4Kit does not look at that.
-- Heat: `heat/@value` for every projectile (`amount` · `barrelamount`), a beam's a second; `heat/@initial` for the first shot, and
-  again for every one that is charged or beam that went out before.
+- Burst: shots per second · damage. The game counts at most as many barrels as the gun has muzzles (connections tagged `laser`, a launcher's `rocket`); X4Kit
+  does not look at that: none of the 282 guns of 9.00 has fewer (data).
+- Heat: `heat/@value` for every projectile (`amount` · `barrelamount`), a beam's a second, only while it burns (`816620`: asked for while its projectile hangs on the gun), so not in the pauses of one that pulses; `heat/@initial` for the first shot,
+  and again for every one that is charged. Both times the ship's `modifiers/weapon/@heat`, cut to whole numbers. Not written: overheats at
+  10000, `coolrate` 200, `reenable` 7500, `reload/@rate` 1; without `cooldelay` the longer of clip reload and interval (a beam 0.1 s).
+- N guns with heat on a ship cool at `coolrate` / (1 + 0.32 · (N − 1)) (`parameters.xml`, `coolingpenalty`).
 - Sustained: one round from cold to overheated, then silent for `cooldelay` + `overheatcooldelay` + `overheat` / `coolrate`. Between
   shots it cools once `cooldelay` has passed (so a long clip reload cools it). The game's own figure
   leaves this cooling out, so it is lower for slow guns; players' tables have it. In a fight a gun fires again from `reenable` on, before it is cold.
-- Range: `range`, else `speed` · `lifetime`.
+- Range: `range` with `scale="1"` or without a speed, else `speed` · `lifetime` (default 1). A missile's is its `range` as written (the same reader `d4a470`, the same field); it is gone after `lifetime` (`352bd0`).
+
+The encyclopedia's sustained figure (`81f820`): `burst` · (charge + hot) / (hot + cool), hot = overheat / average heat a second. "How it fires" shows it
+where it differs from X4Kit's own (70 of 283 guns); burst figures agree for all. It reckons as if a pulsed beam burned on.
+Left open: whether a beam with `chargetime` heats while it loads up without `heatwhilecharging="0"` (both of the game's have it). `reload/@timediff` is left out (at most 0.003 s).
+
+## A hit
+
+X4.exe 9.00 `51f910` (8.00 `4be540`, the same sharing out): code. S = shield now, m = share of an area's damage.
+
+- The shield takes min(S, m · (`value` + `shield`)). The hull takes m · `hull` always, also through a full shield; what the breaking shot has left,
+  at most m · `value`; and m · `noshield` on top once the shield is at 0.
+- Only generators whose connection has no `group` cover the hull; one in a group covers the turrets or engines of that group. Capacity and rate add
+  up, the delay is the average, each times the ship's `modifiers/shield` (9.00).
+- Every hit starts the delay again, unless its `shielddisruption` is lower than the generator's `disruptionstability` (L and XL: 10): then the
+  shield recharges under fire (9.00).
+
+`frontend/src/combat/endurance.ts` adds this up over the rounds of a gun. Left out: the parts of a shot (so up to one shot off), crew, equipment mods.
+
+Area damage (`87c4a0`, reader `87bc40`) comes from the `<areadamage range falloff duration>` of the impact or explosion **effect** in effects.xml, 9.00; one
+without it causes none. Share = 1 − distance / range · falloff, by the distance to the target's bounding box, nothing beyond the range; a direct hit takes all
+of it, spread over `duration`. Every group of shields and every part takes its own. 8.00 was not read here: its data has range and falloff at the projectile.
+The difficulty does not scale damage: neither `51f910`, `51fdf0` (a factor for asteroids only) nor `51d690` asks for it.
+
+## 8.00
+
+The same sums (code, counterparts found in the 8.00 exe) but for these; `rules.before9` in `play.ts` follows the version of the open game:
+
+| | 9.00 | 8.00 |
+| --- | --- | --- |
+| Strafing | at most 0.95 of the top speed | no limit |
+| Cooling between shots | after `cooldelay` | after the longer of clip reload and interval, so never while firing |
+| Cooling once overheated | `cooldelay` + `overheatcooldelay` | `cooldelay` |
+| N guns with heat | `coolrate` / (1 + 0.32 · (N − 1)) | `coolrate` / N |
+| Encyclopedia, gun with a clip | the clip's reload instead of the interval | on top of it, so 75 of 273 guns are listed too low |
+| Shield under fire | see above | every hit starts the delay again |
+| Ship's factors for shields and weapon heat | yes | no |
+
+Unlike the game: drones (`jpm allow="0"`, 75 in 9.00) fly by an older sum with `oldjerk` (seconds until a push is there; the files give none, so the exe's defaults, 1 s for the push forward), X4Kit by the usual one. The stopping distance is followed
+moment by moment; the autopilot's own estimate (`6de790`, steps of 0.5 s, no jerk) is up to a fifth longer.

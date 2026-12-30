@@ -274,25 +274,31 @@ json handle_map(const x4::EntityStore& store, const x4::AssetIndex& index, const
     for (auto& g : galaxies) choices.push_back({{"macro", g.macro}, {"starts", g.starts}});
     if (method == "map.members") {
         // the clusters and sectors of that galaxy (lower case), for the lists beside the map: galaxy -> clusters -> sectors
-        json clusters = json::array(), sectors = json::array();
-        auto children = [&](const std::string& macro, const char* ref) {
-            std::vector<std::string> out;
-            auto m = index.macros.resolve(macro);
-            if (!m || !m->exists) return out;
-            if (auto doc = store.document(m->path))
-                for (auto c : doc->select_nodes(("/macros/macro/connections/connection[@ref='" + std::string(ref) + "']/macro").c_str()))
-                    if (std::string r = c.node().attribute("ref").value(); !r.empty()) out.push_back(r);
-            return out;
-        };
+        json clusters = json::array(), sectors = json::array(), of = json::object();  // of: a sector's cluster (a mod's names need not tell it)
         auto lower = [](std::string s) {
             for (auto& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
             return s;
         };
+        // (one file holds all clusters of the game: only the macro's own connections count)
+        auto children = [&](const std::string& macro, std::string_view ref) {
+            std::vector<std::string> out;
+            auto m = index.macros.resolve(macro);
+            if (!m || !m->exists) return out;
+            if (auto doc = store.document(m->path))
+                for (auto one : doc->child("macros").children("macro")) {
+                    if (lower(one.attribute("name").value()) != lower(macro)) continue;
+                    for (auto c : one.child("connections").children("connection"))
+                        if (ref == c.attribute("ref").value())
+                            for (auto to : c.children("macro"))
+                                if (std::string r = to.attribute("ref").value(); !r.empty()) out.push_back(r);
+                }
+            return out;
+        };
         for (auto& c : children(galaxy, "clusters")) {
             clusters.push_back(lower(c));
-            for (auto& s : children(c, "sectors")) sectors.push_back(lower(s));
+            for (auto& s : children(c, "sectors")) sectors.push_back(lower(s)), of[lower(s)] = lower(c);
         }
-        return {{"galaxy", galaxy}, {"clusters", clusters}, {"sectors", sectors}};
+        return {{"galaxy", galaxy}, {"clusters", clusters}, {"sectors", sectors}, {"of", of}};
     }
     auto map = x4::load_map(index, open,
                             [&](std::string_view raw) { return store.readable(raw, lang); }, galaxy);

@@ -28,20 +28,34 @@ import { ModNavigator } from "./shell/ModView";
 import { keepTabs } from "./shell/session";
 import { UpdateNotice, useUpdateLook } from "./shell/updates";
 import { useSettings } from "./settings";
-import { areas, openDocument, selectArea, setDock, setWorkbench, useWorkbench, workbench, stepTab } from "./shell/workbench";
+import { areas, openDocument, selectArea, setDock, setWorkbench, useWorkbench, workbench, stepTab, canReopen, nextTab, reopenDocument } from "./shell/workbench";
 import { useViewState } from "./services/viewState";
-import { Banner, Button, cx, SidePane, Spinner, Tabs, toast, ToastHost } from "./ui";
+import { Banner, Button, cx, focusPanelSearch, SidePane, Spinner, Tabs, toast, ToastHost } from "./ui";
+
+// the search line of the page in front, else the side bar's
+function searchHere() {
+  if (focusPanelSearch()) return;
+  const line = document.querySelector<HTMLInputElement>(".navigator input[data-search-field]");
+  if (line?.getClientRects().length) (line.focus(), line.select());
+  else openPalette();
+}
 
 registerCommands([
   { id: "save", label: "Save", glyph: Glyph.Save, shortcut: "Ctrl+S", run: () => void saveDocument(activeDocument()) },
   { id: "saveAll", label: "Save all", glyph: Glyph.SaveAll, shortcut: "Ctrl+Shift+S", run: () => void saveAll() },
   { id: "undo", label: "Undo", glyph: Glyph.Undo, shortcut: "Ctrl+Z", run: () => undo(activeDocument()) },
-  { id: "redo", label: "Redo", glyph: Glyph.Redo, shortcut: "Ctrl+Y", run: () => redo(activeDocument()) },
-  { id: "close", label: "Close tab", glyph: Glyph.Cancel, shortcut: "Ctrl+W", enabled: () => !!activeDocument(), run: () => void requestClose(activeDocument()) },
+  { id: "redo", label: "Redo", glyph: Glyph.Redo, shortcut: "Ctrl+Y", also: ["Ctrl+Shift+Z"], run: () => redo(activeDocument()) },
+  { id: "close", label: "Close tab", glyph: Glyph.Cancel, shortcut: "Ctrl+W", also: ["Ctrl+F4"], enabled: () => !!activeDocument(), run: () => void requestClose(activeDocument()) },
+  { id: "reopen", label: "Reopen closed tab", glyph: Glyph.Undo, shortcut: "Ctrl+Shift+T", enabled: canReopen, run: reopenDocument },
+  { id: "nextTab", label: "Next tab", glyph: Glyph.ChevronRight, shortcut: "Ctrl+Tab", also: ["Ctrl+PageDown"], run: () => nextTab(1) },
+  { id: "previousTab", label: "Previous tab", shortcut: "Ctrl+Shift+Tab", also: ["Ctrl+PageUp"], run: () => nextTab(-1) },
+  { id: "back", label: "Back to the tab before", shortcut: "Alt+ArrowLeft", run: () => void stepTab(-1) },
+  { id: "forward", label: "Forward again", glyph: Glyph.ChevronRight, shortcut: "Alt+ArrowRight", run: () => void stepTab(1) },
+  { id: "findHere", label: "Search in this view", glyph: Glyph.Search, shortcut: "Ctrl+F", run: () => void searchHere() },
   { id: "find", label: "Search everything", glyph: Glyph.Search, shortcut: "Ctrl+P", run: () => openPalette() },
   { id: "palette", label: "All commands", glyph: Glyph.List, shortcut: "Ctrl+Shift+P", run: () => openPalette(">") },
   { id: "navigator", label: "Show or hide the side bar", glyph: Glyph.PanelLeft, shortcut: "Ctrl+B", run: () => setWorkbench({ navigator: !workbench().navigator }) },
-  { id: "start", label: "Start", glyph: Glyph.Home, run: () => openDocument("start") },
+  { id: "start", label: "Start", glyph: Glyph.Home, shortcut: "Ctrl+T", run: () => openDocument("start") },
   { id: "texts", label: "Game texts", glyph: Glyph.Translate, run: () => openDocument("texts") },
   { id: "map", label: "Galaxy map", glyph: Glyph.Planet, run: () => openDocument("map") },
   { id: "researchTree", label: "Research tree", glyph: Glyph.Routes, run: () => openDocument("researchtree") },

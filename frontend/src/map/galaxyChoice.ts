@@ -38,7 +38,7 @@ const galaxyLabel = (macro: string) => /^xu_ep2_universe_macro$/i.test(macro) ? 
 export const galaxyOptions = (all: { macro: string; starts: number }[]) =>
   all.map((g) => ({ value: g.macro, label: g.starts === 1 ? t("%1 (1 game start)", galaxyLabel(g.macro)) : t("%1 (%2 game starts)", galaxyLabel(g.macro), g.starts) }));
 
-export interface Members { galaxy: string; clusters: Set<string>; sectors: Set<string> }
+export interface Members { galaxy: string; clusters: Set<string>; sectors: Set<string>; of: Record<string, string> }  // all in lower case; of: a sector's cluster
 // the members of the chosen galaxy; null while asked or when the game has none
 export function useGalaxyMembers(active: boolean): Members | null {
   const wanted = useGalaxyChoice();
@@ -47,8 +47,8 @@ export function useGalaxyMembers(active: boolean): Members | null {
   useEffect(() => {
     if (!active) return;
     let live = true;
-    request<{ galaxy: string; clusters: string[]; sectors: string[] }>("map.members", { galaxy: wanted }).then(
-      (m) => live && setMembers({ galaxy: m.galaxy, clusters: new Set(m.clusters), sectors: new Set(m.sectors) }),
+    request<{ galaxy: string; clusters: string[]; sectors: string[]; of: Record<string, string> }>("map.members", { galaxy: wanted }).then(
+      (m) => live && setMembers({ galaxy: m.galaxy, clusters: new Set(m.clusters), sectors: new Set(m.sectors), of: m.of }),
       () => live && setMembers(null),
     );
     return () => {

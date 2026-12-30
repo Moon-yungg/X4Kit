@@ -3,6 +3,7 @@
 #include "ships.h"
 
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 
@@ -203,6 +204,11 @@ x4::GltfFile preview_glb(const x4::ShipFit& fit, const x4::GltfFile& model) {
                 p.positions.insert(p.positions.end(), {-h.positions[v * 3], h.positions[v * 3 + 1], h.positions[v * 3 + 2]});
                 p.normals.insert(p.normals.end(), {-h.normals[v * 3], h.normals[v * 3 + 1], h.normals[v * 3 + 2]});
                 p.uvs.insert(p.uvs.end(), {h.uvs[v * 2], h.uvs[v * 2 + 1]});
+                if (h.colors.size() == h.vertex_count() * 4)
+                    for (std::size_t k4 = 0; k4 < 4; ++k4) {  // (glTF's are linear, the game's sRGB; the tint's alpha is no see-through)
+                        const float c = static_cast<float>(h.colors[v * 4 + k4]) / 255;
+                        p.colors.push_back(k4 == 3 ? 255 : static_cast<std::uint8_t>(std::lround(255 * (c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f)))));
+                    }
             }
             p.indices.push_back(it->second);
         }
@@ -235,15 +241,16 @@ std::map<std::string, std::string> made_from(const ShipContext& ctx) { return ct
 
 }  // namespace
 
-std::shared_ptr<const x4::GltfFile> Ships::model(const std::string& path, bool allow_outside) {
+std::shared_ptr<const x4::GltfFile> Ships::model(const ShipContext& ctx, const std::string& path, bool allow_outside) {
     const auto [size, time] = file_stamp(x4::utf8_path(path));
-    const std::string key = path + "|" + std::to_string(size) + "|" + std::to_string(time) + "|" + (allow_outside ? "1" : "0");
+    const std::string key = path + "|" + std::to_string(size) + "|" + std::to_string(time) + "|" + (allow_outside ? "1" : "0") + "|" + std::to_string(reinterpret_cast<std::uintptr_t>(ctx.game.get()));  // (a model of X4 wears the game's materials)
     {
         std::lock_guard lock(mutex_);
         if (key == model_key_ && model_) return model_;
     }
     x4::SceneOptions o;
     o.allow_outside = allow_outside, o.clips = true;
+    o.game = ctx.game.get();
     auto g = std::make_shared<const x4::GltfFile>(x4::read_scene(x4::utf8_path(path), o));
     std::lock_guard lock(mutex_);
     model_key_ = key;
@@ -335,7 +342,7 @@ json Ships::handle(const ShipContext& ctx, const std::string& method, const json
         auto o = options_from(params.value("options", json::object()));
         json out = json::object();
         try {
-            const auto g = o.invisible ? std::make_shared<const x4::GltfFile>() : model(params.value("path", std::string()), o.allow_outside);
+            const auto g = o.invisible ? std::make_shared<const x4::GltfFile>() : model(ctx, params.value("path", std::string()), o.allow_outside);
             const auto t = std::make_shared<const x4::ShipTemplate>(x4::pad_template(*like(ctx, o.like, kind), o));
             // named empties and pieces (as `ship export` writes them) place their points exactly, unless moved by hand here
             const json placed = x4::place_named_points(*g, *t, o);
@@ -427,7 +434,7 @@ json Ships::handle(const ShipContext& ctx, const std::string& method, const json
         tell("read");
         if (o.invisible) source.clear();
         const auto stamp = o.invisible ? decltype(file_stamp(x4::utf8_path(source))){} : file_stamp(x4::utf8_path(source));
-        const auto g = o.invisible ? std::make_shared<const x4::GltfFile>() : model(source, o.allow_outside);
+        const auto g = o.invisible ? std::make_shared<const x4::GltfFile>() : model(ctx, source, o.allow_outside);
         const auto t = std::make_shared<const x4::ShipTemplate>(x4::pad_template(*like(ctx, o.like, kind), o));
         const auto asked = o;
         x4::place_named_points(*g, *t, o);  // (as in the preview)

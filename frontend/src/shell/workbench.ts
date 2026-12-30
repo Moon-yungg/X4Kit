@@ -122,7 +122,7 @@ export function setDock(api: DockviewApi) {
 export const dockApi = () => dock;
 
 // opens a document or brings its tab to the front; `preview`: the tab the next preview replaces
-export function openDocument(id: string, options: { preview?: boolean; params?: Record<string, unknown> } = {}) {
+export function openDocument(id: string, options: { preview?: boolean; params?: Record<string, unknown>; at?: { group: string; index: number } } = {}) {
   if (!dock) return;
   const existing = dock.getPanel(id);
   if (existing) {
@@ -131,7 +131,9 @@ export function openDocument(id: string, options: { preview?: boolean; params?: 
     return;
   }
   const old = options.preview && state.preview ? dock.getPanel(state.preview) : undefined;
-  dock.addPanel({ id, component: id.split(":")[0], tabComponent: "document", params: { id, ...options.params } });
+  const group = options.at && dock.getGroup(options.at.group);
+  dock.addPanel({ id, component: id.split(":")[0], tabComponent: "document", params: { id, ...options.params },
+    ...(group && { position: { referenceGroup: options.at!.group, index: Math.min(options.at!.index, group.panels.length) } }) });
   setWorkbench({ preview: options.preview ? id : state.preview });
   replacing = old?.id ?? "";
   old?.api.close();
@@ -139,6 +141,29 @@ export function openDocument(id: string, options: { preview?: boolean; params?: 
 }
 export const pinDocument = (id: string) => state.preview === id && setWorkbench({ preview: "" });
 export const closeDocument = (id: string) => dock?.getPanel(id)?.api.close();
+
+// what the user closed, the last one last: opened again where it was
+let closed: { id: string; group: string; index: number }[] = [];
+export function closeByUser(id: string) {
+  const panel = dock?.getPanel(id);
+  if (!panel) return;
+  if (id !== "start") closed = [...closed.filter((c) => c.id !== id), { id, group: panel.group.id, index: panel.group.panels.indexOf(panel) }].slice(-30);
+  panel.api.close();
+}
+export const canReopen = () => closed.some((c) => !dock?.getPanel(c.id));
+export function reopenDocument() {
+  while (closed.length) {
+    const last = closed[closed.length - 1];
+    closed = closed.slice(0, -1);
+    if (!dock?.getPanel(last.id)) return openDocument(last.id, { at: last });
+  }
+}
+// the tabs in the same row, from left to right
+export const tabsBeside = (id: string): string[] => dock?.getPanel(id)?.group.panels.map((p) => p.id) ?? [];
+export function nextTab(by: -1 | 1) {
+  const row = tabsBeside(state.active);
+  if (row.length > 1) openDocument(row[(row.indexOf(state.active) + by + row.length) % row.length]);
+}
 export function selectArea(id: string) {
   setWorkbench(state.area === id && state.navigator ? { navigator: false } : { area: id, navigator: true });
   if (id === "universe") openDocument("map");  // one works on this area in the map first

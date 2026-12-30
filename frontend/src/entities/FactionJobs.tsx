@@ -16,6 +16,7 @@ import { entityDoc } from "./drafts";
 import { EntityIcon } from "./EntityIcon";
 import { showNumber } from "./fields";
 import { kindById, useEntities, useKinds, useRemoved } from "./model";
+import { madeNew } from "./making";
 import { idFrom } from "./newId";
 import "./uses.css";
 
@@ -69,7 +70,7 @@ export function NewJobDialog({ faction: of = "", onClose }: { faction?: string; 
     setBusy(true);
     const doc = entityDoc("job", id);
     untilReloaded(doc, () => request("entity.addJob", { newId: id, name: name.trim(), faction, task, size: ship ? "" : size, ship, sector, count: number, lang: gameLanguage() })).then(
-      () => (onClose(), openDocument(doc)),
+      () => (madeNew("job", id, doc), onClose(), openDocument(doc)),
       (e: Error) => (setBusy(false), fail(e)),
     );
   };

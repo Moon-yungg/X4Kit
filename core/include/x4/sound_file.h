@@ -19,6 +19,9 @@ constexpr double kLongestRecording = 60;  // seconds: a name or a sentence, no f
 Recording read_recording(std::span<const std::uint8_t> file);  // by its first bytes; Error for any other kind
 std::vector<std::uint8_t> write_wav(const Recording& r);       // 16 bit
 std::vector<std::uint8_t> write_ogg(const Recording& r);       // Vorbis, one channel; the same samples give the same bytes
+// Whether a file can be the game's music as it is, by its first bytes: ".ogg" (Vorbis) or ".wav" (PCM), one or two channels,
+// and nothing else is looked at. Throws Error for any other
+const char* music_ending(std::span<const std::uint8_t> file);
 Recording at_rate(const Recording& r, int rate);
 
 // The four kinds the game has of each line, by their folder: as it is, over the radio, an NPC's radio, a broadcast

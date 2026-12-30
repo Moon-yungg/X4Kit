@@ -424,8 +424,8 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
             shot("missile_damage", L("Missile damage"), "explosiondamage/@value", L("MJ"), L("Of the explosion.")),
             shot("missile_shield", L("Missile: more damage to shields"), "explosiondamage/@shield", L("MJ")),
             shot("missile_hull", L("Missile: more damage to the hull"), "explosiondamage/@hull", L("MJ")),
-            or_else(whole_shot("shot_disruption", L("Shield disruption"), "damage/@shielddisruption", "", L("Keeps the target's shield from recharging; the more, the longer.")), "0"),
-            or_else(whole_shot("missile_disruption", L("Missile: shield disruption"), "explosiondamage/@shielddisruption", "", L("Keeps the target's shield from recharging; the more, the longer.")), "0"),
+            or_else(whole_shot("shot_disruption", L("Shield disruption"), "damage/@shielddisruption", "", L("A hit interrupts the recharge of every shield whose stability against disruption is not higher than this. L and XL shields have 10.")), "0"),
+            or_else(whole_shot("missile_disruption", L("Missile: shield disruption"), "explosiondamage/@shielddisruption", "", L("A hit interrupts the recharge of every shield whose stability against disruption is not higher than this. L and XL shields have 10.")), "0"),
             or_else(shot("shot_surface", L("Factor against equipment"), "damage/multiplier/@surfaceelement", "", L("Multiplies the damage to turrets, engines and shield generators. Empty: 1.")), "1"),
             or_else(shot("shot_mining", L("Factor for mining"), "damage/multiplier/@mining", "", L("Multiplies the damage to asteroids. Empty: 1.")), "1"),
             or_else(shot("shot_travel", L("Factor against the travel drive"), "damage/multiplier/@traveldrive", "", L("Multiplies the effect on a target that flies with its travel drive. Empty: 1.")), "1"),
@@ -443,6 +443,11 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
             or_else(whole_shot("missile_amount", L("Missiles per shot"), "missile/@amount"), "1"),
             or_else(whole_shot("missile_barrels", L("Missile: barrels that fire at once"), "missile/@barrelamount"), "1"),
             shot("shot_angle", L("Spread"), "bullet/@angle", L("°")),
+            [] {
+                auto f = shot_yes("shot_beam", L("Beam"), "bullet/@attach", L("It stays on the barrel and burns for its lifetime; its damage and heat count for each second. The projectile decides this."));
+                f.readonly = true;
+                return f;
+            }(),
             shot("shot_charge", L("Charging time"), "bullet/@chargetime", L("s")),
             shot("shot_heat", L("Heat per shot"), "heat/@value"),
             shot_yes("shot_repair", L("Repairs instead of harming"), "damage/@repair", L("The damage counts as repair of what it hits.")),

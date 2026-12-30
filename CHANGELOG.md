@@ -3,6 +3,49 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.38]
+
+- **Does it reach my saved game?** Beside Save, X4Kit says whether a change works in a game you have already begun, only for what is new, or only in a new game. The tooltip says why. "My mod" has a sign at every change. Where nobody knows, it says so.
+- **Your own worlds to terraform** (Universe): pick a planet, a world it begins like, the project it is complete with and the reward. X4Kit writes the mission.
+- **Muzzle flashes and hits in 3D:** a weapon's effects can be watched, slowed down. Sparks, light and sound are missing.
+- **Diplomacy:** how firepower, prestige and speed of a ship help an agent, and the experience levels.
+- **Long pages** have a bar with the names of their cards: one click goes there, and it stays in sight while you scroll.
+- **Make it where you choose it:** the lists for symbols, banners, start pictures, colours and music have a button for your own. It goes into your mod and is chosen at once.
+- **Ships, stations and other large things** have "New…" in those lists. You make the thing on its own page, and X4Kit enters it in the form you came from.
+- **Moons** (Universe, at a cluster): the moons of a planet stand below it and can be changed, added and removed.
+- **Own music:** an .ogg or .wav file for a cluster or sector.
+- Forms: shields and engines without a model of their own no longer show an empty 3D view, empty texts say "not set", numbers in tables are narrower.
+- Diplomatic events show how they end: all answers side by side with their weights and the chance that makes, by
+  itself and with the player's support, for every rank of the agent. The weights do not have to add up to 100. The page of one answer shows the chances, too.
+- **How it flies** (ships): top speed, run-up, stopping distance, turning, nose up and rolling, each beside all ships of its
+  size. Drag or type what you want, and X4Kit works out the value behind it. The exact values can still be set by hand.
+- **How it fires** (weapons): damage per second with and without pauses for cooling, how long it fires before it overheats, range and speed of a
+  shot, each beside all guns of its size. Drag or type what you want.
+- **How much it takes** (ships and shield generators): the seconds shields and hull hold out against usual guns; size, number and shield can be chosen.
+- **What it brings** (wares): the price as its ingredients and the profit, with handles for the minimum and the average price, and the profit per hour.
+- **What comes out** (loot): the chance of each row as a bar to drag, ten rolled examples, and the shares of the contents.
+- **So many fly** (jobs): number and limit as handles, beside what the other factions send out.
+- **Models of X4 as a source:** "Import a ship" (and modules, weapons ...) also takes an .xmf file or the component's XML. The XML only says where the parts go, so its .xmf files have to
+  lie beside it as in the mod. Paint, materials of the game and named points come along.
+- Checking a station plan no longer crashes with very large modules (over 3 km), neither in the command line nor in the station designer.
+- The figures of ships, weapons, shields, wares, loot and jobs were checked against the code of X4 9.00 and 8.00. Where 8.00 reckons differently
+  (cooling of weapons, strafing, shields under fire), X4Kit follows the version of the game that is open. Corrected: beams, weapons without a stated rate of
+  fire, beams that burn in pulses, damage that only counts without a shield, braking from boost and travel, several weapons cooling side by side.
+- The bars of a diplomatic event can be dragged: "nobody steps in" sets the weights, "player supports" the extra weight of that answer.
+- **New event** and **New answer** (Diplomatic events): your own event comes up between allies, friends, neutrals, enemies or at
+  war; an event has room for three answers. Removing one of the game's events also takes it out of the game's draw.
+- Diplomatic events and their answers are one list: the answers stand below their event. Likewise clusters and their sectors.
+- **Tabs like in a browser:** a right click on a tab closes it, all others, those to the right or all, and opens closed
+  ones again. Keys: Ctrl+W, Ctrl+Shift+T, Ctrl+Tab, Ctrl+T (start page), Ctrl+F (search in this view), Alt+arrows. All of them stand in the settings.
+- **New cluster** and **New sector** stand above the list of clusters and sectors, too.
+- The galaxy map moves and zooms smoothly in large windows, with all stations shown as well.
+- Fixed: three diplomatic events of the game name their answers alike, and X4Kit always changed those of the first.
+- Fixed: the first answer of a diplomatic event, removed and put back, came back in another event.
+- Fixed: the balance of ships (Reports) stayed empty with an error as soon as a mod had an imported ship.
+- Fixed: closing a tab that is not in front no longer flickers through it. X4Kit goes there only when it has unsaved changes to ask about.
+- Fixed: the limit of the greenhouse effect of a world was changed in one of its two places only.
+- None of this is tried in the running game yet.
+
 ## [0.9.37]
 
 - **Jobs of a faction:** its page lists the ships it sends out and makes new ones: name, task, ship or size, where, how many.

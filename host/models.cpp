@@ -19,6 +19,7 @@
 
 #include "x4/catalog.h"
 #include "x4/character.h"
+#include "x4/effect.h"
 #include "x4/entity.h"
 #include "x4/error.h"
 #include "x4/icons.h"
@@ -625,37 +626,35 @@ json uv_animations_json(const std::vector<x4::UvAnimation>& list) {
 // A whole station from its construction plan (libraries/constructionplans.xml): every module's model at the plan's
 // offset (position, then yaw, pitch and roll in degrees). The modules alone, without what hangs on them; coarser
 // detail when the whole does not fit
-json plan_mesh(const ModelContext& ctx, const std::string& id, int wanted) {
-    auto plans = ctx.game->merge_xml("libraries/constructionplans.xml").doc;
-    pugi::xml_node plan;
-    for (auto p : plans->document_element().children("plan"))
-        if (std::string_view(p.attribute("id").value()) == id) plan = p;
-    if (!plan) throw x4::Error("no station plan " + id);
+// several macros put together: a station's modules, an effect's parts
+struct Piece {
+    std::string slot, macro;
+    x4::Transform at;
+    json cue = nullptr;  // of an effect: when it is seen
+    float scale = 1;
+};
+json pieces_mesh(const ModelContext& ctx, const std::vector<Piece>& pieces, int wanted, const std::string& too_large) {
     auto shared = shared_of(ctx.game);
     auto& materials = materials_of(*shared, *ctx.game);
     auto& effects = materials.effects();
-    const auto place = x4::plan_place;
     for (int lod = std::clamp(wanted, 0, kMaxLod); lod <= kMaxLod; ++lod) {
         try {
             SceneWriter w;
             json parts = json::array();
-            for (auto entry : plan.children("entry")) {
-                const std::string macro = entry.attribute("macro").value();
-                const std::string slot = std::string(entry.attribute("index").value()) + ":" + macro;
+            for (auto& piece : pieces) {
                 x4::ModelOptions opt;
                 opt.lod = lod;
                 opt.connected = false;
                 x4::Model m;
                 try {
-                    m = x4::load_model(*ctx.game, *ctx.index, macro, opt);
+                    m = x4::load_model(*ctx.game, *ctx.index, piece.macro, opt);
                 } catch (const x4::Error& e) {
-                    auto part = empty_part(macro);
-                    part["slot"] = slot;
+                    auto part = empty_part(piece.macro);
+                    part["slot"] = piece.slot;
                     part["error"] = e.what();
                     parts.push_back(std::move(part));
                     continue;
                 }
-                const auto at = place(entry);
                 for (std::size_t i = 0; i < m.parts.size(); ++i) {
                     auto& p = m.parts[i];
                     auto part = empty_part(p.name);
@@ -663,11 +662,16 @@ json plan_mesh(const ModelContext& ctx, const std::string& id, int wanted) {
                     part["ref"] = p.ref;
                     part["file"] = p.file;
                     part["error"] = p.error;
-                    part["slot"] = slot;
+                    part["slot"] = piece.slot;
                     part["light"] = x4::is_effect(m.meshes[i], effects);
                     part["hidden"] = p.invisible;
+                    if (!piece.cue.is_null()) part["cue"] = piece.cue;
                     if (!p.uv_animations.empty()) part["moves"] = uv_animations_json(p.uv_animations);
-                    if (m.meshes[i].vertex_count()) w.add(m.meshes[i], at * p.world, true, effects, part, p.file, parts.size());
+                    if (piece.scale != 1) {
+                        for (auto& v : m.meshes[i].positions) v *= piece.scale;
+                        for (auto& v : p.world.pos) v *= piece.scale;
+                    }
+                    if (m.meshes[i].vertex_count()) w.add(m.meshes[i], piece.at * p.world, true, effects, part, p.file, parts.size());
                     m.meshes[i] = {};
                     parts.push_back(std::move(part));
                 }
@@ -686,7 +690,29 @@ json plan_mesh(const ModelContext& ctx, const std::string& id, int wanted) {
         } catch (const TooBig&) {
         }
     }
-    throw x4::Error(std::format("the station {} is too large to show: more than {} vertices or {} triangles at LOD {}", id, kMaxVertices, kMaxTriangles, kMaxLod));
+    throw x4::Error(std::format("{} is too large to show: more than {} vertices or {} triangles at LOD {}", too_large, kMaxVertices, kMaxTriangles, kMaxLod));
+}
+
+json plan_mesh(const ModelContext& ctx, const std::string& id, int wanted) {
+    auto plans = ctx.game->merge_xml("libraries/constructionplans.xml").doc;
+    pugi::xml_node plan;
+    for (auto p : plans->document_element().children("plan"))
+        if (std::string_view(p.attribute("id").value()) == id) plan = p;
+    if (!plan) throw x4::Error("no station plan " + id);
+    std::vector<Piece> pieces;
+    for (auto entry : plan.children("entry")) {
+        const std::string macro = entry.attribute("macro").value();
+        pieces.push_back({std::string(entry.attribute("index").value()) + ":" + macro, macro, x4::plan_place(entry)});
+    }
+    return pieces_mesh(ctx, pieces, wanted, "the station " + id);
+}
+
+json effect_mesh(const ModelContext& ctx, const std::string& id, int wanted) {
+    std::vector<Piece> pieces;
+    for (auto& l : x4::effect_layers(*ctx.game, id)) {
+        pieces.push_back({std::to_string(pieces.size()) + ":" + l.macro, l.macro, {}, {{"delay", l.delay}, {"duration", l.duration}, {"fadeout", l.fadeout}, {"chance", l.chance}}, static_cast<float>(l.scale)});
+    }
+    return pieces_mesh(ctx, pieces, wanted, "the effect " + id);
 }
 
 // {places: [{name, tags, group, at, turn}]}: a ship's own places as its page has them, saved or not
@@ -715,6 +741,7 @@ namespace {
 
 json mesh_request(const ModelContext& ctx, const json& params) {
     if (auto plan = params.value("plan", std::string()); !plan.empty()) return plan_mesh(ctx, plan, params.value("lod", 0));
+    if (auto effect = params.value("effect", std::string()); !effect.empty()) return effect_mesh(ctx, effect, params.value("lod", 0));
     auto t = read_target(ctx, params);
     if (t.file) {
         try {
@@ -948,6 +975,7 @@ json projectile_json(const ModelContext& ctx, const std::string& name) {
     auto shot = p.child(missile ? "missile" : "bullet");
     for (auto k : {"speed", "lifetime", "range", "amount", "barrelamount", "angle", "chargetime"}) take_number(r, k, shot.attribute(k));
     r["attached"] = shot.attribute("attach").as_bool();  // a beam: it stays on its gun
+    r["scaled"] = shot.attribute("scale").as_bool();
     take_number(r, "clip", p.child("ammunition").attribute("value"));
     take_number(r, "clip_reload", p.child("ammunition").attribute("reload"));
     take_number(r, "rate", p.child("reload").attribute("rate"));
@@ -959,43 +987,21 @@ json projectile_json(const ModelContext& ctx, const std::string& name) {
         for (auto from : {"damage", "areadamage", "explosiondamage"}) sum += p.child(from).attribute(k).as_double();
         if (std::isfinite(sum)) r[std::string("damage_") + k] = sum;
     }
+    double disruption = 0;
+    for (auto from : {"damage", "areadamage", "explosiondamage"}) disruption = std::max(disruption, p.child(from).attribute("shielddisruption").as_double());
+    r["disruption"] = disruption;
     return r;
 }
 
-// {name, macros[]}: the ship's or gun's own numbers, those of the equipment named, and the thrusters that fit
-json play_request(const ModelContext& ctx, const json& params) {
-    const auto name = params.value("name", "");
-    std::shared_ptr<const pugi::xml_document> doc;
-    x4::MacroInfo info;
-    auto own = macro_node(ctx, name, doc, &info);
-    if (!own) throw x4::Error("no macro named " + name);
-    json r = {{"macro", info.name}, {"class", info.cls}, {"items", json::object()}, {"thrusters", json::array()}};
-    auto item = [&](const std::string& macro) {
-        std::shared_ptr<const pugi::xml_document> file;
-        x4::MacroInfo about;
-        auto n = macro_node(ctx, macro, file, &about);
-        if (!n) return json(nullptr);
-        const bool engine = about.cls == "engine";
-        json j = {{"macro", about.name}, {"class", about.cls}, {"values", form_numbers(engine ? "engine" : about.cls == "shieldgenerator" ? "shield" : "weapon", n)}};
-        if (engine) {
-            j["braking"] = curve_json(n.child("properties").child("decelerationcurve"));
-        } else if (std::string shot = n.child("properties").child("bullet").attribute("class").as_string(); !shot.empty()) {
-            j["shot"] = projectile_json(ctx, shot);
-        }
-        return j;
-    };
-    if (!info.cls.starts_with("ship")) {
-        r["items"][info.name] = item(info.name);
-        return r;
-    }
+// what a ship flies by, without its engines
+json flight_json(const ModelContext& ctx, const pugi::xml_node& own, const x4::MacroInfo& info, const pugi::xml_document* defaults) {
     auto ship = own.child("properties");
-    r["ship"] = form_numbers("ship", own);
+    json r = {{"ship", form_numbers("ship", own)}, {"type", ship.child("ship").attribute("type").as_string()}};
     // what the ship does not say its class does, else the set of all ships
-    auto defaults = ctx.game->merge_xml("libraries/defaults.xml");
     std::vector<pugi::xml_node> sets;
-    if (defaults.doc)
+    if (defaults)
         for (const std::string& cls : {info.cls, std::string("ship")})
-            for (auto d : defaults.doc->document_element().children("dataset"))
+            for (auto d : defaults->document_element().children("dataset"))
                 if (cls == d.attribute("class").as_string()) sets.push_back(d.child("properties"));
     auto steering = ship.child("steeringcurve");
     for (auto s : sets)
@@ -1009,12 +1015,81 @@ json play_request(const ModelContext& ctx, const json& params) {
         for (auto s : sets)
             if (!jerk.contains(key)) take_number(jerk, key, s.child("jerk").child(element).attribute(attribute));
     r["jerk"] = jerk;
+    std::size_t engines = 0, shields = 0;
+    for (auto& s : x4::equipment_slots(*ctx.game, *ctx.index, info.name).slots) {
+        engines += s.kind == "engine";
+        shields += s.kind == "shield" && s.group.empty();  // (in a group it covers the turrets or engines of that group)
+    }
+    r["engines"] = engines;
+    r["shields"] = shields;
+    return r;
+}
+
+// {macros[]}: ships side by side ("How it flies", frontend/src/ships/FlightCard.tsx); one that cannot be read is left out
+json flights_request(const ModelContext& ctx, const json& params) {
+    json out = json::array();
+    const auto defaults = ctx.game->merge_xml("libraries/defaults.xml");
+    for (auto& m : params.value("macros", json::array())) {
+        if (!m.is_string() || out.size() >= 500) continue;
+        try {
+            std::shared_ptr<const pugi::xml_document> doc;
+            x4::MacroInfo info;
+            auto own = macro_node(ctx, m.get<std::string>(), doc, &info);
+            if (!own || !info.cls.starts_with("ship")) continue;
+            auto one = flight_json(ctx, own, info, defaults.doc.get());
+            one["macro"] = m;
+            out.push_back(std::move(one));
+        } catch (const x4::Error&) {}
+    }
+    return out;
+}
+
+// a gun, shield generator or engine: its numbers under the names of its form, a gun's projectile with it; null: none of that name
+json item_json(const ModelContext& ctx, const std::string& macro) {
+    std::shared_ptr<const pugi::xml_document> file;
+    x4::MacroInfo about;
+    auto n = macro_node(ctx, macro, file, &about);
+    if (!n) return nullptr;
+    const bool engine = about.cls == "engine";
+    json j = {{"macro", about.name}, {"class", about.cls}, {"values", form_numbers(engine ? "engine" : about.cls == "shieldgenerator" ? "shield" : "weapon", n)}};
+    if (engine) {
+        j["braking"] = curve_json(n.child("properties").child("decelerationcurve"));
+    } else if (std::string shot = n.child("properties").child("bullet").attribute("class").as_string(); !shot.empty()) {
+        j["shot"] = projectile_json(ctx, shot);
+    }
+    return j;
+}
+
+// {macros[]}: guns and shield generators side by side ("How it fires", "How much it takes"); one that cannot be read is left out
+json guns_request(const ModelContext& ctx, const json& params) {
+    json out = json::array();
+    for (auto& m : params.value("macros", json::array())) {
+        if (!m.is_string() || out.size() >= 1000) continue;
+        try {
+            if (auto j = item_json(ctx, m.get<std::string>()); !j.is_null()) (j["macro"] = m, out.push_back(std::move(j)));
+        } catch (const x4::Error&) {}
+    }
+    return out;
+}
+
+// {name, macros[]}: the ship's or gun's own numbers, those of the equipment named, and the thrusters that fit
+json play_request(const ModelContext& ctx, const json& params) {
+    const auto name = params.value("name", "");
+    std::shared_ptr<const pugi::xml_document> doc;
+    x4::MacroInfo info;
+    auto own = macro_node(ctx, name, doc, &info);
+    if (!own) throw x4::Error("no macro named " + name);
+    json r = {{"macro", info.name}, {"class", info.cls}, {"items", json::object()}, {"thrusters", json::array()}};
+    auto item = [&](const std::string& macro) { return item_json(ctx, macro); };
+    if (!info.cls.starts_with("ship")) {
+        r["items"][info.name] = item(info.name);
+        return r;
+    }
+    auto ship = own.child("properties");
+    r.update(flight_json(ctx, own, info, ctx.game->merge_xml("libraries/defaults.xml").doc.get()));
     if (auto it = params.find("macros"); it != params.end() && it->is_array())
         for (auto& m : *it)
             if (m.is_string() && r["items"].size() < 200) r["items"][m.get<std::string>()] = item(m.get<std::string>());
-    std::size_t engines = 0;
-    for (auto& s : x4::equipment_slots(*ctx.game, *ctx.index, info.name).slots) engines += s.kind == "engine";
-    r["engines"] = engines;
     for (auto& [macro, name] : thrusters_for(ctx, ship)) {
         auto j = item(macro);
         if (j.is_null()) continue;
@@ -1131,6 +1206,8 @@ json handle_model(const ModelContext& ctx, const std::string& method, const json
     if (method == "model.pads") return pads_request(ctx);
     if (method == "model.snaps") return snaps_request(ctx, params);
     if (method == "model.play") return play_request(ctx, params);
+    if (method == "model.flights") return flights_request(ctx, params);
+    if (method == "model.guns") return guns_request(ctx, params);
     if (method == "model.search") return search_request(ctx, params);
     throw x4::Error("unknown method " + method);
 }

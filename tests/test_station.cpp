@@ -26,6 +26,15 @@ TEST(station_solid_is_filled_inside) {
     CHECK_EQ(s.at({0, 0, 0}), 2);
     CHECK(s.at({199, 0, 0}) > 0 && s.at({260, 0, 0}) == 0 && s.at({5000, 0, 0}) == 0 && s.at({NAN, 0, 0}) == 0);
     CHECK(x4::make_solid({}, {}).cubes.empty());
+    // over 3200 m the cubes go by the size, and rounding must not put the far side into the empty rim (it read past the end)
+    for (int i = 0; i < 400; ++i) {
+        const float at = -2000.0f - 7.3f * static_cast<float>(i), wide = 3300.0f + 11.7f * static_cast<float>(i);
+        const auto large = x4::make_solid(std::array{box({at, at, at}, {wide, 40, wide})}, std::array{x4::Transform{}});
+        const auto sx = static_cast<std::size_t>(large.size[0]), layer = sx * static_cast<std::size_t>(large.size[1]);
+        bool rim = false;
+        for (std::size_t c = 0; c < large.filled.size(); ++c) rim |= large.filled[c] && (c % sx == 0 || c % sx == sx - 1 || c < layer || c + layer >= large.filled.size());
+        CHECK(!large.cubes.empty() && !rim);
+    }
 }
 
 TEST(station_clashes) {

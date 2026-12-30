@@ -21,6 +21,7 @@ export { Boundary } from './Boundary';
 export { Banner, type Severity } from './Banner';
 export { ToastHost, toast, dismissToast, toastState, kToastDuration, kMaxToasts, type ToastOptions, type ToastItem } from './Toast';
 export { Popover } from './Popover';
+export { ContextMenu, type MenuItem } from './ContextMenu';
 export { Section } from './Section';
 export { useRowHeight } from './rowHeight';
 export { cx } from './cx';

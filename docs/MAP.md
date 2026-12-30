@@ -252,3 +252,10 @@ of the game are replaced by empty scripts.
 - The course of the highways inside a sector, and moving a sector inside its cluster.
 - A new station at the start: duplicate one and move it.
 - The maps of scenarios (Timelines) and demos.
+
+## How the 2D map moves
+
+`map/MapView.tsx` draws the galaxy as SVG, a third wider than it is seen on every side. While one drags or turns the wheel only that picture is
+moved and stretched (a CSS transform; `goto`, `stretch`), without React and without drawing. It is drawn anew when the movement rests, leaves
+the picture or grows past 1.8 times (`look`). `now()` is where the view stands in between: clicks and drags count from it. Measured at
+1892 x 1276 with all stations shown: zooming near took 21 ms a frame before, 7 ms after (the screen's own pace).

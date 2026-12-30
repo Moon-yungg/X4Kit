@@ -65,12 +65,12 @@ void add_lookup_kinds(std::vector<EntityKind>& kinds) {
     colour.compare = {"colour"};
     kinds.push_back(colour);
 
-    kinds.push_back(lookup("film", L("Film"), L("Films"), "Play", kFilmLibrary.data(), "/films/film"));
+    kinds.push_back(lookup("film", L("Film"), L("Films"), "Video", kFilmLibrary.data(), "/films/film"));
 
     // What a hit does to a ship for a while (no boost, no weapons), and the pictures of a shot: at the barrel, where it hits
     auto influence = lookup("influence", L("Disruption"), L("Disruptions"), "Power", "libraries/influenceconfigurations.xml", "/influencelistconfigurations/influencelist");
     kinds.push_back(influence);
-    auto effect = lookup("shoteffect", L("Effect"), L("Effects"), "Play", "libraries/effects.xml", "/effects/effect");
+    auto effect = lookup("shoteffect", L("Effect"), L("Effects"), "Sparkle", "libraries/effects.xml", "/effects/effect");
     effect.id_attribute = "name";
     effect.name = "";
     effect.accept = [](const pugi::xml_node& e) {
