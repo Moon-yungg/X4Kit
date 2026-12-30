@@ -1056,6 +1056,7 @@ json item_json(const ModelContext& ctx, const std::string& macro) {
         j["braking"] = curve_json(n.child("properties").child("decelerationcurve"));
     } else if (std::string shot = n.child("properties").child("bullet").attribute("class").as_string(); !shot.empty()) {
         j["shot"] = projectile_json(ctx, shot);
+        if (auto n = x4::count_muzzles(*ctx.game, *ctx.index, about.name)) j["muzzles"] = *n;
     }
     return j;
 }

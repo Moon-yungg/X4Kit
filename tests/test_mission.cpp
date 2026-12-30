@@ -466,6 +466,9 @@ TEST(mission_of_ones_own_is_a_chain_of_steps) {
     };
     CHECK_EQ(order(), std::string("Step_1 Step_2 2"));
     CHECK(w.file("mod/md/hilfe.xml").find("md.RML_FlyTo.FlyTo") != std::string::npos);
+    // a cue that resets itself without a delay is tried again at once: the game never gets out of loading
+    CHECK(w.store().document(id)->select_nodes("//cue[actions//reset_cue[@cue='this']][not(delay)]").empty());
+    CHECK(w.store().document(id)->select_node("//cue[@name='Offer']/delay[@exact='10s']"));
     auto d = *w.store().read(id, 44);
     CHECK(d.summary.own);
     CHECK_EQ(d.summary.name, std::string("Help"));

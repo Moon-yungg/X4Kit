@@ -98,8 +98,9 @@ holds the cooling.
   · `amount` · `barrelamount`. A beam (`attach="1"`): that much a second, for its `lifetime` (default 1).
 - Interval: `reload/@time`, or 1 / `reload/@rate`; a beam's at least its lifetime; `chargetime` is added for every shot. After a clip
   (`ammunition/@value`) comes `ammunition/@reload` instead, but never less than the interval.
-- Burst: shots per second · damage. The game counts at most as many barrels as the gun has muzzles (connections tagged `laser`, a launcher's `rocket`); X4Kit
-  does not look at that: none of the 282 guns of 9.00 has fewer (data).
+- Burst: shots per second · damage. The game counts at most as many barrels as the gun has muzzles, and at least one (`81f910`, **code**): connections of its component tagged `laser`, for a
+  missile launcher or turret `rocket`, for a bomb launcher `bomb`, no other tag. The shot itself makes `amount` · that many projectiles, one after the other from the muzzles (its loop calls `8186d0`), and heat
+  (`81f610`) and the encyclopedia take the same number. So does X4Kit (`count_muzzles`). None of the 282 guns of 9.00 has fewer (data), a mod's can: a turret with 8 projectiles, 2 barrels and one muzzle shows half in the encyclopedia (**game**, a user's reading; X4Kit gives the same figure with that mod).
 - Heat: `heat/@value` for every projectile (`amount` · `barrelamount`), a beam's a second, only while it burns (`816620`: asked for while its projectile hangs on the gun), so not in the pauses of one that pulses; `heat/@initial` for the first shot,
   and again for every one that is charged. Both times the ship's `modifiers/weapon/@heat`, cut to whole numbers. Not written: overheats at
   10000, `coolrate` 200, `reenable` 7500, `reload/@rate` 1; without `cooldelay` the longer of clip reload and interval (a beam 0.1 s).

@@ -41,6 +41,9 @@ describe("damage a second", () => {
     expect(of({}, { attached: true, range: 1000, lifetime: 3, time: 2, damage_value: 100 }).burst).toBeCloseTo(100);
     // a clip never reloads faster than the gun shoots
     expect(of({}, { clip: 3, clip_reload: 0.5, time: 2.4, barrelamount: 2, damage_value: 367 }).burst).toBeCloseTo(734 / 2.4);
+    // no more barrels fire than there are muzzles
+    const scatter = gun({}, { amount: 8, barrelamount: 2, time: 1, damage_value: 49 });
+    expect([1, 2, 0, undefined].map((muzzles) => fireOf({ ...scatter, muzzles })!.burst)).toEqual([392, 784, 392, 784]);
     // loading up counts for each shot, and so does the heat of the first
     const rail = of(heat(1000), { chargetime: 0.5, time: 3.8, heat_initial: 8000, damage_value: 820 });
     expect(rail.burst).toBeCloseTo(820 / 4.3);

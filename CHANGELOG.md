@@ -3,6 +3,12 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.39]
+
+- **Missions:** a mission whose faction has no station in the chosen place no longer freezes the game while it loads. It looks again every
+  10 seconds. For missions made earlier, add a delay of 10 s to the step "The offer".
+- **Damage of guns:** when a mod gives a gun more barrels than its model has muzzles, only as many count as there are muzzles, as in the game.
+
 ## [0.9.38]
 
 - **Does it reach my saved game?** Beside Save, X4Kit says whether a change works in a game you have already begun, only for what is new, or only in a new game. The tooltip says why. "My mod" has a sign at every change. Where nobody knows, it says so.

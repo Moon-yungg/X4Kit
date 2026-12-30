@@ -3150,6 +3150,35 @@ TEST(report_reckons_beams_as_the_page_does) {
     CHECK_EQ(of("weapon_a", 4), 500.0);
 }
 
+TEST(report_counts_no_more_barrels_than_muzzles) {
+    World w;
+    add_guns(w);
+    auto damage = [&] {
+        w.reload();
+        for (auto& r : x4::make_report(w.store(), "balance:weapon", 44).rows)
+            if (r.id == "weapon_a") return r.cells.at(3).number.value_or(-1);
+        return -2.0;
+    };
+    w.put("mod/assets/macros/bullet_a_macro.xml", "<diff><add sel='//bullet' type='@amount'>8</add><add sel='//bullet' type='@barrelamount'>2</add></diff>");
+    CHECK_EQ(damage(), 160.0);  // a model that cannot be read says nothing
+    w.put("mod/assets/macros/weapon_a_macro.xml", "<diff><add sel='//macro' pos='prepend'><component ref='gun_a'/></add></diff>");
+    w.put("mod/index/components.xml", "<diff><add sel='/index'><entry name='gun_a' value='extensions\\my_mod\\assets\\gun_a'/></add></diff>");
+    w.put("mod/assets/gun_a.xml", "<components><component name='gun_a'><connections><connection name='a' tags='laser '/><connection name='b' tags='part laserless'/></connections></component></components>");
+    CHECK_EQ(damage(), 80.0);
+    w.put("mod/assets/gun_a.xml", "<components><component name='gun_a'><connections><connection name='a' tags='laser '/><connection name='b' tags='part laser'/></connections></component></components>");
+    CHECK_EQ(damage(), 160.0);
+    // a gun asks for `laser` alone, a missile launcher for `rocket` alone; without any one barrel fires
+    w.put("mod/assets/gun_a.xml", "<components><component name='gun_a'><connections><connection name='a' tags='laser '/><connection name='b' tags='rocket'/></connections></component></components>");
+    CHECK_EQ(damage(), 80.0);
+    CHECK_EQ(x4::count_muzzles(w.store().game(), w.store().index(), "weapon_a_macro").value_or(-1), 1);
+    w.put("mod/assets/gun_a.xml", "<components><component name='gun_a'><connections><connection name='b' tags='rocket'/><connection name='c' tags='rocket'/></connections></component></components>");
+    CHECK_EQ(damage(), 80.0);
+    CHECK_EQ(x4::count_muzzles(w.store().game(), w.store().index(), "weapon_a_macro").value_or(-1), 0);
+    w.put("mod/assets/macros/weapon_a_macro.xml", "<diff><replace sel='//macro/@class'>missilelauncher</replace><add sel='//macro' pos='prepend'><component ref='gun_a'/></add></diff>");
+    w.reload();
+    CHECK_EQ(x4::count_muzzles(w.store().game(), w.store().index(), "weapon_a_macro").value_or(-1), 2);
+}
+
 TEST(report_counts_imported_ships) {
     World w;
     w.put("mod/libraries/wares.xml", "<diff><add sel='/wares'><ware id='ship_own_s_mine' name='Mine' transport='ship'><component ref='ship_a_macro'/></ware></add></diff>");

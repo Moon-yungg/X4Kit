@@ -171,7 +171,11 @@ Report balance_weapons(const EntityStore& store, int lang) {
         const double shield = v("area_shield") + v(missile ? "missile_shield" : "shot_shield"), bare = missile ? 0 : v("shot_noshield");
         double damage = v("area_damage") + v("area_hull") + v(missile ? "missile_damage" : "shot_damage") + v(missile ? "missile_hull" : "shot_hull") + std::max(shield, bare);
         if (beam) damage *= life;
-        damage *= std::max(1.0, v(missile ? "missile_amount" : "shot_amount")) * std::max(1.0, v(missile ? "missile_barrels" : "shot_barrels"));
+        double barrels = v(missile ? "missile_barrels" : "shot_barrels");
+        if (barrels > 1)  // (no more of them fire than it has muzzles, X4.exe 9.00 `81f910`)
+            if (auto d = store.read(kind_of("weapon"), s.summary.id, lang))
+                if (auto n = count_muzzles(store.game(), store.index(), d->macro)) barrels = std::min<double>(barrels, *n);
+        damage *= std::max(1.0, v(missile ? "missile_amount" : "shot_amount")) * std::max(1.0, barrels);
         auto per = [](double x) { return x > 0 ? 1 / x : 0; };
         double pause = v("shot_time");
         if (pause <= 0) pause = per(w.num(s, "shot_rate").value_or(1));  // (a weapon's own reload time counts for nothing, X4.exe 9.00)

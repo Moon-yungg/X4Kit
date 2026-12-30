@@ -146,6 +146,11 @@ struct ResolvedMacro {
 std::optional<ResolvedMacro> find_macro(const GameFs& fs, const AssetIndex& index, std::string_view name,
                                         std::string* error = nullptr);
 
+// how many muzzles a gun has: the connections of its component tagged `laser`, a missile launcher's or turret's `rocket`,
+// a bomb launcher's `bomb`; nullopt when its files cannot be read. The game lets at most that many barrels fire, but always
+// one (docs/formats/flight.md)
+std::optional<int> count_muzzles(const GameFs& fs, const AssetIndex& index, std::string_view macro);
+
 // the readable name of a macro: identification name, else basename, resolved; empty when it has neither
 std::string macro_display_name(const MacroInfo& m, const TextDb& db, const ResolveOptions& opt = {});
 

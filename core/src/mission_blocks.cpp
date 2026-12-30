@@ -363,6 +363,8 @@ constexpr const char* kStepEnd = R"~(<cue name="Step_%n%_Done">
 constexpr const char* kSpaceGalaxy = R"~(<set_value name="$Space" exact="player.galaxy"/>)~";
 constexpr const char* kSpaceSector = R"~(<find_sector name="$Space" macro="%sector%"/>)~";
 
+// The delay of the cue Offer keeps the game alive: without a station the cue resets itself, and checkinterval does not hold
+// back a cue that was reset, so the game would try again without end within one frame (seen in 9.00: it hung while loading)
 constexpr const char* kMission = R"~(<?xml version="1.0" encoding="utf-8"?>
 <mdscript name="%script%" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="md.xsd">
   <cues>
@@ -379,6 +381,7 @@ constexpr const char* kMission = R"~(<?xml version="1.0" encoding="utf-8"?>
             <check_value value="player.sector"/>
             %requirements%
           </conditions>
+          <delay exact="10s"/>
           <actions>
             %space%
             <find_station name="$OfferStation" owner="$ClientFaction" space="$Space">

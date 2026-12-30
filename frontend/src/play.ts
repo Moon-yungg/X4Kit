@@ -26,6 +26,7 @@ export interface PlayItem {
   class: string;
   values: Numbers;  // under the names of its entity form
   braking?: Curve;
+  muzzles?: number;  // of a gun's model
   shot?: Shot | null;
 }
 export interface PlayData {
@@ -279,7 +280,8 @@ export interface Fire {
 export function fireOf(gun: PlayItem, aboard: { guns?: number; heat?: number } = {}): Fire | null {
   const b = gun.shot;
   if (!b) return null;
-  const pellets = Math.max(1, b.amount ?? 1) * Math.max(1, b.barrelamount ?? 1);
+  // (no more barrels fire than the model has muzzles, X4.exe 9.00 `81f910`)
+  const pellets = Math.max(1, b.amount ?? 1) * Math.max(1, Math.min(b.barrelamount ?? 1, gun.muzzles ?? Infinity));
   // (a bullet's own `value` hurts both; `shield` and `hull` come on top)
   const beam = b.attached, life = b.lifetime ?? 1;
   // a beam's damage and heat are for a second, and it burns for its lifetime (the game's own sum, docs/formats/flight.md)

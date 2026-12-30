@@ -332,6 +332,24 @@ std::optional<ResolvedMacro> find_macro(const GameFs& fs, const AssetIndex& inde
     return r;
 }
 
+std::optional<int> count_muzzles(const GameFs& fs, const AssetIndex& index, std::string_view macro) {
+    try {
+        const auto found = find_macro(fs, index, macro);
+        if (!found || !found->component) return std::nullopt;
+        const auto file = read_index_file(fs, found->component->path);
+        const auto component = find_component(*file, found->info.component);
+        if (!component) return std::nullopt;
+        // (each class asks for its own tag alone, X4.exe 9.00 `81e3f0`, `60a6b8`, `60b562`, `84a090`)
+        const auto& cls = found->info.cls;
+        const std::string tag = cls == "missilelauncher" || cls == "missileturret" ? " rocket " : cls == "bomblauncher" ? " bomb " : " laser ";
+        int n = 0;
+        for (auto c : component.child("connections").children("connection")) n += (" " + std::string(c.attribute("tags").value()) + " ").find(tag) != std::string::npos;
+        return n;
+    } catch (const Error&) {
+        return std::nullopt;
+    }
+}
+
 std::string macro_display_name(const MacroInfo& m, const TextDb& db, const ResolveOptions& opt) {
     const std::string& raw = !m.ident_name.empty() ? m.ident_name : m.ident_basename;
     return raw.empty() ? std::string() : resolve_text(db, raw, 0, opt);
