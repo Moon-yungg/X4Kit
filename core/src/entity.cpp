@@ -1053,7 +1053,8 @@ static bool has_word(std::string_view words, std::string_view word) {
 }
 
 // The room inside a ship: a macro of the class dockingbay with <dock storage="1">, hung on one of the ship's connections. Its
-// landing pads are docking bays, too, but without `storage`
+// landing pads are docking bays, too, but without `storage`. Its cargo hold is found the same way: a macro of the class storage
+constexpr std::string_view kCargoHold = "cargo_hold";  // Field::hangar of the fields that are the hold's
 EntityStore::Hangar EntityStore::hangar_of(const pugi::xml_node& ship, std::string_view size, bool with_project, const EditedFiles* files) const {
     for (auto c : ship.child("connections").children("connection")) {
         Hangar h;
@@ -1074,7 +1075,9 @@ EntityStore::Hangar EntityStore::hangar_of(const pugi::xml_node& ship, std::stri
             continue;
         }
         const auto properties = h.macro.child("properties");
-        if (std::string_view(h.macro.attribute("class").value()) == "dockingbay" && properties.child("dock").attribute("storage").as_bool() &&
+        if (size == kCargoHold) {
+            if (std::string_view(h.macro.attribute("class").value()) == "storage" && properties.child("cargo")) return h;
+        } else if (std::string_view(h.macro.attribute("class").value()) == "dockingbay" && properties.child("dock").attribute("storage").as_bool() &&
             has_word(properties.child("docksize").attribute("tags").value(), size))
             return h;
     }
@@ -2091,6 +2094,30 @@ bool EntityStore::hangar_in_use(std::string_view name, std::string_view but_for_
     return used;
 }
 
+// A savegame names the macro of each ship's hold, so a hold of its own reaches only ships built afterwards. Changed where it is, it
+// reaches all of them, and that is right as long as no other ship has it (214 of the game's 230)
+bool EntityStore::hold_shared(const EditedFiles& files, std::string_view name, std::string_view but_for_ship) const {
+    const auto hold = lower_ascii(name), ship = lower_ascii(but_for_ship);
+    auto has = [&](const pugi::xml_document& doc) {
+        for (auto m : doc.document_element().children("macro")) {
+            if (!std::string_view(m.attribute("class").value()).starts_with("ship_") || lower_ascii(m.attribute("name").value()) == ship) continue;
+            for (auto c : m.child("connections").children("connection"))
+                if (lower_ascii(c.child("macro").attribute("ref").value()) == hold) return true;
+        }
+        return false;
+    };
+    for (auto& [path, doc] : files)
+        if (doc && path.find("/macros/") != path.npos && has(*doc)) return true;
+    for (auto& [path, vf] : game_->files()) {
+        if (!path.ends_with(".xml") || files.contains(path) || (path.find("/macros/ship_") == path.npos && !(own_file(path) && path.find("/macros/") != path.npos))) continue;
+        try {
+            if (has(*document(path))) return true;
+        } catch (const Error&) {  // (one that does not read shares nothing)
+        }
+    }
+    return false;
+}
+
 constexpr const char* kPlaceGone = "con_x4kitgone_";  // before the name of a place that was taken out and holds more than that
 constexpr std::string_view kPadPlace = kOwnPad, kHangarPlace = "con_x4kithangar_";  // (not "con_x4kit_": those are the rows of `mounts`)
 
@@ -2636,6 +2663,7 @@ void EntityStore::edit_hangar(EditedFiles& files, const Field& f, const EntityVa
     };
     if (!now.macro) {
         if (value.text.empty()) return;
+        if (f.hangar == kCargoHold) throw Error(f.key + ": " + macro_name + " has no cargo hold");
         check_value(f, value);
         const std::string own = own_hangar(macro_name, f.hangar), place = std::string(kHangarPlace) + own.substr(12, own.size() - 18);
         auto doc = std::make_unique<pugi::xml_document>();
@@ -2686,8 +2714,15 @@ void EntityStore::edit_hangar(EditedFiles& files, const Field& f, const EntityVa
                 return;
             }
     };
+    // (a hold has two fields: while the other one is still changed, it stays the ship's own)
+    auto rest_is_the_games = [&] {
+        for (auto& s : kind.sections)
+            for (auto& o : s.fields)
+                if (o.part == 5 && o.hangar == f.hangar && o.key != f.key && !same_input(value_of(o, now.macro, kEnglish), value_of(o, game.macro, kEnglish))) return false;
+        return true;
+    };
     if (game.macro && same_input(value, value_of(f, game.macro, kEnglish))) {
-        if (now.name != game.name && value_of(f, hangar_of(macro_element(*document(macro_file, false), macro_name), f.hangar, true).macro, kEnglish).text == value.text) {
+        if (now.name != game.name && rest_is_the_games() && value_of(f, hangar_of(macro_element(*document(macro_file, false), macro_name), f.hangar, true).macro, kEnglish).text == value.text) {
             point_at(game.name);
             drop_hangar(files, now, macro_name);
             return;
@@ -2710,9 +2745,14 @@ void EntityStore::edit_hangar(EditedFiles& files, const Field& f, const EntityVa
         }
     }
     check_value(f, value);
-    if (value.text.empty()) throw MessageError({L("The hangar needs a number. 0 means no limit."), {}}, f.key);
+    if (value.text.empty()) throw MessageError({f.hangar == kCargoHold ? L("The cargo hold needs a size and at least one kind of ware.") : L("The hangar needs a number. 0 means no limit."), {}}, f.key);
     if (files.contains(now.path) || (own_file(now.path) && !hangar_in_use(now.name, macro_name))) {
         set_path(macro_element(editable(files, *this, now.path), now.name), f.path, value.text);
+        return;
+    }
+    if (f.hangar == kCargoHold && !own_file(now.path) && !hold_shared(files, now.name, macro_name)) {
+        const bool back = game.macro && now.name == game.name && same_input(value, value_of(f, game.macro, kEnglish));
+        set_path(macro_element(editable(files, *this, now.path), now.name), f.path, back ? value_of(f, game.macro, kEnglish).text : value.text);
         return;
     }
     const std::string own = own_hangar(macro_name, f.hangar);
@@ -3355,8 +3395,15 @@ EditedFiles EntityStore::duplicate(const EntityKind& kind, std::string_view from
         for (auto& f : s.fields) {
             if (f.part != 5) continue;
             const auto h = hangar_of(made, f.hangar, true);
-            if (!h.macro || !own_file(h.path) || lower_ascii(h.name) != own_hangar(macro, f.hangar)) continue;
-            const std::string hung = own_hangar(new_macro, f.hangar), file = h.path.substr(0, h.path.rfind('/') + 1) + hung;
+            // (a hold of the game's that the project changed for the original alone: taken back there, it would go back here, too)
+            const bool changed_hold = f.hangar == kCargoHold && h.macro && !own_file(h.path) && ours(h.path);
+            if (!changed_hold && (!h.macro || !own_file(h.path) || lower_ascii(h.name) != own_hangar(macro, f.hangar))) continue;
+            std::string folder = h.path.substr(0, h.path.rfind('/') + 1);
+            if (changed_hold) {
+                if (folder.starts_with("extensions/")) folder = folder.substr(std::min(folder.size(), folder.find('/', 11) + 1));
+                folder = "extensions/" + normalize_path(project_dir()) + "/" + folder;
+            }
+            const std::string hung = own_hangar(new_macro, f.hangar), file = folder + hung;
             if (index_->macros.resolve(hung)) continue;
             auto hangar = std::make_unique<pugi::xml_document>();
             hangar->append_child("macros").append_copy(h.macro).attribute("name").set_value(hung.c_str());
@@ -3752,6 +3799,21 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
         auto it = shot_owners.find(path);
         return it == shot_owners.end() ? std::vector<std::pair<const EntityKind*, std::string>>() : it->second;
     };
+    // and the cargo holds that stand where the game has them, by the ships
+    std::map<std::string, std::vector<std::pair<const EntityKind*, std::string>>> hold_owners;
+    std::set<std::string> holds_in_place;  // ids of those ships
+    bool holds_known = false;
+    auto know_holds = [&] {
+        if (std::exchange(holds_known, true)) return;
+        for (auto& [file, owners] : macro_owners)
+            for (auto& [kind, id] : owners) try {
+                if (kind->id != "ship") continue;
+                std::string macro;
+                macro_path(*kind, find_row(*document(kind->file), *kind, id), &macro);
+                if (const auto h = hangar_of(macro_element(*document(file), macro), kCargoHold, true); h.macro && !own_file(h.path)) hold_owners[h.path].emplace_back(kind, id), holds_in_place.insert(id);
+            } catch (const Error&) {  // (likewise)
+            }
+    };
     auto describe = [&](const Field& f, const EntityValue& v) -> std::string {
         if (f.type == FieldType::Rows) {
             if (f.columns[0].type != FieldType::Tags) return std::to_string(v.rows.size());
@@ -3839,9 +3901,15 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
             return now != data->values.end() && game != data->game_values.end() && now->second != game->second;
         };
         bool any = false;
+        // a hangar of its own stands in the ship's macro, a changed hold of the game's in its own file (told as part 5)
+        auto stands_in = [&](const Field& f) {
+            if (f.part != 5) return f.part;
+            if (f.hangar == kCargoHold && differs(f.key)) return know_holds(), holds_in_place.contains(id) ? 5 : 1;
+            return 1;
+        };
         for (auto& s : kind.sections)
             for (auto& f : s.fields) {
-                if (f.part == 6 ? part != 1 && part != 2 : (f.part == 5 ? 1 : f.part) != part) continue;  // (a hangar of its own stands in the ship's macro)
+                if (f.part == 6 ? part != 1 && part != 2 : stands_in(f) != part) continue;
                 if (!differs(f.key)) continue;
                 if (f.part == 6 && !pads_told.insert(id).second) {
                     any = true;
@@ -4090,6 +4158,11 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
         if (frames_only) continue;
         if (!known && path.find("/macros/") != path.npos && path.ends_with(".xml"))
             for (auto& [kind, id] : owners_of_shot(path)) known = true, entity_changes(*kind, id, path, 3);
+        if (!known && !own_file(path) && path.find("/macros/") != path.npos && path.ends_with(".xml")) {
+            know_holds();
+            if (const auto it = hold_owners.find(path); it != hold_owners.end())
+                for (auto& [kind, id] : it->second) known = true, entity_changes(*kind, id, path, 5);
+        }
         // a copy's own component is part of its being new
         if (own_file(path) && !known && path.ends_with(".xml") && std::string_view(document(path)->document_element().name()) == "components") {
             const auto stem = path.substr(path.rfind('/') + 1, path.size() - path.rfind('/') - 5);

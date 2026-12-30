@@ -86,7 +86,7 @@ void add_station_kinds(std::vector<EntityKind>& kinds) {
             stat("hull", L("Hull"), "hull/@max", L("MJ")),
             {.key = "produces", .label = L("Produces"), .type = FieldType::Ref, .path = "properties/production/queue/@ware", .part = 1,
              .ref = "ware", .readonly = true},
-            stat("cargo", L("Storage space"), "cargo/@max", L("m³")),
+            whole(stat("cargo", L("Storage space"), "cargo/@max", L("m³"))),
             {.key = "cargo_tags", .label = L("Stores"), .type = FieldType::Tags, .path = "properties/cargo/@tags", .part = 1,
              .help = L("container, liquid, solid or condensate"),
              .choices = {{"container", L("Container")}, {"liquid", L("Liquid")}, {"solid", L("Solid")}, {"condensate", L("Condensate")}}},

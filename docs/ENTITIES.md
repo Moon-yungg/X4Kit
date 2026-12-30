@@ -114,6 +114,15 @@ one. How the game uses it: formats/docking.md.
 - 0 is allowed: the game does not count then, so there is no limit (read in its code, not tried). Empty is refused; it would mean the same.
 - A ship without one gets it with a number: the macro as above (`assets/props/surfaceelements/macros/`), a place
   `con_x4kithangar_<ship>_s` in the component, the connection in the ship's macro. Empty takes such a one out again.
+- The cargo hold goes the same way (`Field::hangar` = `cargo_hold`): the ship's macro of class `storage`, `cargo/@max` and `cargo/@tags`. In 9.00 with all
+  DLCs no ship has more than one and 16 of 230 are shared by variants (**data**). One that no other ship has is changed where it is; a shared one becomes
+  `shipstorage_<ship>_hold_macro.xml`, and the game's comes back once both fields are the game's again. The reason: a savegame writes the hold as a component
+  with the name of its macro (**data**), so a hold of its own can only reach ships built afterwards. A ship without one (drones, some Xenon and Kha'ak) shows no
+  field and gets none.
+- What the game makes of `<cargo>` (**code**, X4.exe 9.00, class `StorageModule`, 0x806xxx): `max` is read as a whole number, without it 10. "7000.5" does not
+  read and gives 10, too, so the forms of ships and of station modules take whole numbers only. `tags` are words between spaces, any number of them. There is one
+  room for all kinds: what is free is `max` less amount times volume of every ware in it (0x3f9axx, 0x354f90). `transport` of a ware must be among the tags. A
+  container with several holds must not mix one of several kinds with others ("Invalid storage type combination", 0x446bc0); with one hold that cannot happen.
 
 ## Landing pads
 

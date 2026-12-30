@@ -5223,5 +5223,9 @@
   "The microphone was not allowed. Press the button again; in Windows it is turned on under Settings, Privacy and security, Microphone, for desktop apps.": "O microfone não foi permitido. Pressione o botão de novo; no Windows ele é ativado em Configurações, Privacidade e segurança, Microfone, para aplicativos da área de trabalho.",
   "The microphone could not be started: %1": "Não foi possível iniciar o microfone: %1",
   "The name without the variant. The ship's computer says it when such a ship is chosen.": "O nome sem a variante. O computador de bordo o diz quando uma nave assim é escolhida.",
-  "A recording needs a name: the game says it in place of the name.": "Uma gravação precisa de um nome: o jogo a diz no lugar do nome."
+  "A recording needs a name: the game says it in place of the name.": "Uma gravação precisa de um nome: o jogo a diz no lugar do nome.",
+  "Cargo capacity": "Capacidade de carga",
+  "The cargo hold needs a size and at least one kind of ware.": "O porão de carga precisa de um tamanho e de pelo menos um tipo de mercadoria.",
+  "Which kinds of wares the ship can load. Ore and silicon are solid, gases are liquid, almost everything else comes in containers.": "Que tipos de mercadorias a nave pode carregar. Minério e silício são sólidos, os gases são líquidos e quase todo o resto vem em contêineres.",
+  "How much fits into the cargo hold. Each ware takes up its own volume, all kinds share the room. If other ships have the same hold, this one gets its own; ships that already fly in a savegame then keep the old one.": "Quanto cabe no porão de carga. Cada mercadoria ocupa o seu próprio volume e todos os tipos dividem o espaço. Se outras naves têm o mesmo porão, esta recebe um próprio; as naves que já voam em um jogo salvo mantêm então o antigo."
 }

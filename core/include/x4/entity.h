@@ -62,7 +62,7 @@ struct Field {
                         // 4: the movements of that component's parts, as ship_motion.h makes a document of them;
                         // 5: the macro of the ship's hangar for ships of the size `hangar` (docs/ENTITIES.md, "Hangars")
                         // 6: the ship's landing pads, as pads_of makes a document of them (docs/ENTITIES.md, "Landing pads")
-    std::string hangar; // part 5: the tag of that size, "dock_s"
+    std::string hangar; // part 5: the tag of that size, "dock_s"; "cargo_hold": the ship's hold instead of a hangar
     std::string unit;   // catalog key shown after the value ("m³", "Cr", "s")
     std::string ref;    // Ref: the kind it points to
     std::string ref_by;  // Ref: what of that kind's row the value names, when not its id ("component/@ref": the macro)
@@ -452,6 +452,7 @@ private:
     bool small_ship_has_pad(const EditedFiles* files) const;  // one X4Kit gave it
     void settle_docking(EditedFiles& files) const;  // the orders to dock take small ships as a destination while one of the project has a pad
     bool hangar_in_use(std::string_view name, std::string_view but_for_ship) const;  // by a macro the project writes
+    bool hold_shared(const EditedFiles& files, std::string_view name, std::string_view but_for_ship) const;  // by any other ship of the game or a mod
     void drop_hangar(EditedFiles& files, const Hangar& hangar, const std::string& ship, bool made = false) const;  // made: X4Kit gave it to a ship that had none
     void edit_hangar(EditedFiles& files, const Field& f, const EntityValue& value, const std::string& macro_file, const std::string& macro_name, const EntityKind& kind) const;
     bool lacks_officer(const pugi::xml_node& component, const std::string& ship_class) const;

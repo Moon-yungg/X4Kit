@@ -202,6 +202,12 @@ static Field hangar(const char* key, const char* label, const char* size) {
             .min = 0, .zero_no_limit = true, .if_there = true};
 }
 
+// The hold is a macro of its own that variants may share, so it goes the way of the hangars: docs/ENTITIES.md, "Hangars"
+static Field hold(Field f) {
+    f.part = 5, f.hangar = "cargo_hold", f.if_there = true;
+    return f;
+}
+
 void add_ship_kinds(std::vector<EntityKind>& kinds) {
     auto ship = ware_with_macro("ship", L("Ship"), L("Ships"), "Ship");
     ship.accept = [](const pugi::xml_node& w) { return ware_is(w, {"ship"}); };
@@ -232,6 +238,10 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
             stat("hull", L("Hull"), "hull/@max", L("MJ"), L("Damage the ship takes before it is destroyed.")),
             whole("people", L("Crew capacity"), "people/@capacity"),
             {.key = "capture", .label = L("Can be boarded"), .type = FieldType::Bool, .path = "properties/capture/@allow", .part = 1, .fallback = "true"},
+            // (whole numbers: the game takes 10 in place of "7000.5", docs/ENTITIES.md)
+            hold({.key = "cargo", .label = L("Cargo capacity"), .type = FieldType::Integer, .path = "properties/cargo/@max", .unit = L("m³"), .min = 0, .max = 2147483647}),
+            hold({.key = "cargo_tags", .label = L("Stores"), .type = FieldType::Tags, .path = "properties/cargo/@tags",
+                  .choices = {{"container", L("Container")}, {"liquid", L("Liquid")}, {"solid", L("Solid")}, {"condensate", L("Condensate")}}}),
             whole("missiles", L("Missile storage"), "storage/@missile"),
             whole("units", L("Drone storage"), "storage/@unit"),
             hangar("hangar_s", L("Hangar: S ships"), "dock_s"),
@@ -334,7 +344,7 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
                          {.key = "turn", .label = L("Turned by"), .path = "@turn", .unit = L("°")}}},
         }},
     };
-    ship.compare = {"maker", "purpose", "hull", "mass", "people", "price_average"};
+    ship.compare = {"maker", "purpose", "hull", "mass", "people", "cargo", "price_average"};
     kinds.push_back(ship);
 
     auto weapon = ware_with_macro("weapon", L("Weapon"), L("Weapons and turrets"), "Target");

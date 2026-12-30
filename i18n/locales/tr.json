@@ -5223,5 +5223,9 @@
   "The microphone was not allowed. Press the button again; in Windows it is turned on under Settings, Privacy and security, Microphone, for desktop apps.": "Mikrofona izin verilmedi. Düğmeye yeniden basın; Windows'ta Ayarlar, Gizlilik ve güvenlik, Mikrofon altında masaüstü uygulamaları için açılır.",
   "The microphone could not be started: %1": "Mikrofon başlatılamadı: %1",
   "The name without the variant. The ship's computer says it when such a ship is chosen.": "Varyant olmadan ad. Böyle bir gemi seçildiğinde gemi bilgisayarı bunu söyler.",
-  "A recording needs a name: the game says it in place of the name.": "Bir kaydın adı olmalı: oyun adın yerine onu söyler."
+  "A recording needs a name: the game says it in place of the name.": "Bir kaydın adı olmalı: oyun adın yerine onu söyler.",
+  "Cargo capacity": "Kargo kapasitesi",
+  "The cargo hold needs a size and at least one kind of ware.": "Kargo ambarı için bir boyut ve en az bir mal türü gerekir.",
+  "Which kinds of wares the ship can load. Ore and silicon are solid, gases are liquid, almost everything else comes in containers.": "Geminin hangi mal türlerini yükleyebileceği. Cevher ve silikon katı, gazlar sıvıdır, geri kalan neredeyse her şey konteynerlerdedir.",
+  "How much fits into the cargo hold. Each ware takes up its own volume, all kinds share the room. If other ships have the same hold, this one gets its own; ships that already fly in a savegame then keep the old one.": "Kargo ambarına ne kadar sığdığı. Her mal kendi hacmini kaplar, tüm türler yeri paylaşır. Başka gemiler de aynı ambara sahipse bu gemi kendi ambarını alır; kayıtlı bir oyunda zaten uçan gemiler o zaman eskisini korur."
 }

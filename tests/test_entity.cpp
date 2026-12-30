@@ -454,6 +454,88 @@ TEST(entity_ship_changes_its_hangar) {
     CHECK_EQ(room("ship_l"), std::string("12"));
 }
 
+// Variants share the cargo hold, too, and it has two fields: it goes back to the game's only when both are the game's again
+TEST(entity_ship_changes_its_cargo_hold) {
+    World w;
+    std::vector<x4::CatalogInput> in;
+    auto add = [&](const char* path, const std::string& text) {
+        const auto src = "src/c" + std::to_string(in.size());
+        w.put(src, text);
+        in.push_back({path, w.root / src});
+    };
+    auto ship = [](const std::string& id, const std::string& hold) {
+        return "<macros><macro name='" + id + "_macro' class='ship_m'><properties><hull max='1'/></properties><connections>" + hold + "</connections></macro></macros>";
+    };
+    const std::string hold = "<connection ref='con_storage01'><macro ref='storage_both_macro' connection='ShipConnection'/></connection>";
+    add("libraries/wares.xml", "<wares><ware id='ship_l' name='{20101,1}' transport='ship'><component ref='ship_l_macro'/></ware>"
+                               "<ware id='ship_m' name='{20101,1}' transport='ship'><component ref='ship_m_macro'/></ware>"
+                               "<ware id='ship_o' name='{20101,1}' transport='ship'><component ref='ship_o_macro'/></ware>"
+                               "<ware id='ship_n' name='{20101,1}' transport='ship'><component ref='ship_n_macro'/></ware></wares>");
+    add("assets/macros/ship_o_macro.xml", ship("ship_o", "<connection ref='con_storage01'><macro ref='storage_one_macro' connection='ShipConnection'/></connection>"));
+    add("assets/macros/storage_one_macro.xml", "<macros><macro name='storage_one_macro' class='storage'><component ref='generic_storage'/><properties>"
+                                               "<cargo max='60' tags='liquid'/><hull integrated='1'/></properties></macro></macros>");
+    add("index/macros.xml", "<index><entry name='ship_l_macro' value='assets\\macros\\ship_l_macro'/><entry name='ship_m_macro' value='assets\\macros\\ship_m_macro'/>"
+                            "<entry name='ship_o_macro' value='assets\\macros\\ship_o_macro'/><entry name='storage_one_macro' value='assets\\macros\\storage_one_macro'/>"
+                            "<entry name='ship_n_macro' value='assets\\macros\\ship_n_macro'/><entry name='storage_both_macro' value='assets\\macros\\storage_both_macro'/></index>");
+    add("assets/macros/ship_l_macro.xml", ship("ship_l", hold));
+    add("assets/macros/ship_m_macro.xml", ship("ship_m", hold));
+    add("assets/macros/ship_n_macro.xml", ship("ship_n", ""));
+    add("assets/macros/storage_both_macro.xml", "<macros><macro name='storage_both_macro' class='storage'><component ref='generic_storage'/><properties>"
+                                                "<cargo max='800' tags='container'/><hull integrated='1'/></properties></macro></macros>");
+    x4::write_catalog(w.root / "02.cat", in);
+    w.reload();
+    auto now = [&](const char* id) {
+        auto v = w.store().read(kind("ship"), id, 44)->values;
+        return v["cargo"].text + " " + v["cargo_tags"].text;
+    };
+    const auto own = w.root / "mod/assets/macros/shipstorage_ship_l_hold_macro.xml";
+
+    CHECK_EQ(now("ship_l"), std::string("800 container"));
+    CHECK_EQ(now("ship_n"), std::string(" "));
+    CHECK_THROWS(w.store().edit(kind("ship"), "ship_n", {{"cargo", val("4")}}, 44));
+    CHECK_THROWS(w.store().edit(kind("ship"), "ship_l", {{"cargo", val("-1")}}, 44));
+    CHECK_THROWS(w.store().edit(kind("ship"), "ship_l", {{"cargo", val("")}}, 44));
+
+    w.save(w.store().edit(kind("ship"), "ship_l", {{"cargo", val("5000")}, {"cargo_tags", val("container solid")}}, 44));
+    CHECK_EQ(now("ship_l"), std::string("5000 container solid"));
+    CHECK_EQ(now("ship_m"), std::string("800 container"));
+    CHECK(std::filesystem::exists(own));
+    CHECK_EQ(w.store().project_changes(44).size(), std::size_t(2));
+
+    // a copy takes the hold along as one of its own
+    w.save(w.store().duplicate(kind("ship"), "ship_l", "ship_two", "Two", 44));
+    w.save(w.store().edit(kind("ship"), "ship_two", {{"cargo", val("7")}}, 44));
+    CHECK_EQ(now("ship_two") + ", " + now("ship_l"), std::string("7 container solid, 5000 container solid"));
+    w.save(w.store().remove(kind("ship"), "ship_two"));
+    CHECK(!std::filesystem::exists(w.root / "mod/assets/macros/shipstorage_ship_two_hold_macro.xml"));
+
+    w.save(w.store().edit(kind("ship"), "ship_l", {{"cargo", val("800")}}, 44));  // the kinds of wares stay changed
+    CHECK_EQ(now("ship_l"), std::string("800 container solid"));
+    CHECK_EQ(w.store().project_changes(44).size(), std::size_t(1));
+    w.save(w.store().edit(kind("ship"), "ship_l", {{"cargo_tags", val("container")}}, 44));
+    CHECK_EQ(now("ship_l"), std::string("800 container"));
+    CHECK(w.store().project_changes(44).empty() && !std::filesystem::exists(own) && !std::filesystem::exists(w.root / "mod/index/macros.xml"));
+
+    // no other ship has this one's: it is changed where it is, which reaches the ships of a savegame, too
+    CHECK_THROWS(w.store().edit(kind("ship"), "ship_o", {{"cargo", val("70.5")}}, 44));
+    w.save(w.store().edit(kind("ship"), "ship_o", {{"cargo", val("70")}, {"cargo_tags", val("solid")}, {"hull", val("5")}}, 44));
+    CHECK_EQ(now("ship_o"), std::string("70 solid"));
+    CHECK(std::filesystem::exists(w.root / "mod/assets/macros/storage_one_macro.xml") && !std::filesystem::exists(w.root / "mod/index/macros.xml"));
+    CHECK_EQ(w.store().project_changes(44).size(), std::size_t(3));  // each told once
+    CHECK(w.store().read(kind("ship"), "ship_o", 44)->summary.modified);
+    w.save(w.store().duplicate(kind("ship"), "ship_o", "ship_two", "Two", 44));  // the copy keeps it when the original goes back
+    w.save(w.store().edit(kind("ship"), "ship_o", {{"cargo", val("60")}, {"cargo_tags", val("liquid")}, {"hull", val("1")}}, 44));
+    CHECK_EQ(now("ship_two") + ", " + now("ship_o"), std::string("70 solid, 60 liquid"));
+    CHECK(!std::filesystem::exists(w.root / "mod/assets/macros/storage_one_macro.xml"));
+    w.save(w.store().remove(kind("ship"), "ship_two"));
+    CHECK(w.store().project_changes(44).empty() && !std::filesystem::exists(w.root / "mod/index/macros.xml"));
+
+    // both at once
+    w.save(w.store().edit(kind("ship"), "ship_l", {{"cargo", val("9")}, {"cargo_tags", val("solid")}}, 44));
+    w.save(w.store().edit(kind("ship"), "ship_l", {{"cargo", val("800")}, {"cargo_tags", val("container")}}, 44));
+    CHECK(w.store().project_changes(44).empty() && !std::filesystem::exists(own));
+}
+
 // A pad is a place in the shared component and a dock area in the ship's own macro; a ship without a hangar gets one
 TEST(entity_ship_gets_landing_pads) {
     World w;

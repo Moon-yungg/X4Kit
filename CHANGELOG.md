@@ -3,6 +3,11 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.35]
+
+- **Cargo capacity of ships:** a ship's page has it under "Hull and crew", with the kinds of wares it can load. If other ships have the same hold, the changed one gets its own; ships that already fly in a savegame then keep the old one. Not tried in the running game yet.
+- **Storage modules:** their storage space takes whole numbers only. The game does not read "7000.5" and would make 10 of it.
+
 ## [0.9.34]
 
 - **Your own announcements:** the speaker beside a ship's model name, or the name of a ship or station in a game start, is for what the ship's computer says. Choose a sound file or record it with the microphone, for all languages or each its own. X4Kit makes the game's files of it. Not tried in the running game yet.
