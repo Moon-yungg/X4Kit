@@ -190,11 +190,14 @@ void add_hull(Section& s) {
                         .help = L("Off: hits on it count for the ship or station it sits on, so its own hull hardly matters."), .fallback = "true"});
 }
 
-bool id_starts(const pugi::xml_node& w, const char* prefix) {
-    return std::string_view(w.attribute("id").value()).starts_with(prefix);
-}
-
 }  // namespace
+
+bool is_equipment(const pugi::xml_node& ware, std::string_view sort) {
+    const std::string tags = " " + std::string(ware.attribute("tags").value()) + " ", one(sort);
+    const auto begins = [&](std::string_view name) { return name.starts_with(one + "_"); };
+    return begins(ware.attribute("id").value()) ||
+           (ware.child("component") && (tags.find(" " + one + " ") != tags.npos || ware.attribute("group").value() == one + "s" || begins(ware.child("component").attribute("ref").value())));
+}
 
 // another bridge on the same place of the ship: its macro names the bridge's own connection beside it, which is
 // "con_cockpit" for some and "con_cockpit_01" for others (docs/MODELS.md, "Bridges")
@@ -386,7 +389,7 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
     kinds.push_back(ship);
 
     auto weapon = ware_with_macro("weapon", L("Weapon"), L("Weapons and turrets"), "Target");
-    weapon.accept = [](const pugi::xml_node& w) { return id_starts(w, "weapon_") || id_starts(w, "turret_"); };
+    weapon.accept = [](const pugi::xml_node& w) { return is_equipment(w, "weapon") || is_equipment(w, "turret"); };
     weapon.icon_prefix = "upgrade_";  // (their macros name no icon; the menus go by the macro's name)
     const auto mine = [](Field f) {  // only the macros of mines have these
         f.part = 1, f.if_there = true;
@@ -505,7 +508,7 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
     kinds.push_back(weapon);
 
     auto shield = ware_with_macro("shield", L("Shield generator"), L("Shield generators"), "Shield");
-    shield.accept = [](const pugi::xml_node& w) { return id_starts(w, "shield_"); };
+    shield.accept = [](const pugi::xml_node& w) { return is_equipment(w, "shield"); };
     shield.sections = {
         general(equipment_fields()),
         {"stats", L("Shield"), "stats", {
@@ -521,7 +524,7 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
     kinds.push_back(shield);
 
     auto engine = ware_with_macro("engine", L("Engine"), L("Engines and thrusters"), "Engine");
-    engine.accept = [](const pugi::xml_node& w) { return id_starts(w, "engine_") || id_starts(w, "thruster_"); };
+    engine.accept = [](const pugi::xml_node& w) { return is_equipment(w, "engine") || is_equipment(w, "thruster"); };
     engine.sections = {
         general(equipment_fields()),
         {"stats", L("Thrust"), "stats", {

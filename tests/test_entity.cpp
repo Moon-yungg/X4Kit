@@ -3150,6 +3150,20 @@ TEST(report_reckons_beams_as_the_page_does) {
     CHECK_EQ(of("weapon_a", 4), 500.0);
 }
 
+TEST(entity_equipment_is_told_by_more_than_its_id) {
+    pugi::xml_document d;
+    d.load_string("<w><ware id='sg_railgun' tags='equipment weapon'><component ref='a'/></ware><ware id='sg_staff' group='turrets'><component ref='a'/></ware>"
+                  "<ware id='sg_bubble' tags='equipment'><component ref='shield_sg_macro'/></ware><ware id='sg_drive' tags='engine equipment'><component ref='a'/></ware>"
+                  "<ware id='shield_x'/><ware id='weaponcomponents' tags='container economy' group='hightech'><component ref='a'/></ware><ware id='mod_weapon' tags='weapon weaponmod'/></w>");
+    std::string got;
+    for (auto w : d.first_child()) {
+        for (auto k : {"weapon", "shield", "engine"})
+            if (x4::find_entity_kind(k)->accept(w)) got += std::string(k) + " ";
+        got += "|";
+    }
+    CHECK_EQ(got, std::string("weapon |weapon |shield |engine |shield |||"));
+}
+
 TEST(report_counts_no_more_barrels_than_muzzles) {
     World w;
     add_guns(w);

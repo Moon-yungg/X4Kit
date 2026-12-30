@@ -19,7 +19,7 @@ const words = (): Record<GunKey, { label: string; unit: string; ends: [string, s
   speed: { label: t("Speed of a shot"), unit: t("m/s"), ends: [t("slow"), t("fast")], help: t("Fast shots are easier to hit with. The range stays as it is.") },
 });
 
-const sortOf = (id: string) => (id.startsWith("turret_") ? "turret" : "weapon");
+const sortOf = (id: string) => (id.includes("turret_") ? "turret" : "weapon");
 
 export function GunCard({ id, macro, group, numbers, onChanges }: {
   id: string; macro: string;

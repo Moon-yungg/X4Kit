@@ -11,6 +11,7 @@
 #include "shell.h"
 #include "weapon_parts.h"
 #include "x4/edited.h"
+#include "x4/entity_kind.h"
 #include "x4/error.h"
 #include "x4/gamefs.h"
 #include "x4/index.h"
@@ -479,7 +480,7 @@ static std::vector<ShipChoice> other_templates(const GameFs& fs, const AssetInde
     for (auto w : wares.doc->document_element().children("ware")) {
         const std::string id = w.attribute("id").value(), name = w.child("component").attribute("ref").value();
         if (name.empty() || is_own_ware(id)) continue;
-        if (kind == OwnKind::Module ? !has_tag(w.attribute("tags").value(), "module") : !id.starts_with("weapon_") && !id.starts_with("turret_")) continue;
+        if (kind == OwnKind::Module ? !has_tag(w.attribute("tags").value(), "module") : !is_equipment(w, "weapon") && !is_equipment(w, "turret")) continue;
         const auto m = find_macro(fs, index, name);
         if (!m || !m->component || !m->component->exists) continue;
         ShipChoice c{id, name, "", w.attribute("name").value(), m->info.cls};

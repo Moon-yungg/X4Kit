@@ -3,6 +3,11 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.40]
+
+- **Weapons, turrets, shields and engines of mods:** they are listed and can be edited whatever their ware is called. Before, only those whose
+  id begins with `weapon_`, `turret_`, `shield_`, `engine_` or `thruster_` were.
+
 ## [0.9.39]
 
 - **Missions:** a mission whose faction has no station in the chosen place no longer freezes the game while it loads. It looks again every

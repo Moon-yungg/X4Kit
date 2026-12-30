@@ -169,6 +169,9 @@ struct EntityKind {
 // every kind X4Kit can edit, in navigator order (core/src/entities/*.cpp)
 const std::vector<EntityKind>& entity_kinds();
 const EntityKind* find_entity_kind(std::string_view id);
+// whether a ware is equipment of a sort: "weapon", "turret", "shield", "engine", "thruster". By its tags, its group, or the beginning
+// of its id or macro: a mod names its wares as it likes, and some of the game's lack the tag (mines) or the group (Split and Terran ones)
+bool is_equipment(const pugi::xml_node& ware, std::string_view sort);
 inline std::string row_id(const EntityKind& kind, const pugi::xml_node& row) {
     return !row ? "" : !kind.only.empty() ? kind.only : kind.id_of ? kind.id_of(row) : row.attribute(kind.id_attribute.c_str()).value();
 }

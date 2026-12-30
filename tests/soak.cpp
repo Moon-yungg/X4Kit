@@ -217,7 +217,10 @@ struct Soak {
                     if (now.values[key] == was) continue;
                     if (key == "motions") continue;  // (they go with the meshes, which a copy shares; its page says so)
                     // the model of an original belongs to all that show it
-                    const bool shared = f && f->part >= 2 && changed && !changed->added && (k.component == changed->component || (!k.shot.empty() && k.shot == changed->shot));
+                    const bool one_shot = changed && !k.shot.empty() && k.shot == changed->shot;
+                    // (a copied launcher keeps its missile, a ware of its own: docs/ENTITIES.md)
+                    const bool missile = f && f->part == 3 && one_shot && k.shot.find("/missile_") != std::string::npos;
+                    const bool shared = missile || (f && f->part >= 2 && changed && !changed->added && (k.component == changed->component || one_shot));
                     if (!shared) problem(kind.id + "." + key + ": " + step + " of one entity changes another (" + (k.added ? "a copy" : "of the game") + ")", k.id + ": " + was.substr(0, 300) + "\n    now " + now.values[key].substr(0, 300));
                 }
             k = now;

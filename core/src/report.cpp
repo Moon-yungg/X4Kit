@@ -186,7 +186,7 @@ Report balance_weapons(const EntityStore& store, int lang) {
         if (const double clip = v("shot_clip"), reload = v("shot_clip_reload"); clip > 0 && reload > 0) shots = clip / ((clip - 1) * pause + std::max(between, reload) + charge);
         const double range = missile ? v("missile_range") : v("shot_range") > 0 && (beam || v("shot_speed") <= 0) ? v("shot_range") : v("shot_speed") * life;
         auto some = [](double x) { return x > 0 ? std::optional(x) : std::nullopt; };
-        ReportRow row{.id = s.summary.id, .group = {s.summary.group_name, s.summary.id.starts_with("turret_") ? L("Turrets") : L("Weapons")}, .mine = mine(s.summary)};
+        ReportRow row{.id = s.summary.id, .group = {s.summary.group_name, (s.summary.id + " " + s.summary.macro).find("turret_") != std::string::npos ? L("Turrets") : L("Weapons")}, .mine = mine(s.summary)};
         row.cells = {link("weapon", s.summary.id, s.summary.name), figure(w.num(s, "price_average")), figure(some(damage * shots)), figure(some(damage)), figure(some(range)),
                      figure(w.num(s, "rotation")), figure(w.num(s, "hull"))};
         r.rows.push_back(std::move(row));
