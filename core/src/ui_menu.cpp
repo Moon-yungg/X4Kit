@@ -13,6 +13,7 @@
 #include "ui_files.h"
 #include "ui_menu_lua.h"
 #include "x4/catalog.h"
+#include "x4/entity.h"
 #include "x4/extension.h"
 #include "x4/icons.h"
 #include "x4/md5.h"

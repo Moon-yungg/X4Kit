@@ -8,7 +8,8 @@
 #include <string_view>
 #include <vector>
 
-#include "x4/entity.h"
+#include "x4/edited.h"
+#include "x4/gamefs.h"
 #include "x4/map.h"
 #include "x4/message.h"
 
@@ -102,5 +103,14 @@ struct VersionChange {
     bool same_field = false;    // and that very field
 };
 std::vector<VersionChange> compare_versions(const Snapshot& before, const Snapshot& after, const std::vector<ProjectChange>& mod);
+
+
+// Whether a ship can be built in the game, point by point: recipe, who sells it, a yard of the right size, price, licence, blueprint
+struct BuildCheck {
+    enum State { Yes, Look, No } state = Yes;  // Look: built, but not everywhere or not by the player
+    std::string id;                            // "recipe", "sellers", "yard", "price", "licence", "blueprint", "engine"
+    Message message;
+};
+std::vector<BuildCheck> ship_buildable(const EntityStore& store, std::string_view ship, int lang);
 
 }  // namespace x4

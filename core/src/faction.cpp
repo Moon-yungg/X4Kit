@@ -9,6 +9,7 @@
 #include <set>
 
 #include "project_text.h"
+#include "x4/entity.h"
 #include "x4/error.h"
 #include "x4/index.h"
 #include "x4/map_edit.h"
@@ -462,8 +463,149 @@ FactionEdit add_faction(const EntityStore& store, const NewFaction& what, int la
     return out;
 }
 
+const std::vector<std::string> kJobTasks{"Patrol", "TradeRoutine", "MiningRoutine", "Recon", "Plunder"};
+
+namespace {
+constexpr const char* kGroups = "libraries/shipgroups.xml";
+std::string entry_of_job(std::string_view job) { return "x4kit_" + std::string(job); }
+std::string order_of(const pugi::xml_node& job) { return (job.child("orders") ? job.child("orders") : job).child("order").attribute("order").value(); }
+}  // namespace
+
+EditedFiles add_job(const EntityStore& store, const NewJob& what, int lang) {
+    static constexpr std::string_view sizes[] = {"ship_s", "ship_m", "ship_l", "ship_xl"};
+    if (what.id.empty() || what.id.size() > 100 || !std::ranges::all_of(what.id, [](unsigned char c) { return c < 128 && (std::isalnum(c) || c == '_'); })) throw Error("bad id of a job: " + what.id.substr(0, 100));
+    if (what.name.empty()) throw Error("a job needs a name");
+    if (std::ranges::find(kJobTasks, what.task) == kJobTasks.end()) throw Error("no such task: " + what.task);
+    if (what.count < 1 || what.count > 1000) throw Error("a job has 1 to 1000 ships");
+    if (!store.document(kFactions)->document_element().find_child_by_attribute("faction", "id", what.faction.c_str())) throw Error("no such faction: " + what.faction);
+    if (!what.sector.empty()) {
+        const auto all = store.list(*find_entity_kind("sector"), lang);
+        if (std::ranges::none_of(all, [&](auto& s) { return lower(s.id) == lower(what.sector); })) throw Error("no such sector: " + what.sector);
+    }
+    std::string size = what.size, macro;
+    bool liquid = false;
+    if (!what.ship.empty()) {
+        const auto ship = store.read(*find_entity_kind("ship"), what.ship, lang);
+        if (!ship || ship->macro.empty()) throw Error("no such ship: " + what.ship);
+        macro = ship->macro;
+        const auto file = store.document(ship->macro_path);
+        const auto element = file->select_node(("//macro[@name='" + macro + "']").c_str()).node();
+        size = element.attribute("class").value();
+        if (auto c = ship->values.find("cargo_tags"); c != ship->values.end()) {
+            const auto stores = words(c->second.text);
+            liquid = std::ranges::find(stores, "liquid") != stores.end() && std::ranges::find(stores, "solid") == stores.end();
+        }
+    }
+    if (std::ranges::find(sizes, size) == std::end(sizes)) throw Error("a job's ship is of size S, M, L or XL");
+
+    EditedFiles files;
+    Documents d{store, files};
+    auto jobs = d.root(kJobs);
+    if (jobs.find_child_by_attribute("job", "id", what.id.c_str())) throw Error(what.id + " is there already");
+    // The game's own job that comes nearest: the same task, then the faction, the size. Its settings, wares and kind of ship are taken over
+    const auto ships = store.document(kShips), groups = store.document(kGroups);
+    pugi::xml_node like;
+    int best = -1;
+    for (auto j : jobs.children("job")) {
+        const auto select = j.child("ship").child("select");
+        if (order_of(j) != what.task || !select || j.child("modifiers").attribute("subordinate").as_bool() || j.attribute("disabled").as_bool()) continue;
+        const bool same_size = size == select.attribute("size").value();
+        if (macro.empty() && (!same_size || job_ships(*ships, *groups, what.faction, select.attribute("tags").value(), size).empty())) continue;
+        const bool gases = std::string_view(j.child("basket").attribute("basket").value()) == "gases";
+        const int near_by = (what.task == "MiningRoutine" && !macro.empty() && gases == liquid ? 8 : 0) + (same_size ? 4 : 0) + (names(j.child("category").attribute("faction"), what.faction) ? 2 : 0) +
+                            (j.attribute("startactive").as_bool(true) ? 1 : 0);
+        if (near_by > best) best = near_by, like = j;
+    }
+    if (!like) throw MessageError({L("This faction has no ship of this size for the task. Choose another size or a certain ship."), {}});
+
+    auto job = jobs.append_child("job");
+    put(job, "id", what.id);
+    const DocumentSource source = [&](const std::string& p, bool with) { return store.document(p, with); };
+    put(job, "name", write_project_text(files, source, store.project(), "", escape_text(what.name), lang, &store.game()));
+    put(job.append_child("modifiers"), "commandeerable", "true");
+    if (auto o = like.child("orders")) job.append_copy(o);
+    else job.append_child("orders").append_copy(like.child("order"));
+    if (what.task == "Patrol")  // (the game's differ: one zone, one sector ...)
+        if (auto range = job.child("orders").child("order").find_child_by_attribute("param", "name", "range")) put(range, "value", "class.sector");
+    if (auto basket = like.child("basket")) job.append_copy(basket);
+    auto category = job.append_child("category");
+    put(category, "faction", what.faction);
+    // (not "factionlogic" and its phases: the faction's logic would count these ships as its own and switch them)
+    std::string tags;
+    for (auto& w : words(like.child("category").attribute("tags").value()))
+        if (w != "factionlogic" && !w.starts_with("fleetphase")) tags += (tags.empty() ? "" : ", ") + w;
+    if (!tags.empty()) put(category, "tags", "[" + tags + "]");
+    put(category, "size", size);
+    auto quota = job.append_child("quota");
+    put(quota, "galaxy", std::to_string(what.count));
+    auto at = job.append_child("location");
+    if (what.sector.empty()) {
+        const auto galaxy = like.child("location");
+        put(at, "class", "galaxy");
+        put(at, "macro", in_galaxy(galaxy) && galaxy.attribute("macro") ? galaxy.attribute("macro").value() : "xu_ep2_universe_macro");
+        put(at, "faction", what.faction), put(at, "relation", "self"), put(at, "comparison", "exact");
+    } else {
+        put(at, "class", "sector"), put(at, "macro", what.sector);
+        put(quota, "sector", std::to_string(what.count));
+    }
+    put(at, "matchextension", "false");  // (else a mod's job looks for its place in the mod's own sectors only)
+
+    bool built = true;  // by the faction's shipyards: only what it has the plans of
+    auto ship = job.append_child("ship");
+    if (macro.empty()) {
+        auto select = ship.append_copy(like.child("ship").child("select"));
+        put(select, "faction", what.faction), put(select, "size", size);
+    } else {
+        // An entry of its own in ships.xml under a tag nobody else asks for: the job picks it the way all the game's jobs pick theirs. Crew and loot are those of the nearest there is
+        const auto ware = store.document(kWares)->document_element().find_child_by_attribute("ware", "id", what.ship.c_str());
+        built = static_cast<bool>(ware.find_child_by_attribute("owner", "faction", what.faction.c_str()));
+        const auto wanted = words(like.child("ship").child("select").attribute("tags").value());
+        auto list = d.root(kShips);
+        pugi::xml_node pattern;
+        int most = -1;
+        for (auto s : list.children("ship")) {
+            const auto c = s.child("category");
+            if (!c || !s.child("pilot")) continue;
+            const auto have = words(c.attribute("tags").value());
+            const bool fits = std::ranges::all_of(wanted, [&](auto& w) { return std::ranges::find(have, w) != have.end(); });
+            const int near_by = (size == c.attribute("size").value() ? 4 : 0) + (names(c.attribute("faction"), what.faction) ? 2 : 0) + (fits ? 1 : 0);
+            if (near_by > most) most = near_by, pattern = s;
+        }
+        if (!pattern) throw Error("libraries/ships.xml has no ship with a pilot");
+        const auto entry = entry_of_job(what.id);
+        auto own = list.append_copy(pattern);
+        put(own, "id", entry), put(own, "group", entry);
+        own.remove_attribute("comment");
+        own.remove_child("owner");
+        auto sort = own.child("category");
+        while (sort.first_attribute()) sort.remove_attribute(sort.first_attribute());
+        put(sort, "tags", "[" + entry + "]"), put(sort, "faction", what.faction), put(sort, "size", size);
+        auto group = d.root(kGroups).append_child("group");
+        put(group, "name", entry);
+        put(group.append_child("select"), "macro", macro);
+        auto select = ship.append_child("select");
+        put(select, "faction", what.faction), put(select, "tags", "[" + entry + "]"), put(select, "size", size);
+    }
+    if (auto loadout = like.child("ship").child("loadout")) ship.append_copy(loadout);
+    auto owner = ship.append_child("owner");
+    put(owner, "exact", what.faction), put(owner, "overridenpc", "true");
+    put(job.insert_child_before("environment", ship), "buildatshipyard", built ? "true" : "false");
+    return files;
+}
+
+void drop_job_ship(const EntityStore& store, std::string_view job, EditedFiles& files) {
+    const auto entry = entry_of_job(job);
+    if (!store.exists(kShips) || !store.exists(kGroups) || !store.document(kShips)->document_element().find_child_by_attribute("ship", "id", entry.c_str())) return;
+    Documents d{store, files};
+    for (auto j : d.root(kJobs).children("job"))
+        if (id_of(j) != job && names(j.child("ship").child("select").attribute("tags"), entry)) return;
+    if (auto s = d.root(kShips).find_child_by_attribute("ship", "id", entry.c_str())) s.parent().remove_child(s);
+    if (auto g = d.root(kGroups).find_child_by_attribute("group", "name", entry.c_str())) g.parent().remove_child(g);
+}
+
 void drop_faction(const EntityStore& store, std::string_view id, EditedFiles& files) {
     const std::string gone(id);
+    std::vector<std::string> jobs_gone;
     // (a file that does not name it is not written)
     auto each = [&](const char* path, const std::function<void(pugi::xml_node, std::vector<pugi::xml_node>&)>& find) {
         if (!store.exists(path)) return;
@@ -517,8 +659,10 @@ void drop_faction(const EntityStore& store, std::string_view id, EditedFiles& fi
     };
     each(kJobs, [&](pugi::xml_node root, auto& out) {
         by_category("job")(root, out);
+        for (auto j : out) jobs_gone.push_back(id_of(j));
         for (auto j : root.children("job")) forget_space(j);
     });
+    for (auto& j : jobs_gone) drop_job_ship(store, j, files);
     each(kGod, [&](pugi::xml_node root, auto& out) {
         for (auto list : {root.child("stations"), root.child("products"), root.child("objects")})
             for (auto n : list.children())

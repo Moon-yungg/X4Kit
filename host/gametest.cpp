@@ -6,11 +6,12 @@
 
 #include "json_text.h"
 #include "settings.h"
-#include "x4/entity.h"
+#include "x4/edited.h"
 #include "x4/files.h"
 #include "x4/gametest.h"
 #include "x4/message.h"
 #include "x4/project.h"
+#include "x4/text.h"
 
 namespace x4host {
 

@@ -108,6 +108,35 @@ function FactsWidget({ section, value, onChange }: WidgetProps) {
   );
 }
 
+// lists of plain texts, a line each
+function LinesWidget({ section, value, onChange }: WidgetProps) {
+  return (
+    <>
+      {section.fields.map((field) => {
+        const rows = value(field.key).rows ?? [];
+        const set = (next: Row[]) => onChange(field.key, { text: "", rows: next });
+        return (
+          <div key={field.key} className="form-row" data-field={field.key} title={field.help ? t(field.help) : undefined}>
+            <span className="form-label">{t(field.label)}</span>
+            <div className="form-control start-lines">
+              {rows.map((r, i) => {
+                const shown = r.text?.source || r.text?.display || r.text?.text || "";
+                return (
+                  <div key={i} className="start-line">
+                    <TextField ariaLabel={`${t(field.label)} ${i + 1}`} value={shown} onCommit={(v) => (v === shown || !v.trim() ? undefined : set(rows.map((x, k) => (k === i ? { ...x, text: textValue(v) } : x))))} />
+                    <IconButton icon={Glyph.Cancel} label={t("Remove %1", shown)} onClick={() => set(rows.filter((_, k) => k !== i))} />
+                  </div>
+                );
+              })}
+              <TextField key={`new${rows.length}`} ariaLabel={t("Add a line")} placeholder={t("Add a line")} value="" onCommit={(v) => (v.trim() ? set([...rows, { text: textValue(v.trim()) }]) : undefined)} />
+            </div>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
 // --- the place --------------------------------------------------------------------------------------------------------
 
 const position = ["x", "y", "z"];
@@ -542,6 +571,7 @@ export interface StartWidget {
 export const startWidgets: Record<string, StartWidget | undefined> = {
   startplayer: { widget: PlayerWidget },
   startfacts: { widget: FactsWidget, narrow: true, hidden: (value) => !(value("facts").rows ?? []).some(isFact) },
+  lines: { widget: LinesWidget },
   startplace: { widget: PlaceWidget, narrow: true },
   startship: { widget: ShipWidget },
   warechips: { widget: ChipsWidget },

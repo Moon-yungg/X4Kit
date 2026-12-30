@@ -5,7 +5,7 @@
 #include <functional>
 #include <unordered_set>
 
-#include "x4/entity.h"
+#include "x4/edited.h"
 #include "x4/error.h"
 #include "x4/gamefs.h"
 

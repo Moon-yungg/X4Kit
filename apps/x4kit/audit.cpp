@@ -7,6 +7,7 @@
 #include <sstream>
 
 #include "commands.h"
+#include "x4/entity.h"
 #include "x4/schema.h"
 
 namespace {

@@ -186,6 +186,43 @@ void add_terraforming(std::vector<EntityKind>& kinds) {
     project.compare = {"group", "price", "duration", "cooldown", "chance"};
     kinds.push_back(project);
 
+    // The worlds themselves stand in the game's script: per world one step sets its values and hands out its projects
+    auto world = list("terraformingworld", L("World to terraform"), L("Worlds to terraform"), "universe", "Planet", "md/terraforming.xml", "//cues[cue/actions/do_if/initialise_terraforming]/cue");
+    world.id_attribute = "name";
+    world.name = "";
+    world.no_copy = true;
+    world.accept = [](const pugi::xml_node& c) { return static_cast<bool>(c.child("actions").child("do_if").child("initialise_terraforming")); };
+    world.name_text = [](const pugi::xml_node& c, const std::function<std::string(const char*, std::string_view)>& name) {
+        const std::string_view macro = c.child("actions").child("do_if").child("find_cluster").attribute("macro").value();
+        if (!macro.starts_with("macro.")) return std::string();
+        const std::string id(macro.substr(6));
+        const auto as_written = name("cluster", id);
+        return as_written != id ? as_written : name("cluster", "C" + id.substr(1));  // (scripts write names small, the map does not)
+    };
+    const auto packet = [](const char* key, const char* label, const char* param) {
+        return Field{.key = key, .label = label, .path = std::string("actions/do_if/run_actions[@ref='SetupGeneralProjects']/param[@name='") + param + "']/@value",
+                     .within = "actions/do_if/run_actions[@ref='SetupGeneralProjects']"};
+    };
+    auto energy = packet("energy", L("Power plant"), "EnergyProject");
+    energy.type = FieldType::Ref, energy.ref = "terraforming", energy.quoted = true;
+    auto warming = packet("warming", L("Greenhouse gas warms up to"), "GlobalWarmingLimit");
+    warming.type = FieldType::Integer, warming.min = 0, warming.max = 10;
+    auto nature = packet("biosphere", L("With plants and animals"), "Biosphere");
+    nature.type = FieldType::Bool, nature.fallback = "true";
+    world.sections = {
+        {"stats", L("The world at the beginning"), "rows", {
+            {.key = "stats", .label = L("The world at the beginning"), .type = FieldType::Rows, .path = "actions/do_if/set_terraforming_stat", .along = "cluster",
+             .columns = {{.key = "stat", .label = L("Value"), .type = FieldType::Ref, .path = "@id", .ref = "terraformingstat", .quoted = true},
+                         {.key = "value", .label = L("At the beginning"), .path = "@value"}}},
+        }},
+        {"projects", L("Projects of its own"), "rows", {
+            {.key = "projects", .label = L("Projects of its own"), .type = FieldType::Rows, .path = "actions/do_if/add_terraforming_project", .along = "cluster",
+             .columns = {{.key = "project", .label = L("Project"), .type = FieldType::Ref, .path = "@id", .ref = "terraforming", .quoted = true}}},
+        }},
+        {"packet", L("Projects most worlds have"), "", {energy, warming, nature}},
+    };
+    kinds.push_back(world);
+
     auto stat = list("terraformingstat", L("Value of a world"), L("Values of worlds"), "universe", "Planet", kFile, "/terraforming/stats/stat");
     stat.icon = "@icon";
     stat.no_copy = true;

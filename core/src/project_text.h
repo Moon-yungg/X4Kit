@@ -9,7 +9,7 @@
 #include <string>
 #include <string_view>
 
-#include "x4/entity.h"
+#include "x4/edited.h"
 #include "x4/text.h"
 
 namespace x4 {

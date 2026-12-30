@@ -2,6 +2,7 @@
 
 #include <set>
 
+#include "x4/entity.h"
 #include "x4/gamelog.h"
 #include "blender.h"
 #include "entities.h"
@@ -29,6 +30,7 @@
 #include "x4/error.h"
 #include "x4/files.h"
 #include "x4/film.h"
+#include "x4/media.h"
 #include "x4/message.h"
 #include "x4/project.h"
 #include "x4/sound.h"
@@ -314,11 +316,11 @@ json Backend::game_state() {
     const auto player = x4::read_user_extension_state(options_.user_folder);
     std::set<std::filesystem::path> loaded;
     for (auto& e : fs.load_order()) loaded.insert(e.folder);
-    std::set<std::string> ids;
+    std::map<std::string, std::string> ids;  // id -> the folder of the one that counts
     // switched on and yet not loaded: why, with the name of what it needs
     auto left = [&](const x4::Extension& e) -> json {
         if (!x4::id_fits_folder(e) && !loaded.contains(e.folder)) return {{"why", "reserved"}};
-        if (!ids.insert(x4::normalize_path(e.id)).second) return {{"why", "double"}};
+        if (const auto [first, fresh] = ids.emplace(x4::normalize_path(e.id), utf8(e.folder.filename())); !fresh) return {{"why", "double"}, {"detail", first->second}};
         auto it = fs.left_out().find(e.id);
         if (it == fs.left_out().end()) return nullptr;
         auto& [why, detail] = it->second;
@@ -649,11 +651,27 @@ json Backend::handle(const std::string& method, const json& params) {
         return out;
     }
     if (method == "film.open") {
+        if (const auto video = params.value("video", std::string()); !video.empty()) {  // by its file: the page "Media"
+            const auto at = x4::film_file(*v.game, video.ends_with(".mkv") ? video.substr(0, video.size() - 4) : video);
+            if (at.empty() || !show_film) throw x4::Error("no video file for this film");
+            return {{"url", show_film(at)}};
+        }
         const auto films = entities(v, project ? project->id : std::string())->document(std::string(x4::kFilmLibrary));
         const auto film = films->document_element().find_child_by_attribute("film", "id", params.value("id", std::string()).c_str());
         const auto file = film ? x4::film_file(*v.game, film.attribute("video").value()) : std::filesystem::path();
         if (file.empty() || !show_film) throw x4::Error("no video file for this film");
         return {{"url", show_film(file)}};
+    }
+    if (method == "media.list" || method == "media.remove") {
+        if (!project) return json::array();
+        if (method == "media.remove") {
+            x4::remove_media(*v.game, *v.base, *project, params.value("path", std::string()));
+            reload(false);
+            return json::array();
+        }
+        json out = json::array();
+        for (auto& m : x4::project_media(*v.game, *v.base, *project)) out.push_back({{"kind", m.kind}, {"path", m.path}, {"size", m.size}, {"replaces", m.replaces}, {"voice", m.voice}, {"usedBy", m.used_by}});
+        return out;
     }
     if (method == "sound.file") return sound_file(*v.game, params.value("path", std::string()));
     if (method.starts_with("icon.")) return handle_icon(v.game, method, params);

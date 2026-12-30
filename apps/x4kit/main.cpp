@@ -40,6 +40,7 @@
 #include "x4/model.h"
 #include "x4/files.h"
 #include "x4/project.h"
+#include "x4/media.h"
 #include "x4/report.h"
 #include "x4/script.h"
 #include "x4/ship.h"
@@ -118,6 +119,7 @@ entities (wares, ships, factions ... as forms, docs/ENTITIES.md; --lang N names 
                                      what the game says of it aloud: a recording for a name (a ship's basename), in every spoken
                                      language or in these; without a file: takes the mod's recordings out
   entity <kind> <id> --duplicate <new id> [--name N] | --remove
+  entity ship <id> --buildable       whether it can be built in the game, and what is missing
   entity gamestart --new <id> --name <name>   a plain new one
   entity <kind> <id> --uses          what names it, scripts included; breaks: loses something when it is removed
                                      a copy of its own (ships and modules with their own macro), or take it out
@@ -201,6 +203,9 @@ map (the galaxy: clusters, sectors, gates; docs/MAP.md)
   map template <cluster | sector>    what a copy of it would take along, and which stations are one of a kind and stay
   map copy <cluster | sector> <name> <column> <row> [--like <cluster>] [--no-conditions] [--no-resources] [--stations] [--jobs]
                                      a new cluster from it, sectors with zones and highways, but without gates
+  job new <id> --name N --faction F --task T --size S [--ship <id>] [--sector <macro>] [--count 5]
+                                     ships of a faction that fly by themselves; --ship: always this one
+  media [remove <path>]              the pictures, recordings and films of the --project, and which of its files name each
   faction --templates                a new faction can be made after these
   faction new <id> --name N --prefix ABC --like <faction> --sectors <macro>,<macro> [--colour r,g,b] [--strength 0.25] [--stations <kind>@<macro>,...] [--description D]
                                      a faction of the --project's own with ships, stations in these sectors, jobs and its own logic
@@ -2452,8 +2457,12 @@ int cmd_entity(const Args& a) {
         };
         auto want = lower(a.get("find"));
         for (auto& s : store.list(*kind, lang))
-            if (want.empty() || lower(s.id).contains(want) || lower(s.name).contains(want))
-                std::cout << (s.added ? "+" : s.modified ? "*" : " ") << s.id << "\t" << s.name << "\t" << s.group_name << "\n";
+            if (want.empty() || lower(s.id).contains(want) || lower(s.name).contains(want) || lower(s.source).contains(want))
+                std::cout << (s.added ? "+" : s.modified ? "*" : " ") << s.id << "\t" << s.name << "\t" << s.group_name << (s.source.empty() ? "" : "\t" + s.source) << "\n";
+        return 0;
+    }
+    if (a.has("buildable") && kind->id == "ship") {
+        for (auto& c : x4::ship_buildable(store, a.pos[2], lang)) std::cout << (c.state == x4::BuildCheck::Yes ? "yes " : c.state == x4::BuildCheck::No ? "NO  " : "look") << " " << c.id << "\t" << c.message.str() << "\n";
         return 0;
     }
     if (whole) {
@@ -3032,6 +3041,33 @@ int cmd_faction(const Args& a) {
     return opened.write(std::move(made.files));
 }
 
+// media [remove <path>]: what the --project brings to look at and to hear
+int cmd_media(const Args& a) {
+    if (g_fs_options.extension_folders.size() != 1) throw x4::Error("this needs exactly one --project <dir>");
+    const auto project = x4::parse_extension(g_fs_options.extension_folders[0]);
+    const auto views = x4::open_views(g_fs_options);
+    if (a.pos.size() == 3 && a.pos[1] == "remove") {
+        x4::remove_media(*views.with, *views.without, project, a.pos[2]);
+        return 0;
+    }
+    if (a.pos.size() != 1) throw x4::Error("usage: media [remove <path>]");
+    for (auto& m : x4::project_media(*views.with, *views.without, project)) {
+        std::cout << m.kind << "\t" << m.path << "\t" << m.size << (m.replaces ? "\treplaces the game's" : "") << (m.voice ? "\tvoice " + std::to_string(m.voice) : "");
+        for (auto& f : m.used_by) std::cout << "\t" << f;
+        std::cout << "\n";
+    }
+    return 0;
+}
+
+// job new <id> --name N --faction F --task T [--size S | --ship <id>] [--sector <macro>] [--count N]
+int cmd_job(const Args& a) {
+    if (a.pos.size() != 3 || a.pos[1] != "new") throw x4::Error("usage: job new <id> --name N --faction F --task Patrol|TradeRoutine|MiningRoutine|Recon|Plunder --size ship_s|ship_m|ship_l|ship_xl [--ship <id>] [--sector <macro>] [--count 5]");
+    if (g_fs_options.extension_folders.size() != 1) throw x4::Error("this needs exactly one --project <dir>");
+    const ProjectStore opened;
+    return opened.write(x4::add_job(*opened.store, {a.pos[2], a.get("name"), a.get("faction"), a.get("task"), a.get("size"), a.get("ship"), a.get("sector"), static_cast<int>(number_opt(a, "count", 5))},
+                                    static_cast<int>(number_opt(a, "lang", x4::kEnglish))));
+}
+
 // whether this command line changes the --project. Here in one place: the commands write in ways of their own
 bool changes_project(const Args& a) {
     const std::string& c = a.pos[0];
@@ -3040,7 +3076,8 @@ bool changes_project(const Args& a) {
     auto one_of = [&](std::initializer_list<std::string_view> words) { return std::find(words.begin(), words.end(), what) != words.end(); };
     if (c == "entity") return n > 3 || a.has("duplicate") || a.has("remove") || a.has("new") || a.has("say");
     if (c == "pad") return n > 2 || a.has("reset");
-    if (c == "faction") return what == "new";
+    if (c == "faction" || c == "job") return what == "new";
+    if (c == "media") return what == "remove";
     if (c == "motion") return is_animation_command(a) ? one_of({"import", "remove"}) && !a.has("dry-run") : n > 2 && !a.has("check");
     if (c == "mission") return n > 2 || a.has("revert");
     if (c == "script") return !a.has("check") && !a.has("references") && !a.has("describe") && !a.has("texts") && (n > 2 || a.has("revert") || a.has("from"));
@@ -3094,6 +3131,8 @@ int main(int argc, char** argv) {
             } else if (s == "--mod" || s == "--top" || s == "--lod" || s == "--loadout" || s == "--size" || s == "--mip" ||
                        s == "--layer" || s == "--share" || s == "--import") a.opt[s.substr(2)] = value();
             else if (s == "--textures") a.opt["textures"] = value();
+            else if (s == "--task" || s == "--ship" || s == "--sector" || s == "--count" || s == "--faction") a.opt[s.substr(2)] = value();  // job new
+            else if (s == "--stations" && !a.pos.empty() && a.pos[0] == "faction") a.opt["stations"] = value();  // (map copy: a switch)
             else if (s == "--equip") a.opt["equip"] += value() + "\n";  // repeatable
             else if (s == "--say") a.opt["say"] += value() + "\n";  // repeatable
             else if (s == "--say-in") a.opt["say-in"] = value();
@@ -3175,6 +3214,8 @@ int main(int argc, char** argv) {
         if (c == "script") return cmd_script({a.pos, a.opt, {}, {}}, g_fs_options);
         if (c == "map") return cmd_map(a);
         if (c == "faction") return cmd_faction(a);
+        if (c == "job") return cmd_job(a);
+        if (c == "media") return cmd_media(a);
         if (c == "sky") return cmd_sky(a);
         if (c == "report") return cmd_report(a);
         if (c == "macro") return cmd_macro(a);

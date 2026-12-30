@@ -1,5 +1,6 @@
 #include "animations.h"
 
+#include "x4/entity.h"
 #include "x4/scene.h"
 
 #include <algorithm>

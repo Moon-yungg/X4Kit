@@ -3736,3 +3736,121 @@ TEST(entity_places_of_every_making_are_known) {
     CHECK_EQ(alias("dg_ZO_c001_s002_z001_macro"), std::string("dg_se_c001_s002_macro"));
     CHECK_EQ(alias("dg_SE_Cluster_01_s001_macro"), std::string("dg_se_cluster_01_s001_macro"));
 }
+
+TEST(entity_makes_a_job_and_takes_it_out_again) {
+    World w;
+    std::vector<x4::CatalogInput> in;
+    auto add = [&](const char* path, const char* text) {
+        const auto src = "more/" + std::to_string(in.size());
+        w.put(src, text);
+        in.push_back({path, w.root / src});
+    };
+    add("libraries/factions.xml", "<factions><faction id='argon' name='{20203,1}'/><faction id='teladi' name='{20203,1}'/></factions>");
+    add("libraries/ships.xml", "<ships><ship id='argon_fighter' group='g'><category faction='argon' tags='[fighter]' size='ship_s'/><pilot/></ship></ships>");
+    add("libraries/shipgroups.xml", "<groups><group name='g'><select macro='ship_a_macro'/></group></groups>");
+    add("libraries/jobs.xml",
+        "<jobs><job id='argon_guard' friendgroup='x'><orders><order order='Patrol'><param name='range' value='class.zone'/></order></orders><category faction='argon' tags='[factionlogic, military, fleetphase_1]' size='ship_s'/>"
+        "<quota galaxy='10'/><location class='galaxy' macro='the_galaxy' faction='argon'/><ship><select faction='argon' tags='[fighter]' size='ship_s'/><loadout><quality exact='0.7'/></loadout><owner exact='argon'/></ship></job></jobs>");
+    x4::write_catalog(w.root / "02.cat", in);
+    w.reload();
+    {
+        auto s = w.store();
+        x4::NewJob what{"my_guard", "Watch", "argon", "Patrol", "ship_s", "", "", 7};
+        auto wrong = [&](auto change) {
+            auto bad = what;
+            change(bad);
+            CHECK_THROWS(x4::add_job(s, bad, 44));
+        };
+        wrong([](auto& j) { j.id = "a b"; });
+        wrong([](auto& j) { j.id = "argon_guard"; });
+        wrong([](auto& j) { j.name = ""; });
+        wrong([](auto& j) { j.task = "Dance"; });
+        wrong([](auto& j) { j.size = "ship_xl"; });
+        wrong([](auto& j) { j.faction = "nobody"; });
+        wrong([](auto& j) { j.faction = "teladi"; });  // (has no such ship)
+        wrong([](auto& j) { j.count = 0; });
+        wrong([](auto& j) { j.sector = "nowhere"; });
+        wrong([](auto& j) { j.ship = "no_ship"; });
+        w.save(x4::add_job(s, what, 44));
+        // one certain ship: an entry under a tag only this job asks for, and it goes with the job
+        auto certain = what;
+        certain.id = "my_own", certain.size = "", certain.ship = "ship_a";
+        w.save(x4::add_job(w.store(), certain, 44));
+        auto with = w.store();
+        const auto found = x4::job_ships(*with.document("libraries/ships.xml"), *with.document("libraries/shipgroups.xml"), "argon", "[x4kit_my_own]", "ship_s");
+        CHECK(found.size() == 1 && found[0].macro == "ship_a_macro");
+        CHECK(with.document("libraries/jobs.xml")->select_node("//job[@id='my_own']/ship/select[@tags='[x4kit_my_own]']"));
+        w.save(with.remove(kind("job"), "my_own"));
+        const auto after = w.store();
+        CHECK(!after.document("libraries/ships.xml")->select_node("//ship[@id='x4kit_my_own']") && !after.document("libraries/shipgroups.xml")->select_node("//group[@name='x4kit_my_own']"));
+    }
+    auto s = w.store();
+    const auto doc = s.document("libraries/jobs.xml");
+    const auto job = doc->select_node("//job[@id='my_guard']").node();
+    auto value = [&](const char* path) { return std::string(job.select_node(path).attribute().value()); };
+    CHECK(!job.attribute("friendgroup") && value("category/@tags") == "[military]" && value("quota/@galaxy") == "7");
+    CHECK(value("location/@macro") == "the_galaxy" && value("location/@relation") == "self" && value("location/@matchextension") == "false");
+    CHECK(value("ship/select/@faction") == "argon" && value("ship/loadout/quality/@exact") == "0.7" && value("orders/order/param/@value") == "class.sector");
+    CHECK_EQ(s.read(kind("job"), "my_guard", 44)->summary.name, std::string("Watch"));
+    w.save(s.remove(kind("job"), "my_guard"));
+    CHECK(!w.store().document("libraries/jobs.xml")->select_node("//job[@id='my_guard']"));
+}
+
+TEST(entity_rows_of_one_type_leave_the_others_alone) {
+    x4::EntityKind k;
+    k.id = "probe", k.file = "libraries/probe.xml", k.rows = "/all/one";
+    k.sections = {{"s", "S", "", {{.key = "list", .label = "List", .type = x4::FieldType::Rows, .path = "known/entry[@type='basket']", .columns = {{.key = "ref", .label = "R", .path = "@ref"}}}}}};
+    World w;
+    w.put("probe", "<all><one id='a'><known><entry type='basket' ref='x'/><entry type='ware' ref='y'/></known></one></all>");
+    x4::write_catalog(w.root / "02.cat", {{"libraries/probe.xml", w.root / "probe"}});
+    w.reload();
+    auto s = w.store();
+    CHECK_EQ(s.read(k, "a", 44)->values.at("list").rows.size(), std::size_t(1));
+    x4::EntityValue v;
+    v.rows = {{{"ref", val("z")}}};
+    const auto files = s.edit(k, "a", {{"list", v}}, 44);
+    const auto known = files.at("libraries/probe.xml")->select_node("//known").node();
+    CHECK(known.select_node("entry[@type='basket'][@ref='z']") && known.select_node("entry[@type='ware'][@ref='y']") && !known.select_node("entry[@ref='x']"));
+}
+
+TEST(entity_lists_say_which_mod_brings_a_row) {
+    World w;
+    w.save(w.store().duplicate(kind("ware"), "cells", "my_cells", "Mine", 44));
+    const auto all = w.store().list(kind("ware"), 44);
+    for (auto& s : all) CHECK_EQ(s.source.empty(), s.id != "my_cells");
+    CHECK(std::ranges::any_of(all, [](auto& s) { return s.id == "my_cells" && !s.source.empty(); }));
+}
+
+TEST(entity_worlds_to_terraform_are_steps_of_a_script) {
+    World w;
+    w.put("tf", "<mdscript name='Terraforming'><cues><cue name='Start'><cues><cue name='Other'/><cue name='Terraforming_A'><actions><do_if value='not $A_Completed?'>"
+                "<find_cluster name='$A' macro='macro.cluster_01_macro'/><initialise_terraforming cluster='$A' partname=\"'planet'\"/><set_terraforming_stat cluster='$A' id=\"'temperature'\" value='6'/>"
+                "<run_actions ref='SetupGeneralProjects'><param name='Cluster' value='$A'/><param name='GlobalWarmingLimit' value='6'/></run_actions>"
+                "<add_terraforming_project cluster='$A' id=\"'zoo'\"><predecessors><predecessor id=\"'x'\"/></predecessors></add_terraforming_project></do_if></actions></cue></cues></cue></cues></mdscript>");
+    x4::write_catalog(w.root / "02.cat", {{"md/terraforming.xml", w.root / "tf"}});
+    w.reload();
+    auto s = w.store();
+    const auto all = s.list(kind("terraformingworld"), 44);
+    CHECK(all.size() == 1 && all[0].id == "Terraforming_A");
+    const auto d = s.read(kind("terraformingworld"), "Terraforming_A", 44);
+    CHECK(d->values.at("stats").rows.size() == 1 && d->values.at("warming").text == "6" && d->values.at("projects").rows[0].at("project").text == "'zoo'");
+    x4::EntityValue stats, projects;
+    stats.rows = {{{"stat", val("'temperature'")}, {"value", val("4")}}, {{"stat", val("'oxygen'")}, {"value", val("2")}}};
+    projects.rows = {d->values.at("projects").rows[0], {{"project", val("'park'")}}};
+    w.save(s.edit(kind("terraformingworld"), "Terraforming_A", {{"stats", stats}, {"projects", projects}, {"warming", val("7")}}, 44));
+    const auto after = w.store().document("md/terraforming.xml");
+    auto there = [&](const char* path) { return static_cast<bool>(after->select_node(path)); };
+    CHECK(there("//set_terraforming_stat[@id=\"'temperature'\"][@value='4'][@cluster='$A']") && there("//set_terraforming_stat[@id=\"'oxygen'\"][@value='2'][@cluster='$A']"));
+    CHECK(there("//add_terraforming_project[@id=\"'park'\"][@cluster='$A']") && there("//add_terraforming_project[@id=\"'zoo'\"]/predecessors/predecessor"));
+    CHECK(there("//run_actions/param[@name='GlobalWarmingLimit'][@value='7']") && there("//run_actions/param[@name='Cluster'][@value='$A']"));
+    CHECK_THROWS(w.store().remove(kind("terraformingworld"), "Terraforming_A"));
+    // a switch of the packet that the world does not name yet, and back again
+    auto s2 = w.store();
+    CHECK(!s2.read(kind("terraformingworld"), "Terraforming_A", 44)->values.at("biosphere").nowhere);
+    w.save(s2.edit(kind("terraformingworld"), "Terraforming_A", {{"biosphere", val("false")}}, 44));
+    const auto off = w.store().document("md/terraforming.xml");
+    CHECK(off->select_node("//run_actions[@ref='SetupGeneralProjects']/param[@name='Biosphere'][@value='false']"));
+    w.save(w.store().edit(kind("terraformingworld"), "Terraforming_A", {{"biosphere", val("")}}, 44));
+    const auto on = w.store().document("md/terraforming.xml");
+    CHECK(!on->select_node("//param[@name='Biosphere']"));
+}

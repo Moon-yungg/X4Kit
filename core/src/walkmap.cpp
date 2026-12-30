@@ -9,7 +9,7 @@
 #include <numeric>
 
 #include "x4/gamefs.h"
-#include "x4/entity.h"
+#include "x4/edited.h"
 #include "x4/message.h"
 #include "x4/model.h"
 

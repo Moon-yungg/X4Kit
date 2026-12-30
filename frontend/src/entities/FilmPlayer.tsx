@@ -6,13 +6,14 @@ import { Glyph } from "../icons";
 import { Button, Dialog, IconButton, Spinner } from "../ui";
 import { stopMusic } from "./MusicPlayer";
 
-export function Film({ id, autoPlay }: { id: string; autoPlay?: boolean }) {
+// `byFile`: `id` is the video file itself, else the film's id
+export function Film({ id, byFile, autoPlay }: { id: string; byFile?: boolean; autoPlay?: boolean }) {
   const [film, setFilm] = useState<{ id: string; url: string; error: string }>({ id: "", url: "", error: "" });
   useEffect(() => {
     let live = true;
     stopMusic();
     // (moving through the list: only the film one stays on is opened)
-    const wait = setTimeout(() => request<{ url: string }>("film.open", { id }).then(
+    const wait = setTimeout(() => request<{ url: string }>("film.open", byFile ? { video: id } : { id }).then(
       ({ url }) => live && setFilm({ id, url, error: "" }),
       () => live && setFilm({ id, url: "", error: t("There is no video file for this film.") }),
     ), autoPlay ? 0 : 200);
@@ -20,7 +21,7 @@ export function Film({ id, autoPlay }: { id: string; autoPlay?: boolean }) {
       live = false;
       clearTimeout(wait);
     };
-  }, [id]);
+  }, [id, byFile]);
   if (film.id !== id) return <div className="film-box"><Spinner /></div>;
   if (film.error) return <p className="music-note">{film.error}</p>;
   return (

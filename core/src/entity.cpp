@@ -617,6 +617,11 @@ pugi::xml_node make_child(pugi::xml_node n, const Step& s) {
     return c;
 }
 
+// whether `n` is one of the rows a path ends in: "entry", "*", "entry[@type='warebasket']" (the others of that name are left alone)
+bool is_row(const pugi::xml_node& n, const Step& s) {
+    return n.type() == pugi::node_element && (s.name == "*" || s.name == n.name()) && (s.attr.empty() || s.value == n.attribute(s.attr.c_str()).value());
+}
+
 std::vector<pugi::xml_node> repeated(const pugi::xml_node& element, std::string_view path) {
     auto steps = parse_steps(path);
     pugi::xml_node n = element;
@@ -624,7 +629,7 @@ std::vector<pugi::xml_node> repeated(const pugi::xml_node& element, std::string_
     std::vector<pugi::xml_node> out;
     if (n && !steps.empty())
         for (auto c : n.children())
-            if (c.type() == pugi::node_element && (steps.back().name == "*" || steps.back().name == c.name())) out.push_back(c);
+            if (is_row(c, steps.back())) out.push_back(c);
     return out;
 }
 
@@ -1243,6 +1248,7 @@ EntityValue EntityStore::value_of(const Field& f, const pugi::xml_node& element,
         v.present = !v.rows.empty();
         return v;
     }
+    v.nowhere = !f.within.empty() && repeated(element, f.within).empty();
     auto raw = get_path(element, f.path);
     v.present = raw.has_value();
     v.text = as_read(f, raw.value_or(""));
@@ -1291,7 +1297,38 @@ bool same_row(const EntityKind& kind, const pugi::xml_node& a, const pugi::xml_n
 
 }  // namespace
 
+std::shared_ptr<const EntityStore::Bringers> EntityStore::bringers(const EntityKind& kind) const {
+    auto element = kind.rows.substr(kind.rows.rfind('/') + 1);
+    element = element.substr(0, element.find('['));
+    const auto key = std::pair(normalize_path(kind.file), element + "@" + kind.id_attribute);
+    {
+        std::lock_guard lock(mutex_);
+        if (auto it = bringers_.find(key); it != bringers_.end()) return it->second;
+    }
+    auto out = std::make_shared<Bringers>();
+    if (const auto* vf = game_->find(key.first))
+        for (auto& p : vf->patches) {
+            const auto bytes = game_->read(p);
+            pugi::xml_document doc;
+            if (!doc.load_buffer(bytes.data(), bytes.size())) continue;
+            for (auto add : doc.document_element().children()) {
+                if (std::string_view(add.name()) != "add" && std::string_view(doc.document_element().name()) == "diff") continue;  // (<replace> writes one anew that was there)
+                const auto take = [&](const pugi::xml_node& n) {
+                    if ((element == "*" || element == n.name()) && n.attribute(kind.id_attribute.c_str())) out->emplace(n.attribute(kind.id_attribute.c_str()).value(), p.owner);
+                };
+                take(add);  // (a file that is no diff: its rows are added)
+                for (auto n : add.children()) {
+                    take(n);
+                    for (auto inner : n.children()) take(inner);
+                }
+            }
+        }
+    std::lock_guard lock(mutex_);
+    return bringers_.emplace(key, std::move(out)).first->second;
+}
+
 std::vector<EntitySummary> EntityStore::list(const EntityKind& kind, int lang) const {
+    const auto from = bringers(kind);
     auto doc = document(kind.file);
     auto base = document(kind.file, false);
     const bool project = game_ != base_;
@@ -1340,6 +1377,7 @@ std::vector<EntitySummary> EntityStore::list(const EntityKind& kind, int lang) c
                     break;
                 }
         }
+        if (auto it = from->find(id); it != from->end()) s.source = it->second;
         if (project) {
             auto it = base_rows.find(id);
             s.added = it == base_rows.end();
@@ -1703,7 +1741,7 @@ static void set_rows(pugi::xml_node element, const Field& f, const EntityValue& 
     auto key_of = [&](const pugi::xml_node& n) { return get_path(n, f.columns[0].path).value_or(""); };
     std::vector<pugi::xml_node> old;
     for (auto c : parent.children())
-        if (c.type() == pugi::node_element && (tag == "*" || tag == c.name())) old.push_back(c);
+        if (is_row(c, steps.back())) old.push_back(c);
     std::vector<char> used(old.size(), 0);
     const bool aligned = f.columns[0].type == FieldType::Tags;
     const auto places = aligned ? align_rows(f, old, v.rows) : std::vector<int>();
@@ -1752,8 +1790,13 @@ static void set_rows(pugi::xml_node element, const Field& f, const EntityValue& 
                 if (!used[i] && key_of(old[i]) == key) pick = i;
             if (pick < old.size()) used[pick] = 1, target = old[pick];
         }
+        const bool made = !target;
         if (!target) target = last ? parent.insert_child_after(tag.c_str(), last) : insert_in_order(parent, tag.c_str(), kind);
         if (!target) target = parent.append_child(tag.c_str());
+        if (made && !steps.back().attr.empty()) target.append_attribute(steps.back().attr.c_str()).set_value(steps.back().value.c_str());
+        if (made && !f.along.empty())
+            if (const auto beside = parent.find_child([&](const pugi::xml_node& n) { return n != target && n.attribute(f.along.c_str()); }))
+                target.append_attribute(f.along.c_str()).set_value(beside.attribute(f.along.c_str()).value());
         for (auto& c : f.columns) {
             auto cell = row.find(c.key);
             if (cell == row.end()) continue;
@@ -3278,6 +3321,7 @@ void EntityStore::edit_into(EditedFiles& files, const EntityKind& kind, std::str
                                            ? change.value.text : name(current, change.value));
         } else {
             check_value(*f, change.value);
+            if (!f->within.empty() && repeated(element, f->within).empty()) throw Error(std::string(id) + ": its file has no place for \"" + f->key + "\"");
             // (a copy keeps the game's "  0.10" while the form says 0.10)
             if (change.value.text.empty() || as_read(*f, get_path(element, f->path).value_or("")) != change.value.text) set_path(element, f->path, change.value.text);
         }
@@ -3635,6 +3679,7 @@ EditedFiles EntityStore::create(const EntityKind& kind, std::string_view new_id,
 
 EditedFiles EntityStore::remove(const EntityKind& kind, std::string_view id) const {
     if (!kind.only.empty()) throw Error(kind.id + " is not taken out: its values are");
+    if (kind.id == "terraformingworld") throw Error("a world to terraform is a step of the game's script that others start: only its values can be changed");
     // places and gates hang together with other files
     if (kind.id == "gate") return remove_gate(*this, id);
     if (kind.id == "cluster" || kind.id == "sector") return remove_place(*this, id);
@@ -3700,6 +3745,7 @@ EditedFiles EntityStore::remove(const EntityKind& kind, std::string_view id) con
     row.parent().remove_child(row);
     // one of the project's own takes its ships, stations and jobs along; what names one of the game's stays for its return
     if (kind.id == "faction" && !find_row(*document(kind.file, false), kind, id)) drop_faction(*this, id, files);
+    if (kind.id == "job" && !find_row(*document(kind.file, false), kind, id)) drop_job_ship(*this, id, files);
     if (has_fields_in(kind, 6)) settle_docking(files);
     return files;
 }

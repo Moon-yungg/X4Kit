@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-#include "x4/entity.h"
+#include "x4/edited.h"
 #include "x4/error.h"
 #include "x4/files.h"
 #include "x4/gamefs.h"

@@ -8,6 +8,7 @@
 
 #include "project_text.h"
 #include "x4/catalog.h"
+#include "x4/entity.h"
 #include "x4/files.h"
 #include "x4/icons.h"
 #include "x4/ui.h"

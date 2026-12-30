@@ -5,7 +5,7 @@
 
 #include <nlohmann/json.hpp>
 
-#include "x4/entity.h"
+#include "x4/edited.h"
 
 namespace x4host {
 

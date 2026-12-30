@@ -3,6 +3,18 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.37]
+
+- **Jobs of a faction:** its page lists the ships it sends out and makes new ones: name, task, ship or size, where, how many.
+- **New variant** of a ship: sturdier or faster, by the measure of the game's own variants.
+- **Can it be built?** Every ship's page checks recipe, sellers, shipyards, price, licence and blueprint.
+- **Media** (My mod): all pictures, sounds and films of your mod, what uses them, and which nothing uses.
+- **Worlds to terraform** (Universe): the values each planet begins with and the projects it offers.
+- **Weapons:** effects at the barrel and of a hit, disruption of the target, shots that burst in flight, speed after bouncing off.
+- **Game starts:** the lines on the loading screen, known history, known wares. The events of the encyclopedia's timeline can be edited, too.
+- **Search** finds things by the name of the mod they come from. When a mod is there twice, the message says which folder counts.
+- None of this is tried in the running game yet.
+
 ## [0.9.36]
 
 - **Terraforming** (Universe): all 107 projects with price, wares, drones, duration, conditions, effects and side effects, and the values of the worlds with their steps. A copy of a project is offered wherever the original is. A savegame takes a changed project only when its version is raised.

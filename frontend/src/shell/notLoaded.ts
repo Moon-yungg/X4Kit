@@ -8,7 +8,7 @@ export function leftWhy({ why, detail = "" }: NonNullable<Installed["left"]>): s
   if (why === "missing") return t("needs %1, which is not installed", detail);
   if (why === "off") return t("needs %1, which is not loaded either", detail);
   if (why === "ring") return t("its dependencies go round in a circle");
-  if (why === "double") return t("the same extension is there twice");
+  if (why === "double") return t("the same mod is there twice, the one in the folder %1 counts", detail);
   if (why === "reserved") return t("names beginning with ego_ belong to Egosoft's own extensions");
   if (why === "nested") return t("its folder lies one level too deep: move the folder %1 directly into the extensions folder", detail);
   if (why === "broken") return t("its content.xml cannot be read");

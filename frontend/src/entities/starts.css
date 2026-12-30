@@ -43,3 +43,6 @@
   .start-ship-model { flex: none; }
   .start-ship-equipment { width: auto; max-height: none; }
 }
+.start-lines { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-4); }
+.start-line { display: flex; gap: var(--space-4); }
+.start-line > :first-child { flex: 1; }

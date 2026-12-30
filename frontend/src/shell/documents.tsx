@@ -53,6 +53,7 @@ import { Button, cx, Dialog, IconButton, toast, Boundary } from "../ui";
 import { AboutPage } from "./AboutPage";
 import { CheckPage } from "./CheckPage";
 import { GameTestPage } from "./GameTestPage";
+import { MediaPage } from "./MediaPage";
 import { SettingsPage } from "./SettingsPage";
 import { StartPage } from "./StartPage";
 import { commitTyping } from "./commands";
@@ -209,6 +210,7 @@ const pages: Record<string, { glyph: number; label: string }> = {
   about: { glyph: Glyph.Info, label: "About X4Kit" },
   settings: { glyph: Glyph.Settings, label: "Settings" },
   check: { glyph: Glyph.CheckMark, label: "Mod check" },
+  media: { glyph: Glyph.Image, label: "Media" },
   gametest: { glyph: Glyph.Play, label: "Test in the game" },
   facerecorder: { glyph: Glyph.Camera, label: "Face recorder" },
   uipictures: { glyph: Glyph.Image, label: "Pictures" },
@@ -313,6 +315,7 @@ const panels: Record<string, FunctionComponent<IDockviewPanelProps<any>>> = {
   settings: () => <SettingsPage />,
   check: () => <CheckPage />,
   report: ({ params }) => <ReportPage id={params.id.slice(7)} />,
+  media: () => <MediaPage />,
   gametest: () => <GameTestPage />,
   entity: EntityPanel,
   table: ({ params }) => <CompareView kind={parseTableDoc(params.id) ?? ""} />,

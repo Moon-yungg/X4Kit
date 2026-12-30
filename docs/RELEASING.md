@@ -26,6 +26,9 @@ A build of one's own has 0: it can look, but never offers an update to itself.
 
 ## Nexus Mods
 
+`--nexus` builds in the release's folder, so only the updater's file is compiled anew; the finished packages are then searched for what
+only the updater has (`UPDATER` in `deploy.py`, the same in `build_linux.sh`), and one hit ends the script.
+
 Nexus takes no program that updates itself ("auto update" does not count as crucial, File Submission Guidelines, read 23 Dec
 2026). `python scripts/deploy.py --nexus` builds without it (`-DX4KIT_UPDATES=OFF`: `host/updater_none.cpp` in place of
 `updater.cpp`, no WinHTTP, no update section in the settings), checks that nothing of it is left, and writes

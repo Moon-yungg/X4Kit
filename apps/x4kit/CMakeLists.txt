@@ -6,3 +6,4 @@ if(TARGET x4_backend)  # the MCP server stands on the editor's requests
     target_link_libraries(x4kit-cli PRIVATE x4_backend)
 endif()
 target_compile_options(x4kit-cli PRIVATE ${X4K_WARNINGS})
+x4k_common_headers(x4kit-cli)

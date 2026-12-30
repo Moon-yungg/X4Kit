@@ -19,7 +19,7 @@
 #endif
 
 #include "x4/catalog.h"
-#include "x4/entity.h"
+#include "x4/edited.h"
 #include "x4/message.h"
 
 namespace x4 {

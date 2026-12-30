@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.26)
-project(X4Kit VERSION 0.9.36 LANGUAGES C CXX)
+project(X4Kit VERSION 0.9.37 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -27,6 +27,18 @@ else()
         message(FATAL_ERROR "this compiler is too old for X4Kit: GCC 15 or Clang 19 is needed")
     endif()
 endif()
+
+# The standard headers nearly every file reads are compiled once per target (a fifth to a third off each file). Only with MSVC: the
+# Linux build goes without, so that a file which forgets an #include is still found
+function(x4k_common_headers target)
+    if(MSVC)
+        set(headers <algorithm> <array> <charconv> <cmath> <cstdint> <filesystem> <format> <fstream> <functional> <map> <memory> <mutex>
+            <optional> <set> <span> <sstream> <string> <string_view> <unordered_map> <vector> <pugixml.hpp> ${ARGN})
+        list(TRANSFORM headers PREPEND "$<$<COMPILE_LANGUAGE:CXX>:" )
+        list(TRANSFORM headers REPLACE ">$" "$<ANGLE-R>>")
+        target_precompile_headers(${target} PRIVATE ${headers})
+    endif()
+endfunction()
 
 if(NOT WIN32)  # (newer than what the systems X4Kit runs on have)
     add_link_options(-static-libstdc++ -static-libgcc)

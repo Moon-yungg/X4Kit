@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "json_text.h"
+#include "x4/entity.h"
 #include "x4/error.h"
 #include "x4/material.h"
 #include "x4/message.h"

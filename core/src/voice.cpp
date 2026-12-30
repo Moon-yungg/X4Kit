@@ -1,4 +1,5 @@
 #include "x4/voice.h"
+#include "x4/entity.h"
 #include "x4/files.h"
 
 #include <algorithm>

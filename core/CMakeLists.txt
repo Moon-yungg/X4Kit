@@ -73,6 +73,7 @@ add_library(x4_core STATIC
     src/entities/masterdata.cpp
     src/entities/world_rules.cpp
     src/film.cpp
+    src/media.cpp
     src/sound.cpp
     src/sound_file.cpp
     src/voice.cpp
@@ -96,6 +97,7 @@ target_include_directories(x4_core SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_part
 target_include_directories(x4_core SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_party/json/single_include
     ${CMAKE_SOURCE_DIR}/third_party/stb)
 target_compile_options(x4_core PRIVATE ${X4K_WARNINGS})
+x4k_common_headers(x4_core)
 if(WIN32)
     target_link_libraries(x4_core PRIVATE advapi32 shell32 ole32)
 endif()

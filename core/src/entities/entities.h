@@ -2,7 +2,7 @@
 // the entity descriptions by area; each file adds its kinds (docs/ENTITIES.md "Adding a kind")
 #include <vector>
 
-#include "x4/entity.h"
+#include "x4/entity_kind.h"
 
 namespace x4 {
 

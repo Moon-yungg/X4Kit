@@ -308,6 +308,7 @@ export function ModNavigator() {
           <Button icon={Glyph.Archive} onClick={() => void pack().catch(fail)}>{t("Build")}</Button>
           <Button icon={Glyph.Archive} disabled={zipping} title={t("One file for Nexus, a forum or friends: unpacked into X4's extensions folder, the mod is installed.")} onClick={() => void zip().catch(fail)}>{zipping ? <Spinner /> : null}{t("As ZIP")}</Button>
           <Button icon={Glyph.CheckMark} onClick={() => openDocument("check")}>{t("Check")}</Button>
+          <Button icon={Glyph.Image} data-media title={t("Every picture, sound and film of your mod in one place.")} onClick={() => openDocument("media")}>{t("Media")}</Button>
           <Button icon={Glyph.Copy} disabled={copying} title={t("Copies the whole mod into another folder and goes on there. The one you opened stays as it is.")} onClick={() => void copy().catch(fail)}>{copying ? <Spinner /> : t("Work on a copy")}</Button>
           <IconButton icon={Glyph.Power} label={t("Close mod")} onClick={() => void guardDrafts().then((on) => on && closeProject()).catch(fail)} />
         </div>

@@ -23,7 +23,9 @@ import { EntityIcon } from "./EntityIcon";
 import { EntityPicker } from "./EntityPicker";
 import { idFrom } from "./newId";
 import { Refused } from "./fields";
+import { FactionJobs } from "./FactionJobs";
 import { JobShips } from "./JobShips";
+import { Buildable, VariantDialog } from "./ShipExtras";
 import { EntityPlace } from "./Translations";
 import { kindById, plainEntity, sameValue, useEntities, useKinds, useRemoved, type Entity, type Field, type Value } from "./model";
 import { startWidgets } from "./starts";
@@ -60,7 +62,7 @@ export function useEntity(kind: string, id: string) {
 }
 
 // the game's clusters and sectors cannot go: the whole galaxy hangs on them (core, remove_place)
-const fixedPlaces = new Set(["cluster", "sector"]);
+const fixedPlaces = new Set(["cluster", "sector", "terraformingworld"]);
 
 export const restore = (kind: string, id: string, name: string) =>
   untilReloaded(entityDoc(kind, id), () => request("entity.revert", { kind, id, lang: gameLanguage() })).then(() => void toast(t("%1 is back in the game", name), { severity: "success" }), fail);
@@ -205,7 +207,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
   const { entity: loaded, error, missing } = useEntity(kindId, id);
   const draft = useDraft(doc);
   const saving = useSaving(), working = useWorking(doc);
-  const [dialog, setDialog] = useState<"" | "duplicate" | "patch" | "remove">("");
+  const [dialog, setDialog] = useState<"" | "duplicate" | "variant" | "patch" | "remove">("");
   const [wanted, setWanted] = useState<string[]>([]);  // shown though the file does not name them
   const plan = useSectorPlan(kindId === "sector" ? id : null);  // from above
   const inside = useClusterPlan(kindId === "cluster" ? id : null);
@@ -294,6 +296,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
         <IconButton icon={Glyph.Redo} label={t("Redo")} disabled={!draft.future.length} onClick={() => redo(doc)} />
         {working && <ToolbarText><Spinner /> {t("X4Kit reads the game with the change")}</ToolbarText>}
         <ToolbarSpacer />
+        {kindId === "ship" && <Button icon={Glyph.Add} variant="quiet" data-variant disabled={dirty || working} onClick={() => setDialog("variant")}>{t("New variant")}</Button>}
         {!kind?.noCopy && <Button icon={Glyph.Duplicate} variant="quiet" disabled={dirty || working} onClick={() => setDialog("duplicate")}>{t("Duplicate")}</Button>}
         {!added && changed && <Button icon={Glyph.Reset} variant="quiet" disabled={dirty || working} onClick={() => void remove()}>{t("Reset to game")}</Button>}
         {(added || !fixedPlaces.has(kindId)) && !kind.only && (
@@ -358,7 +361,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
             if (s.widget === "mounts" || s.widget === "motions") return null;  // below the 3D model
             if (s.id === "worlds" && plan && !plan.planets.length && !value("worlds").rows?.length) return null;  // no planet to choose
             if ((s.id === "resources" || s.id === "bounds") && (plan === undefined || plan?.canPlace)) return null;  // beside the view from above
-            const fields = s.fields.filter((f) => s.widget === "shot" ? shotFieldShown(f.key, value, (k) => entity.game[k]) || f.key in draft.changes : (!f.ifThere || value(f.key).text !== "" || f.key in draft.changes) && (own || f.type === "rows" || !s.widget || ["price", "place", "colour", "factionlook", "paintpattern"].includes(s.widget) || value(f.key).text !== "" || (entity.game[f.key]?.text ?? "") !== ""));
+            const fields = s.fields.filter((f) => s.widget === "shot" ? shotFieldShown(f.key, value, (k) => entity.game[k]) || f.key in draft.changes : !value(f.key).nowhere && (!f.ifThere || value(f.key).text !== "" || f.key in draft.changes) && (own || f.type === "rows" || !s.widget || ["price", "place", "colour", "factionlook", "paintpattern"].includes(s.widget) || value(f.key).text !== "" || (entity.game[f.key]?.text ?? "") !== ""));
             if (!fields.length) return null;
             // values its file does not name are left out so that the card stays short: each can be added
             const more = s.widget === "stats" || s.widget === "shot" ? s.fields.filter((f) => !f.ifThere && !f.readonly && !fields.includes(f) && !wanted.includes(f.key) && (s.widget === "stats" || sameSort(f.key, fields.map((x) => x.key)))) : [];
@@ -377,6 +380,8 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
             );
           })}
           {kindId === "job" && <JobShips values={{ faction: value("faction"), ship_faction: value("ship_faction"), ship_tags: value("ship_tags"), ship_size: value("ship_size") }} />}
+          {kindId === "ship" && <Buildable id={id} />}
+          {kindId === "faction" && <FactionJobs faction={id} />}
           <UsedBy kind={kindId} id={id} />
         </Cards>
         </EntityPlace.Provider>
@@ -384,6 +389,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
       {dialog === "remove" && kindId === "cluster" && (
         <ClusterRemoval cluster={id} name={plainText(name)} doc={doc} onClose={() => setDialog("")} onDone={() => (discard(doc), closeDocument(doc))} />
       )}
+      {dialog === "variant" && <VariantDialog entity={entity} onClose={() => setDialog("")} />}
       {dialog === "duplicate" && <MakeDialog kind={kindId} entity={entity} onClose={() => setDialog("")} />}
       {dialog === "patch" && <PatchDialog kind={kindId} id={id} changes={draft.changes} base={draft.base} onClose={() => setDialog("")} />}
     </div>

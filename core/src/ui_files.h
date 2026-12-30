@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 
+#include "x4/entity.h"
 #include "project_text.h"
 
 namespace x4 {

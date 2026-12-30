@@ -6,7 +6,7 @@
 #include <set>
 
 #include "script_parts.h"
-#include "x4/entity.h"
+#include "x4/edited.h"
 
 namespace x4::script {
 

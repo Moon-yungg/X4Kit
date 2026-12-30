@@ -8,6 +8,10 @@
 
 namespace x4 {
 
+// marks a UI text in a description: English, the key of the translation catalogs (frontend/src/i18n.test.ts collects
+// every L("...") and checks that each language has it)
+constexpr const char* L(const char* text) { return text; }
+
 struct Message {
     std::string text;
     std::vector<std::string> args;

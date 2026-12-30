@@ -18,10 +18,11 @@
 #include <vector>
 
 #include "x4/ani.h"
-#include "x4/entity.h"
+#include "x4/edited.h"
 #include "x4/gltf.h"
 #include "x4/mesh.h"
 #include "x4/message.h"
+#include "x4/text.h"
 #include "x4/texture.h"
 #include "x4/walkmap.h"
 

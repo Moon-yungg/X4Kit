@@ -7,4 +7,4 @@ set PRESET=%1
 if "%PRESET%"=="" set PRESET=release
 cmake --preset %PRESET% || exit /b 1
 cmake --build --preset %PRESET% || exit /b 1
-ctest --preset %PRESET% || exit /b 1
+ctest --preset %PRESET% -j 8 || exit /b 1

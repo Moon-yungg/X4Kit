@@ -15,7 +15,7 @@
 #include <string_view>
 #include <vector>
 
-#include "x4/entity.h"
+#include "x4/edited.h"
 #include "x4/gamefs.h"
 #include "x4/mission.h"
 #include "x4/schema.h"

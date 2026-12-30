@@ -190,6 +190,21 @@ static void add_modifications(std::vector<EntityKind>& kinds) {
     kinds.push_back(paint);
 }
 
+// the encyclopedia's timeline
+static void add_history(std::vector<EntityKind>& kinds) {
+    auto event = list("history", L("Event in history"), L("History"), "gamestarts", "History", "libraries/timeline.xml", "/timeline/entry");
+    event.sections = {{"general", L("General"), "", {
+        {.key = "name", .label = L("Name"), .type = FieldType::Name, .path = "@name"},
+        {.key = "description", .label = L("Description"), .type = FieldType::Name, .path = "@description"},
+        {.key = "date", .label = L("Year"), .type = FieldType::Number, .path = "@date", .help = L("By this the events are sorted. 763.1 comes after 763.0, both are the year 763."), .ungrouped = true},
+        {.key = "group", .label = L("Era"), .type = FieldType::Integer, .path = "@group", .help = L("Events with the same number stand together."), .min = 0},
+        {.key = "voice", .label = L("Voice"), .type = FieldType::Ref, .path = "@voice", .ref = "voicesequence", .optional = true},
+        {.key = "video", .label = L("Film"), .type = FieldType::Ref, .path = "@video", .ref = "film", .optional = true},
+    }}};
+    event.compare = {"date", "group"};
+    kinds.push_back(event);
+}
+
 static void add_crews(std::vector<EntityKind>& kinds) {
     auto group = list("shipgroup", L("Ship selection"), L("Ship selections"), "jobs", "Ship", "libraries/shipgroups.xml", "/groups/group");
     group.id_attribute = "name";
@@ -277,6 +292,7 @@ void add_masterdata_kinds(std::vector<EntityKind>& kinds) {
     add_loot(kinds);
     add_unlocks(kinds);
     add_modifications(kinds);
+    add_history(kinds);
     add_crews(kinds);
     add_rooms(kinds);
 }

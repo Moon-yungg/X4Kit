@@ -10,11 +10,12 @@
 #include "check.h"
 #include "x4/catalog.h"
 #include "x4/character.h"
-#include "x4/entity.h"
+#include "x4/edited.h"
 #include "x4/error.h"
 #include "x4/gamefs.h"
 #include "x4/gltf.h"
 #include "x4/image.h"
+#include "x4/text.h"
 #include "x4/xac.h"
 
 namespace {

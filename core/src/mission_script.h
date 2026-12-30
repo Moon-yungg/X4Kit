@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "x4/entity.h"
 #include "x4/error.h"
 #include "x4/mission.h"
 

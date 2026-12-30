@@ -7,6 +7,7 @@
 #include "../core/src/project_text.h"
 #include "check.h"
 #include "x4/catalog.h"
+#include "x4/entity.h"
 #include "x4/error.h"
 #include "x4/project.h"
 #include "x4/ui.h"

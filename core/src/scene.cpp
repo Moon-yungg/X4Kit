@@ -21,7 +21,7 @@
 #pragma warning(pop)
 #endif
 
-#include "x4/entity.h"  // L()
+#include "x4/edited.h"  // L()
 #include "x4/error.h"
 #include "x4/message.h"
 

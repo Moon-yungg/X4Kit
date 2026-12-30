@@ -8,7 +8,7 @@
 #include <string_view>
 #include <vector>
 
-#include "x4/entity.h"
+#include "x4/edited.h"
 #include "x4/image.h"
 #include "x4/message.h"
 

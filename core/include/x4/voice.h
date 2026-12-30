@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-#include "x4/entity.h"
+#include "x4/edited.h"
 #include "x4/gamefs.h"
 #include "x4/motion.h"
 #include "x4/text.h"

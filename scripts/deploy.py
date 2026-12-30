@@ -104,7 +104,7 @@ def build(number, out, updates=True):
     script = out / "build.bat"
     script.write_text(f'@echo off\r\ncall "{VCVARS}" >nul || exit /b 1\r\ncd /d "{ROOT}"\r\n'
                       f'cmake -S . -B "{BUILD}" -G Ninja -DCMAKE_CXX_COMPILER=cl -DCMAKE_BUILD_TYPE=Release -DX4KIT_BUILD_NUMBER={number} -DX4KIT_UPDATES={"ON" if updates else "OFF"} || exit /b 1\r\n'
-                      f'cmake --build "{BUILD}" || exit /b 1\r\nctest --test-dir "{BUILD}" --output-on-failure || exit /b 1\r\n', encoding="ascii")
+                      f'cmake --build "{BUILD}" || exit /b 1\r\nctest --test-dir "{BUILD}" --output-on-failure -j 8 || exit /b 1\r\n', encoding="ascii")
     log = out / "build.log"
     checks = [subprocess.Popen(["cmd", "/c", "npm", "run", "-s", c], cwd=ROOT / "frontend", stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for c in ("typecheck", "test")] if (ROOT / "frontend/node_modules").exists() else []
     if not checks:
@@ -137,7 +137,20 @@ def linux_done(running, out, name):
     return made.rename(out / name)
 
 
-def pack(out, name=WINDOWS):
+# what only the updater has: addresses, its network library, the names of the files it moves. None may be in a package for Nexus
+UPDATER = re.compile(rb"winhttp|latest\.json|x4kit-replaced|x4kit-update|x4kit_update_feed|x4kit-releases", re.I)
+
+
+def without_updater(archive):
+    """looks into the finished package itself, whatever the build before it was; text in UTF-16, too"""
+    with zipfile.ZipFile(archive) as z:
+        for n in z.namelist():
+            data = z.read(n)
+            if n != "CHANGELOG.md" and (found := UPDATER.search(data) or UPDATER.search(data.replace(b"\0", b""))):
+                sys.exit(f"{archive.name}: {n} still holds the updater ({found[0].decode()})")
+
+
+def pack(out, name=WINDOWS, updates=True):
     where = BUILD / "bin"
     files = [where / p for p in PROGRAMS] + sorted(f for f in (where / "web").rglob("*") if f.is_file())
     for needed in PROGRAMS + ["web/index.html", "web/licenses.json", "web/locales/de.json"]:
@@ -148,7 +161,7 @@ def pack(out, name=WINDOWS):
         for f in files:
             z.write(f, f.relative_to(where).as_posix())
         said = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        if BUILD.name == "build-nexus":  # (says nothing of an updater this one does not have)
+        if not updates:  # (says nothing of an updater this one does not have)
             said = "".join(l for l in said.splitlines(True) if "looks for its own new versions" not in l and "deploy.py" not in l and "the release notes, and X4Kit" not in l)
         z.writestr("CHANGELOG.md", said)
     # nobody's own paths in what is given away: MSVC writes the source folder into __FILE__ and the .pdb's name
@@ -192,8 +205,7 @@ def publish(tag, version, files, notes):
 
 
 def nexus():
-    global BUILD
-    BUILD = ROOT / "build" / "deploy" / "build-nexus"
+    # in the release's build folder: only the updater's file differs, the rest is not compiled a second time
     version = re.search(r"project\(X4Kit VERSION ([\d.]+)", (ROOT / "CMakeLists.txt").read_text(encoding="utf-8"))[1]
     out = ROOT / "build" / "deploy" / "nexus"
     shutil.rmtree(out, ignore_errors=True)
@@ -201,12 +213,8 @@ def nexus():
     step("build and tests, without the updater")
     linux = build_linux(0, out, updates=False)
     build(0, out, updates=False)
-    for p in PROGRAMS:
-        data = (BUILD / "bin" / p).read_bytes().lower()
-        if b"winhttp" in data or b"latest.json" in data:
-            sys.exit(f"{p} still holds the updater")
     step("package")
-    pack(out, f"X4Kit {version} (Windows).zip")
+    without_updater(pack(out, f"X4Kit {version} (Windows).zip", updates=False))
     # Nexus takes archives only; the AppImage is packed already, and stays a program for unpackers that keep rights
     image = linux_done(linux, out, "X4Kit.AppImage")
     with zipfile.ZipFile(out / f"X4Kit {version} (Linux).zip", "w", zipfile.ZIP_STORED) as z:

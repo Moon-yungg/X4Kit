@@ -9,6 +9,7 @@
 #include <set>
 #include <utility>
 
+#include "x4/entity.h"
 #include "x4/error.h"
 #include "x4/icons.h"
 #include "x4/map.h"
@@ -958,6 +959,81 @@ std::vector<VersionChange> compare_versions(const Snapshot& before, const Snapsh
         }
     }
     std::stable_sort(out.begin(), out.end(), [](auto& a, auto& b) { return std::pair(a.same_field, a.mine) > std::pair(b.same_field, b.mine); });
+    return out;
+}
+
+std::vector<BuildCheck> ship_buildable(const EntityStore& store, std::string_view ship, int lang) {
+    const auto d = store.read(kind_of("ship"), ship, lang);
+    if (!d) throw Error("no such ship: " + std::string(ship));
+    const auto wares = store.document("libraries/wares.xml"), factions = store.document("libraries/factions.xml");
+    const auto row = wares->document_element().find_child_by_attribute("ware", "id", std::string(ship).c_str());
+    auto text = [&](const char* key) {
+        const auto it = d->values.find(key);
+        return it == d->values.end() ? std::string() : it->second.text;
+    };
+    std::vector<BuildCheck> out;
+    auto tell = [&](BuildCheck::State state, const char* id, Message m) { out.push_back({state, id, std::move(m)}); };
+    std::map<std::string, std::string> names;
+    for (auto& f : store.list(kind_of("faction"), lang)) names[f.id] = f.name;
+    auto listed = [&](const std::vector<std::string>& ids) {
+        std::string all;
+        for (std::size_t i = 0; i < ids.size() && i < 6; ++i) all += (i ? ", " : "") + (names.contains(ids[i]) ? names[ids[i]] : ids[i]);
+        return ids.size() > 6 ? all + " (+" + std::to_string(ids.size() - 6) + ")" : all;
+    };
+
+    std::size_t parts = 0;
+    std::string gone;
+    for (auto p : row.children("production"))
+        for (auto w : p.child("primary").children("ware")) {
+            ++parts;
+            if (!wares->document_element().find_child_by_attribute("ware", "id", w.attribute("ware").value())) gone = w.attribute("ware").value();
+        }
+    if (!gone.empty()) tell(BuildCheck::No, "recipe", {L("Its recipe needs %1, which does not exist."), {gone}});
+    else if (!parts) tell(BuildCheck::No, "recipe", {L("It has no recipe: no shipyard or station can build it."), {}});
+    else tell(BuildCheck::Yes, "recipe", {L("It has a recipe."), {}});
+
+    std::vector<std::string> sellers, yards, licensed;
+    for (auto o : row.children("owner")) sellers.push_back(o.attribute("faction").value());
+    if (sellers.empty()) tell(BuildCheck::No, "sellers", {L("No faction offers it: nobody can buy or order it."), {}});
+    else tell(BuildCheck::Yes, "sellers", {L("Offered by: %1"), {listed(sellers)}});
+
+    // S and M come from a wharf, L and XL from a shipyard
+    std::string size;
+    if (!d->macro_path.empty()) size = store.document(d->macro_path)->select_node(("//macro[@name='" + d->macro + "']").c_str()).node().attribute("class").value();
+    const bool large = size == "ship_l" || size == "ship_xl";
+    if (!sellers.empty() && store.exists("libraries/god.xml")) {
+        std::set<std::string> have;
+        const auto god = store.document("libraries/god.xml");
+        for (auto s : god->document_element().child("stations").children("station"))
+            if (std::string_view(s.child("station").child("select").attribute("tags").value()).find(large ? "shipyard" : "wharf") != std::string_view::npos) have.insert(s.attribute("owner").value());
+        for (auto& f : sellers)
+            if (have.contains(f)) yards.push_back(f);
+        if (yards.empty()) tell(BuildCheck::Look, "yard", {large ? L("None of them has a shipyard when a game starts.") : L("None of them has a wharf when a game starts."), {}});
+        else tell(BuildCheck::Yes, "yard", {large ? L("Shipyards of: %1") : L("Wharfs of: %1"), {listed(yards)}});
+    }
+
+    if (number(text("price_average")).value_or(0) > 0) tell(BuildCheck::Yes, "price", {L("It has a price."), {}});
+    else tell(BuildCheck::Look, "price", {L("It has no price."), {}});
+
+    if (const std::string licence = text("licence"); !licence.empty() && !sellers.empty()) {
+        for (auto& f : sellers) {
+            const auto all = factions->document_element().find_child_by_attribute("faction", "id", f.c_str()).child("licences");
+            if (all.find_child_by_attribute("licence", "type", licence.c_str())) licensed.push_back(f);
+        }
+        if (licensed.empty()) tell(BuildCheck::Look, "licence", {L("The player needs a licence that none of them gives."), {}});
+        else tell(BuildCheck::Yes, "licence", {L("The licence comes from: %1"), {listed(licensed)}});
+    }
+
+    const std::string tags = " " + text("tags") + " ";
+    auto tagged = [&](const char* t) { return tags.find(" " + std::string(t) + " ") != tags.npos; };
+    if (tagged("noplayerbuild")) tell(BuildCheck::Look, "blueprint", {L("The player cannot have it built."), {}});
+    else if (tagged("noblueprint") || tagged("noplayerblueprint")) tell(BuildCheck::Look, "blueprint", {L("Players cannot get a blueprint of it."), {}});
+    else tell(BuildCheck::Yes, "blueprint", {L("Players can get its blueprint."), {}});
+
+    if (const auto mounts = d->values.find("mounts"); mounts != d->values.end()) {
+        const bool engine = std::ranges::any_of(mounts->second.rows, [](auto& r) { const auto t = r.find("tags"); return t != r.end() && t->second.text.find("engine") != std::string::npos; });
+        if (!engine) tell(BuildCheck::Look, "engine", {L("It has no place for an engine."), {}});
+    }
     return out;
 }
 

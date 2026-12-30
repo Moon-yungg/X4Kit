@@ -3,14 +3,17 @@
 #include <cmath>
 #include <set>
 
+#include "json_text.h"
 #include "map.h"
 #include "models.h"
 #include "x4/base64.h"
+#include "x4/entity.h"
 #include "x4/voice.h"
 #include "x4/faction.h"
 #include "x4/error.h"
 #include "x4/map_edit.h"
 #include "x4/model.h"
+#include "x4/report.h"
 #include "x4/station.h"
 #include "x4/xml.h"
 #include "x4/xml_diff.h"
@@ -96,6 +99,7 @@ json kind_json(const x4::EntityKind& k, int game, const x4::EntityStore& store, 
 json value_json(const x4::EntityValue& v) {
     json j = {{"present", v.present}, {"text", v.text}};
     if (!v.display.empty()) j["display"] = v.display;
+    if (v.nowhere) j["nowhere"] = true;
     if (!v.source.empty()) j["source"] = v.source;
     if (!v.rows.empty()) {
         j["rows"] = json::array();
@@ -160,6 +164,7 @@ json summary_json(const x4::EntitySummary& s) {
     if (s.added) j["added"] = true;
     if (!s.macro.empty()) j["macro"] = s.macro;
     if (!s.kind.empty()) j["kind"] = s.kind;
+    if (!s.source.empty()) j["source"] = s.source;
     return j;
 }
 
@@ -225,6 +230,16 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
         }
         const auto made = x4::add_faction(store, what, lang);
         return {{"files", write(made.files)}, {"ships", made.ships}, {"stations", made.stations}, {"factories", made.factories}, {"jobs", made.jobs}};
+    }
+    if (method == "entity.addJob") {
+        x4::NewJob what{params.value("newId", std::string()), params.value("name", std::string()), params.value("faction", std::string()), params.value("task", std::string()),
+                        params.value("size", std::string()), params.value("ship", std::string()), params.value("sector", std::string()), params.value("count", 5)};
+        return write(x4::add_job(store, what, lang));
+    }
+    if (method == "entity.buildable") {
+        json out = json::array();
+        for (auto& c : x4::ship_buildable(store, params.value("id", std::string()), lang)) out.push_back({{"id", c.id}, {"state", c.state == x4::BuildCheck::Yes ? "yes" : c.state == x4::BuildCheck::No ? "no" : "look"}, {"message", message_json(c.message)}});
+        return out;
     }
     if (method == "entity.kinds") {
         json out = json::array();

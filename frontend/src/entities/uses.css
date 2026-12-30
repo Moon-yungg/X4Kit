@@ -26,3 +26,4 @@
 .danger-box .ui-glyph { color: var(--danger); font-size: calc(var(--font-14) * 2); line-height: 1; }
 .danger-title { font-size: var(--font-20); }
 .danger-box p { margin: var(--space-4) 0 0; }
+.faction-jobs .use-row { grid-template-columns: minmax(0, 1fr) minmax(160px, 320px); }

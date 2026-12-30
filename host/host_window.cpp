@@ -14,7 +14,7 @@
 #include "json_text.h"
 #include "settings.h"
 #include "x4/catalog.h"
-#include "x4/entity.h"
+#include "x4/edited.h"
 
 using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;

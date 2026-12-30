@@ -279,3 +279,8 @@
 .faction-station { flex: 0 0 170px; }
 .faction-home > .ui-select { flex: 1 1 0; width: auto; min-width: 0; }
 .faction-home > .ui-icon-button { margin-left: auto; }
+.build-checks { display: flex; flex-direction: column; gap: var(--space-4); margin: var(--space-8) 0 0; padding: 0; list-style: none; }
+.build-checks li { display: flex; align-items: baseline; gap: var(--space-8); }
+.build-yes { color: var(--ok); }
+.build-look { color: var(--warn); }
+.build-no { color: var(--error); }

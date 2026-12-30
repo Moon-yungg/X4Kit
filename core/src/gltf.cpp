@@ -12,7 +12,7 @@
 
 #include <nlohmann/json.hpp>
 
-#include "x4/entity.h"  // L()
+#include "x4/edited.h"  // L()
 #include "x4/base64.h"
 #include "x4/error.h"
 

@@ -67,6 +67,18 @@ void add_lookup_kinds(std::vector<EntityKind>& kinds) {
 
     kinds.push_back(lookup("film", L("Film"), L("Films"), "Play", kFilmLibrary.data(), "/films/film"));
 
+    // What a hit does to a ship for a while (no boost, no weapons), and the pictures of a shot: at the barrel, where it hits
+    auto influence = lookup("influence", L("Disruption"), L("Disruptions"), "Power", "libraries/influenceconfigurations.xml", "/influencelistconfigurations/influencelist");
+    kinds.push_back(influence);
+    auto effect = lookup("shoteffect", L("Effect"), L("Effects"), "Play", "libraries/effects.xml", "/effects/effect");
+    effect.id_attribute = "name";
+    effect.name = "";
+    effect.accept = [](const pugi::xml_node& e) {
+        const std::string_view name = e.attribute("name").value();
+        return name.starts_with("impact_") || name.starts_with("muzzle_") || name.starts_with("explosion_") || name.starts_with("beam_");
+    };
+    kinds.push_back(effect);
+
     auto voice = lookup("voicesequence", L("Voice"), L("Voices"), "Chat", "libraries/voicesequences.xml", "/voicesequences/voicesequence");
     voice.name = "";
     voice.name_text = [](const pugi::xml_node& s, const auto&) {  // what is said first

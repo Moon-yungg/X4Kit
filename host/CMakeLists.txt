@@ -57,6 +57,7 @@ add_library(x4_backend STATIC
 target_include_directories(x4_backend PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(x4_backend SYSTEM PUBLIC ${CMAKE_SOURCE_DIR}/third_party/json/single_include)
 target_compile_options(x4_backend PRIVATE ${X4K_WARNINGS})
+x4k_common_headers(x4_backend <nlohmann/json.hpp>)
 target_compile_definitions(x4_backend PRIVATE X4KIT_VERSION="${PROJECT_VERSION}")
 target_link_libraries(x4_backend PUBLIC x4_core)
 if(WIN32)
@@ -67,7 +68,7 @@ if(WIN32)
 endif()
 # the running number of a release, given by scripts/deploy.py; 0: a build of one's own, which never updates itself
 set(X4KIT_BUILD_NUMBER 0 CACHE STRING "number of the release (docs/RELEASING.md)")
-set_source_files_properties(updater.cpp PROPERTIES COMPILE_DEFINITIONS X4KIT_BUILD_NUMBER=${X4KIT_BUILD_NUMBER})
+set_source_files_properties(updater.cpp PROPERTIES COMPILE_DEFINITIONS X4KIT_BUILD_NUMBER=${X4KIT_BUILD_NUMBER} SKIP_PRECOMPILE_HEADERS ON)
 
 if(WIN32)
 # rc.exe is called directly: CMake's dependency scanner around it (cmcldeps) is not in every CMake; the icon is named instead

@@ -9,7 +9,7 @@
 #include <nlohmann/json.hpp>
 
 #include "x4/character.h"
-#include "x4/entity.h"
+#include "x4/edited.h"
 #include "x4/extension.h"
 
 namespace x4host {

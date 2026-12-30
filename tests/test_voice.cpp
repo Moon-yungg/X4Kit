@@ -4,8 +4,10 @@
 
 #include "check.h"
 #include "x4/catalog.h"
+#include "x4/entity.h"
 #include "x4/error.h"
 #include "x4/film.h"
+#include "x4/media.h"
 #include "x4/sound.h"
 #include "x4/sound_file.h"
 #include "x4/voice.h"
@@ -196,4 +198,41 @@ TEST(films_and_voices_of_the_menu) {
     CHECK_EQ(t[0].path, std::string("voice-l049/7/normal/1.ogg"));
     CHECK_EQ(t[1].path, std::string("voice-l044/8/normal/2.ogg"));  // not spoken in that language: English
     CHECK(t[2].path.empty() && t[2].title == "{7,99}");
+}
+
+TEST(media_of_a_mod_and_what_names_them) {
+    const auto dir = scratch("x4kit-test-media");
+    const auto put = [&](const std::string& rel, const char* text) {
+        std::filesystem::create_directories((dir / rel).parent_path());
+        std::ofstream(dir / rel, std::ios::binary) << text;
+    };
+    put("game/version.dat", "900");
+    put("source/a", "x");
+    put("source/icons", "<icons/>");
+    x4::write_catalog(dir / "game/01.cat", {{"assets/textures/ui/old.gz", dir / "source/a"}, {"libraries/icons.xml", dir / "source/icons"}});
+    put("mod/content.xml", "<content id='my_mod' name='M' version='100'/>");
+    put("mod/libraries/icons.xml", "<diff><add sel='/icons'><icon name='a' texture='Extensions\\my_mod\\assets\\textures\\ui\\Mine.tga'/></add></diff>");
+    put("mod/assets/textures/ui/mine.gz", "abc");
+    put("mod/assets/textures/ui/idle.gz", "x");
+    put("mod/assets/textures/ui/note.txt", "x");
+    put("mod/voice-l049/7/normal/1.ogg", "x");
+    put("mod/videos/one.mkv", "x");
+    x4::GameFsOptions o;
+    o.game = dir / "game", o.extension_folders = {dir / "mod"};
+    const auto project = x4::parse_extension(dir / "mod");
+    auto views = x4::open_views(o);
+    const auto all = x4::project_media(*views.with, *views.without, project);
+    CHECK_EQ(all.size(), std::size_t(4));
+    auto one = [&](std::string_view end) {
+        for (auto& m : all)
+            if (m.path.ends_with(end)) return m;
+        return x4::MediaFile{};
+    };
+    CHECK(one("mine.gz").used_by == std::vector<std::string>{"libraries/icons.xml"} && one("mine.gz").kind == "picture" && one("mine.gz").size == 3);
+    CHECK(one("idle.gz").used_by.empty() && one("1.ogg").voice == 49 && one("1.ogg").kind == "sound" && one("one.mkv").kind == "film");
+    CHECK_THROWS(x4::remove_media(*views.with, *views.without, project, "libraries/icons.xml"));
+    CHECK_THROWS(x4::remove_media(*views.with, *views.without, project, "../mod/content.xml"));
+    CHECK_THROWS(x4::remove_media(*views.with, *views.without, project, "assets/textures/ui/old.gz"));
+    x4::remove_media(*views.with, *views.without, project, one("idle.gz").path);
+    CHECK(!std::filesystem::exists(dir / "mod/assets/textures/ui/idle.gz") && std::filesystem::exists(dir / "mod/assets/textures/ui/mine.gz"));
 }

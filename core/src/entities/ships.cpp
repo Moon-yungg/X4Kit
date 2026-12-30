@@ -4,6 +4,7 @@
 
 #include "../shell.h"
 #include "entities.h"
+#include "x4/entity.h"
 #include "x4/error.h"
 
 namespace x4 {
@@ -110,6 +111,10 @@ Field whole_shot(const char* key, const char* label, const char* path, const cha
 
 Field shot_yes(const char* key, const char* label, const char* path, const char* help = "") {
     return {.key = key, .label = label, .type = FieldType::Bool, .path = std::string("properties/") + path, .part = 3, .help = help, .fallback = "false"};
+}
+
+Field shot_look(const char* key, const char* label, const char* path) {
+    return {.key = key, .label = label, .type = FieldType::Ref, .path = path, .part = 3, .ref = "shoteffect", .help = L("Only how it looks; the damage stays the same."), .optional = true};
 }
 
 // how far a gun goes to each side of straight ahead, and up and down: in the component, so for every weapon with that model
@@ -447,6 +452,17 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
             shot("shot_stick", L("Sticks to the target for"), "bullet/@sticktime", L("s")),
             or_else(shot("shot_recoil", L("Recoil"), "bullet/@recoil", "", L("Pushes the ship that fires backwards.")), "0"),
             shot("shot_heat_initial", L("Heat of the first shot"), "heat/@initial"),
+            {.key = "shot_restitution", .label = L("Speed after bouncing off"), .type = FieldType::Number, .path = "properties/bullet/@restitution", .part = 3,
+             .help = L("How much of its speed a shot keeps when it bounces off."), .min = 0, .max = 1, .percent = true, .bar = true},
+            {.key = "shot_influence", .label = L("Disrupts the target"), .type = FieldType::Ref, .path = "properties/bullet/@influencelist", .part = 3, .ref = "influence",
+             .help = L("What the hit ship cannot do for a while: boost, travel, shoot, steer."), .optional = true},
+            shot_yes("shot_burst", L("Bursts by itself"), "bullet/@selfdestruct", L("The shot bursts in flight, with its area damage.")),
+            shot_yes("shot_burst_planned", L("Bursts near its target"), "bullet/@plannedselfdestruct", L("The burst is timed for the distance of the target, as flak does.")),
+            shot("shot_burst_min", L("Bursts no earlier than"), "bullet/@selfdestructmintime", L("s"), L("After the shot.")),
+            shot("shot_burst_spread", L("Burst varies by"), "bullet/@selfdestructtimediff", L("s"), L("The time of the burst strays by up to this much.")),
+            shot_look("shot_muzzle", L("Effect at the barrel"), "properties/effects/launch/@ref"),
+            shot_look("shot_impact", L("Effect of a hit"), "properties/effects/impact/@ref"),
+            shot_look("shot_impact_big", L("Effect of a hit on large ships"), "properties/effects/bigobjectimpact/@ref"),
             shot("missile_hp", L("Missile hull"), "hull/@max", L("MJ")),
             shot("lock_time", L("Locks on in"), "lock/@time", L("s")),
             or_else(shot("lock_range", L("Locks on up to"), "lock/@range", L("m")), "5000"),

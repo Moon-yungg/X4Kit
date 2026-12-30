@@ -10,6 +10,7 @@
 
 #include "mission_script.h"
 #include "project_text.h"
+#include "x4/entity.h"
 #include "x4/error.h"
 
 namespace x4 {

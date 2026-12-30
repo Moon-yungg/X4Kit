@@ -26,7 +26,7 @@ fi
 out=build/linux bin=build/linux/bin
 cmake -S . -B $out -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build $out
-ctest --test-dir $out --output-on-failure -j 2
+ctest --test-dir $out --output-on-failure -j 8
 (cd linux && node --test)
 $pack || exit 0
 
@@ -48,6 +48,10 @@ cp -r $bin/web "$dir"/bin/
 cp linux/{main,preload,frames,icons,graphics,again,updates}.cjs linux/package.json linux/icon.png "$dir"/resources/app/
 $updates || cp linux/updates_none.cjs "$dir"/resources/app/updates.cjs
 printf '{"version":"%s","build":%s,"updates":%s}\n' "$version" "$number" "$updates" > "$dir"/resources/app/version.json
+# (what a package without updates must not hold, as in scripts/deploy.py; Electron's own files are not X4Kit's)
+if ! $updates && grep -rlaiE 'latest\.json|x4kit-replaced|x4kit-update|x4kit_update_feed|x4kit-releases' "$dir"/bin "$dir"/resources; then
+  echo "this package still holds the updater" >&2; exit 1
+fi
 cp linux/AppRun "$dir"/AppRun
 cp linux/x4kit.desktop "$dir"/x4kit.desktop
 cp linux/icon.png "$dir"/x4kit.png

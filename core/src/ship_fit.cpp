@@ -10,7 +10,7 @@
 #include "pad.h"
 #include "shell.h"
 #include "weapon_parts.h"
-#include "x4/entity.h"
+#include "x4/edited.h"
 #include "x4/error.h"
 #include "x4/gamefs.h"
 #include "x4/index.h"

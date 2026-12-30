@@ -29,11 +29,15 @@ add_executable(x4kit-tests
 )
 target_link_libraries(x4kit-tests PRIVATE x4_core)
 target_compile_options(x4kit-tests PRIVATE ${X4K_WARNINGS})
+x4k_common_headers(x4kit-tests)
 if(TARGET x4_backend)
     target_sources(x4kit-tests PRIVATE test_mcp.cpp test_update.cpp)  # (on Linux without the part that replaces files)
     target_link_libraries(x4kit-tests PRIVATE x4_backend)
 endif()
-add_test(NAME unit COMMAND x4kit-tests)
+# side by side: together these run every test once (test_main.cpp)
+foreach(part RANGE 1 8)
+    add_test(NAME unit-${part} COMMAND x4kit-tests --part ${part}/8)
+endforeach()
 
 # mutation fuzzing of every parser that reads game or mod files (tests/fuzz.cpp); ctest runs a short synthetic smoke
 add_executable(x4kit-fuzz fuzz.cpp)

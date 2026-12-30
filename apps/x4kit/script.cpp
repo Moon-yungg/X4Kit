@@ -11,7 +11,7 @@
 #include <thread>
 
 #include "commands.h"
-#include "x4/entity.h"
+#include "x4/edited.h"
 #include "x4/error.h"
 #include "x4/extension.h"
 #include "x4/index.h"

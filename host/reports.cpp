@@ -6,6 +6,7 @@
 #include <set>
 
 #include "settings.h"
+#include "x4/entity.h"
 #include "x4/error.h"
 #include "x4/files.h"
 #include "x4/map_edit.h"

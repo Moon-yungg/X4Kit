@@ -1,4 +1,5 @@
 #include "x4/summary.h"
+#include "x4/entity.h"
 #include "x4/ui.h"
 
 #include <algorithm>

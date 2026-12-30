@@ -9,6 +9,7 @@
 #include "ui_files.h"
 #include "ui_panel_lua.h"
 #include "x4/catalog.h"
+#include "x4/entity.h"
 #include "x4/icons.h"
 #include "x4/ui.h"
 

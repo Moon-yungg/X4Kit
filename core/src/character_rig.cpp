@@ -13,7 +13,7 @@
 #include <meshoptimizer.h>
 
 #include "x4/character.h"
-#include "x4/entity.h"  // L()
+#include "x4/edited.h"  // L()
 #include "x4/error.h"
 
 namespace x4 {

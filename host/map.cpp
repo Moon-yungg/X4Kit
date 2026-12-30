@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cctype>
 
+#include "x4/entity.h"
 #include "x4/error.h"
 #include "x4/map.h"
 #include "x4/map_edit.h"

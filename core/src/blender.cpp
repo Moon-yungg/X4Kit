@@ -6,7 +6,7 @@
 #include <regex>
 
 #include "x4/catalog.h"
-#include "x4/entity.h"
+#include "x4/edited.h"
 #include "x4/files.h"
 #include "x4/gamefs.h"
 #include "x4/message.h"

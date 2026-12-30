@@ -13,6 +13,7 @@
 
 #include "commands.h"
 #include "x4/character.h"
+#include "x4/entity.h"
 #include "x4/error.h"
 #include "x4/extension.h"
 #include "x4/xac.h"

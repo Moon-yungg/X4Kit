@@ -20,8 +20,9 @@ import { columnsOf } from "./columns";
 import { entityDoc, isDirty, kMap, kResearchTree, tableDoc, useDraftVersion } from "./drafts";
 import { NewEntityDialog, newLabel, restore } from "./EntityDocument";
 import { NewFactionDialog } from "./NewFaction";
+import { NewJobDialog } from "./FactionJobs";
 import { EntityIcon } from "./EntityIcon";
-import { inSteps, kindGlyph, useEntities, useKinds, useRemoved, type Summary } from "./model";
+import { modName, modOf, inSteps, kindGlyph, useEntities, useKinds, useRemoved, type Summary } from "./model";
 import { useGalaxyMembers } from "../map/galaxyChoice";
 import { folded } from "../folded";
 
@@ -63,7 +64,7 @@ export function EntityNavigator({ area }: { area: string }) {
   }, [rows]);
   const lines = useMemo(() => {
     const words = folded(query).split(/\s+/).filter(Boolean);
-    const hits = (rows ?? []).filter((r) => (!onlyMine || r.modified || r.added) && words.every((w) => folded(`${r.name} ${r.id}`).includes(w)));
+    const hits = (rows ?? []).filter((r) => (!onlyMine || r.modified || r.added) && words.every((w) => folded(`${r.name} ${r.id} ${modOf(r)}`).includes(w)));
     if (!kind || !inSteps(kind.id)) hits.sort((a, b) => a.name.localeCompare(b.name));
     const groups = new Map<string, Summary[]>();
     for (const r of hits) {
@@ -162,7 +163,8 @@ export function EntityNavigator({ area }: { area: string }) {
       {kind.id === "stationplan" && <div className="ship-new"><Button icon={Glyph.Import} data-import-plan onClick={() => setImporting(true)}>{t("Import from the game")}</Button></div>}
       {importing && <ImportPlan onClose={() => setImporting(false)} />}
       {kind.id === "faction" && <div className="ship-new"><Button icon={Glyph.Add} variant="primary" data-new-faction onClick={() => setMaking(true)}>{t("New faction")}</Button></div>}
-      {making && (kind.id === "faction" ? <NewFactionDialog onClose={() => setMaking(false)} /> : <NewEntityDialog kind={kind.id} onClose={() => setMaking(false)} />)}
+      {kind.id === "job" && <div className="ship-new"><Button icon={Glyph.Add} variant="primary" data-new-job onClick={() => setMaking(true)}>{t("New job")}</Button></div>}
+      {making && (kind.id === "job" ? <NewJobDialog onClose={() => setMaking(false)} /> : kind.id === "faction" ? <NewFactionDialog onClose={() => setMaking(false)} /> : <NewEntityDialog kind={kind.id} onClose={() => setMaking(false)} />)}
       <div className="nav-search">
         <SearchField value={query} onChange={setQuery} placeholder={t("Search %1", t(kind.plural))} list={box} />
         <button type="button" className={cx("nav-mine", onlyMine && "nav-mine-on")} aria-pressed={onlyMine} title={t("Only what your mod changes")} onClick={() => setOnlyMine(!onlyMine)}>
@@ -211,7 +213,7 @@ export function EntityNavigator({ area }: { area: string }) {
                   );
                 const doc = entityDoc(kind.id, l.row.id);
                 return (
-                  <div key={(l.gone ? "x:" : "") + l.row.id} role="option" aria-selected={v.index === at} data-entity={l.row.id} title={l.row.id} style={style}
+                  <div key={(l.gone ? "x:" : "") + l.row.id} role="option" aria-selected={v.index === at} data-entity={l.row.id} title={[l.row.id, modName(l.row)].filter(Boolean).join(" \u00B7 ")} style={style}
                     className={cx("nav-row", v.index === at && "nav-row-active", l.row.modified && "nav-row-changed", l.row.added && "nav-row-added", l.gone && "nav-row-gone")}
                     onClick={() => show(v.index, true)} onDoubleClick={() => show(v.index, false)}>
                     <EntityIcon kind={kind.id} icon={l.row.icon} />

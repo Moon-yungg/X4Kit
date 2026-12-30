@@ -7,7 +7,7 @@
 #include <nlohmann/json.hpp>
 
 #include "entities.h"
-#include "x4/entity.h"
+#include "x4/edited.h"
 #include "x4/index.h"
 #include "x4/script.h"
 

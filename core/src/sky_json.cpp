@@ -8,8 +8,10 @@
 #include <nlohmann/json.hpp>
 
 #include "sky_places.h"
+#include "x4/entity.h"
 #include "x4/error.h"
 #include "x4/files.h"
+#include "x4/gamefs.h"
 #include "x4/message.h"
 #include "x4/scene.h"
 

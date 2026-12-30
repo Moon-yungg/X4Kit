@@ -12,7 +12,7 @@
 #include <string_view>
 #include <vector>
 
-#include "x4/entity.h"
+#include "x4/edited.h"
 #include "x4/gltf.h"
 #include "x4/mesh.h"
 

@@ -6,7 +6,7 @@
 #include <set>
 
 #include "shell.h"
-#include "x4/entity.h"
+#include "x4/edited.h"
 #include "x4/error.h"
 
 namespace x4 {

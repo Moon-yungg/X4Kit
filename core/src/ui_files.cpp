@@ -7,6 +7,7 @@
 #include <fstream>
 
 #include "x4/catalog.h"
+#include "x4/entity.h"
 #include "x4/error.h"
 #include "x4/md5.h"
 #include "x4/message.h"

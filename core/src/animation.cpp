@@ -1,6 +1,7 @@
 // The game's animations by use, and one's own in a mod (x4/animation.h). An own file stands under the mod's folder and the
 // components' <animation ref> points there, as Egosoft's DLCs do it: nothing of the game's is overwritten. docs/ANIMATIONS.md
 #include "x4/animation.h"
+#include "x4/entity.h"
 #include "x4/files.h"
 
 #include <algorithm>

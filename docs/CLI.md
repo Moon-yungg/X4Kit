@@ -65,7 +65,10 @@ Wares, ships, factions ... as forms ([ENTITIES.md](ENTITIES.md)). `--lang N` nam
 | `entity <kind> <id> --uses` | what names it: `breaks` or `stays`, kind, id, name; the scripts, too |
 | `entity gamestart --new <id> --name <name>` | a plain new game start: one ship with its equipment, a pilot, money, a sector |
 | `entity <kind> <id> --duplicate <new id> [--name N]`, `--remove` | a copy with values of its own (ships and modules bring their own macro file); take an entity out |
+| `entity ship <id> --buildable` | can players have it built in a new game: recipe, sellers, their wharfs or shipyards, price, licence, blueprint, engine |
 | `entity --changes` | what the one `--project` changes, in plain words |
+| `job new <id> --name N --faction F --task T --size S [--ship <id>] [--sector <macro>] [--count N]` | ships a faction sends out: Patrol, TradeRoutine, MiningRoutine, Recon or Plunder; with `--ship` always that one. `entity job <id> --remove` takes all of it back |
+| `media [remove <path>]` | the pictures, sounds and films of the one `--project`, what names them, and take one out |
 
 ## Missions
 

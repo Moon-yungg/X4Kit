@@ -8,6 +8,7 @@
 
 #include "json_text.h"
 #include "x4/catalog.h"
+#include "x4/entity.h"
 #include "x4/error.h"
 #include "x4/files.h"
 #include "x4/image.h"

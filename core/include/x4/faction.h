@@ -6,7 +6,7 @@
 #include <string_view>
 #include <vector>
 
-#include "x4/entity.h"
+#include "x4/edited.h"
 
 namespace x4 {
 
@@ -40,6 +40,20 @@ struct FactionEdit {
 // All it takes is rows of its own beside the game's, as the DLCs do it: other mods' changes to the same lists stay. Only a ware's list of
 // those it is illegal for is one attribute, and changed
 FactionEdit add_faction(const EntityStore& store, const NewFaction& what, int lang);
+
+// A job of one's own for a faction: ships that fly by themselves. Its task, crew and cargo are like those of the game's jobs of that sort
+struct NewJob {
+    std::string id, name, faction;
+    std::string task;    // the order: "Patrol", "TradeRoutine", "MiningRoutine", "Recon", "Plunder"
+    std::string size;    // "ship_s" to "ship_xl"; may be empty with `ship`
+    std::string ship;    // one certain ship by its id; empty: any of the faction's for that task and size
+    std::string sector;  // macro; empty: wherever the faction has its space
+    int count = 5;       // ships in the galaxy at a time
+};
+extern const std::vector<std::string> kJobTasks;
+EditedFiles add_job(const EntityStore& store, const NewJob& what, int lang);
+// what add_job made besides the job itself (its entry in ships.xml and shipgroups.xml), unless another job names it
+void drop_job_ship(const EntityStore& store, std::string_view job, EditedFiles& files);
 
 // everything that names a faction of the project, out of `files` (EntityStore::remove has taken its row)
 void drop_faction(const EntityStore& store, std::string_view id, EditedFiles& files);

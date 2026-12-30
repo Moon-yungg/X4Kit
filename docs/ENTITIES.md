@@ -100,7 +100,10 @@ the extra damage to shields and hull. Writing a value of the other sort is refus
 - A copy (Duplicate) gets a bullet of its own with the first such change, `bullet_<its macro>.xml`, with an entry in
   `index/macros.xml`. Removing the copy takes it out. A missile stays shared: it is a ware that the launcher is loaded with.
 
-Not covered: impact and muzzle effects, how strongly a ricochet springs back (`restitution`), disruption, self-destruction, damage multipliers.
+The effects at the barrel and of a hit (`effects/launch`, `effects/impact`) are names from `libraries/effects.xml`; what they look like is not shown.
+`@influencelist` names what the target cannot do for a while (`influence`), `restitution` how much speed a ricochet keeps.
+
+Not covered: the effects themselves.
 
 ## Hangars: how many ships fit inside
 
@@ -292,7 +295,10 @@ and its 39 scenarios, 40 tutorials (11 of them unfinished), the station designer
     id a script names this way were joined and left again offline. The scripts expect the original's ship, people and place: after changing
     those they may fail. The dialog can leave the scripts out, and the unlock condition of a locked start.
   Removing the copy takes all of it back, in any order.
-Not covered: cutscene, intro, loading screen, timeline, encyclopedia, budget parameters and stories of the custom editor,
+- **Loading screen, known history, known wares:** `<loadingscreen>` (`text` before `info`, as in all of the game's), `<timeline>` (events of
+  `libraries/timeline.xml`, a kind of its own: `history`) and the `warebasket` entries of `<encyclopedia>`; its other entries stay as they are.
+
+Not covered: cutscene, intro, other entries of the encyclopedia, budget parameters and stories of the custom editor,
 scenario scores, hidden regions. All of it survives an edit. The facts in the menu are text: they do not follow the ship,
 money or place. Not tried in the running game.
 
@@ -305,13 +311,18 @@ money or place. Not tried in the running game.
   them (`EntityKind::join_scripts`) and leaves again when it is removed. A project named only as somebody's predecessor is not added there.
   `version`: by the schema a savegame that knows the project takes a change only when it is raised; the form says so, X4Kit does not raise it by itself.
 - **Values of worlds** (15): name, usual value, text and colour of each step. Steps are neither added nor taken out: conditions count them.
+- **Worlds to terraform** (9, `terraformingworld`): the cues of `md/terraforming.xml` that call `initialise_terraforming`: the values set there, the
+  projects handed out one by one and the parameters of the packet `SetupGeneralProjects` (power plant, limit of the greenhouse effect, plants
+  and animals). Written as a patch of the script. New rows take `cluster` over from the ones beside them (`Field::along`); a field whose packet
+  the world does not call is left out (`Field::within`). The cue runs once, when terraforming is unlocked: a running game does not notice a later
+  change (**data**). Emperor's Pride is set up inside a mission and is not listed. Neither are other packets a world calls (Ocean of Fantasy).
 - **Diplomacy** (`libraries/diplomacy.xml`): actions (22), events (16), their answers (42, a kind of their own under the event's name), gifts (11), and one
   page for the rest. None is copied: what an action or answer does stands in `md/diplomacy.xml`, by its id.
 - **Rules of the game** (`libraries/parameters.xml`): 57 of about 2,600 values, picked by hand. The others are cameras, looks, controls, docking distances.
 - `EntityKind::only` makes a file one page: its root is the row, the id is made up. `holds_others`: rows of other kinds stand within its own, and a
   change to them is not counted as one of its own (an event and its answers, the diplomacy page and all others).
 
-Not covered: terraforming per world (starting values, which projects), `text` conditions and side effects that change a value, ranks of ships in diplomacy
+Not covered: new worlds to terraform, `text` conditions and side effects that change a value, ranks of ships in diplomacy
 (`ship/bonuses/curves`), the experience table of agents.
 
 ## Jobs and stations of a mod: which sectors
@@ -379,7 +390,7 @@ templates of 9.00 with `verify --roundtrip`; not tried in the running game.
 
 ## Adding a kind
 
-Kinds are data in `core/src/entities/*.cpp` (`x4/entity.h` explains each member): file, row XPath, name, icon, group
+Kinds are data in `core/src/entities/*.cpp` (`x4/entity_kind.h` explains each member): file, row XPath, name, icon, group
 and sections of fields. Paths are relative to the row (`price/@min`); `part = 1` is the macro named by `macro_ref`. `bracketed`
 tags are written `[a, b]`; with `ref` they are entities. A row without a name takes its macro's (`name_macro`).
 A reference that names a macro instead of an id has `ref_by` (`component/@ref`). Kinds with `lookup` only name and pick

@@ -3,6 +3,7 @@
 #include <cmath>
 #include <map>
 
+#include "x4/entity.h"
 #include "x4/error.h"
 #include "x4/xml.h"
 #include "x4/xml_diff.h"

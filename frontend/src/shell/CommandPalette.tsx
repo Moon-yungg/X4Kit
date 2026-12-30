@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { characterDoc, entityDoc, missionDoc, myCharacterDoc, scriptDoc } from "../entities/drafts";
 import { EntityIcon } from "../entities/EntityIcon";
-import { listEntities, useKinds, type Summary } from "../entities/model";
+import { listEntities, modName, modOf, useKinds, type Summary } from "../entities/model";
 import { useGame, useGeneration, type Installed } from "../game";
 import { characterHint, characterName, listCharacters } from "../characters/model";
 import { listMissions } from "../missions/model";
@@ -76,7 +76,7 @@ export function CommandPalette() {
         .sort((a, b) => b.score - a.score);
     if (!words.length) return [];
     const found = all
-      .flatMap((k) => k.rows.map((row): Hit => ({ key: `${k.kind}:${row.id}:${row.name}`, kind: k.kind, label: k.label, row, score: score(row.name, folded(`${row.id} ${t(k.label)}`)) })))
+      .flatMap((k) => k.rows.map((row): Hit => ({ key: `${k.kind}:${row.id}:${row.name}`, kind: k.kind, label: k.label, row, score: score(row.name, folded(`${row.id} ${t(k.label)} ${modOf(row)}`)) })))
       .filter((h) => h.score)
       .sort((a, b) => b.score - a.score || ("row" in a && "row" in b ? a.row.name.length - b.row.name.length : 0))
       .slice(0, 60);
@@ -141,7 +141,7 @@ export function CommandPalette() {
                   {h.kind === "mission" || h.kind === "script" ? <span className="ui-glyph">{glyph(h.kind === "script" ? Glyph.Code : Glyph.Quest)}</span> : h.kind.endsWith("character") && h.kind !== "playercharacter" ? <span className="ui-glyph">{glyph(Glyph.People)}</span> : <EntityIcon kind={h.kind} icon={h.row.icon} />}
                   <span className="palette-name">{h.row.name}</span>
                   {twice.has(h.kind + h.row.name) && h.row.id !== h.row.name && <span className="palette-id">{[h.row.groupName && t(h.row.groupName), h.row.id].filter(Boolean).join(" \u00B7 ")}</span>}
-                  <span className="palette-hint">{t(h.label)}</span>
+                  <span className="palette-hint">{[modName(h.row), t(h.label)].filter(Boolean).join(" \u00B7 ")}</span>
                 </>
               )}
             </div>

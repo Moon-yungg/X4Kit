@@ -348,6 +348,7 @@ void add_gamestart_kinds(std::vector<EntityKind>& kinds) {
         {"gamestart", {"extension", "info", "unlock", "cutscene", "intro", "type", "loadingscreen", "location", "player", "universe",
                        "options", "budget", "custom", "scenario"}},
         {"location", {"position", "rotation", "player", "interior"}},
+        {"loadingscreen", {"text", "info"}},
         {"player", {"ship", "inventory", "blueprints", "build", "research", "encyclopedia", "timeline", "knownfactions", "knownspace",
                     "knownobjects", "featureunlocks", "property", "theme", "modification"}},
         {"ship", {"location", "loadout", "modification", "cargo", "pilot", "people"}},
@@ -437,6 +438,12 @@ void add_gamestart_kinds(std::vector<EntityKind>& kinds) {
             {.key = "intro_fadeout", .label = L("Fade after the camera flight"), .type = FieldType::Number, .path = "intro/@fadeout", .unit = L("s"),
              .help = L("How long the picture takes to go dark after the camera flight. Empty: 2 seconds."), .fallback = "2", .min = 0},
         }},
+        {"loading", L("Loading screen"), "lines", {
+            {.key = "loading_texts", .label = L("Titles"), .type = FieldType::Rows, .path = "loadingscreen/text", .help = L("Shown while this start loads. The game's own name the place and who one is."),
+             .columns = {{.key = "text", .label = L("Text"), .type = FieldType::Name, .path = "@text"}}},
+            {.key = "loading_info", .label = L("Small lines"), .type = FieldType::Rows, .path = "loadingscreen/info", .help = L("Shown while this start loads. The game's own are technical messages of a ship's computer."),
+             .columns = {{.key = "text", .label = L("Text"), .type = FieldType::Name, .path = "@text"}}},
+        }},
         {"player", L("Player"), "startplayer", {
             ware_ref("character", L("Character"), "playercharacter", "player/@macro"),
             {.key = "player_name", .label = L("Name of the player"), .type = FieldType::Name, .path = "player/@name", .optional = true},
@@ -495,6 +502,14 @@ void add_gamestart_kinds(std::vector<EntityKind>& kinds) {
             {.key = "knownfactions", .label = L("Known factions"), .type = FieldType::Rows, .path = "player/knownfactions/faction",
              .help = L("Factions the player knows from the start."),
              .columns = {ware_ref("faction", L("Faction"), "faction", "@faction")}},
+        }},
+        {"timeline", L("Known history"), "warechips", {
+            {.key = "timeline", .label = L("Known history"), .type = FieldType::Rows, .path = "player/timeline/entry",
+             .help = L("Events the encyclopedia's timeline shows from the start."), .columns = {ware_ref("event", L("Event"), "history", "@ref")}},
+        }},
+        {"encyclopedia", L("Known wares"), "warechips", {
+            {.key = "encyclopedia", .label = L("Known wares"), .type = FieldType::Rows, .path = "player/encyclopedia/entry[@type='warebasket']",
+             .help = L("Lists of wares the encyclopedia knows from the start."), .columns = {ware_ref("basket", L("Wares"), "basket", "@ref")}},
         }},
         {"relations", L("Relations"), "startrelations", {
             {.key = "relations", .label = L("Relations"), .type = FieldType::Rows, .path = "universe/factions/relations/relation",

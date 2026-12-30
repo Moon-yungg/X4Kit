@@ -2,7 +2,7 @@
 import { hasGameMarkup, plainText } from "../ui/GameText";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { request } from "../bridge";
-import { gameLanguage, useGame, useGeneration } from "../game";
+import { gameState, gameLanguage, useGame, useGeneration } from "../game";
 import { t } from "../i18n";
 import { Glyph } from "../icons";
 
@@ -62,6 +62,7 @@ export interface Value {
   present?: boolean;
   text: string;
   display?: string;
+  nowhere?: boolean;  // the file has no place for it
   source?: string;  // a name's text with its forms by gender, for editing
   rows?: Row[];
   voice?: Record<string, string>;  // new recordings of a name by spoken language, base64; "": taken out
@@ -80,6 +81,7 @@ export interface Summary {
   added?: boolean;
   macro?: string;
   kind?: string;  // a lookup kind's row: the kind that has a page for it
+  source?: string;  // the extension that brings it
 }
 export interface Entity {
   summary: Summary;
@@ -141,6 +143,10 @@ const spoken = (kind: string, s: Summary): Summary => (s.name === s.id && steps[
 export const plainEntity = (e: Entity | null, kind = ""): Entity | null => e && { ...e, sameShot: e.sameShot?.map((s) => ({ ...s, name: plainText(s.name) })), summary: spoken(kind, plainSummary(e.summary)), values: plainValues(e.values), game: e.game && plainValues(e.game) };
 // a name with the game's colour codes: plain for search, sort and tabs, the marked one kept for showing
 export const plainSummary = (s: Summary): Summary => (hasGameMarkup(s.name) ? { ...s, marked: s.name, name: plainText(s.name) } : s);
+
+// the mod or DLC that brings it, by name and id: found by either
+export const modOf = (s: Summary): string => (s.source ? `${gameState().extensions?.find((e) => e.id === s.source)?.name ?? ""} ${s.source}`.trim() : "");
+export const modName = (s: Summary): string => (s.source ? gameState().extensions?.find((e) => e.id === s.source)?.name || s.source : "");
 
 // one list per kind and load of the game, shared by the navigator, the pickers and the palette
 const lists = new Map<string, { generation: number; promise: Promise<Summary[]>; rows?: Summary[] }>();
