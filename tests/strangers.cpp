@@ -286,6 +286,7 @@ int main(int argc, char** argv) try {
             problems[s.kind->id + ": cannot be read"].push_back(who);
             continue;
         }
+        if (y->summary.group != b.group) problems[s.kind->id + ": another group on its page than in the list"].push_back(who + " (" + b.group + " -> " + y->summary.group + ")");
         for (auto& [key, value] : x->values) {
             const auto now = y->values.find(key);
             std::string l = flat(value), r = now == y->values.end() ? "(no such field)" : flat(now->second);

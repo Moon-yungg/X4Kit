@@ -244,6 +244,7 @@ private:
     void edit_hangar(EditedFiles& files, const Field& f, const EntityValue& value, const std::string& macro_file, const std::string& macro_name, const EntityKind& kind) const;
     bool lacks_officer(const pugi::xml_node& component, const std::string& ship_class) const;
     pugi::xml_node component_to_edit(EditedFiles& files, const std::string& macro_file, const std::string& macro) const;
+    std::string group_told(const EntityKind& kind, const pugi::xml_node& row) const;
     const char* group_of_macro(const EntityKind& kind, const pugi::xml_node& row) const;  // size group by macro class or component tags
     std::string icon_of(const EntityKind& kind, const pugi::xml_node& row) const;
     EntityValue value_of(const Field& f, const pugi::xml_node& element, int lang) const;

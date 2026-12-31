@@ -3200,6 +3200,21 @@ TEST(entity_of_a_mod_needs_no_name_of_the_games) {
     CHECK(t.leads_to("extensions/other/stuff/things.xml") && !t.leads_to("extensions/other/stuff/else.xml"));
 }
 
+// the list and the page of a thing name the same size, whatever a mod calls it
+TEST(entity_page_and_list_agree_on_the_size) {
+    World w;
+    w.put("mod/libraries/wares.xml", "<diff><add sel='/wares'><ware id='zq_bc304' name='Mine' transport='ship' tags='ship'><component ref='zq_bc304_macro'/></ware></add></diff>");
+    w.put("mod/index/macros.xml", "<diff><add sel='/index'><entry name='zq_bc304_macro' value='extensions\\my_mod\\stuff\\zq'/></add></diff>");
+    w.put("mod/stuff/zq.xml", "<macros><macro name='zq_bc304_macro' class='ship_l'><properties><hull max='5'/></properties></macro></macros>");
+    w.reload();
+    const auto& kind = *x4::find_entity_kind("ship");
+    std::string listed;
+    for (auto& s : w.store().list(kind, 44))
+        if (s.id == "zq_bc304") listed = s.group;
+    CHECK_EQ(listed, std::string("Large (L)"));
+    CHECK_EQ(w.store().read(kind, "zq_bc304", 44)->summary.group, listed);
+}
+
 TEST(report_counts_no_more_barrels_than_muzzles) {
     World w;
     add_guns(w);

@@ -72,7 +72,7 @@ export function ShipEndurance({ macro, group, numbers, onChanges }: {
   const generation = useGeneration();
   const own = sizeOf(group), big = own === "L" || own === "XL";
   const [size, setSize] = useState(big ? "L" : own === "M" ? "M" : "S"), [count, setCount] = useState(big ? 8 : own === "M" ? 4 : 2), [chosen, setChosen] = useState<string | null>(null);
-  const { guns, error } = useFire(size, count), generators = usePieces("shield", group);
+  const { guns, error } = useFire(size, count);
   const [slots, setSlots] = useState<Slots | null>(null), [others, setOthers] = useState<Other[] | null>(null), [failed, setFailed] = useState("");
   const ships = useEntities("ship").rows;
   const beside = useMemo(() => (ships ?? []).filter((r) => r.group === group && r.macro && r.macro.toLowerCase() !== macro.toLowerCase()), [ships, group, macro]);
@@ -90,10 +90,10 @@ export function ShipEndurance({ macro, group, numbers, onChanges }: {
   }, [asked, generation]);
   // (the shields in a group cover the turrets or engines of that group)
   const places = useMemo(() => slots?.slots.filter((s) => s.kind === "shield" && !s.group) ?? [], [slots]);
-  const fitting = useMemo(() => {
-    const macros = new Set(places.flatMap((p) => (slots!.fits[p.fits] ?? []).map((i) => slots!.items[i].macro.toLowerCase())));
-    return (generators.pieces ?? []).filter((p) => macros.has(p.macro!.toLowerCase()) && (p.item.values.capacity ?? 0) > 0);
-  }, [places, slots, generators.pieces]);
+  // what fits, whatever size its own page says: a mod's hulls and generators may go by a word of their own
+  const fits = useMemo(() => slots && new Set(places.flatMap((p) => (slots.fits[p.fits] ?? []).map((i) => slots.items[i].macro.toLowerCase()))), [places, slots]);
+  const generators = usePieces("shield", undefined, fits);
+  const fitting = useMemo(() => (generators.pieces ?? []).filter((p) => (p.item.values.capacity ?? 0) > 0), [generators.pieces]);
   const { sliding, slide, done } = useSliding<number>((v) => commit(v));
 
   const hull = numbers.now.hull ?? 0;

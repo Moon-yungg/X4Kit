@@ -992,6 +992,14 @@ pugi::xml_node EntityStore::referenced(const Field& f, const EntityKind& kind, c
     return it == rows->end() ? pugi::xml_node() : it->second;
 }
 
+// a mod's ids need not follow the game's "ship_arg_s_..." pattern: then its macro (ships) or component (equipment) says the size
+std::string EntityStore::group_told(const EntityKind& kind, const pugi::xml_node& row) const {
+    std::string group = kind.group_of(row);
+    if (group == "Other" && !kind.macro_ref.empty())
+        if (auto of_macro = group_of_macro(kind, row)) return of_macro;
+    return group;
+}
+
 const char* EntityStore::group_of_macro(const EntityKind& kind, const pugi::xml_node& row) const {
     try {
         const auto path = macro_path(kind, row, nullptr);
@@ -1406,10 +1414,7 @@ std::vector<EntitySummary> EntityStore::list(const EntityKind& kind, int lang) c
         s.name = name_of(kind, row, lang);
         if (!kind.group.empty()) s.group = get_path(row, kind.group).value_or("");
         if (kind.group_of) {
-            s.group = s.group_name = kind.group_of(row);
-            // a mod's ids need not follow the game's "ship_arg_s_..." pattern: then its macro (ships) or component (equipment) says the size
-            if (std::string_view(s.group) == "Other" && !kind.macro_ref.empty())
-                if (auto group = group_of_macro(kind, row)) s.group = s.group_name = group;
+            s.group = s.group_name = group_told(kind, row);
         } else if (group_kind && !s.group.empty()) {
             auto [it, fresh] = group_names.try_emplace(s.group);
             if (fresh) {
@@ -1452,7 +1457,7 @@ std::optional<EntityData> EntityStore::read(const EntityKind& kind, std::string_
     d.summary.id = std::string(id);
     d.summary.name = name_of(kind, row, lang);
     if (!kind.group.empty()) d.summary.group = get_path(row, kind.group).value_or("");
-    else if (kind.group_of) d.summary.group = d.summary.group_name = kind.group_of(row);  // (some choices are for one group)
+    else if (kind.group_of) d.summary.group = d.summary.group_name = group_told(kind, row);  // (some choices are for one group; the same as in the list)
     d.summary.added = !base_row;
     d.macro_path = macro_path(kind, row, &d.macro);
     if (!kind.description.empty())

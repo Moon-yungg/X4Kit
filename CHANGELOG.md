@@ -3,6 +3,12 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.42]
+
+- **"How much it takes":** the card no longer loads forever on ships and shield generators of mods whose names do not follow the game's, nor on drones. The page now knows their
+  size as the list does, so "How it flies" and "How it fires" compare them with others of their size, too.
+- **Shields of a ship:** the card offers every generator that fits the ship, also when a mod gives its hulls and generators a size of their own.
+
 ## [0.9.41]
 
 - **Things of mods whatever they are called:** bridges, rooms, software, equipment modifications, paint themes, music, effects of shots, containers, traffic groups, thrusters,
