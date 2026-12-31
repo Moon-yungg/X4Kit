@@ -3,6 +3,13 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.43]
+
+- **Imported ships:** the places for weapons, turrets, shields and engines can be moved, added and taken out on the ship's page, as on every other ship. Reading the model again keeps them;
+  "Reset the places for equipment" under "Change the import" puts them back to where the template has them on your model.
+- **Equipment modifications of mods:** X4Kit offers them only for what `equipmentmods.xml` names them for: ships, engines, shields or weapons.
+- **Effects of shots:** those that a weapon already uses come first in the list, then the game's others, and last what else mods bring.
+
 ## [0.9.42]
 
 - **"How much it takes":** the card no longer loads forever on ships and shield generators of mods whose names do not follow the game's, nor on drones. The page now knows their

@@ -3263,7 +3263,6 @@
   "%1 is neither yes nor no.": "%1 není ani ano, ani ne.",
   "The list has a row without an entry: choose one, or take the row out.": "Seznam má řádek bez položky: nějakou vyberte, nebo řádek odeberte.",
   "The cockpit of %1 is an imported one: change it there.": "%1: kabina je importovaná, změňte ji tam.",
-  "%1 is imported: turn its points in its import.": "%1 pochází z importu: otočte body tam.",
   "The name cannot be empty: the game would show nothing in its place.": "Název nesmí být prázdný: hra by na jeho místě nic nezobrazila.",
   "An id has only letters, digits and _: %1": "ID obsahuje jen písmena, číslice a _: %1",
   "There is a %1 already: choose another id.": "%1 už existuje: zvolte jiné ID.",
@@ -5895,5 +5894,8 @@
   "Parts taken from other components are left out: %1": "Části převzaté z jiných komponent jsou vynechány: %1",
   "See-through materials of this mod become solid: %1": "Průhledné materiály tohoto modu budou neprůhledné: %1",
   "The geometry of %1 is not beside it: X4Kit looks for the .xmf files in the folder %2.": "Geometrie souboru %1 není vedle něj: X4Kit hledá soubory .xmf ve složce %2.",
-  "a .glb, .gltf, .fbx, .obj, .xmf or .xml file": "soubor .glb, .gltf, .fbx, .obj, .xmf nebo .xml"
+  "a .glb, .gltf, .fbx, .obj, .xmf or .xml file": "soubor .glb, .gltf, .fbx, .obj, .xmf nebo .xml",
+  "The places for equipment are as the template has them again. When you import, places you added go and those you removed come back.": "Místa pro vybavení jsou zase jako v předloze. Při importu zmizí místa, která jsi přidal, a odebraná se vrátí.",
+  "For a model that has changed a lot. Nothing changes in your mod until you import again.": "Pro model, který se hodně změnil. V tvém modu se nic nezmění, dokud ho znovu neimportuješ.",
+  "Reset the places for equipment": "Obnovit místa pro vybavení"
 }

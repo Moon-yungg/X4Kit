@@ -196,18 +196,20 @@ void add_references(std::vector<EntityKind>& kinds) {
     kinds.push_back(some_wares("paintmod", L("Paint"), L("Paints"), "Edit", [](const pugi::xml_node& w) { return has_tag(w, {"paintmod"}); }));
     kinds.push_back(some_wares("clothing", L("Clothing"), L("Clothing"), "People", [](const pugi::xml_node& w) { return has_tag(w, {"clothingmod"}); }));
     static constexpr std::string_view kModified[] = {"ship", "engine", "shield", "weapon"};
-    auto mod = [](std::string_view of) {
-        return [of](const pugi::xml_node& w) {
+    auto mod = [&](const char* id, const char* label, const char* plural, const std::string& of) {
+        auto k = some_wares(id, label, plural, "Options", [of](const pugi::xml_node& w) { return std::string_view(w.attribute("id").value()).starts_with("mod_" + of + "_"); });
+        // a mod's name says nothing of what it is for, equipmentmods.xml does; one that is not there (yet) is offered for everything
+        k.named = {{"libraries/equipmentmods.xml", "/equipmentmods/" + of + "/*/@ware", "/equipmentmods/*/*/@ware"}};
+        k.of_mod = [](const pugi::xml_node& w) {
             const std::string_view id = w.attribute("id").value();
-            if (id.starts_with("mod_" + std::string(of) + "_")) return true;
-            // a mod's says nothing of what it is for: offered for everything
-            return has_tag(w, {"equipmentmod"}) && std::none_of(std::begin(kModified), std::end(kModified), [&](auto k) { return id.starts_with("mod_" + std::string(k) + "_"); });
+            return has_tag(w, {"equipmentmod"}) && std::none_of(std::begin(kModified), std::end(kModified), [&](auto s) { return id.starts_with("mod_" + std::string(s) + "_"); });
         };
+        kinds.push_back(std::move(k));
     };
-    kinds.push_back(some_wares("shipmod", L("Hull modification"), L("Hull modifications"), "Options", mod("ship")));
-    kinds.push_back(some_wares("enginemod", L("Engine modification"), L("Engine modifications"), "Options", mod("engine")));
-    kinds.push_back(some_wares("shieldmod", L("Shield modification"), L("Shield modifications"), "Options", mod("shield")));
-    kinds.push_back(some_wares("weaponmod", L("Weapon modification"), L("Weapon modifications"), "Options", mod("weapon")));
+    mod("shipmod", L("Hull modification"), L("Hull modifications"), "ship");
+    mod("enginemod", L("Engine modification"), L("Engine modifications"), "engine");
+    mod("shieldmod", L("Shield modification"), L("Shield modifications"), "shield");
+    mod("weaponmod", L("Weapon modification"), L("Weapon modifications"), "weapon");
 
     // stations a ship can be docked at when the game begins: those of god.xml that are there in every new game
     EntityKind dock;

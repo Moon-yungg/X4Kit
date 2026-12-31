@@ -3262,7 +3262,6 @@
   "%1 is neither yes nor no.": "%1 — це ні «Так», ні «Ні».",
   "The list has a row without an entry: choose one, or take the row out.": "У списку є рядок без запису: виберіть запис або видаліть рядок.",
   "The cockpit of %1 is an imported one: change it there.": "Кокпіт корабля %1 імпортовано: змінюйте його там.",
-  "%1 is imported: turn its points in its import.": "%1 імпортовано: повертайте точки в його імпорті.",
   "The name cannot be empty: the game would show nothing in its place.": "Назва не може бути порожньою: гра нічого не показала б на її місці.",
   "An id has only letters, digits and _: %1": "ID містить лише літери, цифри та _: %1",
   "There is a %1 already: choose another id.": "%1 вже існує: виберіть інший ID.",
@@ -5895,5 +5894,8 @@
   "Parts taken from other components are left out: %1": "Частини, взяті з інших компонентів, пропущені: %1",
   "See-through materials of this mod become solid: %1": "Прозорі матеріали цього мода стають непрозорими: %1",
   "The geometry of %1 is not beside it: X4Kit looks for the .xmf files in the folder %2.": "Геометрії %1 немає поруч: X4Kit шукає файли .xmf у папці %2.",
-  "a .glb, .gltf, .fbx, .obj, .xmf or .xml file": "файл .glb, .gltf, .fbx, .obj, .xmf або .xml"
+  "a .glb, .gltf, .fbx, .obj, .xmf or .xml file": "файл .glb, .gltf, .fbx, .obj, .xmf або .xml",
+  "The places for equipment are as the template has them again. When you import, places you added go and those you removed come back.": "Місця для обладнання знову як у шаблоні. Під час імпорту додані вами місця зникнуть, а вилучені повернуться.",
+  "For a model that has changed a lot. Nothing changes in your mod until you import again.": "Для моделі, яка дуже змінилася. У моді нічого не зміниться, доки ви не імпортуєте її знову.",
+  "Reset the places for equipment": "Скинути місця для обладнання"
 }

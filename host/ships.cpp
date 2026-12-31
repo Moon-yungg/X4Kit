@@ -113,6 +113,7 @@ x4::ShipImportOptions options_from(const json& j) {
     o.cockpit = j.value("cockpit", false);
     o.ships = j.value("ships", o.ships);
     o.bare = j.value("bare", false), o.invisible = j.value("invisible", false), o.size = j.value("size", std::string());
+    o.reset_places = j.value("resetPlaces", false);
     return o;
 }
 

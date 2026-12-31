@@ -167,8 +167,10 @@ struct EntityKind {
     std::vector<std::string> classes;                   // rows of index/macros.xml: the macro's class
     struct Named {
         std::string file, by;                           // something names it: "libraries/factions.xml", XPath "//color/@ref"
+        std::string among = {};                         // XPath of all that name one of its sort: named there but not by `by`, it is of another kind
     };
-    std::vector<Named> named;                           // (with these the open project's own rows count anyway: they may not be named yet)
+    std::vector<Named> named;                           // (without `of_mod` the open project's own rows count, too: they may not be named yet)
+    std::string first_of;                               // a list that can grow long: what this kind's fields name comes first ("weapon")
     std::vector<Section> sections;
     std::vector<std::string> compare;  // keys of the fields that tell its entities apart: the table's columns to begin with
 };
@@ -179,6 +181,9 @@ const EntityKind* find_entity_kind(std::string_view id);
 // whether a ware is equipment of a sort: "weapon", "turret", "shield", "engine", "thruster". By its tags, its group, or the beginning
 // of its id or macro: a mod names its wares as it likes, and some of the game's lack the tag (mines) or the group (Split and Terran ones)
 bool is_equipment(const pugi::xml_node& ware, std::string_view sort);
+// whether a <connection> of a ship's component is a place where equipment hangs
+bool is_mount(const pugi::xml_node& connection);
+inline constexpr const char* kPlaceGone = "con_x4kitgone_";  // before the name of a place that was taken out and holds more than that
 // whether a <connection> of a ship's macro holds its bridge. The game's are all called "bridge_..."; a mod's hangs where a bridge does, and is no
 // cockpit of a small ship
 bool holds_bridge(const pugi::xml_node& connection);

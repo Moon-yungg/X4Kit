@@ -333,6 +333,7 @@ x4::ShipImportOptions import_options(const CommandLine& a, const std::string& id
     o.name = a.get("name");
     o.description = a.get("description");
     o.allow_outside = a.has("allow-outside");
+    o.reset_places = a.has("reset-places");
     if (a.has("picture")) {
         std::ifstream f(x4::utf8_path(a.get("picture")), std::ios::binary);
         o.picture.assign(std::istreambuf_iterator<char>(f), {});

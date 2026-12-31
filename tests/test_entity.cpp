@@ -2866,11 +2866,13 @@ TEST(entity_weapon_firing_angle) {
 // two guns with one bullet, and a launcher
 static void add_guns(World& w) {
     std::vector<x4::CatalogInput> in;
+    const std::string effects = "<effects><effect name='impact_b'/><effect name='impact_a'/></effects>";
     auto add = [&](const std::string& path, const std::string& text) {
         const auto src = "src/g" + std::to_string(in.size());
         w.put(src, text);
         in.push_back({path, w.root / src});
     };
+    add("libraries/effects.xml", effects);
     std::string wares, index;
     auto macro = [&](const std::string& name, const std::string& text) {
         index += "<entry name='" + name + "' value='assets\\macros\\" + name + "'/>";
@@ -3181,7 +3183,7 @@ TEST(entity_of_a_mod_needs_no_name_of_the_games) {
     std::string got;
     for (auto w : d.first_child()) {
         for (auto k : {"software", "shipmod", "enginemod"})
-            if (x4::find_entity_kind(k)->accept(w)) got += std::string(k) + " ";
+            if (const auto& kind = *x4::find_entity_kind(k); kind.accept(w) || (kind.of_mod && kind.of_mod(w))) got += std::string(k) + " ";
         got += "|";
     }
     CHECK_EQ(got, std::string("software |software |shipmod enginemod |shipmod ||"));
@@ -3198,6 +3200,33 @@ TEST(entity_of_a_mod_needs_no_name_of_the_games) {
     t.add("zq6", "extensions\\other\\stuff\\things", "other");
     t.add("zq*", "assets\\any\\*", "");
     CHECK(t.leads_to("extensions/other/stuff/things.xml") && !t.leads_to("extensions/other/stuff/else.xml"));
+}
+
+// what a modification of a mod is for says equipmentmods.xml; one that stands nowhere there may be for anything
+TEST(entity_modification_of_a_mod_is_for_what_names_it) {
+    World w;
+    w.put("mod/libraries/wares.xml", "<diff><add sel='/wares'><ware id='mod_zq_agility' tags='crafting equipmentmod' transport='inventory'/><ware id='mod_zq_new' tags='crafting equipmentmod' transport='inventory'/></add></diff>");
+    w.put("mod/libraries/equipmentmods.xml", "<diff><add sel='/equipmentmods'><engine><rotationthrust ware='mod_zq_agility' quality='1'/></engine></add></diff>");
+    w.reload();
+    std::string got;
+    for (auto k : {"shipmod", "enginemod", "shieldmod", "weaponmod"}) {
+        for (auto& s : w.store().list(*x4::find_entity_kind(k), 44))
+            if (s.id.starts_with("mod_zq")) got += s.id.substr(7) + " ";
+        got += "|";
+    }
+    CHECK_EQ(got, std::string("new |agility new |new |new |"));
+}
+
+// thousands of effects of a mod: those a gun has come first, then the game's, then the rest
+TEST(entity_effects_in_use_come_first) {
+    World w;
+    add_guns(w);
+    w.put("mod/libraries/effects.xml", "<diff><add sel='/effects' pos='prepend'><effect name='zq_shield_1'/><effect name='zq_flash'/></add></diff>");
+    w.put("mod/assets/macros/bullet_a_macro.xml", "<diff><add sel='//macro/properties'><effects><launch ref='zq_flash'/></effects></add></diff>");
+    w.reload();
+    std::string got;
+    for (auto& s : w.store().list(*x4::find_entity_kind("shoteffect"), 44)) got += s.id + " ";
+    CHECK_EQ(got, std::string("zq_flash impact_b impact_a zq_shield_1 "));
 }
 
 // the list and the page of a thing name the same size, whatever a mod calls it
@@ -3248,7 +3277,7 @@ TEST(report_counts_imported_ships) {
     World w;
     w.put("mod/libraries/wares.xml", "<diff><add sel='/wares'><ware id='ship_own_s_mine' name='Mine' transport='ship'><component ref='ship_a_macro'/></ware></add></diff>");
     w.reload();
-    CHECK(!w.store().read(kind("ship"), "ship_own_s_mine", 44)->values.contains("mounts"));  // (what once broke the whole table)
+    CHECK(!w.store().read(kind("ship"), "ship_own_s_mine", 44)->values.contains("pads"));  // (a missing column once broke the whole table)
     CHECK_EQ(x4::make_report(w.store(), "balance:ship", 44).rows.size(), std::size_t(2));
 }
 

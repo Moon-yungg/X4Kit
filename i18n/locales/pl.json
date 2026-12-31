@@ -3263,7 +3263,6 @@
   "%1 is neither yes nor no.": "%1 to ani tak, ani nie.",
   "The list has a row without an entry: choose one, or take the row out.": "Lista ma wiersz bez wpisu: wybierz wpis albo usuń ten wiersz.",
   "The cockpit of %1 is an imported one: change it there.": "Kokpit statku %1 jest zaimportowany: zmień go tam.",
-  "%1 is imported: turn its points in its import.": "%1 pochodzi z importu: obróć punkty w tym imporcie.",
   "The name cannot be empty: the game would show nothing in its place.": "Nazwa nie może być pusta: gra nic by w jej miejscu nie pokazała.",
   "An id has only letters, digits and _: %1": "Id składa się tylko z liter, cyfr i _: %1",
   "There is a %1 already: choose another id.": "%1 już istnieje: wybierz inne id.",
@@ -5895,5 +5894,8 @@
   "Parts taken from other components are left out: %1": "Części wzięte z innych komponentów są pominięte: %1",
   "See-through materials of this mod become solid: %1": "Przezroczyste materiały tego moda stają się nieprzezroczyste: %1",
   "The geometry of %1 is not beside it: X4Kit looks for the .xmf files in the folder %2.": "Geometria pliku %1 nie leży obok niego: X4Kit szuka plików .xmf w folderze %2.",
-  "a .glb, .gltf, .fbx, .obj, .xmf or .xml file": "plik .glb, .gltf, .fbx, .obj, .xmf lub .xml"
+  "a .glb, .gltf, .fbx, .obj, .xmf or .xml file": "plik .glb, .gltf, .fbx, .obj, .xmf lub .xml",
+  "The places for equipment are as the template has them again. When you import, places you added go and those you removed come back.": "Miejsca na wyposażenie są znowu takie jak we wzorcu. Przy imporcie dodane przez ciebie miejsca znikną, a usunięte wrócą.",
+  "For a model that has changed a lot. Nothing changes in your mod until you import again.": "Dla modelu, który bardzo się zmienił. W twoim modzie nic się nie zmieni, dopóki nie zaimportujesz ponownie.",
+  "Reset the places for equipment": "Zresetuj miejsca na wyposażenie"
 }

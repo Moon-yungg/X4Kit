@@ -222,9 +222,26 @@ Mesh simplified(const Mesh& m, float share) {
 
 // ---- notes ----
 
+json places_json(const std::map<std::string, Transform>& places) {
+    json out = json::object();
+    for (auto& [name, t] : places) out[name] = {t.pos[0], t.pos[1], t.pos[2], t.rot[0], t.rot[1], t.rot[2], t.rot[3]};
+    return out;
+}
+
+std::map<std::string, Transform> places_from(const json& j) {
+    std::map<std::string, Transform> out;
+    for (auto& [name, v] : j.items())
+        if (v.is_array() && v.size() == 7) {
+            Transform t;
+            for (std::size_t k = 0; k < 3; ++k) t.pos[k] = v[k].get<float>();
+            for (std::size_t k = 0; k < 4; ++k) t.rot[k] = v[3 + k].get<float>();
+            out[name] = t;
+        }
+    return out;
+}
+
 json to_json(const ProjectShip& s) {
-    json points = json::object();
-    for (auto& [name, t] : s.options.points) points[name] = {t.pos[0], t.pos[1], t.pos[2], t.rot[0], t.rot[1], t.rot[2], t.rot[3]};
+    const json points = places_json(s.options.points);
     const auto& o = s.options;
     json out = {{"id", s.id}, {"ware", s.ware}, {"like", s.like}, {"source", s.source}, {"sourceSize", s.source_size}, {"sourceTime", s.source_time},
             {"forward", to_string(o.forward)}, {"up", to_string(o.up)}, {"fit", o.fit}, {"scale", o.scale}, {"centre", o.centre},
@@ -245,6 +262,7 @@ json to_json(const ProjectShip& s) {
     }
     if (o.cockpit) out["cockpit"] = true;
     if (!s.written.empty()) out["written"] = s.written;
+    if (!s.places.empty()) out["places"] = places_json(s.places);
     if (o.bare) out["bare"] = true;
     if (o.invisible) out["invisible"] = true;
     if (!o.size.empty()) out["size"] = o.size;
@@ -273,13 +291,8 @@ ProjectShip from_json(const json& j) {
     o.name = j.value("name", std::string());
     o.description = j.value("description", std::string());
     o.lods = j.value("lods", o.lods);
-    for (auto& [name, v] : j.value("points", json::object()).items())
-        if (v.is_array() && v.size() == 7) {
-            Transform t;
-            for (int k = 0; k < 3; ++k) t.pos[static_cast<std::size_t>(k)] = v[static_cast<std::size_t>(k)].get<float>();
-            for (int k = 0; k < 4; ++k) t.rot[static_cast<std::size_t>(k)] = v[static_cast<std::size_t>(3 + k)].get<float>();
-            o.points[name] = t;
-        }
+    o.points = places_from(j.value("points", json::object()));
+    s.places = places_from(j.value("places", json::object()));
     s.triangles = j.value("triangles", std::size_t(0));
     s.kind = parse_own_kind(j.value("kind", std::string("ship")));
     s.folder = j.value("folder", std::string());
@@ -905,6 +918,58 @@ std::vector<ProjectShip> project_models(const std::filesystem::path& project) {
     return out;
 }
 
+namespace {
+std::map<std::string, Transform> mounts_of(const pugi::xml_node& component) {
+    std::map<std::string, Transform> out;
+    for (auto c : component.child("connections").children("connection"))
+        if (is_mount(c)) out[c.attribute("name").value()] = place_of_connection(component, c);
+    return out;
+}
+
+// what was moved on the ship's page, as points moved in its import: so the import shows them there, and keeps them. Without a note of where
+// the import had set them (before 0.9.43) all stay where they are, once the file is known to be changed
+void take_moved_places(const std::filesystem::path& project, ProjectShip& s) {
+    if (s.kind != OwnKind::Ship || s.written.empty() || !component_edited(project, s)) return;
+    try {
+        const auto doc = load_xml_file(in_folder(project, utf8_path(s.folder + "/" + s.ware + ".xml")));
+        for (auto& [name, now] : mounts_of(find_component(*doc, s.ware))) {
+            if (name.starts_with(kOwnPlace)) continue;
+            const auto was = s.places.find(name);
+            if (was == s.places.end() ? !s.places.empty() : [&] {
+                    float away = 0, same = 0;
+                    for (std::size_t k = 0; k < 3; ++k) away = std::max(away, std::abs(was->second.pos[k] - now.pos[k]));
+                    for (std::size_t k = 0; k < 4; ++k) same += was->second.rot[k] * now.rot[k];
+                    return away < 0.002f && std::abs(same) > 1 - 1e-7f;
+                }()) continue;
+            auto to = now;
+            if (std::abs(to.rot[3]) > 1 - 1e-7f) to.rot = {0, 0, 0, -1};  // (meant: straight ahead; 0 0 0 1 would be the template's direction)
+            s.options.points[name] = to;
+        }
+    } catch (const Error&) {}  // (no component to read: the notes as they are)
+}
+
+// what else was changed on the ship's page: its new places, and those taken out
+void keep_places(pugi::xml_node to, const pugi::xml_node& from) {
+    auto list = to.child("connections");
+    for (auto c : from.child("connections").children("connection")) {
+        const std::string name = c.attribute("name").value();
+        if (name.starts_with(kPlaceGone)) {
+            auto there = list.find_child_by_attribute("connection", "name", name.substr(std::strlen(kPlaceGone)).c_str());
+            if (!there || !is_mount(there)) continue;
+            there.attribute("name").set_value(name.c_str());
+            for (const char* a : {"tags", "group"}) there.remove_attribute(a);
+        } else if (name.starts_with(kOwnPlace) && !list.find_child_by_attribute("connection", "name", name.c_str())) {
+            auto made = list.append_copy(c);
+            const std::string parent = c.attribute("parent").value();
+            const auto holds = [&](const pugi::xml_node& x) { return static_cast<bool>(x.child("parts").find_child_by_attribute("part", "name", parent.c_str())); };
+            if (parent.empty() || list.find_child(holds)) continue;
+            made.remove_attribute("parent");
+            place_connection(made, place_of_connection(from, c));
+        }
+    }
+}
+}  // namespace
+
 std::vector<ProjectShip> project_ships(const std::filesystem::path& project, OwnKind kind) {
     std::vector<ProjectShip> out;
     std::error_code ec;
@@ -916,8 +981,10 @@ std::vector<ProjectShip> project_ships(const std::filesystem::path& project, Own
             if (s.kind == OwnKind::Ship) s.folder = "assets/units/size_" + size_of_ware(s.ware);
             // (its ware and folder decide what a removal deletes: only names an import gives)
             if (s.kind == kind && simple_id(s.id) && is_own_ware(s.ware) && simple_id(s.ware.substr(s.ware.find("_own_") + 5)) && own_folder(s.folder) &&
-                file_name(e.path()) == s.id + ".json")
+                file_name(e.path()) == s.id + ".json") {
+                take_moved_places(project, s);
                 out.push_back(std::move(s));
+            }
         } catch (const std::exception&) {  // (a broken note is left alone)
         }
     }
@@ -1430,6 +1497,20 @@ ShipFiles import_ship(const EntityStore& store, const GameFs& fs, const std::str
         }
     }
     const std::string comp_path = own + like.folder + "/" + out.component + ".xml";
+    if (like.kind == OwnKind::Ship) {
+        out.places = mounts_of(comp);
+        if (earlier && around)  // (fit_ship leaves the points of such a template alone; those moved on the ship's page are meant)
+            for (auto c : comp.child("connections").children("connection")) {
+                const auto to = o.points.find(c.attribute("name").value());
+                if (to == o.points.end() || !is_mount(c) || !earlier->options.points.contains(to->first)) continue;
+                auto place = to->second;
+                if (place.rot == std::array<float, 4>{0, 0, 0, 1}) place.rot = out.places.at(to->first).rot;
+                if (place.rot == std::array<float, 4>{0, 0, 0, -1}) place.rot = {0, 0, 0, 1};
+                c.remove_attribute("parent");
+                place_connection(c, place);
+            }
+        if (earlier && !o.reset_places && store.exists(comp_path)) keep_places(comp, find_component(*store.document(comp_path), out.component));
+    }
     out.documents[comp_path] = std::move(comp_doc);
     auto index = editable_document(out.documents, documents, kComponents).document_element();
     index_entry(index, out.component, comp_path);
@@ -1518,7 +1599,7 @@ std::vector<std::string> write_ship(const GameFs& base, const std::filesystem::p
         written.push_back(path);
     }
     auto note = notes;
-    note.kind = files.kind, note.folder = files.folder, note.component = files.made_from;
+    note.kind = files.kind, note.folder = files.folder, note.component = files.made_from, note.places = files.places;
     set.write(notes_folder(project, files.kind) / utf8_path(notes.id + ".json"), to_json(note).dump(2) + "\n");
     std::vector<std::string> patched;
     for (auto& w : write_project_files(base, project, files.documents, &set))

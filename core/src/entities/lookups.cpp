@@ -82,6 +82,7 @@ void add_lookup_kinds(std::vector<EntityKind>& kinds) {
         return name.starts_with("impact_") || name.starts_with("muzzle_") || name.starts_with("explosion_") || name.starts_with("beam_");
     };
     effect.of_mod = [](const pugi::xml_node&) { return true; };  // (one more to pick from does no harm)
+    effect.first_of = "weapon";  // (a mod may bring tens of thousands for other ends)
     kinds.push_back(effect);
 
     auto voice = lookup("voicesequence", L("Voice"), L("Voices"), "Chat", "libraries/voicesequences.xml", "/voicesequences/voicesequence");

@@ -112,6 +112,7 @@ interface Options extends Moves {
   pieces: Record<string, string>;
   bullet: string;
   factions: boolean;
+  resetPlaces?: boolean;  // a ship again: what was changed at its places for equipment goes, with this import
 }
 
 // a fighter, a storage and a gun most know
@@ -403,6 +404,13 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
     if (mirror && p.partner) set(preview?.points?.find((x) => x.name === p.partner), mirrored(a));
     change({ points });
   };
+  // (`kept`: the points as they were, for "Undo")
+  const [kept, setKept] = useState<Options["points"] | null>(null);
+  const resetPlaces = () => {
+    const theirs = new Set((preview?.points ?? []).filter((p) => ["engine", "weapon", "turret", "shield"].includes(p.kind)).map((p) => p.name));
+    setKept(o.points);
+    change({ points: Object.fromEntries(Object.entries(o.points).filter(([name]) => !theirs.has(name))), resetPlaces: true });
+  };
   const pick = async () => {
     const file = await request<string | null>("dialog.pickFile", { title: t("Choose your model"), kind: t("3D models (glTF, FBX, OBJ, X4)"), patterns: "*.glb;*.gltf;*.fbx;*.obj;*.xmf;*.xml" });
     if (file) choose(file);
@@ -679,6 +687,10 @@ export function ShipImport({ id: page, kind = "ship" }: { id: string; kind?: Own
                   <SpotFields at={chosen.position} onMove={(at) => movePoint(chosen.name, at)} />
                 </div></div>
               )}
+              {again && kind === "ship" && (o.resetPlaces
+                ? <div className="ship-reset"><span className="form-note">{t("The places for equipment are as the template has them again. When you import, places you added go and those you removed come back.")}</span>
+                    <Button icon={Glyph.Undo} variant="quiet" onClick={() => change({ points: { ...kept, ...o.points }, resetPlaces: undefined })}>{t("Undo")}</Button></div>
+                : <div className="ship-reset"><Button icon={Glyph.Reset} data-reset-places disabled={!preview?.points} title={t("For a model that has changed a lot. Nothing changes in your mod until you import again.")} onClick={resetPlaces}>{t("Reset the places for equipment")}</Button></div>)}
               <div className="ship-points">
                 {groups.map(([k, list]) => (
                   <div key={k} className="ship-point-group">

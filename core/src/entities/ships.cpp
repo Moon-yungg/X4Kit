@@ -6,6 +6,7 @@
 #include "entities.h"
 #include "x4/entity.h"
 #include "x4/error.h"
+#include "x4/model.h"
 
 namespace x4 {
 
@@ -128,17 +129,6 @@ Field turning(const char* key, const char* label, const char* type) {
     return {.key = key, .label = label, .path = std::string("//restriction[@type='") + type + "']/@type", .part = 2, .readonly = true};
 }
 
-// the places of a ship where equipment hangs
-bool is_mount(const pugi::xml_node& c) {
-    std::istringstream list(c.attribute("tags").value());
-    bool found = false;
-    for (std::string w; list >> w;) {
-        if (w == "part") return false;  // geometry. ("component" marks an equipment's own side; the Star Wars mod writes it on its ships' places too)
-        found |= w == "turret" || w == "weapon" || w == "engine" || w == "shield";
-    }
-    return found;
-}
-
 Field mount_place(const char* axis, const char* label) {
     return {.key = axis, .label = label, .type = FieldType::Number, .path = std::string("offset/position/@") + axis, .unit = L("m")};
 }
@@ -197,6 +187,16 @@ bool is_equipment(const pugi::xml_node& ware, std::string_view sort) {
     const auto begins = [&](std::string_view name) { return name.starts_with(one + "_"); };
     return begins(ware.attribute("id").value()) ||
            (ware.child("component") && (tags.find(" " + one + " ") != tags.npos || ware.attribute("group").value() == one + "s" || begins(ware.child("component").attribute("ref").value())));
+}
+
+bool is_mount(const pugi::xml_node& c) {
+    std::istringstream list(c.attribute("tags").value());
+    bool found = false;
+    for (std::string w; list >> w;) {
+        if (w == "part") return false;  // geometry. ("component" marks an equipment's own side; the Star Wars mod writes it on its ships' places too)
+        found |= w == "turret" || w == "weapon" || w == "engine" || w == "shield";
+    }
+    return found;
 }
 
 bool holds_bridge(const pugi::xml_node& c) {
@@ -352,7 +352,7 @@ void add_ship_kinds(std::vector<EntityKind>& kinds) {
         {"mounts", L("Places for equipment"), "mounts", {
             {.key = "mounts", .label = L("Places for equipment"), .type = FieldType::Rows, .path = "connections/connection", .part = 2,
              .help = L("Each place's turn, pitch and roll in degrees, and new places. All variants of the ship with the same hull share them."),
-             .fixed_rows = is_mount, .own_rows = "con_x4kit_", .can_go = true,
+             .fixed_rows = is_mount, .own_rows = std::string(kOwnPlace), .can_go = true,
              .columns = {{.key = "name", .label = L("Place"), .path = "@name", .readonly = true},
                          {.key = "tags", .label = L("Tags"), .path = "@tags", .readonly = true},
                          {.key = "group", .label = L("Group"), .path = "@group", .readonly = true},

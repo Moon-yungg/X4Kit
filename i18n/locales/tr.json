@@ -3262,7 +3262,6 @@
   "%1 is neither yes nor no.": "%1 ne evet ne de hayır.",
   "The list has a row without an entry: choose one, or take the row out.": "Listede kaydı olmayan bir satır var: bir kayıt seçin veya satırı çıkarın.",
   "The cockpit of %1 is an imported one: change it there.": "%1 için kullanılan kokpit içe aktarılmış: orada değiştirin.",
-  "%1 is imported: turn its points in its import.": "%1 içe aktarılmış: noktalarını içe aktarmasında döndürün.",
   "The name cannot be empty: the game would show nothing in its place.": "Ad boş olamaz: oyun yerinde hiçbir şey göstermezdi.",
   "An id has only letters, digits and _: %1": "Bir kimlik yalnızca harf, rakam ve _ içerir: %1",
   "There is a %1 already: choose another id.": "%1 zaten var: başka bir kimlik seçin.",
@@ -5895,5 +5894,8 @@
   "Parts taken from other components are left out: %1": "Başka bileşenlerden alınan parçalar dışarıda bırakıldı: %1",
   "See-through materials of this mod become solid: %1": "Bu modun saydam malzemeleri opak olur: %1",
   "The geometry of %1 is not beside it: X4Kit looks for the .xmf files in the folder %2.": "%1 dosyasının geometrisi yanında değil: X4Kit .xmf dosyalarını %2 klasöründe arar.",
-  "a .glb, .gltf, .fbx, .obj, .xmf or .xml file": "bir .glb, .gltf, .fbx, .obj, .xmf ya da .xml dosyası"
+  "a .glb, .gltf, .fbx, .obj, .xmf or .xml file": "bir .glb, .gltf, .fbx, .obj, .xmf ya da .xml dosyası",
+  "The places for equipment are as the template has them again. When you import, places you added go and those you removed come back.": "Ekipman yerleri yeniden şablondaki gibi. İçe aktarınca eklediğin yerler gider, kaldırdıkların geri gelir.",
+  "For a model that has changed a lot. Nothing changes in your mod until you import again.": "Çok değişen bir model için. Yeniden içe aktarana kadar modunda hiçbir şey değişmez.",
+  "Reset the places for equipment": "Ekipman yerlerini sıfırla"
 }

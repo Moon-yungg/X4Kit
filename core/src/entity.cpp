@@ -1132,8 +1132,9 @@ static bool has_component_fields(const EntityKind& kind) { return has_fields_in(
 
 static bool is_missile(const pugi::xml_node& shot) { return std::string_view(shot.attribute("class").value()) == "missile"; }
 
-// An imported ship's places are turned where it is imported: another import would write them anew
-static bool out_of_reach(const Field& f, std::string_view id) { return (f.part == 2 || f.part == 4 || f.part == 6) && f.fixed_rows && is_own_ware(id); }
+// An imported ship's movements and landing pads are set where it is imported: another import writes them anew. (Its places for equipment are not:
+// project_ships and keep_places carry over what was changed)
+static bool out_of_reach(const Field& f, std::string_view id) { return (f.part == 4 || f.part == 6) && f.fixed_rows && is_own_ware(id); }
 
 // "<source geometry>.ani" where the game has one: its movements are read, and changed, as a document of that name (ship_motion.h)
 // Of a model the project brings itself there is only the project's file: it is what is read, compared with and written
@@ -1370,12 +1371,18 @@ bool EntityStore::counts(const EntityKind& kind, const pugi::xml_node& row, cons
     const auto from = bringers(kind);
     const auto by = from->find(id);
     if (by == from->end() || by->second.starts_with("ego_dlc_")) return false;
-    if (kind.of_mod && kind.of_mod(row)) return true;
-    if (!kind.named.empty() && by->second == project_) return true;
-    for (auto& [file, xpath] : kind.named)
-        if (game_->find(file))
-            for (auto& a : document(file)->select_nodes(xpath.c_str()))
-                if (id == a.attribute().value()) return true;
+    bool of_another = false;
+    for (auto& [file, xpath, among] : kind.named) {
+        const auto names = [&](const std::string& what) {
+            const auto found = document(file)->select_nodes(what.c_str());
+            return std::any_of(found.begin(), found.end(), [&](auto& a) { return id == a.attribute().value(); });
+        };
+        if (!game_->find(file)) continue;
+        if (names(xpath)) return true;
+        of_another |= !among.empty() && names(among);
+    }
+    if (of_another) return false;
+    if (kind.of_mod ? kind.of_mod(row) : !kind.named.empty() && by->second == project_) return true;
     if (kind.classes.empty()) return false;
     try {
         const auto at = index_->macros.resolve(id);
@@ -1441,6 +1448,23 @@ std::vector<EntitySummary> EntityStore::list(const EntityKind& kind, int lang) c
             s.modified = !s.added && !same_row(kind, row, it->second);
         }
         out.push_back(std::move(s));
+    }
+    if (const auto* user = kind.first_of.empty() ? nullptr : find_entity_kind(kind.first_of)) {
+        std::vector<std::string> keys;
+        for (auto& section : user->sections)
+            for (auto& f : section.fields)
+                if (f.ref == kind.id && f.type == FieldType::Ref) keys.push_back(f.key);
+        std::set<std::string> named;
+        for (auto& r : table(*user, keys, lang).rows)
+            for (auto& v : r.values) named.insert(v.text);
+        // then what is called as the game calls them, last what else mods bring
+        const auto rest = std::stable_partition(out.begin(), out.end(), [&](auto& s) { return named.contains(s.id); });
+        if (kind.accept) {
+            std::set<std::string> usual;
+            for (auto row : rows_of_kind(*doc, kind))
+                if (kind.accept(row)) usual.insert(row_id(kind, row));
+            std::stable_partition(rest, out.end(), [&](auto& s) { return usual.contains(s.id); });
+        }
     }
     return out;
 }
@@ -2235,7 +2259,6 @@ bool EntityStore::hold_shared(const EditedFiles& files, std::string_view name, s
     return false;
 }
 
-constexpr const char* kPlaceGone = "con_x4kitgone_";  // before the name of a place that was taken out and holds more than that
 constexpr std::string_view kPadPlace = kOwnPad, kHangarPlace = "con_x4kithangar_";  // (not "con_x4kit_": those are the rows of `mounts`)
 
 // the connection of a hangar that X4Kit gave the ship
@@ -3273,7 +3296,6 @@ void EntityStore::edit_into(EditedFiles& files, const EntityKind& kind, std::str
             if (!element) throw Error("macro " + macro_name + " is not in " + macro_file);
         } else if (f->part == 2) {
             if (macro_file.empty()) throw Error(change.key + ": " + std::string(id) + " has no macro file");
-            if (out_of_reach(*f, id)) throw MessageError({L("%1 is imported: turn its points in its import."), {std::string(id)}}, change.key);
             if (!component) {
                 component = component_to_edit(files, macro_file, macro_name);
                 if (const auto c = index_->components.resolve(component.attribute("name").value()); c && c->exists && base_->opens(c->path) && !own_file(c->path)) {

@@ -3263,7 +3263,6 @@
   "%1 is neither yes nor no.": "%1은(는) 예도 아니요도 아닙니다.",
   "The list has a row without an entry: choose one, or take the row out.": "목록에 항목이 없는 줄이 있습니다. 항목을 선택하거나 줄을 제거하세요.",
   "The cockpit of %1 is an imported one: change it there.": "%1의 조종석은 가져온 것입니다. 그곳에서 변경하세요.",
-  "%1 is imported: turn its points in its import.": "%1은(는) 가져온 것입니다. 지점 회전은 가져오기 설정에서 하세요.",
   "The name cannot be empty: the game would show nothing in its place.": "이름은 비워 둘 수 없습니다. 게임에서 그 자리에 아무것도 표시되지 않습니다.",
   "An id has only letters, digits and _: %1": "ID에는 문자, 숫자, _만 쓸 수 있습니다: %1",
   "There is a %1 already: choose another id.": "%1은(는) 이미 있습니다. 다른 ID를 선택하세요.",
@@ -5895,5 +5894,8 @@
   "Parts taken from other components are left out: %1": "다른 컴포넌트에서 가져온 파트는 제외됩니다: %1",
   "See-through materials of this mod become solid: %1": "이 모드의 투명 재질은 불투명해집니다: %1",
   "The geometry of %1 is not beside it: X4Kit looks for the .xmf files in the folder %2.": "%1의 지오메트리가 옆에 없습니다. X4Kit은 .xmf 파일을 %2 폴더에서 찾습니다.",
-  "a .glb, .gltf, .fbx, .obj, .xmf or .xml file": ".glb, .gltf, .fbx, .obj, .xmf 또는 .xml 파일"
+  "a .glb, .gltf, .fbx, .obj, .xmf or .xml file": ".glb, .gltf, .fbx, .obj, .xmf 또는 .xml 파일",
+  "The places for equipment are as the template has them again. When you import, places you added go and those you removed come back.": "장비 자리가 다시 템플릿과 같아졌습니다. 가져오면 직접 추가한 자리는 사라지고 제거한 자리는 돌아옵니다.",
+  "For a model that has changed a lot. Nothing changes in your mod until you import again.": "많이 바뀐 모델에 씁니다. 다시 가져오기 전에는 모드에서 아무것도 바뀌지 않습니다.",
+  "Reset the places for equipment": "장비 자리 초기화"
 }

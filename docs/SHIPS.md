@@ -123,7 +123,10 @@ x4kit-cli --project my_mod ship remove kestrel
 10. **My mod** lists it once, as the ship. Its values (price, sellers, hull, speed, cargo) are edited in the ship's page as
     for every ship. Removing it (CLI, the page's "Remove from mod", My mod's take back) takes out ware, macro, component,
     index entries, materials, pictures, texts, files and notes. While a copy of the ship still wears the model it is refused, with the copies named.
-11. **Importing again** keeps the template and brings copies up to date: one with a component of its own (its places were changed) gets the new levels of detail, sizes and
+11. **Places for equipment** are changed, added and taken out on the ship's page as for every ship. Importing again keeps that: the notes hold where the import had set them
+    (`places`), and what stands elsewhere since counts as a point moved by hand (`project_ships`), so the import's page shows it there and has the last word; new places
+    and those taken out are carried over from the old component (`keep_places`). "Reset the places for equipment" on the import's page (`reset_places`, for that one import) leaves all of it out. Movements and landing pads of an imported ship are still set in the import alone.
+12. **Importing again** keeps the template and brings copies up to date: one with a component of its own (its places were changed) gets the new levels of detail, sizes and
     materials. Where the new model has other parts than the one before, that cannot be done, and the import is refused with the copies named. `x4::join_movement` lets a copy
     move as the original does (the script names both macros) and takes its name out again with it.
 

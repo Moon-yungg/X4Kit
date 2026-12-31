@@ -3263,7 +3263,6 @@
   "%1 is neither yes nor no.": "%1 n’est ni oui ni non.",
   "The list has a row without an entry: choose one, or take the row out.": "La liste a une ligne sans entrée : choisissez-en une, ou retirez la ligne.",
   "The cockpit of %1 is an imported one: change it there.": "Le cockpit de %1 est importé : modifiez-le là-bas.",
-  "%1 is imported: turn its points in its import.": "%1 est importé : tournez ses points dans son import.",
   "The name cannot be empty: the game would show nothing in its place.": "Le nom ne peut pas être vide : le jeu n’afficherait rien à sa place.",
   "An id has only letters, digits and _: %1": "Un identifiant ne contient que des lettres, des chiffres et _ : %1",
   "There is a %1 already: choose another id.": "%1 existe déjà : choisissez un autre identifiant.",
@@ -5895,5 +5894,8 @@
   "Parts taken from other components are left out: %1": "Les parties reprises d'autres composants sont omises : %1",
   "See-through materials of this mod become solid: %1": "Les matériaux transparents de ce mod deviennent opaques : %1",
   "The geometry of %1 is not beside it: X4Kit looks for the .xmf files in the folder %2.": "La géométrie de %1 n'est pas à côté : X4Kit cherche les fichiers .xmf dans le dossier %2.",
-  "a .glb, .gltf, .fbx, .obj, .xmf or .xml file": "un fichier .glb, .gltf, .fbx, .obj, .xmf ou .xml"
+  "a .glb, .gltf, .fbx, .obj, .xmf or .xml file": "un fichier .glb, .gltf, .fbx, .obj, .xmf ou .xml",
+  "The places for equipment are as the template has them again. When you import, places you added go and those you removed come back.": "Les emplacements d’équipement sont de nouveau comme dans le modèle de base. À l’import, ceux que tu as ajoutés disparaissent et ceux que tu as retirés reviennent.",
+  "For a model that has changed a lot. Nothing changes in your mod until you import again.": "Pour un modèle qui a beaucoup changé. Rien ne change dans ton mod tant que tu n’as pas réimporté.",
+  "Reset the places for equipment": "Réinitialiser les emplacements d’équipement"
 }

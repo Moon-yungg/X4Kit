@@ -214,6 +214,9 @@ struct ShipImportOptions {
     bool invisible = false;  // a pad without a model, for an opening of the ship's hull; bare as well
     std::string size;        // of a bare one: "s" or "m", which ships land; empty: the template's smallest (pad_template)
     std::vector<std::string> ships;  // a small ship's cockpit: the ship macros that get it; empty: the template
+    // a ship imported again: its places for equipment as the template has them, without those added on its page and with those taken out there.
+    // For this one import, so not in the notes; `points` still count
+    bool reset_places = false;
 };
 
 // what a piece of an `around` module's model is: a floor people walk on lies in a room of its own beside the hull, as the
@@ -299,6 +302,7 @@ struct ShipFiles {
     OwnKind kind = OwnKind::Ship;
     std::string folder;  // ShipTemplate::folder
     std::string made_from;  // of a small ship's cockpit: ProjectShip::component
+    std::map<std::string, Transform> places;  // ProjectShip::places
     std::vector<Message> notes;
 };
 
@@ -313,10 +317,12 @@ struct ProjectShip {
     ShipImportOptions options;
     std::size_t triangles = 0;
     std::string written;  // MD5 of the component file as the import wrote it; empty in notes before 0.9.11
+    std::map<std::string, Transform> places;  // a ship's places for equipment as the import set them; empty before 0.9.43
 };
 // whether the component is no longer the one the import wrote (places moved or added on its page), which reading the
-// model again would replace; also when that is not known
+// model again would replace, but for a ship's places for equipment; also when that is not known
 bool component_edited(const std::filesystem::path& project, const ProjectShip& s);
+// places for equipment moved on a ship's page are among `options.points`, as if moved in the import
 std::vector<ProjectShip> project_ships(const std::filesystem::path& project, OwnKind kind = OwnKind::Ship);
 std::vector<ProjectShip> project_models(const std::filesystem::path& project);  // of every kind
 

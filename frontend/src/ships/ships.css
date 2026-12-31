@@ -101,3 +101,4 @@ fieldset.ship-import { margin: 0; border: 0; min-width: 0; }
 .model-use { display: flex; align-items: center; gap: var(--space-8); height: 100%; min-width: 0; }
 .model-use > :first-child { flex: 1; min-width: 0; }
 .model-use-head { border-bottom: 1px solid var(--border); }
+.ship-reset { display: flex; align-items: center; gap: var(--space-8); margin-bottom: var(--space-8); }

@@ -135,18 +135,26 @@ struct Disguise {
     }
     // another of what names the original, for the stranger: a faction with its symbol
     bool name_it(const EntityKind& k, const std::string& id, const std::string& stranger) {
-        for (auto& [file, by] : k.named) {
+        for (auto& [file, by, among] : k.named) {
             const auto doc = v.store->document(file);
             for (auto& a : doc->select_nodes(by.c_str())) {
                 if (id != a.attribute().value()) continue;
                 auto n = a.parent();
-                while (n.parent().parent().type() == pugi::node_element) n = n.parent();
+                auto below = n;
+                while (n.parent().parent().type() == pugi::node_element) below = n, n = n.parent();
+                // (one section of a file, as <engine> of equipmentmods.xml: the row in it, a section twice is nothing a mod writes)
+                const auto root = n.parent();
+                const auto named = root.children(n.name());
+                const bool section = below != n && !n.attribute("id") && !n.attribute("name") && std::distance(named.begin(), named.end()) == 1;
+                std::string where = "/" + std::string(root.name());
+                if (section) where += "/" + std::string(n.name()), n = below;
                 pugi::xml_document d;
                 auto copy = d.append_copy(n);
                 (copy.attribute("id") ? copy.attribute("id") : copy.append_attribute("id")) = ("by_" + stranger).c_str();
-                for (auto& b : d.select_nodes(by.c_str()))
+                const std::string attribute = by.substr(by.rfind('/'));  // ("/@ware")
+                for (auto& b : d.select_nodes(("/" + attribute).c_str()))
                     if (id == b.attribute().value()) b.attribute() = stranger.c_str();
-                into(file, "/" + std::string(doc->document_element().name())).append_copy(copy);
+                into(file, where).append_copy(copy);
                 return true;
             }
         }

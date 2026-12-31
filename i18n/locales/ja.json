@@ -3263,7 +3263,6 @@
   "%1 is neither yes nor no.": "%1 は「はい」でも「いいえ」でもありません。",
   "The list has a row without an entry: choose one, or take the row out.": "リストに項目のない行があります。項目を選ぶか、行を削除してください。",
   "The cockpit of %1 is an imported one: change it there.": "%1 のコックピットはインポートしたものです。インポートの側で変更してください。",
-  "%1 is imported: turn its points in its import.": "%1 はインポートしたものです。ポイントの向きはインポートの側で変えてください。",
   "The name cannot be empty: the game would show nothing in its place.": "名前は空にできません。ゲーム内のその場所に何も表示されなくなります。",
   "An id has only letters, digits and _: %1": "IDに使えるのは文字、数字、_ のみです：%1",
   "There is a %1 already: choose another id.": "%1 はすでに存在します。別のIDを選んでください。",
@@ -5895,5 +5894,8 @@
   "Parts taken from other components are left out: %1": "ほかのコンポーネントから取ったパーツは省かれます: %1",
   "See-through materials of this mod become solid: %1": "この MOD の透明なマテリアルは不透明になります: %1",
   "The geometry of %1 is not beside it: X4Kit looks for the .xmf files in the folder %2.": "%1 のジオメトリが隣にありません。X4Kit は .xmf ファイルをフォルダー %2 で探します。",
-  "a .glb, .gltf, .fbx, .obj, .xmf or .xml file": ".glb、.gltf、.fbx、.obj、.xmf、.xml ファイル"
+  "a .glb, .gltf, .fbx, .obj, .xmf or .xml file": ".glb、.gltf、.fbx、.obj、.xmf、.xml ファイル",
+  "The places for equipment are as the template has them again. When you import, places you added go and those you removed come back.": "装備の場所はテンプレートどおりに戻りました。インポートすると、追加した場所は消え、取り除いた場所は元に戻ります。",
+  "For a model that has changed a lot. Nothing changes in your mod until you import again.": "モデルが大きく変わったときに使います。もう一度インポートするまで、Mod は何も変わりません。",
+  "Reset the places for equipment": "装備の場所をリセット"
 }

@@ -362,7 +362,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
               {entity.values.mounts?.rows?.length || entity.values.motions?.rows?.length
                 ? <ShipView id={id} macro={entity.macro} group={entity.summary.group} value={value("mounts")} game={game("mounts")} onChange={(v) => change("mounts", v)} play={play}
                     motions={entity.values.motions?.rows?.length ? { value: value("motions"), game: game("motions"), onChange: (v) => change("motions", v) } : undefined}
-                    docks={{ value: value("pads"), game: game("pads"), hangars: { s: { value: value("hangar_s"), game: game("hangar_s") }, m: { value: value("hangar_m"), game: game("hangar_m") } }, small: /\((XS|S)\)/.test(entity.summary.group ?? ""),
+                    docks={entity.values.pads && { value: value("pads"), game: game("pads"), hangars: { s: { value: value("hangar_s"), game: game("hangar_s") }, m: { value: value("hangar_m"), game: game("hangar_m") } }, small: /\((XS|S)\)/.test(entity.summary.group ?? ""),
                       onChange: (rows, { s, m }) => changeAll({ pads: rows, ...(s && { hangar_s: s }), ...(m && { hangar_m: m }) }) }} />
                 : <div className="entity-model"><Suspense fallback={<Skeleton />}><ModelView name={entity.macro} panel={false} range={range} play={play} /></Suspense></div>}
             </Section>

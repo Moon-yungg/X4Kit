@@ -3263,7 +3263,6 @@
   "%1 is neither yes nor no.": "%1 既不是“是”也不是“否”。",
   "The list has a row without an entry: choose one, or take the row out.": "列表中有一行没有条目：请选择一个，或移除该行。",
   "The cockpit of %1 is an imported one: change it there.": "%1 的驾驶舱是导入的：请在那里更改。",
-  "%1 is imported: turn its points in its import.": "%1 是导入的：请在其导入页面中旋转它的点。",
   "The name cannot be empty: the game would show nothing in its place.": "名称不能为空：否则游戏在该处不会显示任何内容。",
   "An id has only letters, digits and _: %1": "ID 只能包含字母、数字和 _：%1",
   "There is a %1 already: choose another id.": "%1 已存在：请另选 ID。",
@@ -5895,5 +5894,8 @@
   "Parts taken from other components are left out: %1": "取自其他组件的部件已略去：%1",
   "See-through materials of this mod become solid: %1": "此模组的透明材质会变为不透明：%1",
   "The geometry of %1 is not beside it: X4Kit looks for the .xmf files in the folder %2.": "%1 的几何体不在其旁边：X4Kit 会在文件夹 %2 中查找 .xmf 文件。",
-  "a .glb, .gltf, .fbx, .obj, .xmf or .xml file": ".glb、.gltf、.fbx、.obj、.xmf 或 .xml 文件"
+  "a .glb, .gltf, .fbx, .obj, .xmf or .xml file": ".glb、.gltf、.fbx、.obj、.xmf 或 .xml 文件",
+  "The places for equipment are as the template has them again. When you import, places you added go and those you removed come back.": "装备位置已恢复为模板的样子。导入时，你添加的位置会消失，移除的位置会恢复。",
+  "For a model that has changed a lot. Nothing changes in your mod until you import again.": "适用于改动很大的模型。重新导入之前，你的模组不会有任何变化。",
+  "Reset the places for equipment": "重置装备位置"
 }

@@ -168,7 +168,7 @@ const std::vector<McpMethod>& mcp_methods() {
         {"ship.templates", "{kind: ship | module | weapon | cockpit | pad | gatemodel, lang}", "what an own 3D model can be built like"},
         {"ship.template", "{kind, ware, glb?: false, seat?: false}", "a template's points and parts, and which of them can give way (shell)"},
         {"ship.preview", "{kind, path, options}", "how a model fits its template: points, checks, notes; not written"},
-        {"ship.import", "{kind, path, options: {id, like, name, description, forward, up, fit, scale, points?, pieces?, clips?, poses?, bullet?, factions?, shell?, cockpit?, ships?, bare?, invisible?, size? (s | m)}, again?, lang}", "an own .glb, .gltf, .fbx or .obj as a ship, station module, weapon, bridge, cockpit, room, landing pad or gate", true},
+        {"ship.import", "{kind, path, options: {id, like, name, description, forward, up, fit, scale, points?, pieces?, clips?, poses?, bullet?, factions?, shell?, cockpit?, ships?, bare?, invisible?, size? (s | m), resetPlaces? (a ship again: places for equipment as the template has them)}, again?, lang}", "an own .glb, .gltf, .fbx or .obj as a ship, station module, weapon, bridge, cockpit, room, landing pad or gate", true},
         {"ship.reimport", "{kind, id, path?, lang}", "reads the model again, or another file for it from now on", true},
         {"ship.list", "{kind}", "the mod's imported ones"},
         {"ship.export", "{kind, ware, folder, whole?: true (a pad with its platforms)}", "one of the game's as a new .glb with its points", true},

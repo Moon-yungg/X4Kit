@@ -902,6 +902,76 @@ TEST(ship_import_and_its_copies) {
     x4::remove_ship(y.store(), *y.base, y.root / "mod", "kes");
 }
 
+// places for equipment changed on the page of an imported ship: another import keeps them, unless it moves them itself
+TEST(ship_imported_again_keeps_its_places) {
+    Yard y;
+    const auto& ship = *x4::find_entity_kind("ship");
+    auto like = box_template();
+    like.component_file = "assets/units/size_s/ship_test_s_box.xml", like.folder = "assets/units/size_s";
+    x4::ShipImportOptions o;
+    o.id = "kes", o.like = like.ware, o.name = "Kes";
+    y.import(box_scene(), like, o);
+    const auto notes = [&] { return x4::project_ships(y.root / "mod").at(0); };
+    CHECK(notes().options.points.empty() && notes().places.contains("con_engine_01"));
+
+    auto places = [&] { return y.store().read(ship, "ship_own_s_kes", 44)->values.at("mounts"); };
+    auto change = [&](auto&& f) {
+        x4::EntityChange c;
+        c.key = "mounts", c.value = places();
+        f(c.value.rows);
+        y.save(y.store().edit(ship, "ship_own_s_kes", {c}, 44));
+    };
+    CHECK(!places().rows.empty());
+    change([&](auto& rows) {
+        rows[0]["z"].text = "-7";
+        auto gun = rows[0];
+        gun["name"].text = "con_x4kit_weapon_01", gun["tags"].text = "weapon small standard", gun["x"].text = "1.5", gun["z"].text = "3";
+        rows.push_back(gun);
+    });
+    const auto at = [&](const char* name) {
+        const auto c = y.component("ship_own_s_kes");
+        return c->select_node((std::string("//connection[@name='") + name + "']/offset/position/@z").c_str()).attribute().as_float();
+    };
+    CHECK_EQ(at("con_engine_01"), -7.0f);
+    CHECK_EQ(notes().options.points.size(), 1u);  // (the import's page shows it where it is now)
+    CHECK_EQ(notes().options.points.at("con_engine_01").pos[2], -7.0f);
+
+    auto longer = box_scene();
+    longer.meshes[0].primitives[0].positions[1] = -2;
+    y.import(longer, like, notes().options);
+    CHECK_EQ(at("con_engine_01"), -7.0f);
+    CHECK_EQ(at("con_x4kit_weapon_01"), 3.0f);
+    y.import(longer, like, notes().options);  // (and once more, with nothing changed between)
+    CHECK_EQ(at("con_engine_01"), -7.0f);
+    CHECK_EQ(at("con_x4kit_weapon_01"), 3.0f);
+    CHECK_EQ(places().rows.size(), 2u);
+
+    // the import has the last word on what is moved there
+    auto options = notes().options;
+    options.points.at("con_engine_01").pos[2] = -8;
+    y.import(longer, like, options);
+    CHECK_EQ(at("con_engine_01"), -8.0f);
+    options.points.erase("con_engine_01");
+    y.import(longer, like, options);
+    CHECK(at("con_engine_01") < -8.5f && notes().options.points.empty());
+
+    // taken away stays away
+    change([&](auto& rows) { std::erase_if(rows, [](auto& r) { return r.at("name").text == "con_x4kit_weapon_01"; }); });
+    y.import(longer, like, notes().options);
+    CHECK_EQ(places().rows.size(), 1u);
+
+    // all of it undone at once, for this import alone
+    change([&](auto& rows) {
+        auto gun = rows[0];
+        gun["name"].text = "con_x4kit_weapon_01", gun["tags"].text = "weapon small standard";
+        rows.push_back(gun);
+    });
+    options = notes().options, options.reset_places = true;
+    y.import(longer, like, options);
+    CHECK_EQ(places().rows.size(), 1u);
+    CHECK(!notes().options.reset_places);
+}
+
 TEST(movement_script_names_the_copies) {
     Yard y;
     const std::string path = "extensions/my_mod/md/x4kit_ship_own_s_kes.xml";
