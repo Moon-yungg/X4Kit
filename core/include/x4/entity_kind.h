@@ -162,6 +162,13 @@ struct EntityKind {
     std::function<std::string(const pugi::xml_node& row,
                               const std::function<std::shared_ptr<const pugi::xml_document>(const std::string&)>& open)> name_macro;
     std::function<bool(const pugi::xml_node&)> accept;  // which rows are of this kind (all when empty)
+    // `accept` goes by a name the game keeps to and a mod need not. A mod's row is of this kind, too, when any of these says so:
+    std::function<bool(const pugi::xml_node&)> of_mod;  // the row itself
+    std::vector<std::string> classes;                   // rows of index/macros.xml: the macro's class
+    struct Named {
+        std::string file, by;                           // something names it: "libraries/factions.xml", XPath "//color/@ref"
+    };
+    std::vector<Named> named;                           // (with these the open project's own rows count anyway: they may not be named yet)
     std::vector<Section> sections;
     std::vector<std::string> compare;  // keys of the fields that tell its entities apart: the table's columns to begin with
 };
@@ -172,6 +179,9 @@ const EntityKind* find_entity_kind(std::string_view id);
 // whether a ware is equipment of a sort: "weapon", "turret", "shield", "engine", "thruster". By its tags, its group, or the beginning
 // of its id or macro: a mod names its wares as it likes, and some of the game's lack the tag (mines) or the group (Split and Terran ones)
 bool is_equipment(const pugi::xml_node& ware, std::string_view sort);
+// whether a <connection> of a ship's macro holds its bridge. The game's are all called "bridge_..."; a mod's hangs where a bridge does, and is no
+// cockpit of a small ship
+bool holds_bridge(const pugi::xml_node& connection);
 inline std::string row_id(const EntityKind& kind, const pugi::xml_node& row) {
     return !row ? "" : !kind.only.empty() ? kind.only : kind.id_of ? kind.id_of(row) : row.attribute(kind.id_attribute.c_str()).value();
 }

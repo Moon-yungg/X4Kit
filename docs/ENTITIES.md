@@ -34,6 +34,12 @@ X4Kit finds the files behind it and writes the patches.
 
 `x4kit-cli entity --kinds` prints every field.
 
+**What a mod's things are told by.** The game keeps to names (`bridge_...`, `software_...`, `mod_ship_...`) and folders (`/macros/`, `/units/`); nothing in the
+game asks a mod to. So a kind goes by the row itself where that says it (tags, group, transport), and `EntityKind::accept` by a name only for the rest: then a mod's
+row counts as well by the macro's class (`classes`), by who names it (`named`) or by the row (`of_mod`), and the open project's own always
+(`EntityStore::counts`). Files with macros are found through the index, too (`IndexTable::leads_to`). `x4kit-strangers` checks all that on the
+game's own things under names that say nothing (docs/RELEASING.md); a new kind that goes by a name fails there until it says what else tells it.
+
 ## How an edit becomes a patch
 
 1. `EntityStore::read` takes the values from the merged game, with the project and without it (`values`, `game_values`).
@@ -175,10 +181,11 @@ them (a ship's variants `_a`, `_b`; weapons with the same model).
 
 The 3D view turns to the side the chosen place is on and shows the range of the gun that hangs there (empty: the first on
 sale that fits) as one shell: blue where a shot gets away, red where the ship is in the way further out, ending at the ship
-where that is nearer (`frontend/src/firingRange.ts`: distances to the ship, looked at from the pivot). The map beside it
+where that is nearer. As the game does (docs/formats/flight.md, "What is in the way"), it looks along the barrel from every
+muzzle as the gun is turned that way, once a degree (`frontend/src/fireRays.ts`, in a worker), and the first muzzle that is
+blocked blocks the gun. The map beside it
 (`FireMap.tsx`) has the same directions flat: straight up in the middle, the lowest tilt at the rim, the way the place faces at
-the top; the percentage is the free share of the solid angle. Not covered: that the pivot itself moves a little as the gun
-turns.
+the top; the percentage is the free share of the solid angle.
 
 **Places taken out.** The game's own places go for all variants of the hull and come back in the game's order, so nothing is left in the patch. A list
 says it by leaving out a row its `EntityChange::base` has; without a base (command line, `mcp`), a row's cell `"gone": "1"` says it, and a row that is
@@ -246,9 +253,9 @@ already in a saved game get the officer.
 **What the game does with it.** No turret of the game or its DLCs is limited sideways, so the ship in the way is not in the
 data. For fights the player does not see, `libraries/parameters.xml` lets only a share of turrets fire:
 `moduleturretchance` 0.7, by `parameters.xsd` "simulating the complex geometry of stations blocking line of sight", and
-`turretfirechance` for the target's position. So what is in the way is meant to count in fights the player does see. **Not
-proven**: that a turret looks before it fires (no script or readable name in `X4.exe` says so), or what becomes of a shot
-into its own ship; and not tried, that the game takes changed angles and limits as they are written.
+`turretfirechance` for the target's position. In fights the player does see, a turret looks before it fires (`X4.exe` 9.00,
+**code**; docs/formats/flight.md, "What is in the way"). Not tried: that the game takes changed angles and limits as they are
+written.
 
 ## Game starts
 

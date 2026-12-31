@@ -6,7 +6,8 @@
 //   - what is taken back or removed leaves nothing: at the end of a round only content.xml is there
 // Deterministic: --seed N reproduces a run. The game is only read.
 //
-//   x4kit-soak [--seconds 60] [--seed 1] [--kind ship] [--game <folder>] [--keep] [--verbose]
+//   x4kit-soak [--seconds 60] [--seed 1] [--kind ship] [--game <folder>] [--with <folder>] [--keep] [--verbose]
+// --with: a folder with mods, whose things it plays with instead of the game's: what `x4kit-strangers --keep` leaves behind
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -103,7 +104,7 @@ struct Soak {
         auto& known = ids[kind.id];
         if (known.empty())
             for (auto& s : store->list(kind, kLang))
-                if (!s.added) known.push_back(s.id);
+                if (!s.added && (options.extension_dirs.empty() || s.id.starts_with("zq"))) known.push_back(s.id);
         return known.empty() ? "" : known[pick(known.size())];
     }
 
@@ -416,6 +417,7 @@ int main(int argc, char** argv) try {
         else if (a == "--seed") seed = static_cast<unsigned>(std::stoul(value()));
         else if (a == "--kind") only = value();
         else if (a == "--game") s.options.game = value();
+        else if (a == "--with") s.options.extension_dirs = {value()};
         else if (a == "--keep") keep = true;
         else if (a == "--verbose") s.verbose = true;
         else throw x4::Error("unknown option " + a);

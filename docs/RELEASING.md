@@ -8,9 +8,12 @@ AppImage for Linux (docs/LINUX.md).
 1. Raise `project(X4Kit VERSION X.Y.Z)` in `CMakeLists.txt`.
 2. Play random sequences on the game's data: `x4kit-soak --seconds 60 --seed N` with a few seeds side by side (target `x4kit-soak`, not in ctest; `--kind ship` for one kind). It changes,
    copies, saves again, resets and removes in a temporary mod and checks that a change arrives, reaches nothing else and leaves nothing behind. It must end in "all good".
-3. Write what is new for modders in `CHANGELOG.md` under `## [X.Y.Z]`: it becomes the release's text and what X4Kit shows.
-4. Commit and push to `main`: only a clean `origin/main` is released.
-5. `python scripts/deploy.py --dry-run`, look at `build/deploy/vX.Y.Z/`, then without `--dry-run`.
+3. Let it meet strangers: `x4kit-strangers --seed N` (target `x4kit-strangers`, a few seconds, not in ctest). It takes some of each kind from the game, gives them names, folders and
+   shared files that say nothing, as a mod may, and checks that X4Kit still lists them, with the same values, sizes and slots. It must end in "all good". With `--keep` it leaves
+   the folder, and `x4kit-soak --with <folder>` plays with these things.
+4. Write what is new for modders in `CHANGELOG.md` under `## [X.Y.Z]`: it becomes the release's text and what X4Kit shows.
+5. Commit and push to `main`: only a clean `origin/main` is released.
+6. `python scripts/deploy.py --dry-run`, look at `build/deploy/vX.Y.Z/`, then without `--dry-run`.
 
 The script checks the UI, builds into its own folder (`build/deploy/build`), runs the tests and `verify --roundtrip` against
 the installed game, packs `X4Kit.exe`, `x4kit-cli.exe`, `web/` and the changelog into `X4Kit.Windows.zip`, refuses a package with a

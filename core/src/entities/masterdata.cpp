@@ -67,6 +67,7 @@ static void add_loot(std::vector<EntityKind>& kinds) {
         const std::string_view n = e.attribute("name").value();
         return (n.starts_with("sm_gen_") && !n.starts_with("sm_gen_lock_")) || n.starts_with("collectable_") || (n.starts_with("env_ast_") && n.ends_with("_frac_macro"));
     };
+    box.classes = {"collectablewares", "collectableammo", "collectabledata", "collectableshieldrestore", "collectableblueprints", "lockbox", "asteroid"};
     box.name_macro = [](const pugi::xml_node& e, const auto&) { return std::string(e.attribute("name").value()); };
     kinds.push_back(box);
 

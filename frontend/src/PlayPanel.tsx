@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { request } from "./bridge";
 import { useEntities } from "./entities/model";
 import { chosen, type Choices, type Slots } from "./equipment";
-import type { FiringRange } from "./firingRange";
+import type { FiringRange } from "./fireAngles";
 import { gameLanguage, t } from "./i18n";
 import type { ModelScene } from "./modelScene";
 import { braking, fireOf, flightKeys, flightOf, halfTurn, runUp, withoutForm, withShot, type Fire, type Flight, type Numbers, type PlayData, type PlayItem } from "./play";

@@ -199,6 +199,12 @@ bool is_equipment(const pugi::xml_node& ware, std::string_view sort) {
            (ware.child("component") && (tags.find(" " + one + " ") != tags.npos || ware.attribute("group").value() == one + "s" || begins(ware.child("component").attribute("ref").value())));
 }
 
+bool holds_bridge(const pugi::xml_node& c) {
+    const std::string_view macro = c.child("macro").attribute("ref").value(), at = c.attribute("ref").value(), cls = c.parent().parent().attribute("class").value();
+    if (macro.starts_with("bridge_")) return true;
+    return (cls == "ship_m" || cls == "ship_l" || cls == "ship_xl") && !macro.empty() && !macro.starts_with("cockpit_") && (at.find("cockpit") != at.npos || at.find("bridge") != at.npos);
+}
+
 // another bridge on the same place of the ship: its macro names the bridge's own connection beside it, which is
 // "con_cockpit" for some and "con_cockpit_01" for others (docs/MODELS.md, "Bridges")
 static void hang_bridge(pugi::xml_node ship, const std::string& bridge, const GameFs& game, const AssetIndex& index) {

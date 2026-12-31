@@ -2846,6 +2846,15 @@ TEST(entity_weapon_firing_angle) {
     const auto r = x4::turning_range(doc->select_node("//component").node());
     CHECK(r.turns && r.tilts && r.yaw && (*r.yaw)[0] == -60 && r.tilt && (*r.tilt)[1] == 45);
     CHECK(r.at[1] == 3 && r.at[2] == 0);  // as high as the gun, over the middle of the base
+    CHECK_EQ(r.tilt_at[1], 3.0f);
+    pugi::xml_document two;  // its muzzles hang on the part that tilts, which stands on the one that turns
+    two.load_string("<component><connections><connection name='a'><offset><position y='1'/></offset><parts><part name='base'/></parts><restrictions><restriction type='rotation_y'/></restrictions></connection>"
+                    "<connection name='b' parent='base'><offset><position y='2' z='1'/></offset><parts><part name='gun'/></parts><restrictions><restriction type='rotation_x'/></restrictions></connection>"
+                    "<connection name='c' parent='gun' tags='laser '><offset><position x='-1' z='5'/></offset></connection><connection name='d' parent='gun' tags='laser'><offset><position x='1' z='5'/></offset></connection>"
+                    "<connection name='e' parent='gun' tags='laserless'/></connections></component>");
+    const auto g = x4::turning_range(two.first_child());
+    CHECK_EQ(g.muzzles.size(), std::size_t(2));
+    CHECK(g.muzzles[0] == (std::array<float, 3>{-1, 3, 6}) && g.tilt_at == (std::array<float, 3>{0, 3, 1}) && g.at == (std::array<float, 3>{0, 3, 0}));
     CHECK_EQ(w.store().project_changes(44).size(), std::size_t(3));
     CHECK_THROWS(save({{"yaw_min", val("70")}}));  // above its other end
     CHECK_THROWS(save({{"yaw_min", val("700")}}));
@@ -3162,6 +3171,33 @@ TEST(entity_equipment_is_told_by_more_than_its_id) {
         got += "|";
     }
     CHECK_EQ(got, std::string("weapon |weapon |shield |engine |shield |||"));
+}
+
+// what the game tells by a name of its own, a mod may call anything (the whole range on the game's data: x4kit-strangers)
+TEST(entity_of_a_mod_needs_no_name_of_the_games) {
+    pugi::xml_document d;
+    d.load_string("<w><ware id='zq1' group='software' transport='equipment'/><ware id='zq2' transport='software'/><ware id='zq3' tags='crafting equipmentmod' transport='inventory'/>"
+                  "<ware id='mod_ship_x' tags='crafting equipmentmod'/><ware id='zq4' tags='container economy'/></w>");
+    std::string got;
+    for (auto w : d.first_child()) {
+        for (auto k : {"software", "shipmod", "enginemod"})
+            if (x4::find_entity_kind(k)->accept(w)) got += std::string(k) + " ";
+        got += "|";
+    }
+    CHECK_EQ(got, std::string("software |software |shipmod enginemod |shipmod ||"));
+
+    pugi::xml_document s;
+    s.load_string("<macros><macro class='ship_l'><connections><connection ref='con_dock'><macro ref='dock_a'/></connection><connection ref='con_cockpit'><macro ref='zq5' connection='c'/></connection>"
+                  "<connection ref='con_cockpit_02'><macro ref='cockpit_x'/></connection></connections></macro><macro class='ship_s'><connections><connection ref='con_cockpit'><macro ref='zq5'/></connection></connections></macro></macros>");
+    got.clear();
+    for (auto& c : s.select_nodes("//connection")) got += x4::holds_bridge(c.node()) ? "1" : "0";
+    CHECK_EQ(got, std::string("0100"));
+
+    // a file of a mod outside of "macros", with two of them in it: found, and each keeps to itself
+    x4::IndexTable t;
+    t.add("zq6", "extensions\\other\\stuff\\things", "other");
+    t.add("zq*", "assets\\any\\*", "");
+    CHECK(t.leads_to("extensions/other/stuff/things.xml") && !t.leads_to("extensions/other/stuff/else.xml"));
 }
 
 TEST(report_counts_no_more_barrels_than_muzzles) {

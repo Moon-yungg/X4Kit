@@ -12,6 +12,7 @@
 
 #include <pugixml.hpp>
 
+#include "x4/index.h"
 #include "x4/ani.h"
 #include "x4/mesh.h"
 
@@ -164,12 +165,18 @@ struct EquipmentSlots {
 EquipmentSlots equipment_slots(const GameFs& fs, const AssetIndex& index, std::string_view macro, const std::string& loadout = {},
                                std::optional<std::vector<ModelPlace>> places = {});
 
+// The thrusters that fit a ship: they hang in no slot, the ship asks for their size (<thruster tags="small"/>, `sizes`) and the
+// connection of their component has it as a tag beside "thruster"
+std::vector<MacroInfo> thrusters_fitting(const GameFs& fs, const AssetIndex& index, std::string_view sizes);
+
 // How far a weapon's parts turn, by the <restrictions> of its component's connections: degrees from ahead, up and to the
 // right positive. A range that is not there is all around
 struct TurningRange {
     bool turns = false, tilts = false;                 // has a part that goes sideways, up and down
     std::optional<std::array<float, 2>> yaw, tilt;     // from, to
-    std::array<float, 3> at{0, 0, 0};                  // about where, in the component
+    std::array<float, 3> at{0, 0, 0};                  // about where, in the component: sideways about x and z, up and down about y
+    std::array<float, 3> tilt_at{0, 0, 0};             // the pivot it tilts about
+    std::vector<std::array<float, 3>> muzzles;         // where its shots leave it (tags `laser`, `rocket`, `bomb`) while it looks ahead
 };
 TurningRange turning_range(const pugi::xml_node& component, const std::map<std::string, Transform>& ready = {});
 

@@ -186,7 +186,7 @@ void add_references(std::vector<EntityKind>& kinds) {
         return has_tag(w, {"module", "paintmod", "clothingmod", "equipment", "ship"}) && !has_tag(w, {"noblueprint", "noplayerblueprint"});
     }));
     kinds.push_back(some_wares("software", L("Software"), L("Software"), "Code", [](const pugi::xml_node& w) {
-        return std::string_view(w.attribute("id").value()).starts_with("software_") && !ware_is(w, {"inventory"});
+        return (std::string_view(w.attribute("id").value()).starts_with("software_") || has_tag(w, {"software"}) || ware_is(w, {"software"}) || std::string_view(w.attribute("group").value()) == "software") && !ware_is(w, {"inventory"});
     }));
     kinds.push_back(some_wares("supply", L("Ammunition or deployable"), L("Ammunition and deployables"), "Boxes", [](const pugi::xml_node& w) {
         return has_tag(w, {"missile", "countermeasure", "satellite", "lasertower", "mine", "navbeacon", "resourceprobe"});
@@ -195,8 +195,14 @@ void add_references(std::vector<EntityKind>& kinds) {
 
     kinds.push_back(some_wares("paintmod", L("Paint"), L("Paints"), "Edit", [](const pugi::xml_node& w) { return has_tag(w, {"paintmod"}); }));
     kinds.push_back(some_wares("clothing", L("Clothing"), L("Clothing"), "People", [](const pugi::xml_node& w) { return has_tag(w, {"clothingmod"}); }));
+    static constexpr std::string_view kModified[] = {"ship", "engine", "shield", "weapon"};
     auto mod = [](std::string_view of) {
-        return [of](const pugi::xml_node& w) { return std::string_view(w.attribute("id").value()).starts_with("mod_" + std::string(of) + "_"); };
+        return [of](const pugi::xml_node& w) {
+            const std::string_view id = w.attribute("id").value();
+            if (id.starts_with("mod_" + std::string(of) + "_")) return true;
+            // a mod's says nothing of what it is for: offered for everything
+            return has_tag(w, {"equipmentmod"}) && std::none_of(std::begin(kModified), std::end(kModified), [&](auto k) { return id.starts_with("mod_" + std::string(k) + "_"); });
+        };
     };
     kinds.push_back(some_wares("shipmod", L("Hull modification"), L("Hull modifications"), "Options", mod("ship")));
     kinds.push_back(some_wares("enginemod", L("Engine modification"), L("Engine modifications"), "Options", mod("engine")));
@@ -317,6 +323,7 @@ void add_references(std::vector<EntityKind>& kinds) {
     picture.id_attribute = "name";
     picture.icon = "@name";
     picture.accept = [](const pugi::xml_node& i) { return std::string_view(i.attribute("name").value()).starts_with("gamestart_"); };
+    picture.named = {{"libraries/gamestarts.xml", "//gamestart/@image"}};
     kinds.push_back(picture);
 }
 

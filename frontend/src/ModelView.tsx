@@ -7,7 +7,8 @@ import { changedSlots, chosen, fillEmpty, groupSlots, gunOf, plainSlots, starter
 import { EquipmentPanel } from "./EquipmentPanel";
 import type { Quat } from "./angles";
 import { FireMap } from "./FireMap";
-import type { Aim, FiringRange, Sight } from "./firingRange";
+import { turning, type FiringRange } from "./fireAngles";
+import type { Aim, Sight } from "./firingRange";
 import { gameLanguage, t } from "./i18n";
 import { useLargeView } from "./LargeView";
 import { useAwake } from "./useAwake";
@@ -291,10 +292,10 @@ export default function ModelView({ name, path, plan, effect, generation = 0, in
   const [ranged, setRanged] = useState(true);
   const [sight, setSight] = useState<Sight | null>(null);
   const gun = useMemo(() => (mount && equipment ? gunOf(equipment, mount.name, equip) : null), [mount, equipment, equip]);
-  const infoRange = info?.range;
+  const infoRange = turning(info?.range);
   const aim = useMemo<Aim | null>(() => {
-    if (mount) return { at: mount.at, turn: mount.turn, slot: mount.name, range: ranged ? (gun?.range ?? null) : null };
-    return range && ranged && infoRange ? { at: [0, 0, 0], turn: [0, 0, 0, 1], slot: "", range: { ...range, at: infoRange.at } } : null;
+    if (mount) return { at: mount.at, turn: mount.turn, slot: mount.name, range: ranged ? turning(gun?.range) : null };
+    return range && ranged && infoRange ? { at: [0, 0, 0], turn: [0, 0, 0, 1], slot: "", range: { ...range, at: infoRange.at, tiltAt: infoRange.tiltAt, muzzles: infoRange.muzzles } } : null;
   }, [mount, gun, range, infoRange, ranged]);
 
   const triangles = useMemo(() => sum(data?.parts ?? [], "triangles"), [data]);
@@ -505,7 +506,7 @@ export default function ModelView({ name, path, plan, effect, generation = 0, in
               {t("Light effects")}
             </label>
           )}
-          {(mount ? !!gun?.range : !!range && !!infoRange) && (
+          {(mount ? !!turning(gun?.range) : !!range && !!infoRange) && (
             <label className="model-check" title={t("Where the gun can fire, and where its own ship blocks it.")}>
               <input type="checkbox" checked={ranged} onChange={(e) => setRanged(e.target.checked)} />
               {t("Field of fire")}
@@ -575,7 +576,7 @@ export default function ModelView({ name, path, plan, effect, generation = 0, in
           )}
         </div>
         {playing && playable && scene.current && (
-          <PlayPanel key={data.view} scene={scene.current} name={info.name} title={info.display || info.name} equipment={equipment} equip={equip} values={play ?? null} range={range ?? infoRange ?? null}
+          <PlayPanel key={data.view} scene={scene.current} name={info.name} title={info.display || info.name} equipment={equipment} equip={equip} values={play ?? null} range={info.range ? { ...info.range, ...range } : (range ?? null)}
             over={panelRoot.current} root={root.current} />
         )}
       </div>

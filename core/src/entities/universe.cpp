@@ -217,6 +217,15 @@ void add_universe_kinds(std::vector<EntityKind>& kinds) {
         const std::string_view id = s.attribute("id").value();
         return id.starts_with("music") || (id.find("music") != std::string_view::npos && std::string_view(s.attribute("is3d").value()) == "0");
     };
+    // (what plays music: its name, its description or where its files are)
+    music.of_mod = [](const pugi::xml_node& s) {
+        auto says = [](const pugi::xml_attribute& a) {
+            std::string v = a.value();
+            for (auto& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return v.find("music") != v.npos;
+        };
+        return !s.attribute("is3d").as_bool() && (says(s.attribute("id")) || says(s.attribute("description")) || s.find_node([&](const pugi::xml_node& n) { return says(n.attribute("start")); }));
+    };
     kinds.push_back(music);
 
     EntityKind region;

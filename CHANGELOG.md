@@ -3,6 +3,15 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.41]
+
+- **Things of mods whatever they are called:** bridges, rooms, software, equipment modifications, paint themes, music, effects of shots, containers, traffic groups, thrusters,
+  and colours and symbols of factions of a mod are offered even when their names do not begin as the game's do. Ships, macros and pads are found in any folder of a mod.
+- **Several macros or models in one file:** the size of a mod's equipment no longer comes from the first one in the file.
+- **Cargo of ships:** when a mod's ship shares its hold with the one you change, X4Kit notices it wherever that mod keeps its ships, and gives yours a hold of its own.
+- **Field of fire:** X4Kit looks for the ship in the way from the muzzles of the gun as it turns, as the game does, no longer from the point it turns about.
+- **Try out:** shots leave the gun at its muzzles, one after the other, or from several at once when it has several barrels.
+
 ## [0.9.40]
 
 - **Weapons, turrets, shields and engines of mods:** they are listed and can be edited whatever their ware is called. Before, only those whose

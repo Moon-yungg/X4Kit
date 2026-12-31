@@ -550,18 +550,23 @@ pugi::xml_node macro_in(const pugi::xml_document& doc, std::string_view name) {
     return {};
 }
 
-// every ship macro of the given sizes (none: of any, wherever a mod keeps it under units) with its file; a mod's own lie in folders named alike
+// every ship macro of the given sizes (none: of any) with its file. The game's are told by their folders, which spares reading the rest; a mod's by their class
 void each_ship(const EntityStore& store, std::initializer_list<const char*> sizes, const std::function<void(const std::string& name, const std::string& path, pugi::xml_node)>& f) {
     for (auto& e : store.index().macros.entries()) {
-        if (e.wildcard || !e.exists || (sizes.size() == 0 && e.path.find("/units/") == e.path.npos) || (sizes.size() && std::none_of(sizes.begin(), sizes.end(), [&](auto s) { return e.path.find(std::string("/units/size_") + s + "/") != e.path.npos; }))) continue;
+        if (e.wildcard || !e.exists) continue;
+        const bool mod = of_a_mod(store.game(), e.path);
+        auto any = [&](auto&& is) { return sizes.size() == 0 || std::any_of(sizes.begin(), sizes.end(), is); };
+        if (!mod && (e.path.find("/units/") == e.path.npos || !any([&](auto s) { return e.path.find(std::string("/units/size_") + s + "/") != e.path.npos; }))) continue;
         const auto doc = store.document(e.path);
-        if (auto m = macro_in(*doc, e.name); m && std::string_view(m.attribute("class").value()).starts_with("ship_")) f(e.name, e.path, m);
+        const auto m = macro_in(*doc, e.name);
+        const std::string_view cls = m.attribute("class").value();
+        if (cls.starts_with("ship_") && (!mod || any([&](auto s) { return cls.substr(5) == s; }))) f(e.name, e.path, m);
     }
 }
 
 pugi::xml_node bridge_of(pugi::xml_node ship) {
     for (auto c : ship.child("connections").children("connection"))
-        if (std::string_view(c.child("macro").attribute("ref").value()).starts_with("bridge_")) return c.child("macro");
+        if (holds_bridge(c)) return c.child("macro");
     return {};
 }
 

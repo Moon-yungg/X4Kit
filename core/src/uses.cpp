@@ -123,7 +123,6 @@ bool minor(std::string_view path) {
     return path.starts_with("assets/characters/") || std::any_of(std::begin(names), std::end(names), [&](auto n) { return name.substr(0, name.size() - 4) == n; });
 }
 
-bool is_macro_file(std::string_view path) { return path.find("/macros/") != path.npos && path.ends_with(".xml"); }
 
 }  // namespace
 
@@ -139,8 +138,7 @@ struct EntityStore::FileUses {
 namespace {
 
 template <class F>
-void read_names(const pugi::xml_document& doc, const std::string& path, F&& found) {
-    const bool macro_file = is_macro_file(path);
+void read_names(const pugi::xml_document& doc, const std::string& path, bool macro_file, F&& found) {
     // "libraries/x.xml" also for a mod's own file that no game file has the name of
     auto walk = [&](auto&& self, pugi::xml_node e) -> void {
         for (auto a : e.attributes()) {
@@ -179,7 +177,7 @@ std::shared_ptr<const EntityStore::FileUses> EntityStore::read_uses(const std::s
     // (a file no form shows is read for this alone and not kept: the macros are thousands)
     const bool kept = std::any_of(entity_kinds().begin(), entity_kinds().end(), [&](auto& k) { return k.file == path; });
     const auto doc = !kept ? std::shared_ptr<const pugi::xml_document>(game_->merge_xml(path).doc) : document(path);
-    if (is_macro_file(path)) {
+    if (macro_file(path)) {
         for (auto m : doc->document_element().children("macro")) {
             row_of.emplace(m, static_cast<std::uint32_t>(out->rows.size()));
             out->rows.push_back({nullptr, m.attribute("name").value()});
@@ -202,7 +200,7 @@ std::shared_ptr<const EntityStore::FileUses> EntityStore::read_uses(const std::s
         for (auto& c : k.companions)
             if (c.file == path)
                 for (auto& n : doc->select_nodes(c.elements.c_str())) companions.emplace(n.node(), space_of(k) + ":" + n.node().attribute(c.attribute.c_str()).value());
-    read_names(*doc, path, [&](pugi::xml_node e, const std::string& key) {
+    read_names(*doc, path, macro_file(path), [&](pugi::xml_node e, const std::string& key) {
         if (auto c = companions.find(e); c != companions.end() && c->second == key) return;
         auto n = e;
         pugi::xml_node top = e;
@@ -231,7 +229,7 @@ std::shared_ptr<const EntityStore::UsesIndex> EntityStore::uses_index() const {
     if (uses_) return uses_;
     std::vector<std::string> paths;
     for (auto& [path, file] : game_->files())
-        if ((path.starts_with("libraries/") && path.ends_with(".xml") && !quiet(path)) || is_macro_file(path)) paths.push_back(path);
+        if ((path.starts_with("libraries/") && path.ends_with(".xml") && !quiet(path)) || macro_file(path)) paths.push_back(path);
     auto index = std::make_shared<UsesIndex>();
     index->files = std::move(known_uses_);
     known_uses_.clear();
@@ -303,7 +301,7 @@ EntityUses EntityStore::uses(std::string_view kind_id, std::string_view id, int 
             for (const auto n : it->second) {
                 auto k = file->rows[n].kind;
                 auto who = file->rows[n].id;
-                if (is_macro_file(path)) {
+                if (macro_file(path)) {
                     if (own_macros.contains(lower(who))) continue;
                     if (auto of = index->by_macro.find(lower(who)); of != index->by_macro.end()) k = of->second.first, who = of->second.second;
                 }

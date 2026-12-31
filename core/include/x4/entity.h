@@ -266,6 +266,9 @@ private:
     // which extension's patch brings a row, by its id: EntitySummary::source
     using Bringers = std::map<std::string, std::string, std::less<>>;
     std::shared_ptr<const Bringers> bringers(const EntityKind& kind) const;
+    // whether a row is of the kind: by EntityKind::accept, or what else tells a mod's
+    bool counts(const EntityKind& kind, const pugi::xml_node& row, const std::string& id) const;
+    bool macro_file(std::string_view path) const;  // macros are in it: by its folder, or because the index leads there
     mutable std::map<std::pair<std::string, std::string>, std::shared_ptr<const Bringers>> bringers_;
     mutable std::map<std::pair<std::string, std::string>, std::shared_ptr<const RowsByValue>> by_value_;
     mutable std::shared_ptr<const std::vector<OrderInfo>> orders_;

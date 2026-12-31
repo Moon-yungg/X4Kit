@@ -94,6 +94,11 @@ void IndexTable::check(IndexEntry& e) const {
     else e.exists = any_match_ && any_match_(e.path);
 }
 
+bool of_a_mod(const GameFs& fs, std::string_view path) {
+    const auto* vf = fs.find(normalize_path(path));
+    return vf && vf->base && !vf->base->owner.empty() && !vf->base->owner.starts_with("ego_dlc_");
+}
+
 void IndexTable::add(std::string_view name, std::string_view value, std::string_view owner) {
     if (name.empty() || value.empty() || name.size() > kMaxName || value.size() > kMaxName) {
         ++skipped_;
@@ -108,6 +113,7 @@ void IndexTable::add(std::string_view name, std::string_view value, std::string_
     e.wildcard = name.find('*') != std::string_view::npos;
     check(e);
     by_key_[lower(name)].push_back(entries_.size());
+    if (!e.wildcard) paths_.insert(e.path);
     if (e.wildcard) patterns_.push_back(entries_.size());
     entries_.push_back(std::move(e));
 }

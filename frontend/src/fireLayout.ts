@@ -1,7 +1,7 @@
 // The directions of a gun laid flat (FireMap.tsx). A turret's is a compass seen from above: straight up in the middle, its
 // lowest tilt at the rim, the way it faces at the top. A gun that only looks ahead gets a window: sideways and up as seen
 // from behind it. Places go from 0 to 1, right and down.
-import { cellsOf, type FiringRange } from "./firingRange";
+import { cellsOf, type FiringRange } from "./fireAngles";
 
 export interface Layout { round: boolean; yaw: [number, number]; tilt: [number, number] }
 

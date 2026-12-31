@@ -222,7 +222,7 @@ void add_job_kinds(std::vector<EntityKind>& kinds) {
     ships.file = "libraries/ships.xml";
     ships.rows = "/ships/ship";
     ships.name = "";
-    ships.accept = [](const pugi::xml_node& s) { return std::string_view(s.attribute("id").value()).starts_with("masstraffic_"); };
+    ships.accept = [](const pugi::xml_node& s) { return std::string_view(s.attribute("id").value()).starts_with("masstraffic_") || !s.child("category"); };  // (what jobs choose from has one)
     kinds.push_back(ships);
 }
 

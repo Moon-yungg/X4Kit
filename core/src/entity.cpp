@@ -610,6 +610,9 @@ pugi::xml_node child(const pugi::xml_node& n, const Step& s) {
     if (s.holds) {
         for (auto c : n.children(s.name.c_str()))
             if (std::string_view(c.child(s.attr.c_str()).attribute("ref").value()).starts_with(s.value)) return c;
+        if (s.value == "bridge_")
+            for (auto c : n.children(s.name.c_str()))
+                if (holds_bridge(c)) return c;
         return {};
     }
     if (s.ends) {
@@ -813,6 +816,13 @@ static std::string lower_ascii(std::string_view s) {
     return out;
 }
 
+static pugi::xml_node macro_in(const pugi::xml_document& doc, std::string_view name, const char* element = "macro") {
+    const auto key = lower_ascii(name);
+    for (auto m : doc.document_element().children(element))
+        if (lower_ascii(m.attribute("name").value()) == key) return m;
+    return {};
+}
+
 // --- the store ----------------------------------------------------------------------------------------------------------
 
 EntityStore::EntityStore(std::shared_ptr<const GameFs> game, std::shared_ptr<const GameFs> base,
@@ -987,7 +997,8 @@ const char* EntityStore::group_of_macro(const EntityKind& kind, const pugi::xml_
         const auto path = macro_path(kind, row, nullptr);
         if (path.empty() || !game_->find(normalize_path(path))) return nullptr;
         auto doc = document(path);
-        const std::string_view cls = doc->select_node("/macros/macro").node().attribute("class").value();
+        const auto macro = macro_in(*doc, get_path(row, kind.macro_ref).value_or(""));  // (a mod may keep several in a file)
+        const std::string_view cls = macro.attribute("class").value();
         if (cls == "ship_xs") return "Very small (XS)";
         if (cls == "ship_s") return "Small (S)";
         if (cls == "ship_m") return "Medium (M)";
@@ -1003,7 +1014,7 @@ const char* EntityStore::group_of_macro(const EntityKind& kind, const pugi::xml_
         if (cls == "buildmodule") return "Shipyards and wharfs";
         if (cls.starts_with("ship_") || cls == "radar") return nullptr;
         // equipment: the size is a word of its component's own connection, tags="component weapon small standard"
-        const std::string ref = doc->select_node("/macros/macro/component").node().attribute("ref").value();
+        const std::string ref = macro.child("component").attribute("ref").value();
         if (ref.empty()) return nullptr;
         auto c = index_->components.resolve(ref);
         if (!c || !c->exists) return nullptr;
@@ -1024,8 +1035,8 @@ const char* EntityStore::group_of_macro(const EntityKind& kind, const pugi::xml_
         // the component's own connection says it; a mod's may leave "component" out ("engine yv medium"), so after
         // that any connection that is not one of its parts
         const char* other = nullptr;
-        for (auto con : comp->select_nodes("/components/component/connections/connection")) {
-            std::istringstream words(con.node().attribute("tags").value());
+        for (auto con : macro_in(*comp, ref, "component").child("connections").children("connection")) {
+            std::istringstream words(con.attribute("tags").value());
             std::set<std::string> tags{std::istream_iterator<std::string>(words), {}};
             if (tags.contains("component")) return size_word(tags);
             if (!other && !tags.contains("part")) other = size_word(tags);
@@ -1341,6 +1352,33 @@ std::shared_ptr<const EntityStore::Bringers> EntityStore::bringers(const EntityK
     return bringers_.emplace(key, std::move(out)).first->second;
 }
 
+bool EntityStore::macro_file(std::string_view path) const {
+    return path.ends_with(".xml") && (path.find("/macros/") != path.npos || index_->macros.leads_to(path));
+}
+
+bool EntityStore::counts(const EntityKind& kind, const pugi::xml_node& row, const std::string& id) const {
+    if (!kind.accept || kind.accept(row)) return true;
+    if (!kind.of_mod && kind.classes.empty() && kind.named.empty()) return false;
+    const auto from = bringers(kind);
+    const auto by = from->find(id);
+    if (by == from->end() || by->second.starts_with("ego_dlc_")) return false;
+    if (kind.of_mod && kind.of_mod(row)) return true;
+    if (!kind.named.empty() && by->second == project_) return true;
+    for (auto& [file, xpath] : kind.named)
+        if (game_->find(file))
+            for (auto& a : document(file)->select_nodes(xpath.c_str()))
+                if (id == a.attribute().value()) return true;
+    if (kind.classes.empty()) return false;
+    try {
+        const auto at = index_->macros.resolve(id);
+        if (!at || !at->exists) return false;
+        const auto cls = std::string_view(macro_in(*document(at->path), id).attribute("class").value());
+        return std::find(kind.classes.begin(), kind.classes.end(), cls) != kind.classes.end();
+    } catch (const Error&) {  // (one that does not read is nothing to pick)
+        return false;
+    }
+}
+
 std::vector<EntitySummary> EntityStore::list(const EntityKind& kind, int lang) const {
     const auto from = bringers(kind);
     auto doc = document(kind.file);
@@ -1362,7 +1400,7 @@ std::vector<EntitySummary> EntityStore::list(const EntityKind& kind, int lang) c
             base_rows.emplace(row_id(kind, r), r);
     for (auto row : rows_of_kind(*doc, kind)) {
         std::string id = row_id(kind, row);
-        if (id.empty() || (kind.accept && !kind.accept(row))) continue;
+        if (id.empty() || !counts(kind, row, id)) continue;
         EntitySummary s;
         s.id = id;
         s.name = name_of(kind, row, lang);
@@ -2144,13 +2182,13 @@ void EntityStore::own_macros(const EditedFiles* files, const std::function<bool(
         return true;
     };
     for (auto& [path, vf] : game_->files()) {
-        if (!path.ends_with(".xml") || path.find("/macros/") == path.npos || (files && files->contains(path))) continue;
+        if (!macro_file(path) || (files && files->contains(path))) continue;
         if (!own_file(path) && std::none_of(vf.patches.begin(), vf.patches.end(), [&](auto& p) { return p.owner == project_; })) continue;
         if (!walk(*document(path))) return;
     }
     if (files)
         for (auto& [path, doc] : *files)
-            if (doc && path.find("/macros/") != path.npos && !walk(*doc)) return;
+            if (doc && macro_file(path) && !walk(*doc)) return;
 }
 
 bool EntityStore::hangar_in_use(std::string_view name, std::string_view but_for_ship) const {
@@ -2181,9 +2219,9 @@ bool EntityStore::hold_shared(const EditedFiles& files, std::string_view name, s
         return false;
     };
     for (auto& [path, doc] : files)
-        if (doc && path.find("/macros/") != path.npos && has(*doc)) return true;
+        if (doc && macro_file(path) && has(*doc)) return true;
     for (auto& [path, vf] : game_->files()) {
-        if (!path.ends_with(".xml") || files.contains(path) || (path.find("/macros/ship_") == path.npos && !(own_file(path) && path.find("/macros/") != path.npos))) continue;
+        if (!path.ends_with(".xml") || files.contains(path) || (path.find("/macros/ship_") == path.npos && !(macro_file(path) && of_a_mod(*game_, path)))) continue;
         try {
             if (has(*document(path))) return true;
         } catch (const Error&) {  // (one that does not read shares nothing)
@@ -3621,7 +3659,7 @@ std::vector<EntitySummary> EntityStore::removed(const EntityKind& kind, int lang
     for (auto row : rows_of_kind(*now, kind)) there.insert(row_id(kind, row));
     for (auto row : rows_of_kind(*base, kind)) {
         const std::string id = row_id(kind, row);
-        if (id.empty() || (kind.accept && !kind.accept(row)) || !there.insert(id).second) continue;
+        if (id.empty() || !counts(kind, row, id) || !there.insert(id).second) continue;
         EntitySummary s;
         s.id = id;
         s.name = name_of(kind, row, lang);
@@ -4191,7 +4229,7 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
         }
         if (only_companions || (std::find(std::begin(kDockScripts), std::end(kDockScripts), path) != std::end(kDockScripts) && vf.base->owner != project_ && only_docking(path))) continue;
         // the points of a pad for all ships that have it: a page of its own
-        if (!own_file(path) && path.find("/macros/") != path.npos && path.ends_with(".xml")) {
+        if (!own_file(path) && macro_file(path)) {
             pugi::xml_document rest;
             rest.reset(*document(path));
             std::vector<std::string> pointed;
@@ -4223,7 +4261,7 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
             auto rows = [&](const pugi::xml_document& d) {
                 std::map<std::string, pugi::xml_node> r;
                 for (auto n : rows_of_kind(d, kind))
-                    if (!kind.accept || kind.accept(n)) r.emplace(row_id(kind, n), n);
+                    if (auto id = row_id(kind, n); counts(kind, n, id)) r.emplace(id, n);
                 return r;
             };
             auto a = rows(*before), b = rows(*now);
@@ -4246,9 +4284,9 @@ std::vector<ProjectChange> EntityStore::project_changes(int lang) const {
                 entity_changes(*kind, id, path, 2);
             }
         if (frames_only) continue;
-        if (!known && path.find("/macros/") != path.npos && path.ends_with(".xml"))
+        if (!known && macro_file(path))
             for (auto& [kind, id] : owners_of_shot(path)) known = true, entity_changes(*kind, id, path, 3);
-        if (!known && !own_file(path) && path.find("/macros/") != path.npos && path.ends_with(".xml")) {
+        if (!known && !own_file(path) && macro_file(path)) {
             know_holds();
             if (const auto it = hold_owners.find(path); it != hold_owners.end())
                 for (auto& [kind, id] : it->second) known = true, entity_changes(*kind, id, path, 5);

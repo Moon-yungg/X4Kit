@@ -52,3 +52,8 @@ add_test(NAME fuzz-smoke COMMAND x4kit-fuzz --synthetic --seconds 3)
 add_executable(x4kit-soak soak.cpp)
 target_link_libraries(x4kit-soak PRIVATE x4_core)
 target_compile_options(x4kit-soak PRIVATE ${X4K_WARNINGS})
+
+# the game's things under names that say nothing, in a mod: whether X4Kit still knows them (tests/strangers.cpp); needs the game, too
+add_executable(x4kit-strangers strangers.cpp)
+target_link_libraries(x4kit-strangers PRIVATE x4_core)
+target_compile_options(x4kit-strangers PRIVATE ${X4K_WARNINGS})

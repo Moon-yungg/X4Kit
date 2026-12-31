@@ -19,10 +19,10 @@ const words = (): Record<GunKey, { label: string; unit: string; ends: [string, s
   speed: { label: t("Speed of a shot"), unit: t("m/s"), ends: [t("slow"), t("fast")], help: t("Fast shots are easier to hit with. The range stays as it is.") },
 });
 
-const sortOf = (id: string) => (id.includes("turret_") ? "turret" : "weapon");
+const sortOf = (macroClass?: string) => (macroClass?.endsWith("turret") ? "turret" : "weapon");  // (a mod names its guns as it likes)
 
-export function GunCard({ id, macro, group, numbers, onChanges }: {
-  id: string; macro: string;
+export function GunCard({ macro, group, numbers, onChanges }: {
+  macro: string;
   group?: string;  // guns of its size
   numbers: { now: Numbers; game: Numbers | null };  // the form's, as typed and as the game has them
   onChanges: (fields: Record<string, Value>) => void;
@@ -37,9 +37,9 @@ export function GunCard({ id, macro, group, numbers, onChanges }: {
 
   const others = useMemo(() => (pieces ?? []).filter((p) => p.item !== gun && p.item.shot).flatMap((p) => {
     const f = fireOf(p.item);
-    return f && f.burst > 0 ? [{ id: p.id, name: p.name, figures: gunGoals.map((g) => g.of(f)) }] : [];
+    return f && f.burst > 0 ? [{ id: p.id, sort: sortOf(p.item.class), name: p.name, figures: gunGoals.map((g) => g.of(f)) }] : [];
   }), [pieces, gun]);
-  const same = useMemo(() => others.filter((o) => sortOf(o.id) === sortOf(id)), [others, id]);
+  const same = useMemo(() => others.filter((o) => o.sort === sortOf(gun?.class)), [others, gun]);
   const mixed = same.length > 0 && same.length < others.length, shown = mixed && alike ? same : others;
   const rows = useMemo(() => gunGoals.map((g, i) => {
     const figures = shown.map((o) => ({ name: o.name, figure: o.figures[i] })).filter((o) => o.figure > 0);
@@ -65,7 +65,7 @@ export function GunCard({ id, macro, group, numbers, onChanges }: {
         <div className="flight-with">
           {mixed && <label><span>{t("Compared with")}</span>
             <SelectField value={alike ? "same" : "all"} ariaLabel={t("Compared with")} onChange={(v) => setAlike(v === "same")}
-              options={[{ value: "same", label: sortOf(id) === "turret" ? t("turrets of its size (%1)", same.length) : t("weapons of its size (%1)", same.length) }, { value: "all", label: t("weapons and turrets of its size (%1)", others.length) }]} /></label>}
+              options={[{ value: "same", label: sortOf(gun.class) === "turret" ? t("turrets of its size (%1)", same.length) : t("weapons of its size (%1)", same.length) }, { value: "all", label: t("weapons and turrets of its size (%1)", others.length) }]} /></label>}
           <Button icon={Glyph.Play} variant="quiet" onClick={(e) => {
             const page = e.currentTarget.closest(".entity-page");
             page?.querySelector(".entity-model, .model-canvas")?.scrollIntoView({ block: "nearest", behavior: "smooth" });

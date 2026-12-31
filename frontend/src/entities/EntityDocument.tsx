@@ -398,7 +398,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
             const about = { macro: entity.macro, group: entity.summary.group, onChanges: changeAll };
             const helper = figures && entity.macro && kindId === "ship" && s.id === "flight" ? <FlightCard {...about} numbers={figures} />
               : figures && entity.macro && kindId === "ship" && s.fields.some((f) => f.key === "hull") ? <ShipEndurance {...about} numbers={figures} />
-              : figures && entity.macro && kindId === "weapon" && s.widget === "shot" ? <GunCard id={id} {...about} numbers={figures} />
+              : figures && entity.macro && kindId === "weapon" && s.widget === "shot" ? <GunCard {...about} numbers={figures} />
               : figures && entity.macro && kindId === "shield" && s.fields.some((f) => f.key === "capacity") ? <ShieldEndurance {...about} numbers={figures} />
               : figures && kindId === "ware" && s.widget === "recipes" ? <ProfitCard id={id} field={s.fields[0]} value={value(s.fields[0].key)} numbers={figures} onChanges={changeAll} />
               : kindId === "droplist" && s.id === "drops" ? <LootCard value={value("drops")} game={game("drops")} onChange={(v) => change("drops", v)} />

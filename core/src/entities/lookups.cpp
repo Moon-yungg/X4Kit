@@ -26,7 +26,7 @@ static EntityKind pictures(const char* id, const char* label, const char* plural
     k.id_attribute = "name";
     k.name = "";
     k.icon = "@name";
-    k.name_text = [prefix, of](const pugi::xml_node& i, const auto& name) { return name(of, std::string_view(i.attribute("name").value()).substr(prefix.size())); };
+    k.name_text = [prefix, of](const pugi::xml_node& i, const auto& name) { const std::string_view id = i.attribute("name").value(); return id.starts_with(prefix) ? name(of, id.substr(prefix.size())) : std::string(id); };
     k.accept = [prefix](const pugi::xml_node& i) { return std::string_view(i.attribute("name").value()).starts_with(prefix); };
     return k;
 }
@@ -46,8 +46,11 @@ std::string mapped_colour(const pugi::xml_node& mapping) {
 
 void add_lookup_kinds(std::vector<EntityKind>& kinds) {
     kinds.push_back(pictures("factionicon", L("Symbol"), L("Symbols"), "faction_", "faction"));
+    kinds.back().named = {{"libraries/factions.xml", "//icon/@active"}, {"libraries/factions.xml", "//icon/@inactive"}};
     kinds.push_back(pictures("raceicon", L("Symbol"), L("Symbols"), "race_", "race"));
+    kinds.back().named = {{"libraries/races.xml", "//icon/@active"}, {"libraries/races.xml", "//icon/@inactive"}};
     kinds.push_back(pictures("factionbanner", L("Banner"), L("Banners"), "diplomacy_banner_", "faction"));
+    kinds.back().named = {{"libraries/factions.xml", "//icon/@banner"}};
 
     auto colour = lookup("factioncolor", L("Faction colour"), L("Faction colours"), "Color", "libraries/colors.xml", "/colormap/mappings/mapping");
     colour.name = "";
@@ -57,6 +60,7 @@ void add_lookup_kinds(std::vector<EntityKind>& kinds) {
         return name("faction", id);
     };
     colour.accept = [](const pugi::xml_node& m) { return std::string_view(m.attribute("id").value()).starts_with("faction_"); };
+    colour.named = {{"libraries/factions.xml", "//color/@ref"}};
     colour.icon_of = mapped_colour;
     colour.lookup = false;
     colour.area = "factions";
@@ -77,6 +81,7 @@ void add_lookup_kinds(std::vector<EntityKind>& kinds) {
         const std::string_view name = e.attribute("name").value();
         return name.starts_with("impact_") || name.starts_with("muzzle_") || name.starts_with("explosion_") || name.starts_with("beam_");
     };
+    effect.of_mod = [](const pugi::xml_node&) { return true; };  // (one more to pick from does no harm)
     kinds.push_back(effect);
 
     auto voice = lookup("voicesequence", L("Voice"), L("Voices"), "Chat", "libraries/voicesequences.xml", "/voicesequences/voicesequence");
@@ -90,16 +95,18 @@ void add_lookup_kinds(std::vector<EntityKind>& kinds) {
 
     auto theme = lookup("painttheme", L("Paint theme"), L("Paint themes"), "Color", "libraries/themes.xml", "/themes/theme");
     theme.accept = [](const pugi::xml_node& x) { return x.attribute("name") && std::string_view(x.attribute("id").value()).starts_with("painttheme_"); };
+    theme.of_mod = [](const pugi::xml_node& x) { return x.attribute("name") && !std::string_view(x.attribute("id").value()).starts_with("clothingmod_"); };
     kinds.push_back(theme);
 
     auto bridge = lookup("bridge", L("Bridge"), L("Bridges"), "Ship", "index/macros.xml", "/index/entry");
     bridge.id_attribute = "name";
     bridge.name = "";
     bridge.accept = [](const pugi::xml_node& e) { return std::string_view(e.attribute("name").value()).starts_with("bridge_"); };
+    bridge.classes = {"cockpit"};
     // the game calls them all "Bridge": told apart by the words of the id, "bridge_par_l_expeditionary_01_macro"
     bridge.name_text = [](const pugi::xml_node& e, const auto& name) {
         std::string_view id = e.attribute("name").value();
-        if (id.starts_with("bridge_own_")) return std::string();  // (it has a name)
+        if (!id.starts_with("bridge_") || id.starts_with("bridge_own_")) return std::string();  // (it has a name)
         id.remove_prefix(7);
         if (id.ends_with("_macro")) id.remove_suffix(6);
         static const std::map<std::string_view, std::string_view> races = {{"arg", "argon"}, {"bor", "boron"}, {"par", "paranid"}, {"spl", "split"}, {"tel", "teladi"}, {"ter", "terran"}};
@@ -123,6 +130,7 @@ void add_lookup_kinds(std::vector<EntityKind>& kinds) {
     room.id_attribute = "name";
     room.name = "";
     room.accept = [](const pugi::xml_node& e) { return std::string_view(e.attribute("name").value()).starts_with("room_"); };
+    room.classes = {"room"};
     room.name_macro = bridge.name_macro;
     kinds.push_back(room);
 }

@@ -902,8 +902,35 @@ TurningRange turning_range(const pugi::xml_node& component, const std::map<std::
         return at.pos;
     };
     r.at = place(pivots[0] ? pivots[0] : pivots[1]);
-    if (pivots[0] && pivots[1]) r.at[1] = place(pivots[1])[1];
+    r.tilt_at = pivots[1] ? place(pivots[1]) : r.at;
+    r.at[1] = r.tilt_at[1];
+    for (auto c : connections.children("connection")) {
+        const auto tags = words(c.attribute("tags").value());
+        if (r.muzzles.size() < 64 && (tags.contains("laser") || tags.contains("rocket") || tags.contains("bomb"))) r.muzzles.push_back(place(c));
+    }
     return r;
+}
+
+std::vector<MacroInfo> thrusters_fitting(const GameFs& fs, const AssetIndex& ix, std::string_view sizes) {
+    const auto asked = words(std::string(sizes));
+    std::vector<MacroInfo> out;
+    if (asked.empty()) return out;
+    ModelOptions opt;
+    opt.meshes = false;
+    Loader l{fs, ix, opt};
+    std::set<std::string> seen;
+    for (auto& e : ix.macros.entries()) {
+        const auto key = normalize_path(e.name);
+        if (out.size() >= 100) break;
+        if (e.wildcard || (!key.starts_with("thruster_") && !of_a_mod(fs, e.path)) || !seen.insert(key).second) continue;
+        auto& m = l.macro(e.name);
+        if (!m.found || m.found->info.cls != "engine") continue;
+        auto* c = l.component(m.found->info.component);
+        auto* mate = c ? component_connection(*c) : nullptr;
+        const auto tags = mate ? words(tags_of(*mate)) : std::set<std::string>();
+        if (tags.contains("thruster") && std::any_of(asked.begin(), asked.end(), [&](auto& s) { return tags.contains(s); })) out.push_back(m.found->info);
+    }
+    return out;
 }
 
 std::vector<Equipment> load_equipment(const GameFs& fs, const AssetIndex& ix) {
@@ -926,7 +953,7 @@ std::vector<Equipment> load_equipment(const GameFs& fs, const AssetIndex& ix) {
     for (auto& e : ix.macros.entries()) {
         const auto key = normalize_path(e.name);
         auto ware = wares.find(key);
-        if (e.wildcard || (ware == wares.end() && e.path.find("assets/props/") == std::string::npos)) continue;
+        if (e.wildcard || (ware == wares.end() && e.path.find("assets/props/") == std::string::npos && !of_a_mod(fs, e.path))) continue;
         if (!seen.insert(key).second) continue;
         auto& m = l.macro(e.name);
         if (!m.found || mounted_kind(m.found->info.cls).empty()) continue;
@@ -934,8 +961,11 @@ std::vector<Equipment> load_equipment(const GameFs& fs, const AssetIndex& ix) {
         auto* mate = c ? component_connection(*c) : nullptr;
         // without the tag of its kind the game finds no joint, so it fits nowhere: thrusters, and a "weapon" with a turret's tags
         if (!mate || !words(tags_of(*mate)).contains(std::string(mounted_kind(m.found->info.cls)))) continue;
-        auto range = turning_range(c->node);  // about where it is fixed
-        for (std::size_t k = 0; k < 3; ++k) range.at[k] -= mate->world.pos[k];
+        auto range = turning_range(c->node, c->ready);  // about where it is fixed
+        for (std::size_t k = 0; k < 3; ++k) {
+            range.at[k] -= mate->world.pos[k], range.tilt_at[k] -= mate->world.pos[k];
+            for (auto& m : range.muzzles) m[k] -= mate->world.pos[k];
+        }
         out.push_back({m.found->info.name, m.found->info.cls, m.found->info.ident_name.empty() ? m.found->info.ident_basename
                                                                                                : m.found->info.ident_name,
                        ware == wares.end() ? std::string() : ware->second, tags_of(*mate), range});
@@ -1078,7 +1108,7 @@ std::vector<LandingPad> load_pads(const GameFs& fs, const AssetIndex& ix) {
     std::set<std::string> seen;
     for (auto& e : ix.macros.entries()) {
         const auto key = normalize_path(e.name);
-        if (e.wildcard || e.path.find("/units/") == std::string::npos || !seen.insert(key).second) continue;
+        if (e.wildcard || (e.path.find("/units/") == std::string::npos && !of_a_mod(fs, e.path)) || !seen.insert(key).second) continue;
         auto& ship = l.macro(e.name);
         if (!ship.found || !ship.found->info.cls.starts_with("ship_")) continue;
         std::set<std::string> on_it;

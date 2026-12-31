@@ -1,4 +1,4 @@
-import type { FiringRange } from "./firingRange";
+import type { FiringRange } from "./fireAngles";
 import { t } from "./i18n";
 import { plainText } from "./ui/GameText";
 // Equipment picked for the 3D view (host model.slots): which slots a ship has, what fits, what to show. View only: it

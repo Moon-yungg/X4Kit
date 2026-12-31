@@ -5,6 +5,7 @@ import {
   HemisphereLight, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshBasicMaterial,
   MeshStandardMaterial, NeutralToneMapping, NoToneMapping, Object3D, PerspectiveCamera, Plane, PMREMGenerator, Quaternion, Raycaster, Scene, Sphere, SphereGeometry, Sprite, SpriteMaterial,
   Vector2, Vector3, WebGLRenderer, WebGLRenderTarget, type Material,
+  type InterleavedBufferAttribute,
 } from "three";
 import { highestIn, type Space } from "./clearance";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
@@ -20,7 +21,10 @@ import { Doors, doorMatrix, type MotionState, type PartDoor, type PartMotion } f
 import { Solid, Walker, type Piece } from "./walk";
 import { wheelZoomsAlways } from "./orbitWheel";
 import { inverse, rotate, times, type Quat } from "./angles";
-import { cellsOf, RangeView, type Aim, type Sight } from "./firingRange";
+import type { Answer as FireAnswer, Ask as FireQuestion } from "./fire.worker";
+import { muzzlesOf, turnedMuzzle, type HullPart } from "./fireRays";
+import { cellsOf, type FiringRange } from "./fireAngles";
+import { RangeView, Sight, type Aim } from "./firingRange";
 import { PlayStage, type Muzzle, type PlayGun, type PlaySetup } from "./playStage";
 import { bytes, GameMaterials, textureBytes, type MaterialData, type Paint, type UvMove, type Wanted } from "./gameMaterials";
 
@@ -349,6 +353,10 @@ export class ModelScene {
   onLost: (() => void) | null = null;  // the graphics card took the view away: a new scene is needed
   private gone = false;
   private stale = false;  // what the range is drawn from has changed
+  private rays: Worker | null = null;
+  private hullSent = false;
+  private asking: (Aim & { range: FiringRange }) | null = null;
+  private waitingAim: (Aim & { range: FiringRange }) | null = null;
   private looks = 0;      // how often it was drawn anew
   private turns: Turns = new Map();
   private playing: PlayStage | null = null;
@@ -449,7 +457,7 @@ export class ModelScene {
   // shows exactly these parts: new ones are added, missing ones leave
   sync(parts: ShownPart[]) {
     const keep = new Set(parts.map((p) => p.id));
-    for (const [id, m] of this.meshes) if (!keep.has(id)) (this.stale = true), this.remove(id, m);
+    for (const [id, m] of this.meshes) if (!keep.has(id)) (this.hullChanged()), this.remove(id, m);
     for (const p of parts) {
       if (this.meshes.has(p.id) || !p.count || !p.bounds) continue;
       const { attributes, index, geometries } = p.buffers;
@@ -466,7 +474,7 @@ export class ModelScene {
       this.meshes.set(p.id, { part: p, mesh });
       this.dress(p, mesh);
       this.turnPart(p, mesh);
-      this.stale = true;
+      this.hullChanged();
     }
     this.thin();
     this.placeFrame();
@@ -478,7 +486,7 @@ export class ModelScene {
     if (turns === this.turns) return;
     this.turns = turns;
     for (const { part, mesh } of this.meshes.values()) this.turnPart(part, mesh);
-    this.stale = true;
+    this.hullChanged();
     this.placeFrame();
     this.draw();
   }
@@ -654,7 +662,7 @@ export class ModelScene {
           // (the range looks around for what is in the way: too much for every step)
           if (this.ranges) this.ranges.group.visible = !on;
           if (on || !this.handle) return;
-          this.stale = true;
+          this.hullChanged();
           const { at, turn } = this.grip();
           this.onHandle?.(this.handle.name, turned ? { turn } : { at }, this.nearAt(at));
         },
@@ -781,7 +789,7 @@ export class ModelScene {
       }
       this.onMotion?.();
       if (this.running.size) this.motionFrame = requestAnimationFrame(step);
-      else this.stale = true, this.draw();
+      else this.hullChanged(), this.draw();
     };
     this.motionFrame = requestAnimationFrame(step);
   }
@@ -791,6 +799,10 @@ export class ModelScene {
     this.draw();
   }
 
+  private hullChanged() {
+    this.stale = true;
+    this.hullSent = false;
+  }
   // the place whose way and firing range are drawn; null: none
   setAim(aim: Aim | null) {
     if (aim === this.aim) return;
@@ -823,42 +835,42 @@ export class ModelScene {
 
   // where a gun's shots leave it and which way: ahead when it can point there and nothing of its ship is in between
   private muzzleOf({ slot, item, range }: PlayGun, unseen: boolean): Muzzle | null {
-    const key = slot.toLowerCase(), b = new Box3();
-    let turn: Quat | undefined;
+    const key = slot.toLowerCase(), b = new Box3(), turret = item.class.includes("turret"), place = this.turns.get(key);
+    let turn: Quat | undefined = place?.turn;
     const others: Mesh[] = [];
     for (const { part, mesh } of this.meshes.values()) {
       if (startsHidden(part) || !mesh.visible || !part.bounds) continue;
       if (!slot || (part.slot ?? "").split("/")[0].toLowerCase() === key) {
         b.union(box(part.shape!).applyMatrix4(mesh.matrixWorld));
-        turn ??= this.turns.get(key)?.turn ?? part.turn;
+        turn ??= part.turn;
       } else others.push(mesh);
     }
-    if (b.isEmpty()) {
-      // nothing to see of it: it fires from its place, or from the ship's middle
-      if (!unseen) return null;
-      const place = this.turns.get(key), [x, y, z] = place?.at ?? [0, 0, 0], own = place ? rotate(place.turn, [0, 0, 1]) : [0, 0, 1];
-      return { at: new Vector3(x, y, -z), way: item.class.includes("turret") ? new Vector3(0, 0, -1) : new Vector3(own[0], own[1], -own[2]), ahead: true };
-    }
+    if (b.isEmpty() && !unseen) return null;
     // (a gun by itself is read as its ship would hold it: its barrels ahead, along -z too)
-    const own = turn ? rotate(turn, [0, 0, 1]) : [0, 0, 1];
-    const way = new Vector3(own[0], own[1], -own[2]);
-    const at = b.getCenter(new Vector3());
-    if (slot) {
+    const own = turn ? rotate(turn, [0, 0, 1]) : [0, 0, 1], way = new Vector3(own[0], own[1], -own[2]);
+    let sideways = 0, up = 0, ahead = true;
+    if (slot && turret) {
       const [x, y, z] = turn ? rotate(inverse(turn), [0, 0, 1]) : [0, 0, 1];
-      const sideways = (Math.atan2(x, z) * 180) / Math.PI, up = (Math.asin(Math.max(-1, Math.min(1, y))) * 180) / Math.PI;
-      // (no limits: all around, for what turns at all)
+      const to = [(Math.atan2(x, z) * 180) / Math.PI, (Math.asin(Math.max(-1, Math.min(1, y))) * 180) / Math.PI];
+      // (no limits: all around, for what turns at all; nothing to see of it: launchers inside the hull, which reach everywhere)
       const within = (deg: number, turns: boolean | undefined, limit?: readonly [number, number]) => (turns ? !limit || (deg >= limit[0] - 0.5 && deg <= limit[1] + 0.5) : Math.abs(deg) < 1);
-      if (item.class.includes("turret")) {
-        if (!within(sideways, range?.turns, range?.yaw) || !within(up, range?.tilts, range?.tilt)) return { at, way, ahead: false };
-        way.set(0, 0, -1);
-      }
-      const size = b.getSize(new Vector3()), from = at.clone().addScaledVector(way, Math.max(size.x, size.y, size.z) / 2);
-      const ray = new Raycaster(from, way, 0, this.radius * 4);
-      if (item.class.includes("turret") && ray.intersectObjects(others, false).length) return { at, way, ahead: false };
-      return { at: from, way, ahead: true };
+      ahead = b.isEmpty() || (within(to[0], range?.turns, range?.yaw) && within(to[1], range?.tilts, range?.tilt));
+      if (ahead) [sideways, up] = to, way.set(0, 0, -1);
     }
-    at.z = b.min.z;
-    return { at, way, ahead: true };
+    let at: Vector3[];
+    if (range?.muzzles?.length && (!slot || place)) {
+      const base = place?.at ?? [0, 0, 0];
+      at = muzzlesOf(range).map((m) => {
+        const [x, y, z] = rotate(turn ?? [0, 0, 0, 1], turnedMuzzle(range, m, sideways, up));
+        return new Vector3(x + base[0], y + base[1], -(z + base[2]));
+      });
+    } else if (b.isEmpty()) at = [new Vector3(place?.at[0] ?? 0, place?.at[1] ?? 0, -(place?.at[2] ?? 0))];
+    else {
+      const size = b.getSize(new Vector3());
+      at = [b.getCenter(new Vector3()).addScaledVector(way, Math.max(size.x, size.y, size.z) / 2)];
+    }
+    if (ahead && slot && turret && !b.isEmpty()) ahead = !at.some((from) => new Raycaster(from, way, 0, this.radius * 4).intersectObjects(others, false).length);
+    return { at, way, ahead };
   }
 
   // round the model to the side a place is on, from in front and a little beside, with the model kept whole in view
@@ -887,6 +899,54 @@ export class ModelScene {
     this.draw();
   }
 
+  // the rays are cast in a worker, one gun at a time: what is asked meanwhile waits, and only the newest of it
+  private askSight(aim: Aim & { range: FiringRange }) {
+    this.waitingAim = aim;
+    if (this.asking) return;
+    if (!this.rays) {
+      this.rays = new Worker(new URL("./fire.worker.ts", import.meta.url), { type: "module" });
+      this.rays.onmessage = ({ data }: MessageEvent<FireAnswer>) => {
+        const asked = this.asking;
+        this.asking = null;
+        if ("error" in data) console.error("field of fire: " + data.error);
+        else if (asked && this.aim?.range && this.aim.slot === asked.slot && this.ranges) {
+          this.sight = new Sight(asked, data.field);
+          this.ranges.show(this.sight);
+          this.onSight?.(this.sight);
+          this.draw();
+        }
+        if (this.waitingAim) this.askSight(this.waitingAim);
+      };
+      this.rays.onerror = () => (this.asking = null);
+    }
+    this.waitingAim = null;
+    this.asking = aim;
+    const hull = this.hullSent ? undefined : this.hullParts();
+    this.hullSent = true;
+    this.rays.postMessage({ id: 0, hull, gun: { at: aim.at, turn: aim.turn, slot: aim.slot, range: aim.range } } satisfies FireQuestion);
+  }
+  private hullParts(): HullPart[] {
+    const out: HullPart[] = [];
+    for (const { part, mesh } of this.meshes.values()) {
+      const { index, attributes: { position } } = mesh.geometry;
+      if (!mesh.visible || startsHidden(part) || !index || !position) continue;
+      mesh.updateMatrixWorld();
+      const packed = "isInterleavedBufferAttribute" in position && position.isInterleavedBufferAttribute ? (position as InterleavedBufferAttribute) : null;
+      let array = packed ? packed.data.array : (position as BufferAttribute).array, stride = packed ? packed.data.stride : position.itemSize, offset = packed ? packed.offset : 0;
+      if (!(array instanceof Float32Array)) {  // (packed into fewer bits)
+        const plain = new Float32Array(position.count * 3);
+        for (let i = 0; i < position.count; ++i) plain[i * 3] = position.getX(i), plain[i * 3 + 1] = position.getY(i), plain[i * 3 + 2] = position.getZ(i);
+        array = plain, stride = 3, offset = 0;
+      }
+      out.push({
+        array: array as Float32Array, stride, offset, index: index.array, matrix: mesh.matrixWorld.toArray(),
+        ranges: part.groups.filter((g) => g.count && !g.effect).map(({ first, count }) => ({ first, count })),  // (light stops no shot)
+        owner: (part.slot ?? "").split("/")[0].toLowerCase(),
+      });
+    }
+    return out;
+  }
+
   private drawRange() {
     this.stale = false;
     if (!this.aim && !this.ranges) return;
@@ -896,14 +956,21 @@ export class ModelScene {
       this.scene.add(this.ranges.group);
     }
     const own = this.aim?.slot.toLowerCase();
-    const hull = [...this.meshes.values()].filter(({ part, mesh }) => mesh.visible && !startsHidden(part) && (part.slot ?? "").split("/")[0].toLowerCase() !== own);
     // a gun by itself fills its view; on a ship large enough to see and small enough to see the ship
     // a narrow range reaches past the barrels, which would hide it
     const span = this.aim?.range ? cellsOf(this.aim.range).yaw : [0, 0];
     const reach = this.aim?.range && span[1] - span[0] < 90 ? (own ? 1.8 : 2.4) : 1;
     const size = reach * (own ? Math.min(this.radius * 0.4, Math.max(this.radius * 0.25, 25)) : this.radius * 0.75);
-    this.sight = this.ranges.update(this.renderer, this.aim, own ? hull.map(({ part, mesh }) => ({ mesh, solid: part.groups.filter((g) => g.count && !g.effect) })) : [], size);
-    this.onSight?.(this.sight);
+    this.ranges.update(this.aim, size);
+    if (!own || !this.aim?.range) {
+      this.sight = null;
+      this.ranges.show(null);
+      this.onSight?.(null);
+      return;
+    }
+    // (while a place is dragged what was seen last stays until there is something newer; another gun's view is not its own)
+    if (this.sight?.aim.slot !== this.aim.slot) this.ranges.show(this.sight = null);
+    this.askSight({ ...this.aim, range: this.aim.range });
   }
 
   // a model's materials; null: it has none, everything stays plain. `more`: they join those of the model shown
@@ -1120,7 +1187,7 @@ export class ModelScene {
     if (b.isEmpty()) return;
     const s = b.getBoundingSphere(new Sphere());
     this.radius = Math.max(s.radius, 1e-3);
-    this.stale = true;
+    this.hullChanged();
     // the game's forward (+z) is -z here (docs/formats/xmf.md, "To OBJ")
     const dir = reset ? new Vector3(0.75, 0.5, front) : this.camera.position.clone().sub(this.controls.target);
     this.camera.fov = kFov;
@@ -1230,7 +1297,7 @@ export class ModelScene {
       const on = !hidden.has(id) && !(part.slot && this.takenOut.has(part.slot.split("/")[0].toLowerCase()));
       if (on === mesh.visible) continue;
       mesh.visible = on;
-      this.stale ||= !startsHidden(part);  // (light and stand-ins are in nobody's way)
+      if (!startsHidden(part)) this.hullChanged();  // (light and stand-ins are in nobody's way)
     }
     const other = wireframe !== this.wireframe;
     this.wireframe = wireframe;
@@ -1342,7 +1409,7 @@ export class ModelScene {
     this.flight.pace = s.pace;
     this.camera.updateProjectionMatrix();
     this.spread = s.spread;
-    this.stale = true;
+    this.hullChanged();
     this.controls.update();
     this.layout();
   }
@@ -1371,6 +1438,7 @@ export class ModelScene {
     for (const [id, m] of this.meshes) this.remove(id, m);
     this.grid?.dispose();
     this.ranges?.dispose();
+    this.rays?.terminate();
     this.material.dispose();
     this.waiting.dispose();
     this.light.dispose();

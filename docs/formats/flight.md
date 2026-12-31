@@ -101,6 +101,11 @@ holds the cooling.
 - Burst: shots per second · damage. The game counts at most as many barrels as the gun has muzzles, and at least one (`81f910`, **code**): connections of its component tagged `laser`, for a
   missile launcher or turret `rocket`, for a bomb launcher `bomb`, no other tag. The shot itself makes `amount` · that many projectiles, one after the other from the muzzles (its loop calls `8186d0`), and heat
   (`81f610`) and the encyclopedia take the same number. So does X4Kit (`count_muzzles`). None of the 282 guns of 9.00 has fewer (data), a mod's can: a turret with 8 projectiles, 2 barrels and one muzzle shows half in the encyclopedia (**game**, a user's reading; X4Kit gives the same figure with that mod).
+- What is in the way (**code**, not tried in the game). A turret takes a target only if a ray from its present muzzle, in the pose it stands in, meets nothing of
+  its own object on the way and does meet the target (`80c040` -> `81ac10` -> `525b70`). Just before each shot it casts another one from the muzzle, along the barrel or to
+  the target (`816e40`): it fires only if that meets the target first. The muzzle moves on after each barrel's projectiles (`817e40` -> `7c6ff0`, round all of them); without a
+  shot only when the aim is off and the gun's muzzles point different ways (macro `+0x7b8`, set in `81f910`). So a muzzle behind the ship's own hull is not skipped: the gun
+  waits there. X4Kit's field of fire counts a direction as blocked when any muzzle is.
 - Heat: `heat/@value` for every projectile (`amount` · `barrelamount`), a beam's a second, only while it burns (`816620`: asked for while its projectile hangs on the gun), so not in the pauses of one that pulses; `heat/@initial` for the first shot,
   and again for every one that is charged. Both times the ship's `modifiers/weapon/@heat`, cut to whole numbers. Not written: overheats at
   10000, `coolrate` 200, `reenable` 7500, `reload/@rate` 1; without `cooldelay` the longer of clip reload and interval (a beam 0.1 s).

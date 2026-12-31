@@ -820,8 +820,8 @@ json mesh_request(const ModelContext& ctx, const json& params) {
 
 // a ship's equipment slots and what fits each: slots with the same choices share one entry of `fits`
 json range_json(const x4::TurningRange& r) {
-    if (!r.turns && !r.tilts) return nullptr;
-    json j = {{"turns", r.turns}, {"tilts", r.tilts}, {"at", r.at}};
+    if (!r.turns && !r.tilts && r.muzzles.empty()) return nullptr;
+    json j = {{"turns", r.turns}, {"tilts", r.tilts}, {"at", r.at}, {"tiltAt", r.tilt_at}, {"muzzles", r.muzzles}};
     if (r.yaw) j["yaw"] = *r.yaw;
     if (r.tilt) j["tilt"] = *r.tilt;
     return j;
@@ -841,23 +841,12 @@ pugi::xml_node macro_node(const ModelContext& ctx, const std::string& name, std:
     return {};
 }
 
-// Thrusters hang in no slot: the ship names their size, the macros' names tell theirs. A ship's own name need not (a mod's, a copy)
+// macro, its name
 std::vector<std::pair<std::string, std::string>> thrusters_for(const ModelContext& ctx, const pugi::xml_node& ship_properties) {
-    static const std::map<std::string, std::string> sizes = {{"extrasmall", "xs"}, {"small", "s"}, {"medium", "m"}, {"large", "l"}, {"extralarge", "xl"}};
-    std::vector<std::pair<std::string, std::string>> out;  // macro, its name
-    std::istringstream asked(ship_properties.child("thruster").attribute("tags").as_string());
-    for (std::string tag; asked >> tag;) {
-        const auto known = sizes.find(tag);
-        if (known == sizes.end()) continue;
-        std::set<std::string> seen;
-        for (auto& e : ctx.index->macros.entries()) {
-            const auto key = x4::normalize_path(e.name);
-            if (e.wildcard || !key.starts_with("thruster_") || key.find("_" + known->second + "_") == std::string::npos || !seen.insert(key).second || seen.size() > 60) continue;
-            const auto m = x4::find_macro(*ctx.game, *ctx.index, e.name);
-            if (!m) continue;
-            const auto& text = m->info.ident_name.empty() ? m->info.ident_basename : m->info.ident_name;
-            out.emplace_back(e.name, text.empty() ? e.name : ctx.resolve_text(text));
-        }
+    std::vector<std::pair<std::string, std::string>> out;
+    for (auto& m : x4::thrusters_fitting(*ctx.game, *ctx.index, ship_properties.child("thruster").attribute("tags").as_string())) {
+        const auto& text = m.ident_name.empty() ? m.ident_basename : m.ident_name;
+        out.emplace_back(m.name, text.empty() ? m.name : ctx.resolve_text(text));
     }
     return out;
 }

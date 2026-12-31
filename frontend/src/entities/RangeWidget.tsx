@@ -1,5 +1,5 @@
 // How far a gun turns to the sides and tilts up and down: from and to, or all around. The 3D view shows it.
-import type { FiringRange } from "../firingRange";
+import type { FiringRange } from "../fireAngles";
 import { t } from "../i18n";
 import { Glyph } from "../icons";
 import { Checkbox, cx, formatDecimal, IconButton, NumberField } from "../ui";

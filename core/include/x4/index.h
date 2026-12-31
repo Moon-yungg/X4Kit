@@ -5,6 +5,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -66,6 +67,8 @@ public:
 
     const std::vector<IndexEntry>& entries() const { return entries_; }
     std::size_t skipped() const { return skipped_; }
+    // whether an entry leads to this file (normalized): a mod keeps its macros in the folder it likes, not only in ".../macros/"
+    bool leads_to(std::string_view path) const { return paths_.contains(path); }
     // names (exact entries only) containing `text`, case-insensitive, in index order; the last of duplicates
     std::vector<const IndexEntry*> find(std::string_view text) const;
     IndexReport report() const;
@@ -81,6 +84,7 @@ private:
     std::vector<IndexEntry> entries_;
     std::map<std::string, std::vector<std::size_t>> by_key_;  // lower-cased name -> entries, index order
     std::vector<std::size_t> patterns_;
+    std::set<std::string, std::less<>> paths_;
     std::size_t skipped_ = 0;
     std::function<bool(std::string_view)> exists_, any_match_;
 };
@@ -102,6 +106,10 @@ public:
 // `extensions/<id>/<rest>`, extension <id>'s own whole file at the base path <rest>, which the VFS lists only as a
 // patch of the base file (the DLCs ship cluster_sm3_background_macro so; docs/formats/index.md)
 bool index_file_exists(const GameFs& fs, std::string_view path);
+
+// whether a file is neither the game's nor a DLC's. Egosoft keeps to its folders and names ("/units/", "/macros/ship_...", "bridge_...");
+// a mod need not, so what is told by them is looked at more closely in a mod's files
+bool of_a_mod(const GameFs& fs, std::string_view path);
 // that file's document; throws Error when there is none. `origin` gets where it came from ("ego_dlc_split/ext_01.cat")
 XmlDoc read_index_file(const GameFs& fs, std::string_view path, std::string* origin = nullptr);
 

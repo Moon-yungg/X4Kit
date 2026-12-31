@@ -1,7 +1,7 @@
 // The moving part of "Try out" in the 3D view: the ship stays where it is, dust and shots pass it by. Its place in space
 // is what the numbers of play.ts make of the controls.
 import { BufferAttribute, BufferGeometry, Color, DynamicDrawUsage, Group, LineBasicMaterial, LineSegments, Points, PointsMaterial, Quaternion, Vector3 } from "three";
-import type { FiringRange } from "./firingRange";
+import type { FiringRange } from "./fireAngles";
 import { atRest, drift, fly, Firing, type Fire, type Flight, type Motion, type PlayItem, type Steer } from "./play";
 
 export interface PlayGun {
@@ -11,7 +11,7 @@ export interface PlayGun {
   range?: FiringRange | null;  // how far it turns
 }
 export interface Muzzle {
-  at: Vector3;
+  at: Vector3[];      // all of them, in the order they fire in
   way: Vector3;       // the scene's directions: ahead is -z on a ship
   ahead: boolean;     // it can point ahead
 }
@@ -64,7 +64,7 @@ export class PlayStage {
   private specks: Vector3[] = [];
   private shots: { at: Vector3; speed: Vector3; left: number; long: number }[] = [];
   private beams: { from: Vector3; way: Vector3; range: number }[] = [];
-  private guns: { gun: PlayGun; firing: Firing; muzzle?: Muzzle }[];
+  private guns: { gun: PlayGun; firing: Firing; muzzle?: Muzzle; next: number }[];
   private motion: Motion | null;
   private state: PlayState;
   private frame = 0;
@@ -75,7 +75,7 @@ export class PlayStage {
   constructor(private host: PlayHost, private setup: PlaySetup, colours: { dust: Color; shot: Color }) {
     this.half = Math.max(setup.radius * 5, 30);
     this.reach = Math.max(this.half * 3, ...setup.guns.map((g) => g.fire.range * 1.1));
-    this.guns = setup.guns.map((gun) => ({ gun, firing: new Firing(gun.item, gun.fire), muzzle: undefined }));
+    this.guns = setup.guns.map((gun) => ({ gun, firing: new Firing(gun.item, gun.fire), muzzle: undefined, next: 0 }));
     this.motion = setup.flight && atRest(setup.flight);
     this.state = { time: 0, distance: 0, turned: 0, motion: this.motion, heat: new Map(), shots: 0, silent: 0, damage: 0 };
     const lines = (n: number, color: Color, opacity: number) => {
@@ -186,8 +186,8 @@ export class PlayStage {
     for (const f of this.lit) f.left -= dt;
     this.lit = this.lit.filter((f) => f.left > 0);
     const heat = new Map<string, Heat>();
-    for (const { gun, firing, muzzle } of this.guns) {
-      const { fire } = gun;
+    for (const g of this.guns) {
+      const { gun, firing, muzzle } = g, { fire } = gun;
       const n = firing.shots;
       const out = firing.step(dt, trigger && !!muzzle?.ahead);
       this.state.damage += (firing.shots - n) * fire.damage;
@@ -198,14 +198,20 @@ export class PlayStage {
       }
       if (fire.missile && !firing.limit && firing.ready < (heat.get(gun.item.macro)?.share ?? 2)) heat.set(gun.item.macro, { share: firing.ready, overheated: false, loads: true });
       if (!muzzle || !out.length) continue;
-      if (this.lit.length < kBeams) this.lit.push({ at: muzzle.at, left: fire.beam ? dt / 2 : kFlash });
-      if (fire.beam) this.beams.push({ from: muzzle.at, way: muzzle.way, range: fire.range });
+      // each shot from the next muzzle, or from as many at once as the gun has barrels
+      const n0 = muzzle.at.length, barrels = Math.min(n0, Math.max(1, gun.item.shot?.barrelamount ?? 1));
+      const fired = (at: Vector3) => this.lit.length < kBeams && this.lit.push({ at, left: fire.beam ? dt / 2 : kFlash });
+      if (fire.beam)
+        for (let i = 0; i < barrels; ++i) fired(muzzle.at[i]), this.beams.push({ from: muzzle.at[i], way: muzzle.way, range: fire.range });
       else
-        for (const late of out) {
-          if (this.shots.length >= kShots || !fire.speed) break;
-          const speed = muzzle.way.clone().multiplyScalar(fire.speed);
-          this.shots.push({ at: muzzle.at.clone().addScaledVector(speed, late), speed, left: Math.max(0.02, fire.flight - late), long: Math.max(0.02, (this.setup.radius * 0.25) / fire.speed) });
-        }
+        for (const late of out)
+          for (let i = 0; i < barrels; ++i) {
+            const from = muzzle.at[g.next++ % n0];
+            fired(from);
+            if (this.shots.length >= kShots || !fire.speed) continue;
+            const speed = muzzle.way.clone().multiplyScalar(fire.speed);
+            this.shots.push({ at: from.clone().addScaledVector(speed, late), speed, left: Math.max(0.02, fire.flight - late), long: Math.max(0.02, (this.setup.radius * 0.25) / fire.speed) });
+          }
     }
     this.state.heat = heat;
   }
