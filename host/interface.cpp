@@ -9,6 +9,7 @@
 #include "x4/base64.h"
 #include "x4/catalog.h"
 #include "x4/entity.h"
+#include "x4/film.h"
 #include "x4/project.h"
 #include "x4/ui.h"
 
@@ -34,11 +35,11 @@ json menu_json(const x4::UiMenu& m, const x4::EntityStore& store, int lang) {
     return j;
 }
 
-std::vector<std::uint8_t> picture_file(const std::string& path) {
+std::vector<std::uint8_t> picture_file(const std::string& path, std::uint64_t most = 64'000'000) {
     const auto p = x4::utf8_path(path);
     std::error_code ec;
     const auto size = std::filesystem::file_size(p, ec);
-    if (ec || size > 64'000'000) throw x4::Error("cannot read " + path);
+    if (ec || size > most) throw x4::Error("cannot read " + path);
     std::ifstream f(p, std::ios::binary);
     return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
 }
@@ -101,6 +102,8 @@ static json handle(const InterfaceContext& ctx, const std::string& method, const
         x4::write_picture(*ctx.base, folder, x4::reset_picture(store, params.value("name", std::string())));
     } else if (method == "ui.addMusic") {
         x4::write_picture(*ctx.base, folder, x4::add_music(store, params.value("id", std::string()), params.value("name", std::string()), picture_file(params.value("path", std::string()))));
+    } else if (method == "ui.addFilm") {
+        x4::write_picture(*ctx.base, folder, x4::add_film(store, params.value("id", std::string()), picture_file(params.value("path", std::string()), x4::kLargestFilm)));
     } else if (method == "ui.removeMusic") {
         x4::write_picture(*ctx.base, folder, x4::remove_music(store, params.value("id", std::string())));
     } else if (method == "ui.saveMenu") {

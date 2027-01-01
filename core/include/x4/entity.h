@@ -211,6 +211,8 @@ private:
     void edit_motions(EditedFiles& files, const Field& f, const EntityValue& value, const std::string& macro_file, const std::string& macro_name, const EntityKind& kind, const EntityValue* from = nullptr) const;
     void edit_into(EditedFiles& files, const EntityKind& kind, std::string_view id, const std::vector<EntityChange>& changes, int lang) const;
     bool same_without_project(const std::string& path) const;
+    std::shared_ptr<const std::map<std::string, std::string>> sectors_of_zones() const;  // both lower case, by the maps
+    mutable std::shared_ptr<const std::map<std::string, std::string>> sectors_of_zones_;
     pugi::xml_node find_row(const pugi::xml_document& doc, const EntityKind& kind, std::string_view id) const;
     std::vector<std::string> scripts_naming(std::string_view id) const;
     pugi::xml_node referenced(const Field& f, const EntityKind& kind, const std::string& value) const;

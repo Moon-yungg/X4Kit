@@ -7,7 +7,8 @@
 // Deterministic: --seed N reproduces a run. The game is only read.
 //
 //   x4kit-soak [--seconds 60] [--seed 1] [--kind ship] [--game <folder>] [--with <folder>] [--keep] [--verbose]
-// --with: a folder with mods, whose things it plays with instead of the game's: what `x4kit-strangers --keep` leaves behind
+// --with: a folder with mods, whose things it plays with instead of the game's: what `x4kit-strangers --keep`
+// leaves behind, or real mods
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -56,6 +57,8 @@ struct Soak {
     std::map<std::string, std::string> found;  // problem, without names -> the first case
     std::map<std::string, std::size_t> times, refused;
     std::size_t steps = 0;
+    std::unique_ptr<EntityStore> bare;  // --with: the game without these mods
+    std::set<std::string> asked;        // the kinds in `ids`
     std::map<std::string, std::vector<std::string>> ids;  // of each kind, of the game
 
     std::size_t pick(std::size_t n) { return n ? random() % n : 0; }
@@ -102,9 +105,20 @@ struct Soak {
     }
     std::string of_game(const EntityKind& kind) {
         auto& known = ids[kind.id];
-        if (known.empty())
-            for (auto& s : store->list(kind, kLang))
-                if (!s.added && (options.extension_dirs.empty() || s.id.starts_with("zq"))) known.push_back(s.id);
+        if (!asked.insert(kind.id).second) return known.empty() ? "" : known[pick(known.size())];
+        std::set<std::string> plain;  // (what is there without the mods)
+        if (!options.extension_dirs.empty()) {
+            if (!bare) {
+                x4::GameFsOptions o;
+                o.game = options.game;
+                std::shared_ptr<const x4::GameFs> game = x4::GameFs::open(o);
+                bare = std::make_unique<EntityStore>(game, game, std::make_shared<x4::AssetIndex>(x4::AssetIndex::load(*game)), "",
+                                                     [t = std::make_shared<x4::TextDb>(x4::TextDb::load(*game, kLang))](int) { return t; });
+            }
+            for (auto& s : bare->list(kind, kLang)) plain.insert(s.id);
+        }
+        for (auto& s : store->list(kind, kLang))
+            if (!s.added && !plain.contains(s.id)) known.push_back(s.id);
         return known.empty() ? "" : known[pick(known.size())];
     }
 
@@ -216,6 +230,10 @@ struct Soak {
                 for (auto& [key, was] : k.values) {
                     const auto f = x4::find_field(kind, key);
                     if (now.values[key] == was) continue;
+                    if (key == "pads") {  // (points given to a pad for all ships show with every ship that has it)
+                        static const std::regex pad_only("(line|leave|path|whole)=[^;}]*;");
+                        if (std::regex_replace(now.values[key], pad_only, "") == std::regex_replace(was, pad_only, "")) continue;
+                    }
                     if (key == "motions") continue;  // (they go with the meshes, which a copy shares; its page says so)
                     // the model of an original belongs to all that show it
                     const bool one_shot = changed && !k.shot.empty() && k.shot == changed->shot;
@@ -379,7 +397,7 @@ struct Soak {
                 case 4: case 5: if (k.there && !kind.no_copy && all.size() < 10) copy(kind, all, std::string(k.id)); break;
                 case 6: if (k.there) again(kind, all, k); break;
                 case 7: case 8: if (k.there || !k.from.size()) revert(kind, all, k); break;
-                case 9: if (k.there) remove(kind, all, k); break;
+                case 9: if (k.there && !kind.no_remove) remove(kind, all, k); break;
             }
         }
         sound(kind);

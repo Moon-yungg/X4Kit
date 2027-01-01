@@ -414,6 +414,7 @@ struct ShipGame {
             macros += "<entry name='" + n + "_macro' value='a\\" + n + "_macro'/>";
             components += "<entry name='" + n + "' value='a\\" + n + "'/>";
         }
+        components += "<entry name='fold' value='a\\fold'/>";  // (its file comes with `more`)
         file("index/macros.xml", macros + "</index>");
         file("index/components.xml", components + "</index>");
         file("libraries/loadouts.xml", "<loadouts>" + library + "</loadouts>");
@@ -482,6 +483,26 @@ TEST(model_connected_macros_and_loadout) {
     CHECK(!g.at(m, "con_t1") && g.at(m, "con_dock"));
     o.loadout = "missing";
     CHECK_THROWS(x4::load_model(*g.fs, ix, "ship_macro", o));
+}
+
+// a folding turret: as it fires by the key of "turret_active", at rest as its component has it
+TEST(model_turrets_folded_or_ready) {
+    auto track = x4::ani_track("gun", "turret_active", 0);
+    x4::AniKey up;
+    up.value = {0, 3, 0};
+    track.keys[0] = {up};
+    const auto ani = x4::write_ani({track});
+    ShipGame g("", "", {{"a/fold.xml", "<components><component name='fold' class='turret'><source geometry='a\\turret_data'/><connections><connection name='c' tags='part animation'>"
+                                       "<animations><animation name='turret_inactive'/><animation name='turret_active'/></animations>"
+                                       "<parts><part name='gun'><lods><lod index='0'/></lods></part></parts></connection></connections></component></components>"},
+                        {"a/turret_data.ani", std::string(ani.begin(), ani.end())}});
+    const auto ix = x4::AssetIndex::load(*g.fs);
+    x4::ModelOptions o;
+    auto m = x4::load_model(*g.fs, ix, "fold", o);
+    CHECK(m.parts.size() == 1 && near(m.parts[0].world.pos[1], 3));
+    o.folded = true;
+    m = x4::load_model(*g.fs, ix, "fold", o);
+    CHECK(m.parts.size() == 1 && near(m.parts[0].world.pos[1], 0));
 }
 
 TEST(model_library_loadout_when_the_macro_has_none) {

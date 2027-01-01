@@ -12,6 +12,7 @@ namespace {
 
 constexpr std::string_view kFiles = L("A savegame holds only the name of the thing. Its values come from the files each time the game starts.");
 constexpr std::string_view kStart = L("Read only while a new game is set up.");
+constexpr std::string_view kFirst = L("Read only when a job is filled for the first time.");
 constexpr std::string_view kHeld = L("A savegame holds this value itself.");
 constexpr std::string_view kShips = L("Ships that already fly stay as they are. Ships built from now on have the change.");
 constexpr std::string_view kStations = L("Stations that already stand stay as they are. What is built from now on has the change.");
@@ -45,7 +46,7 @@ constexpr Rule kRules[] = {
     {"sector", "resourceareas", InSave::Unsure, kFields},
     {"sector", "bounds_x bounds_y bounds_z centre_x centre_y centre_z", InSave::Unsure, kMap},
     {"job", "startactive", InSave::NewGame, kHeld},
-    {"job", "preferbuilding", InSave::NewGame, kStart},
+    {"job", "preferbuilding", InSave::NewGame, kFirst},
     {"gamerules", "production", InSave::NewGame, kStart},
     {"gamerules", "station_scrap_min station_scrap_max", InSave::Later, kStations},
     {"gamerules", "ship_scrap_min ship_scrap_max equip_level equip_variation mod_chance", InSave::Later, kShips},
@@ -53,10 +54,10 @@ constexpr Rule kRules[] = {
     {"ware item research waregroup basket basketware weapon shield engine module blueprint software supply drone paintmod clothing "
      "shipmod enginemod shieldmod weaponmod droplist lootbasket discount commission paint painttheme role post film influence shoteffect "
      "voicesequence music colour uiplace factionicon raceicon factionbanner factioncolor startpicture ship faction race sector cluster "
-     "gamerules gatherspeed", "", InSave::Now, kFiles},
+     "gamerules gatherspeed behaviourset experience scaninfo entitytype compatibility purpose startmenu startscene news notification emote effect particleeffect particledistance trail lenseffect fogmedium fogvolume stardust detaildistance sound reverb soundspace shipcamera usualcamera gfxlow gfxmedium gfxultra font mousecursor gamelanguage controlkey controls inputfeedback", "", InSave::Now, kFiles},
     {"startstation gamestart startgroup dockstation playercharacter", "", InSave::NewGame, kStart},
     {"job trafficships shipgroup loadout", "", InSave::Later, kShips},
-    {"moduleset moduleplan stationplan", "", InSave::Later, kStations},
+    {"moduleset moduleplan stationplan stationgroup", "", InSave::Later, kStations},
     {"people", "", InSave::Later, kPeople},
     {"equipmentmod", "", InSave::Later, kMods},
     {"region asteroidfield regionyield resourceyield resourcesize regionplace", "", InSave::Unsure, kFields},
@@ -67,7 +68,7 @@ constexpr Rule kRules[] = {
     // what stands outside the forms: pictures, sounds, looks
     {"sky animation recording voiceline ownmusic uipicture uimenu uipanel uihud", "", InSave::Now, kFiles},
     {"traffic room roomgroup roommodel bridge container history terraforminggroup diplomacyaction diplomacyevent diplomacyoption "
-     "diplomacygift diplomacyrules padpoints cockpit character mycharacter", "", InSave::Unsure, kUntried},
+     "diplomacygift diplomacyrules padpoints cockpit character mycharacter findrules findplace adsign prop propgroup targetpoint assignment stat missionquota clothingmod chapter", "", InSave::Unsure, kUntried},
 };
 
 bool among(std::string_view list, std::string_view word) {

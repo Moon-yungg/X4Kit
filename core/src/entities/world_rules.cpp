@@ -319,7 +319,14 @@ void add_diplomacy(std::vector<EntityKind>& kinds) {
     constexpr const char* kFile = "libraries/diplomacy.xml";
     auto action = list("diplomacyaction", L("Diplomatic action"), L("Diplomatic actions"), "factions", "People", kFile, "/diplomacy/actions/action");
     action.description = "@description";
-    action.no_copy = true;  // (what one does stands in md/diplomacy.xml, by its id)
+    // what one does stands in md/diplomacy.xml, by its id: a copy does the same, by the numbers of its own
+    action.join_scripts = join_action_scripts, action.leave_scripts = leave_action_scripts;
+    action.copied = [](pugi::xml_node a) {
+        // (the last ones of the game are shown and hidden by its story, by name; the others once the embassy stands, from a list that runs only once)
+        const std::string_view id = a.attribute("id").value();
+        if (id.starts_with("enable_") || id.starts_with("disable_")) throw MessageError({L("This one belongs to the game's story, which shows and hides it: it cannot be copied."), {}});
+        if (auto h = a.attribute("hidden")) h.set_value("false");
+    };
     action.group_of = [](const pugi::xml_node& a) {
         const std::string_view c = a.attribute("category").value();
         return c == "negotiation" ? L("Negotiation") : c == "espionage" ? L("Espionage") : c == "interference" ? L("Interference") : L("Other");
@@ -528,7 +535,8 @@ void add_game_rules(std::vector<EntityKind>& kinds) {
             share("unseen_station_fires", L("Turrets of stations that fire"), "lowattentioncombat/attack/@moduleturretchance", L("The others count as out of sight behind the station.")),
             factor("unseen_bullet", L("Hits of guns"), "lowattentioncombat/attack/@bullethitfactor"), factor("unseen_beam", L("Hits of beams"), "lowattentioncombat/attack/@beamhitfactor"),
             factor("unseen_dumb", L("Hits of unguided missiles"), "lowattentioncombat/attack/@missilehitfactor"), factor("unseen_guided", L("Hits of guided missiles"), "lowattentioncombat/attack/@guidedmissilehitfactor"),
-            share("unseen_capital", L("Turret damage large ships ward off"), "lowattentioncombat/defence/@capshipfactor", L("Higher: large ships last longer.")),
+            // (the schema says "how much is negated"; the game multiplies with it for L and XL ships: 4f44f0)
+            factor("unseen_capital", L("Turret damage to large ships"), "lowattentioncombat/defence/@capshipfactor", L("Lower: large ships last longer.")),
         }},
         {"missions", L("Missions"), "", {
             yes("mission_limit_on", L("Limit accepted missions"), "missions/@limitenabled", "false"),

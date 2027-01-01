@@ -105,6 +105,29 @@ export function OwnMusic({ taken, onMade }: Making) {
   );
 }
 
+export function OwnFilm({ taken, onMade }: Making) {
+  const { project } = useGame();
+  const [path, setPath] = useState("");
+  const [name, setName] = useState("");
+  const { busy, add } = useAdding(onMade);
+  const pick = async () => {
+    const file = await request<string | null>("dialog.pickFile", { title: t("Choose your film"), kind: t("Film"), patterns: "*.mp4;*.mkv" }).catch(fail);
+    if (typeof file !== "string") return;
+    setPath(file);
+    setName((n) => n || stem(file));
+  };
+  const id = idFrom(`film_${project?.id ?? ""} ${name}`, taken).toLowerCase();
+  return (
+    <div className="own-thing">
+      <h3>{t("Own film")}</h3>
+      <Button icon={Glyph.Video} disabled={busy} onClick={() => void pick()}>{path ? path.replace(/^.*[\\/]/, "") : t("Choose a file\u2026")}</Button>
+      <p className="form-note">{t("An .mp4 or .mkv file with H.264, its sound AAC or none.")}</p>
+      <Field label={t("Name")}><TextField value={name} onChange={setName} ariaLabel={t("Name")} /></Field>
+      <AddButton busy={busy} ready={!!path && !!name.trim()} onClick={() => void add(id, id, () => uiRequest("ui.addFilm", { id, path }))} />
+    </div>
+  );
+}
+
 export function OwnColour({ now, onTake }: { now: string; onTake: (hex: string) => void }) {
   const [colour, setColour] = useState(now);
   return (

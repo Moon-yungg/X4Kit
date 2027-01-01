@@ -430,7 +430,9 @@ they are white squares.
 
 116 of 140 turrets stand folded in their component and unfold by the animation `turret_active` (formats/ani.md). X4Kit
 shows, measures and fits the unfolded one, and an own turret always stands so: its animations keep their names and
-lengths and move nothing, except the recoil when firing, which is the template's distance at the new size.
+lengths and move nothing, except the recoil when firing, which is the template's distance at the new size. "Turrets folded in"
+beside the 3D view (`ModelOptions::folded`, `model --folded`) shows them as the component has them, which is how they rest:
+`turret_arg_m_laser_02_mk1` is 4.3 m high then and 7.3 m when it may fire. An own turret looks the same both ways.
 
 ### Size and shots
 

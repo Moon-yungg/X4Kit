@@ -1,6 +1,7 @@
 #include "sky.h"
 
 #include <cmath>
+#include <optional>
 
 #include "json_text.h"
 #include "x4/entity.h"
@@ -38,6 +39,21 @@ json handle_sky(const SkyContext& ctx, const std::string& method, const json& pa
     };
     if (method == "sky.copy") return write(x4::copy_sky(ctx.store, text("like"), text("id"), text("title")));
     if (method == "sky.remove") return write(x4::remove_sky(ctx.store, text("id")));
+    if (method == "sky.preview") {
+        const auto changes = params.value("changes", json::object());
+        std::optional<x4::SkyFiles> files;
+        if (!changes.empty()) {
+            const auto lib = materials();
+            files = x4::edit_sky(ctx.store, lib, text("id"), x4::sky_changes(changes, x4::read_sky(ctx.store, lib, text("id"))));
+        }
+        json out = json::array();
+        for (auto& w : x4::preview_sky(ctx.store, text("id"), files ? &*files : nullptr)) {
+            json f = {{"path", w.path}, {"shown", w.shown}, {"mine", w.mine}, {"added", w.added}, {"taken", w.taken}, {"binary", w.binary}};
+            if (!w.diff.empty()) f["diff"] = w.diff;
+            out.push_back(std::move(f));
+        }
+        return out;
+    }
     if (method == "sky.save") {
         const auto lib = materials();
         return write(x4::edit_sky(ctx.store, lib, text("id"), x4::sky_changes(params.value("changes", json::object()), x4::read_sky(ctx.store, lib, text("id")))));

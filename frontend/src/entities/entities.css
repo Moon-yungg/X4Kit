@@ -147,6 +147,12 @@
 .rows-cell, .rows-add, .ref-fixed { display: flex; align-items: center; gap: var(--space-8); }
 .rows-remove { width: 1px; }
 .rows-note { margin: 0; padding: 0 var(--space-12) var(--space-4); }
+.rows-title { margin: var(--space-4) 0 0; padding: 0 var(--space-12); color: var(--text); font: inherit; }
+.rows-inner { display: flex; flex-direction: column; gap: var(--space-4); padding-left: var(--space-16); }
+.rows-grid .rows-below > td { border-top: none; }
+.rows-card { align-self: stretch; padding: var(--space-8) 0; }
+.rows-card + .rows-card { border-top: 1px solid var(--border); }
+.rows-card-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); }
 .rows-grid { width: 100%; border-collapse: collapse; }
 .rows-cell .ui-input { min-width: 84px; }  /* a long text beside it must not squeeze a number to nothing */
 .rows-cell > .rows-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
@@ -157,7 +163,8 @@
 .rows-grid th { text-align: left; color: var(--text-dim); padding: var(--space-4) var(--space-8); }
 .rows-grid td { padding: 2px var(--space-8); border-top: 1px solid var(--border); }
 .patch-preview pre { margin: 0 0 var(--space-12); padding: var(--space-12); overflow: auto; max-height: 50vh; background: var(--view); font: var(--font-12) var(--font-mono); user-select: text; }
-.patch-path { color: var(--text-dim); margin-bottom: var(--space-4); }
+.patch-files { min-height: 0; overflow: auto; }  /* (the title and the button stay in sight) */
+.patch-path { display: flex; align-items: center; justify-content: space-between; gap: var(--space-8); color: var(--text-dim); margin-bottom: var(--space-4); }
 .patch-part { color: var(--text-dim); margin: var(--space-4) 0; }
 .patch-added { border-left: 2px solid var(--success); }
 .patch-taken { border-left: 2px solid var(--danger); background: var(--code-removed-line); }

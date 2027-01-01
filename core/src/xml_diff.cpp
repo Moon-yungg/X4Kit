@@ -413,13 +413,29 @@ private:
         } else {
             std::vector<std::size_t> wo, bo;
             std::vector<std::string> wok, bok;
+            // entries under one name: the game takes the first of them, so as long as none came or went each is changed
+            // where it stands. Out and in again at the end, the unchanged twin would be the first
+            const auto twins = [&](const std::vector<pugi::xml_node>& list) {
+                std::unordered_map<std::string, std::vector<std::size_t>> out;
+                const auto rule = plan.find(*listed);
+                if (rule != plan.end() && rule->second.kind == KeyRule::Attr)
+                    for (std::size_t i = 0; i < list.size(); ++i)
+                        if (auto a = list[i].attribute(rule->second.attr.c_str()); in_list(list[i]) && a && rule->second.doubled.contains(a.value())) out[a.value()].push_back(i);
+                return out;
+            };
+            std::unordered_set<std::size_t> w_twin, b_twin;
+            const auto theirs = twins(bl);
+            for (auto& [name, at] : twins(wl))
+                if (auto it = theirs.find(name); it != theirs.end() && it->second.size() == at.size())
+                    for (std::size_t k = 0; k < at.size(); ++k) pairs.emplace_back(at[k], it->second[k]), w_twin.insert(at[k]), b_twin.insert(it->second[k]);
             std::unordered_map<std::string, std::vector<std::size_t>> where;
             for (std::size_t i = wl.size(); i-- > 0;)
-                if (in_list(wl[i])) where[wk[i]].push_back(i);
+                if (in_list(wl[i]) && !w_twin.contains(i)) where[wk[i]].push_back(i);
             for (std::size_t i = 0; i < wl.size(); ++i)
                 if (!in_list(wl[i])) { wo.push_back(i); wok.push_back(wk[i]); }
             for (std::size_t j = 0; j < bl.size(); ++j) {
                 if (!in_list(bl[j])) { bo.push_back(j); bok.push_back(bk[j]); continue; }
+                if (b_twin.contains(j)) continue;
                 // order carries no data among the entries: equal keys pair wherever they stand, so a moved entry
                 // is no remove + add
                 auto it = where.find(bk[j]);

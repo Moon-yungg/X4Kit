@@ -143,8 +143,21 @@ bool rejoin_event_draw(pugi::xml_document& script, const pugi::xml_document& gam
     if (std::ranges::any_of(now, [&](auto& n) { return drawn(n) == id; })) return false;
     for (auto n : draws(game)) {
         if (drawn(n) != id) continue;
-        for (auto& other : now)
-            if (std::string_view(other.attribute("name").value()) == n.attribute("name").value()) return other.parent().append_copy(n), true;
+        for (auto& other : now) {
+            if (std::string_view(other.attribute("name").value()) != n.attribute("name").value()) continue;
+            // back to its place among those still there, so that nothing is left of the change
+            auto list = other.parent();
+            const auto there = [&](const pugi::xml_node& neighbour) {
+                for (auto c : list.children("set_value"))
+                    if (drawn(c) == drawn(neighbour)) return c;
+                return pugi::xml_node();
+            };
+            for (auto p = n.previous_sibling("set_value"); p; p = p.previous_sibling("set_value"))
+                if (auto c = there(p)) return list.insert_copy_after(n, c), true;
+            for (auto p = n.next_sibling("set_value"); p; p = p.next_sibling("set_value"))
+                if (auto c = there(p)) return list.insert_copy_before(n, c), true;
+            return list.append_copy(n), true;
+        }
     }
     return false;
 }

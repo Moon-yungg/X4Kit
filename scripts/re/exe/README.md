@@ -57,6 +57,11 @@ pefile capstone numpy` and `X4EXE=<a copy of X4.exe>`; addresses are RVAs of tha
 | `trigger_animation`; `activate_landinggears` of a script | `bcff20`; `bcf810` | |
 | landing gear: out, in; on entering a volume, while docked | `7dd930`, `7dd9c0`; `7ce5b0`, `7dc300`, `7dd870` | "uselandinggear" |
 | thrust as the time of an animation | `6d8040` | `scaling_range` |
+| crew experience: one person, everyone aboard | `5644c0`, `45a470` | chance = base * falloff^points * the script's factor; only below min(limit, 15); below 0 a point is lost |
+| manoeuvre in combat: draw, caller; combined skill | `10bda00`, `10abac0`; `55c260` | among those with minskill <= skill (0-100) by weight `chance`; none: a built-in one |
+| key bindings | `12508e0`, `14ca90` | the player's saved file first, `inputmap.xml` when there is none or for what is newer |
+| scenes: loader of the folder | `10f0f40` | every file of `cutscenes`, kept by its `director/@key`; without a key it is dropped |
+| films: file name, open | `1213180`, `1213c60` | name + `.mkv`; `avformat_open_input` without a format: the content says which |
 | `<offset>`: reader, quaternion, position | `4846b0`, `49db30`, `49d880` | |
 | `<part>`: own offset and pivot, rest matrix | `8806d0`, `889dd0` | |
 | engine macro: boost and travel | `54ffd0` | `startthrust` |
@@ -95,4 +100,6 @@ pefile capstone numpy` and `X4EXE=<a copy of X4.exe>`; addresses are RVAs of tha
 | movements of a ship: event names, constructor, posting, received by parts | `22b8620`; `9a1950`, `99a510`, `116a4a0` | "activate_landinggears" |
 | cockpit open, closed; landing gear out, in | `540650`, `7dd550`, `7d0fe0`; `7dd930`, `7dd9c0`, `5424e0` | |
 | docking hatch open, closed; turret hatch | `53d0d0`, `53d160`, `53d650`, `53dbb0`, `53e410`; `4cfa70`, `4cfbf0` | |
+| combat out of sight: `<lowattentioncombat>` read, defaults, damage (`capshipfactor` multiplies, L and XL only) | `625210`, `6357f0`, `4f44f0` | table of attribute names |
+| effect by name | `f4e3b0` | "EffectLibrary::GetDefinition()" |
 | substitutes of an extension; length of an animation | `1246400`; `1161a20` | "subst_" |

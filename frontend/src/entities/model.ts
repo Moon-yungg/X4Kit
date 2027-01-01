@@ -58,6 +58,7 @@ export interface Kind {
   canCreate?: boolean;  // a plain new one is possible, without a template
   only?: string;  // the one page of a kind of settings: neither copied nor taken out
   under?: string;  // its entities belong to one of this kind each (`group`): the navigator lists them below it
+  noRemove?: boolean;  // is changed, not taken out
   noCopy?: boolean;  // stands for something made elsewhere (a place on the map): no second one from here
   lookup?: boolean;  // only to name and pick references: no page of its own
   sections: Section[];

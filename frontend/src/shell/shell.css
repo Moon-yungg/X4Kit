@@ -22,8 +22,15 @@ h1 { margin: 0; font-size: var(--font-20); }
 .shell-dock { position: absolute; inset: 0; }
 .shell-navigator { background: var(--pane); box-shadow: var(--edge-shadow); min-height: 0; display: flex; flex-direction: column; position: relative; flex: none; }
 
-/* the areas move closer in a low window and scroll in a very low one; the gear stays in sight */
-.activity { width: 84px; flex: none; display: flex; flex-direction: column; gap: 1px; padding: var(--space-4); overflow: hidden auto; scrollbar-width: none; }
+/* the areas move closer in a low window and scroll in a very low one, with arrows that say so; the gear stays below them */
+.activity { width: 84px; flex: none; display: flex; flex-direction: column; padding: var(--space-4); min-height: 0; }
+.activity-areas { position: relative; flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; margin-bottom: 1px; }
+.activity-list { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 1px; overflow: hidden auto; scrollbar-width: none; scroll-padding: 26px 0; }
+.activity-more { position: absolute; left: 0; right: 0; z-index: 1; height: 22px; padding: 0; border: 0; background: var(--bg); color: var(--text); cursor: pointer; }
+.activity-more:hover { color: var(--accent); }
+.activity-more .ui-glyph { font-size: 14px; }
+.activity-more-up { top: 0; box-shadow: 0 6px 10px 2px var(--bg); }
+.activity-more-down { bottom: 0; box-shadow: 0 -6px 10px 2px var(--bg); }
 .activity-item { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-4); flex: 0 1 58px; min-height: 46px; padding: var(--space-2); border: 0; border-radius: var(--radius-card); background: none; color: var(--text-dim); font-size: var(--font-11); line-height: 1.15; text-align: center; cursor: pointer; }
 .activity-item > span:not(.ui-glyph, .activity-badge) { max-width: 100%; overflow-wrap: anywhere; hyphens: auto; }  /* (Italian "equipaggiamento" is wider than the bar) */
 .activity-item .ui-glyph { font-size: 22px; }
@@ -141,7 +148,7 @@ button.status-item:hover { background: var(--hover); color: var(--text); }
 .about-detail pre { margin: var(--space-8) 0 0; padding: var(--space-12); max-height: 50vh; overflow: auto; border-radius: var(--radius-field); background: var(--view); font: var(--font-11) / 1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .change-where { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-disabled); font-size: var(--font-11); }
 
-.activity-settings { position: sticky; bottom: 0; margin-top: auto; background: var(--bg); }
+.activity-settings { flex: none; margin-top: auto; }
 .settings h1, .check h1 { margin-bottom: 0; }
 .settings { --label-width: 150px; }
 .settings .start-lead { margin-bottom: var(--space-16); }

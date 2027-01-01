@@ -238,11 +238,11 @@ json handle_mission(const x4::MissionStore& store, const WriteFiles& write, cons
         json out = json::array();
         for (auto& [path, doc] : files) {
             if (path.starts_with("extensions/") && store.own(path)) {  // a file of the mod is written whole
-                out.push_back({{"path", path}, {"diff", x4::to_string(*doc)}});
+                out.push_back({{"path", path}, {"shown", store.document(path) ? path : ""}, {"diff", x4::to_string(*doc)}});
                 continue;
             }
             auto d = x4::make_diff(*store.document(path, false), *doc, x4::project_diff_options(path));
-            if (d.ops) out.push_back({{"path", path}, {"diff", x4::to_string(*d.diff)}});
+            if (d.ops) out.push_back({{"path", path}, {"shown", path}, {"diff", x4::to_string(*d.diff)}});
         }
         return out;
     }

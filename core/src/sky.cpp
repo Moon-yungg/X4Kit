@@ -29,6 +29,7 @@
 #include "x4/model.h"
 #include "x4/ship.h"
 #include "x4/xmf.h"
+#include "x4/xml_diff.h"
 
 namespace x4 {
 namespace {
@@ -1173,6 +1174,77 @@ void write_sky(const GameFs& base, const std::filesystem::path& project, const S
     std::error_code ec;  // (folders only when empty)
     for (auto& p : {data_folder(files.key), texture_folder(files.key), std::string("assets/textures"), std::string("assets/environments/cluster"), std::string("assets/environments"), std::string("assets"), std::string(".x4kit/skies"), std::string(".x4kit")})
         std::filesystem::remove(in_folder(project, utf8_path(p)), ec);
+}
+
+std::vector<SkyWrite> preview_sky(const EntityStore& store, std::string_view id, const SkyFiles* files) {
+    const auto project = store.project_folder();
+    if (project.empty()) throw Error("no project is open");
+    const auto found = find_sky(store, id);
+    const std::string name = found.component.attribute("name").value();
+    const bool own = store.own_file(found.path);
+    const std::string key = own ? simple_name(name) : std::string(kChangedSky) + simple_name(name);
+    // (a sky with its stars one by one is megabytes of text: nobody reads that here)
+    const auto cut = [](std::string text) {
+        constexpr std::size_t kMost = 100'000;
+        if (text.size() <= kMost) return text;
+        text.resize(text.rfind('\n', kMost) == std::string::npos ? kMost : text.rfind('\n', kMost));
+        return text + "\n\u2026";
+    };
+    std::map<std::string, SkyWrite> out;
+    const auto at = [&](const std::string& path) -> SkyWrite& {
+        auto& w = out[path];
+        if (w.path.empty()) {
+            const std::string root = "extensions/" + normalize_path(store.project_dir()) + "/";
+            w.path = path.starts_with(root) ? path.substr(root.size()) : path;
+            if (store.exists(path)) w.shown = path;
+        }
+        return w;
+    };
+    // what is there
+    for (const std::string& path : {found.path, std::string(kMaterials)}) {
+        if (store.own_file(path)) {
+            at(path).mine.push_back(cut(to_string(*store.document(path))));
+            continue;
+        }
+        std::ifstream in(in_folder(project, utf8_path(path)), std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), {});
+        if (text.empty()) continue;
+        const auto patch = parse_xml(text, path);
+        if (!is_diff_document(*patch)) continue;
+        const bool alone = path == found.path && std::distance(found.doc->document_element().children("component").begin(), found.doc->document_element().children("component").end()) == 1;
+        for (auto op : patch->document_element().children()) {
+            if (op.type() != pugi::node_element) continue;
+            const auto span = patch_op_span(text, op, false);
+            if (!span) continue;
+            auto line = text.substr(span->first, span->second - span->first);
+            if (alone || line.find(path == found.path ? name : key) != std::string::npos) at(path).mine.push_back(cut(std::move(line)));
+        }
+    }
+    if (files) {
+        for (auto& [path, doc] : files->documents) {
+            if (!doc) continue;
+            if (!store.own_file(path)) {
+                auto p = project_patch(store.base(), project, path, *doc);
+                if (p.fresh.empty() && p.taken.empty()) continue;
+                auto& w = at(path);
+                if (!p.file.empty()) w.path = p.file;
+                w.added = cut(std::move(p.fresh));
+                for (auto& t : p.taken) w.taken.push_back(cut(std::move(t)));
+            } else if (!store.exists(path)) {
+                at(path).added = cut(to_string(*doc));
+            } else if (auto d = make_diff(*store.document(path), *doc, project_diff_options(path)); d.ops) {
+                at(path).diff = cut(to_string(*d.diff));
+            }
+        }
+    }
+    std::vector<SkyWrite> all;
+    for (auto& [path, w] : out) all.push_back(std::move(w));
+    if (files && !files->files.empty()) {
+        SkyWrite w;
+        for (auto& [path, bytes] : files->files) w.binary.push_back(std::format("{} ({} KB)", path, (bytes.size() + 1023) / 1024));
+        all.push_back(std::move(w));
+    }
+    return all;
 }
 
 std::vector<ProjectChange> with_sky_changes(const EntityStore& store, const std::filesystem::path& project, const std::string& mod, std::vector<ProjectChange> changes, int lang) {

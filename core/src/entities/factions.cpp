@@ -44,7 +44,7 @@ void add_faction_kinds(std::vector<EntityKind>& kinds) {
             {.key = "spacename", .label = L("Name of its space"), .type = FieldType::Name, .path = "@spacename"},
             {.key = "homespacename", .label = L("Name of its home space"), .type = FieldType::Name, .path = "@homespacename"},
             {.key = "behaviourset", .label = L("Flight behaviour"), .type = FieldType::Choice, .path = "@behaviourset",
-             .choices = {{"default", L("Usual")}, {"khaak", L("Kha'ak")}, {"xenon", L("Xenon")}}},
+             .choices = {{"default", L("Usual")}, {"khaak", L("Kha'ak")}, {"xenon", L("Xenon")}}, .found_in = "libraries/behaviours.xml|/behaviours/set/@name"},
             {.key = "active", .label = L("Active from the start"), .type = FieldType::Bool, .path = "@active", .fallback = "true"},
             {.key = "known", .label = L("Known from the start"), .type = FieldType::Bool, .path = "@known", .fallback = "true"},
             {.key = "relations_locked", .label = L("Relations never change"), .type = FieldType::Bool, .path = "relations/@locked"},

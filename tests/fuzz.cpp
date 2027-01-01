@@ -44,6 +44,7 @@
 #include "x4/xac.h"
 #include "x4/station.h"
 #include "x4/station_check.h"
+#include "x4/film.h"
 #include "x4/sound_file.h"
 #include "x4/xmf.h"
 #include "x4/scene.h"
@@ -518,6 +519,19 @@ int main(int argc, char** argv) {
         } catch (const x4::Error&) {  // (silence)
         }
     };
+    // a film's head: the boxes of an .mp4, the elements of an .mkv
+    {
+        const auto box = [](const std::string& name, const std::string& inner) {
+            const auto n = static_cast<std::uint32_t>(inner.size() + 8);
+            return std::string{char(n >> 24), char(n >> 16), char(n >> 8), char(n)} + name + inner;
+        };
+        const std::string zero(80, '\0');
+        const auto mp4 = box("ftyp", "isom0000") + box("moov", box("trak", box("mdia", box("hdlr", zero.substr(0, 8) + "vide" + zero.substr(0, 12)) +
+                                                                                  box("minf", box("stbl", box("stsd", zero.substr(0, 8) + box("avc1", zero.substr(0, 78) + box("avcC", "\1\x64\3\x1f"))))))));
+        const std::string mkv("\x1A\x45\xDF\xA3\x80\x18\x53\x80\x67\xA5\x16\x54\xAE\x6B\xA0\xAE\x9E\x83\x81\x01\x86\x8FV_MPEG4/ISO/AVC\xE0\x88\xB0\x82\x05\x00\xBA\x82\x02\xD0", 47);
+        const auto bytes = [](const std::string& s) { return Bytes(s.begin(), s.end()); };
+        targets.push_back({"film", {bytes(mp4), bytes(mkv)}, [](const Bytes& b) { (void)x4::read_film(b); }});
+    }
     {
         x4::Recording tone{8000, std::vector<float>(1600)};
         for (std::size_t i = 0; i < tone.samples.size(); ++i) tone.samples[i] = 0.4f * std::sin(static_cast<float>(i) * 0.5f);

@@ -127,6 +127,7 @@ export default function ModelView({ name, path, plan, effect, generation = 0, in
   const [model, setModel] = useState<Shown | null>(null);
   const [slots, setSlots] = useState<{ view: string; placesKey: string; data: Slots } | null>(null);
   const [connected, setConnected] = useState(true);
+  const [folded, setFolded] = useState(false);  // turrets as they rest, not as they fire
   const [error, setError] = useState("");
   const [lod, setLod] = useState(0);
   const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set());
@@ -199,13 +200,13 @@ export default function ModelView({ name, path, plan, effect, generation = 0, in
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     if (!awake) return;
-    const key = JSON.stringify([view, lod, connected]);
+    const key = JSON.stringify([view, lod, connected, folded]);
     const same = model?.key === key ? model : null;
     const changed = same && connected ? changedSlots(same.equip, equip) : [];
     if (same && !changed.length) return;
     let live = true;
     setError("");
-    const ask = (more: object) => requestBuffers<MeshData>("model.mesh", { ...target, lod, connected, equip, places: latestPlaces.current, ...more });
+    const ask = (more: object) => requestBuffers<MeshData>("model.mesh", { ...target, lod, connected, folded, equip, places: latestPlaces.current, ...more });
     const patience = setTimeout(() => setSlow(true), 1500);
     const read = async () => {
       if (!same && model?.view !== view) await pause();
@@ -235,7 +236,7 @@ export default function ModelView({ name, path, plan, effect, generation = 0, in
       clearTimeout(patience);
       setSlow(false);
     };
-  }, [awake, model, view, target, lod, connected, equip]);
+  }, [awake, model, view, target, lod, connected, folded, equip]);
 
   // after the model, which should not wait for it (the first ship reads every piece of equipment in the game)
   const shownView = data?.view;
@@ -516,6 +517,12 @@ export default function ModelView({ name, path, plan, effect, generation = 0, in
             <label className="model-check" title={t("Engines, weapons, turrets, shields, bridge and docks")}>
               <input type="checkbox" checked={connected} onChange={(e) => setConnected(e.target.checked)} />
               {t("Show equipment")}
+            </label>
+          )}
+          {((connected && !!equipment?.slots.some((s) => s.kind === "turret" && (equip[s.name] ?? s.macro))) || /turret$/.test(info?.class ?? "")) && (
+            <label className="model-check" title={t("As turrets stand when there is nothing to shoot at. Not every turret folds in.")}>
+              <input type="checkbox" checked={folded} onChange={(e) => setFolded(e.target.checked)} />
+              {t("Turrets folded in")}
             </label>
           )}
           {info?.kind !== "file" && info?.kind !== "character" && (

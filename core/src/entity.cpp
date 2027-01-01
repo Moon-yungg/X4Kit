@@ -42,7 +42,7 @@ namespace x4 {
 const std::vector<EntityKind>& entity_kinds() {
     static const std::vector<EntityKind> kinds = [] {
         std::vector<EntityKind> all;
-        for (auto* add : {add_economy_kinds, add_ship_kinds, add_station_kinds, add_job_kinds, add_faction_kinds, add_universe_kinds, add_gamestart_kinds, add_masterdata_kinds, add_world_rule_kinds, add_lookup_kinds, add_interface_kinds}) add(all);
+        for (auto* add : {add_economy_kinds, add_ship_kinds, add_station_kinds, add_job_kinds, add_faction_kinds, add_universe_kinds, add_gamestart_kinds, add_masterdata_kinds, add_world_rule_kinds, add_lookup_kinds, add_interface_kinds, add_detail_kinds, add_look_kinds}) add(all);
         for (auto& k : all)
             for (auto& s : k.sections) add_help(k.id, "*", s.fields);
         return all;
@@ -887,7 +887,7 @@ static std::vector<pugi::xml_node> rows_of_kind(const pugi::xml_document& doc, c
 }
 
 pugi::xml_node EntityStore::find_row(const pugi::xml_document& doc, const EntityKind& kind, std::string_view id) const {
-    if (kind.rows.ends_with("*")) {
+    if (kind.rows.ends_with("*") || kind.id_of) {
         for (auto r : rows_of_kind(doc, kind))
             if (id == row_id(kind, r)) return r;
         return {};
@@ -897,10 +897,40 @@ pugi::xml_node EntityStore::find_row(const pugi::xml_document& doc, const Entity
     auto row = parent.find_child_by_attribute(kind.rows.substr(slash + 1).c_str(), kind.id_attribute.c_str(), std::string(id).c_str());
     if (row || !kind.alias) return row;
     // names compare without case where the game does (zones and sectors in god.xml, jobs.xml)
-    const std::string want = lower_ascii(kind.alias(id));
-    for (auto r : parent.children(kind.rows.substr(slash + 1).c_str()))
-        if (lower_ascii(row_id(kind, r)) == want) return r;
-    return {};
+    const auto named = [&](const std::string& want) -> pugi::xml_node {
+        for (auto r : parent.children(kind.rows.substr(slash + 1).c_str()))
+            if (lower_ascii(row_id(kind, r)) == want) return r;
+        return {};
+    };
+    if (auto r = named(lower_ascii(kind.alias(id)))) return r;
+    if (kind.id != "sector" || !index_) return {};
+    // a mod calls its zones as it likes: the map says where one lies
+    const auto zones = sectors_of_zones();
+    const auto at = zones->find(lower_ascii(id));
+    return at == zones->end() ? pugi::xml_node() : named(at->second);
+}
+
+std::shared_ptr<const std::map<std::string, std::string>> EntityStore::sectors_of_zones() const {
+    {
+        std::lock_guard lock(mutex_);
+        if (sectors_of_zones_) return sectors_of_zones_;
+    }
+    auto out = std::make_shared<std::map<std::string, std::string>>();
+    std::set<std::string> files;
+    for (auto& e : index_->macros.entries())
+        if (e.exists && e.path.find('*') == e.path.npos && e.path.ends_with("sectors.xml")) files.insert(e.path);
+    for (auto& path : files) {
+        try {
+            const auto doc = document(path);
+            for (auto m : doc->document_element().children("macro"))
+                if (std::string_view(m.attribute("class").value()) == "sector")
+                    for (auto c : m.child("connections").children("connection"))
+                        if (std::string_view(c.attribute("ref").value()) == "zones") out->emplace(lower_ascii(c.child("macro").attribute("ref").value()), lower_ascii(m.attribute("name").value()));
+        } catch (const Error&) {}  // (a map that does not read names nothing)
+    }
+    std::lock_guard lock(mutex_);
+    if (!sectors_of_zones_) sectors_of_zones_ = std::move(out);
+    return sectors_of_zones_;
 }
 
 bool EntityStore::exists(const std::string& path) const { return game_->opens(path); }
@@ -1134,7 +1164,12 @@ static bool is_missile(const pugi::xml_node& shot) { return std::string_view(sho
 
 // An imported ship's movements and landing pads are set where it is imported: another import writes them anew. (Its places for equipment are not:
 // project_ships and keep_places carry over what was changed)
-static bool out_of_reach(const Field& f, std::string_view id) { return (f.part == 4 || f.part == 6) && f.fixed_rows && is_own_ware(id); }
+// "extensions/<folder>", or nothing for the game's own files. A ship imported with X4Kit in another mod has macro and model side by side there; a ship
+// that only borrowed an imported cockpit has its macro elsewhere
+static std::string_view mod_of(std::string_view path) { return path.starts_with("extensions/") ? path.substr(0, path.find('/', 11)) : std::string_view(); }
+
+// (`ours`: the ship is this project's import; another mod's is changed like any ship)
+static bool out_of_reach(const Field& f, std::string_view id, bool ours) { return (f.part == 4 || f.part == 6) && f.fixed_rows && ours && is_own_ware(id); }
 
 // "<source geometry>.ani" where the game has one: its movements are read, and changed, as a document of that name (ship_motion.h)
 // Of a model the project brings itself there is only the project's file: it is what is read, compared with and written
@@ -1413,9 +1448,18 @@ std::vector<EntitySummary> EntityStore::list(const EntityKind& kind, int lang) c
     if (project)
         for (auto r : rows_of_kind(*base, kind))
             base_rows.emplace(row_id(kind, r), r);
+    std::set<std::string> named;  // (what is in use is there to pick, whatever it is called)
+    if (const auto* user = kind.first_of.empty() ? nullptr : find_entity_kind(kind.first_of)) {
+        std::vector<std::string> keys;
+        for (auto& section : user->sections)
+            for (auto& f : section.fields)
+                if (f.ref == kind.id && f.type == FieldType::Ref) keys.push_back(f.key);
+        for (auto& r : table(*user, keys, lang).rows)
+            for (auto& v : r.values) named.insert(v.text);
+    }
     for (auto row : rows_of_kind(*doc, kind)) {
         std::string id = row_id(kind, row);
-        if (id.empty() || !counts(kind, row, id)) continue;
+        if (id.empty() || (!named.contains(id) && !counts(kind, row, id))) continue;
         EntitySummary s;
         s.id = id;
         s.name = name_of(kind, row, lang);
@@ -1449,14 +1493,7 @@ std::vector<EntitySummary> EntityStore::list(const EntityKind& kind, int lang) c
         }
         out.push_back(std::move(s));
     }
-    if (const auto* user = kind.first_of.empty() ? nullptr : find_entity_kind(kind.first_of)) {
-        std::vector<std::string> keys;
-        for (auto& section : user->sections)
-            for (auto& f : section.fields)
-                if (f.ref == kind.id && f.type == FieldType::Ref) keys.push_back(f.key);
-        std::set<std::string> named;
-        for (auto& r : table(*user, keys, lang).rows)
-            for (auto& v : r.values) named.insert(v.text);
+    if (!kind.first_of.empty()) {
         // then what is called as the game calls them, last what else mods bring
         const auto rest = std::stable_partition(out.begin(), out.end(), [&](auto& s) { return named.contains(s.id); });
         if (kind.accept) {
@@ -1506,7 +1543,7 @@ std::optional<EntityData> EntityStore::read(const EntityKind& kind, std::string_
             const std::string ref = macro.child("component").attribute("ref").value();
             d.component_path = component_path(macro);
             // (a ship of the game with an imported cockpit: its component belongs to that import)
-            if (is_own_ware(ref) && !own_file(d.macro_path)) d.component_path.clear();
+            if (is_own_ware(ref) && !own_file(d.macro_path) && mod_of(d.macro_path) != mod_of(d.component_path)) d.component_path.clear();
             if (!d.component_path.empty()) {
                 component_doc = document(d.component_path);
                 component = find_component(*component_doc, ref);
@@ -1554,7 +1591,7 @@ std::optional<EntityData> EntityStore::read(const EntityKind& kind, std::string_
 
     for (auto& s : kind.sections)
         for (auto& f : s.fields) {
-            if (out_of_reach(f, id)) continue;
+            if (out_of_reach(f, id, !base_row)) continue;
             if (f.part == 4) {
                 d.values[f.key] = value_of(f, motion ? motion->document_element() : pugi::xml_node(), lang);
                 if (base_row) d.game_values[f.key] = value_of(f, base_motion ? base_motion->document_element() : pugi::xml_node(), lang);
@@ -2163,7 +2200,7 @@ pugi::xml_node EntityStore::component_to_edit(EditedFiles& files, const std::str
         for (auto& [p, doc] : files)
             if (doc && own_file(p) && find_component(*doc, ref)) return find_component(*doc, ref);
     if (path.empty()) throw Error(macro_name + " has no component");
-    if (is_own_ware(ref) && !own_file(macro_file)) throw MessageError({L("The cockpit of %1 is an imported one: change it there."), {macro_name}});
+    if (is_own_ware(ref) && !own_file(macro_file) && mod_of(macro_file) != mod_of(path)) throw MessageError({L("The cockpit of %1 is an imported one: change it there."), {macro_name}});
     auto element = find_component(editable(files, *this, path), ref);
     if (!element) throw Error("component " + ref + " is not in " + path);
     return element;
@@ -3333,12 +3370,12 @@ void EntityStore::edit_into(EditedFiles& files, const EntityKind& kind, std::str
             continue;
         } else if (f->part == 4) {
             if (macro_file.empty()) throw Error(change.key + ": " + std::string(id) + " has no macro file");
-            if (out_of_reach(*f, id)) throw Error(change.key + ": " + std::string(id) + " is imported, with movements of its own");
+            if (out_of_reach(*f, id, !find_row(*document(kind.file, false), kind, id))) throw Error(change.key + ": " + std::string(id) + " is imported, with movements of its own");
             edit_motions(files, *f, change.value, macro_file, macro_name, kind, base_of(change));
             continue;
         } else if (f->part == 6) {
             if (macro_file.empty()) throw Error(change.key + ": " + std::string(id) + " has no macro file");
-            if (out_of_reach(*f, id)) throw Error(change.key + ": " + std::string(id) + " is imported: its docks are set there");
+            if (out_of_reach(*f, id, !find_row(*document(kind.file, false), kind, id))) throw Error(change.key + ": " + std::string(id) + " is imported: its docks are set there");
             edit_pads(files, *f, change.value, macro_file, macro_name, kind, base_of(change));
             settle_docking(files);
             component = {};  // (a copy's was perhaps made just now)
@@ -3475,6 +3512,7 @@ EditedFiles EntityStore::duplicate(const EntityKind& kind, std::string_view from
     if (!row) throw MessageError({kGone, {std::string(from)}});
     if (find_row(doc, kind, new_id)) throw MessageError({kExists, {std::string(new_id)}});
     auto copy = row.parent().append_copy(row);
+    if (kind.copied) kind.copied(copy);
     copy.attribute(kind.id_attribute.c_str()).set_value(std::string(new_id).c_str());
     const MacroNames before = names_of(row);
     if (!name.empty() && !kind.name.empty()) set_path(copy, kind.name, set_name(files, "", std::string(name), lang));
@@ -3709,7 +3747,17 @@ EditedFiles EntityStore::put_back(const EntityKind& kind, std::string_view id) c
         std::vector<std::string> way;
         for (auto n = old.parent(); n.parent().type() == pugi::node_element; n = n.parent()) way.push_back(n.name());
         parent = doc.document_element();
-        for (auto name = way.rbegin(); name != way.rend(); ++name) parent = parent.child(name->c_str()) ? parent.child(name->c_str()) : parent.append_child(name->c_str());
+        // (a DLC may bring such a group a second time: the one it came from is told by its place among them)
+        std::vector<int> nth;
+        for (auto n = old.parent(); n.parent().type() == pugi::node_element; n = n.parent()) {
+            nth.push_back(0);
+            for (auto p = n.previous_sibling(n.name()); p; p = p.previous_sibling(n.name())) ++nth.back();
+        }
+        for (std::size_t i = way.size(); i-- > 0;) {
+            auto at = parent.child(way[i].c_str());
+            for (int k = 0; k < nth[i] && at.next_sibling(way[i].c_str()); ++k) at = at.next_sibling(way[i].c_str());
+            parent = at ? at : parent.append_child(way[i].c_str());
+        }
     }
     auto with_it = [&] {
         // its name comes back in its macro, too: that one has kept a name of the mod's, which no field shows any more
@@ -3770,6 +3818,7 @@ EditedFiles EntityStore::create(const EntityKind& kind, std::string_view new_id,
 
 EditedFiles EntityStore::remove(const EntityKind& kind, std::string_view id) const {
     if (!kind.only.empty()) throw Error(kind.id + " is not taken out: its values are");
+    if (kind.no_remove) throw Error("a " + kind.id + " is not taken out");
     if (kind.id == "terraformingworld" && find_row(*document(kind.file, false), kind, id)) throw Error("a world to terraform is a step of the game's script that others start: only its values can be changed");
     // places and gates hang together with other files
     if (kind.id == "gate") return remove_gate(*this, id);

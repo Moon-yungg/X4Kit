@@ -11,6 +11,7 @@ import { ClusterView, useClusterPlan } from "../map/ClusterView";
 import { SectorView, useSectorPlan } from "../map/SectorView";
 import { useMainGalaxy } from "../map/galaxyChoice";
 import { t } from "../i18n";
+import { fileDoc } from "../fileDraft";
 import { Glyph } from "../icons";
 import { shortcutText } from "../shell/commands";
 import { fail, saveDocument } from "../shell/documents";
@@ -154,7 +155,7 @@ function MakeDialog({ kind, entity, fresh = false, waiting = false, row, onClose
 
 // per file: the plain patch (missions), or for an entity what the mod already changes of it ("mine", as its author
 // wrote it) and what saving adds or takes out
-type PatchFile = { path: string; diff?: string; mine?: string[]; added?: string; taken?: string[] };
+type PatchFile = { path: string; shown?: string; binary?: string[]; diff?: string; mine?: string[]; added?: string; taken?: string[] };
 
 export function PatchDialog({ method = "entity.preview", kind, id, changes, base, onClose }: { method?: string; kind?: string; id: string; changes: Record<string, unknown>; base?: Record<string, unknown>; onClose: () => void }) {
   const [files, setFiles] = useState<PatchFile[] | null>(null);
@@ -164,19 +165,23 @@ export function PatchDialog({ method = "entity.preview", kind, id, changes, base
       onClose();
     });
   }, [method, kind, id, changes, base, onClose]);
-  const empty = files?.every((f) => !f.diff && !f.mine?.length && !f.added && !f.taken?.length);
+  const empty = files?.every((f) => !f.diff && !f.mine?.length && !f.added && !f.taken?.length && !f.binary?.length);
   return (
     <Dialog title={t("What gets written")} size="wide" onClose={onClose} footer={<Button onClick={onClose}>{t("Close")}</Button>}>
-      {!files ? <Skeleton /> : empty ? <p className="form-note">{t("Nothing differs from the game.")}</p> : files.map((f) => (
+      {!files ? <Skeleton /> : empty ? <p className="form-note">{t("Nothing differs from the game.")}</p> : <div className="patch-files">{files.map((f) => (
         <div key={f.path} className="patch-preview">
-          <div className="patch-path">{f.path}</div>
+          <div className="patch-path">{f.binary?.length ? t("Meshes and pictures") : f.path}
+            {/* the raw file, to read or to edit by hand */}
+            {f.shown && !/\.ani$/.test(f.shown) && <Button variant="quiet" icon={Glyph.Code} onClick={() => (onClose(), openDocument(fileDoc(f.shown!)))}>{t("Open in Game files")}</Button>}
+          </div>
+          {!!f.binary?.length && <pre>{f.binary.join("\n")}</pre>}
           {f.diff !== undefined && <pre>{f.diff}</pre>}
           {!!f.mine?.length && <><div className="patch-part">{t("What your mod already changes here")}</div><pre>{f.mine.join("\n")}</pre></>}
           {!!f.taken?.length && <><div className="patch-part">{t("Saving takes out")}</div><pre className="patch-taken">{f.taken.join("\n")}</pre></>}
           {!!f.added && <><div className="patch-part">{t("Saving adds")}</div><pre className="patch-added">{f.added.trimEnd()}</pre></>}
-          {f.diff === undefined && !f.added && !f.taken?.length && <p className="form-note">{t("Your unsaved changes add nothing here.")}</p>}
+          {f.diff === undefined && !f.added && !f.taken?.length && !f.binary?.length && <p className="form-note">{t("Your unsaved changes add nothing here.")}</p>}
         </div>
-      ))}
+      ))}</div>}
     </Dialog>
   );
 }
@@ -314,7 +319,7 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
         {kindId === "ship" && <Button icon={Glyph.Add} variant="quiet" data-variant disabled={dirty || working} onClick={() => setDialog("variant")}>{t("New variant")}</Button>}
         {!kind?.noCopy && <Button icon={Glyph.Duplicate} variant="quiet" disabled={dirty || working} onClick={() => setDialog("duplicate")}>{t("Duplicate")}</Button>}
         {!added && changed && <Button icon={Glyph.Reset} variant="quiet" disabled={dirty || working} onClick={() => void remove()}>{t("Reset to game")}</Button>}
-        {(added || !fixedPlaces.has(kindId)) && !kind.only && (
+        {(added || !fixedPlaces.has(kindId)) && !kind.only && !kind.noRemove && (
           <Button icon={Glyph.Delete} variant="quiet" disabled={dirty || working} onClick={() => void (added ? remove() : takeOut())}>{added ? t("Remove from mod") : t("Remove from the game")}</Button>
         )}
         {!added && kindId === "cluster" && <Button icon={Glyph.Delete} variant="quiet" disabled={dirty || working} onClick={() => setDialog("remove")}>{t("Delete cluster")}</Button>}

@@ -756,6 +756,7 @@ json mesh_request(const ModelContext& ctx, const json& params) {
     const bool sky = params.value("sky", false);  // for a sky's page
     x4::ModelOptions opt;
     opt.doors = opt.moves = true;
+    opt.folded = params.value("folded", false);
     opt.places = places_of(params);
     if (connected) {
         for (auto& [slot, macro] : params.value("equip", std::map<std::string, std::string>())) opt.equip[slot] = macro;

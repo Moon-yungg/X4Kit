@@ -10,7 +10,7 @@ import { Film } from "./FilmPlayer";
 import { MusicPreview } from "./MusicPlayer";
 import { beginMaking, currentMaking, dropMaking, enteredMaking, useMaking } from "./making";
 import { kindById, useEntities, useSummary, type Summary } from "./model";
-import { OwnMusic, OwnPicture, pictureKinds } from "./OwnThings";
+import { OwnFilm, OwnMusic, OwnPicture, pictureKinds } from "./OwnThings";
 import { EntityPlace } from "./Translations";
 
 const NewThing = lazy(() => import("./NewThing"));
@@ -33,7 +33,7 @@ export function EntityPicker({ kind, current, exclude = [], filter, size, title,
   const [like, setLike] = useState<{ id: string; name: string }>();
   const place = useContext(EntityPlace), home = useSummary(forField ? place?.kind : undefined, place?.id);
   const sort = kindById(kind);
-  const small = !!own || (!!forField && (kind in pictureKinds || kind === "music"));
+  const small = !!own || (!!forField && (kind in pictureKinds || kind === "music" || kind === "film"));
   const large = !small && !!forField && !!place && !!sort && !sort.lookup && !sort.noCopy && !sort.only;
 
   // Something larger is made on a page of its own. Meanwhile this picker stays, unseen from other tabs: what was made goes
@@ -91,9 +91,9 @@ export function EntityPicker({ kind, current, exclude = [], filter, size, title,
       error={error || undefined}
       current={current}
       preview={kind === "music" || kind === "voicesequence" ? (e) => <MusicPreview kind={kind} id={e.key} /> : kind === "film" ? (e) => <Film id={e.key} /> : kind === "shoteffect" ? (e) => <Effect id={e.key} /> : size ? (e) => <EntityIcon kind={kind} icon={e.picture} size={size} /> : undefined}
-      action={small ? { label: own?.label ?? (kind === "music" ? t("Own music\u2026") : t("Own picture\u2026")), on: mode === "own", onClick: () => setMode(mode ? "" : "own") }
+      action={small ? { label: own?.label ?? (kind === "music" ? t("Own music\u2026") : kind === "film" ? t("Own film\u2026") : t("Own picture\u2026")), on: mode === "own", onClick: () => setMode(mode ? "" : "own") }
         : large ? { label: t("New\u2026"), onClick: makeNew } : undefined}
-      aside={mode !== "own" ? undefined : own ? own.form : kind === "music" ? <OwnMusic taken={rows ?? []} onMade={taken} />
+      aside={mode !== "own" ? undefined : own ? own.form : kind === "music" ? <OwnMusic taken={rows ?? []} onMade={taken} /> : kind === "film" ? <OwnFilm taken={rows ?? []} onMade={taken} />
         : <OwnPicture prefix={pictureKinds[kind]} like={current && rows?.some((r) => r.id === current) ? current : rows?.[0]?.id} taken={rows ?? []} onMade={taken} />}
       multiple={!!onPickMany}
       onPickMany={(keys) => onPickMany?.((rows ?? []).filter((r) => keys.includes(r.id)))}

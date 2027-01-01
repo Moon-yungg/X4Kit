@@ -59,4 +59,7 @@ cluster that shows this component changes along. "Reset to game" (`sky remove`) 
 they give linear light into a 16-bit picture, and a last pass turns that into the screen's colours (exposure 1.35 and an ACES curve, set by comparison with screenshots of
 the game). The game's eye adapts to dark and bright views, the preview's does not. Moves and looks wait for Save; what is added is written at once, because it brings files.
 
+"What gets written" (the `</>` button, `sky.preview`, `preview_sky`) shows the patches before they are saved and what the mod already has; each file opens in "Game files" from
+there. Long texts are cut at 100 000 characters.
+
 Command line: `sky list | show | copy | edit | add | remove` ([CLI.md](CLI.md)); host and MCP: `sky.*`.

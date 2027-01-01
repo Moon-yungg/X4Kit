@@ -132,6 +132,17 @@ SkyFiles add_to_sky(const EntityStore& store, const MaterialLibrary& materials, 
 SkyFiles remove_sky(const EntityStore& store, std::string_view id);
 void write_sky(const GameFs& base, const std::filesystem::path& project, const SkyFiles& files);
 
+// What writing would do, as text, a file at a time; files: null shows only what the mod already has of this sky. Needs a project
+struct SkyWrite {
+    std::string path;                // where it stands in the mod
+    std::string shown;               // the file as the game sees it; empty: not there yet
+    std::vector<std::string> mine;   // what the mod changes now
+    std::string added, diff;         // new operations of the patch (or a new file whole); what changes in a file of the mod's own
+    std::vector<std::string> taken;
+    std::vector<std::string> binary; // instead of all that: meshes and pictures, "name (size)"
+};
+std::vector<SkyWrite> preview_sky(const EntityStore& store, std::string_view id, const SkyFiles* files);
+
 // the project's own by their notes (.x4kit/skies/<id>.json): id, title, like
 std::vector<SkySummary> own_skies(const std::filesystem::path& project);
 // what the project's changes are of a sky goes under one row (kind "sky")

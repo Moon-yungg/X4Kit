@@ -1,7 +1,7 @@
 // The shell: a title row with the search, the activity bar, the area's navigator, the document tabs (dockview) and the
 // status bar. What an area shows comes from the entity kinds the host describes (docs/ENTITIES.md).
 import { DockviewReact, themeAbyss, type DockviewReadyEvent } from "dockview-react";
-import { useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { command, inHost } from "./bridge";
 import { dirtyDocs, redo, undo, useDraftVersion, useSaving } from "./entities/drafts";
 import { EntityNavigator } from "./entities/EntityNavigator";
@@ -83,8 +83,30 @@ function ActivityBar() {
   // the badge: what is not saved yet. What the mod changes in all is in "My mod" itself; a large mod would always say 999+
   useDraftVersion();
   const unsaved = dirtyDocs().length;
+  const list = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState({ up: false, down: false });
+  const look = useCallback(() => {
+    const e = list.current;
+    if (!e) return;
+    const up = e.scrollTop > 1, down = e.scrollTop + e.clientHeight < e.scrollHeight - 1;
+    setMore((m) => (m.up === up && m.down === down ? m : { up, down }));
+  }, []);
+  useEffect(() => {
+    const seen = new ResizeObserver(look);  // (the window, or another language's longer names)
+    seen.observe(list.current!);
+    for (const item of list.current!.children) seen.observe(item);
+    return () => seen.disconnect();
+  }, [look]);
+  useEffect(() => {  // (braces: WebView2's scrollIntoView returns a promise, which React would call as the clean-up)
+    list.current?.querySelector(".activity-active")?.scrollIntoView?.({ block: "nearest" });
+  }, [area]);
+  const page = (way: number) => list.current?.scrollBy({ top: way * list.current.clientHeight * 0.7, behavior: "smooth" });
   return (
     <nav className="activity" aria-label={t("Areas")}>
+      {/* a low window: an arrow where more areas are out of sight */}
+      <div className="activity-areas">
+      {more.up && <button type="button" className="activity-more activity-more-up" aria-hidden="true" tabIndex={-1} title={t("More areas")} onClick={() => page(-1)}><span className="ui-glyph">{glyph(Glyph.ChevronUp)}</span></button>}
+      <div className="activity-list" ref={list} onScroll={look}>
       {areas.map((a) => {
         const on = navigator && area === a.id;
         return (
@@ -95,6 +117,9 @@ function ActivityBar() {
           </button>
         );
       })}
+      </div>
+      {more.down && <button type="button" className="activity-more activity-more-down" aria-hidden="true" tabIndex={-1} title={t("More areas")} onClick={() => page(1)}><span className="ui-glyph">{glyph(Glyph.ChevronDown)}</span></button>}
+      </div>
       <button type="button" className="activity-item activity-settings" data-command="settings" onClick={() => openDocument("settings")}>
         <span className="ui-glyph" aria-hidden="true">{glyph(Glyph.Settings)}</span>
         <span>{t("Settings")}</span>

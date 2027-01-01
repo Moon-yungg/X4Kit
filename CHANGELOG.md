@@ -3,6 +3,26 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.44]
+
+- **Basic data, combat the player does not see:** "Turret damage to large ships" was described the wrong way round. The game multiplies the damage with it, so lower means that large ships last
+  longer, and more than 100 % is possible.
+- **Effects of shots:** the game's muzzle flashes of missile launchers can be picked, too, and any other effect a weapon has.
+- **Places of jobs and stations in mods:** the sector of a zone is looked up on the map, no longer guessed from the zone's name.
+- **Entries the game's files have twice** (some Kha'ak hits) are changed where they stand, so that the change counts.
+- **Diplomatic events** that were taken out and put back stand in the game's script where they stood: nothing is left in the mod.
+- **Ships of other mods that were made with X4Kit** show their places for equipment and their model's values while another mod is open, and their landing pads and movements can be changed.
+- **New pages for what X4Kit could not change yet:** flight behaviour in combat, crew experience, assignments, lockboxes and other finds, what a scan shows, advertising signs, furnishing,
+  limits of missions, statistics, news, notifications, story chapters, gestures, clothing colours, the start menu and its backgrounds.
+- **Effects and sound**, a new area: effects and their parts, particles, engine trails, lens flares, fog, stardust, the sound of rooms and the camera behind ships.
+- **Interface:** key bindings and steering for new players, graphics presets, fonts, mouse cursors and languages.
+- **Skies** have "What gets written", too: the XML of your changes before you save. There and on every other page a click opens the file in "Game files", to edit it by hand.
+- **Low windows:** arrows in the left bar show that there are more areas above or below, and nothing shows through below "Settings" any more.
+- **Turrets folded in:** a box beside the 3D view shows turrets as they stand when there is nothing to shoot at, so that you can place them by that.
+- **Jobs:** the help now says that a job fills up without a shipyard the first time.
+- **Own films** for game starts: pick an .mp4 or .mkv (H.264) where the film is chosen.
+- **Own diplomatic actions:** duplicate one of the game's; it does the same with costs, time, chance and texts of its own.
+
 ## [0.9.43]
 
 - **Imported ships:** the places for weapons, turrets, shields and engines can be moved, added and taken out on the ship's page, as on every other ship. Reading the model again keeps them;

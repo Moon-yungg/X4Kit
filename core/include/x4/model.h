@@ -107,6 +107,7 @@ struct ModelOptions {
     // tracks in place of those in the game's files, by <source geometry>: a movement that is not saved yet
     std::map<std::string, std::vector<AniTrack>> tracks;
     bool meshes = true;  // false: the parts without their meshes
+    bool folded = false;  // turrets as they rest (their component's places), not as they stand when they may fire
     // when set: X4Kit's own places are these, whatever the game's files say, and its landing pads those in
     // `equip` (a name without kOwnPlace or kOwnPad throws Error)
     std::optional<std::vector<ModelPlace>> places;

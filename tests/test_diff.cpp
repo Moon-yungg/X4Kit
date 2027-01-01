@@ -152,6 +152,22 @@ TEST(diff_append_new_for_unordered_lists) {
              1);
 }
 
+TEST(diff_changes_the_first_of_two_with_one_name_in_place) {
+    // the game takes the first of a name: moved to the end, the changed one would lose to its twin
+    const char* text = "<effects><effect name='a' x='1'><p v='1'/></effect><effect name='b' x='1'><p v='1'/></effect><effect name='b' x='1'><p v='1'/></effect><effect name='c' x='1'><p v='1'/></effect><effect name='d' x='1'><p v='1'/></effect></effects>";
+    auto from = x4::parse_xml(text, "a"), to = x4::parse_xml(text, "b");
+    to->select_node("//effect[2]/p/@v").attribute().set_value("7");
+    x4::DiffOptions o;
+    o.append_new = true;
+    o.unordered_lists = {"/effects/effect"};
+    const auto diff = x4::make_diff(*from, *to, o);
+    CHECK(!diff.diff->select_node("//remove"));
+    x4::apply_diff(*from, diff.diff->document_element());
+    CHECK_EQ(std::string(from->select_node("//effect[@name='b'][1]/p/@v").attribute().value()), std::string("7"));
+    CHECK_EQ(std::string(from->select_node("//effect[@name='b'][2]/p/@v").attribute().value()), std::string("1"));
+    CHECK_EQ(diff.ops, std::size_t(1));
+}
+
 TEST(diff_append_new_keeps_other_lists_ordered) {
     x4::DiffOptions o;
     o.append_new = true;

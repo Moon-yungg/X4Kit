@@ -138,6 +138,8 @@ struct EntityKind {
     bool lookup = false;
     // its rows stand for something made elsewhere (a place on the map, a place of the interface): a second one would be of nothing
     bool no_copy = false;
+    // its ids count rows that are named alike (keys of one action): without one, the next would take its name
+    bool no_remove = false;
     // the file itself is the one row (`rows` = "/*") and this its id: a page of settings, neither copied nor taken out
     std::string only;
     bool holds_others = false;  // rows of other kinds stand within its own: a change to them is not one of its
@@ -155,6 +157,8 @@ struct EntityKind {
     // mission scripts that name a row by its id: a duplicate joins them, and leaves them again
     bool (*join_scripts)(pugi::xml_document& script, std::string_view from, std::string_view to) = nullptr;
     bool (*leave_scripts)(pugi::xml_document& script, const pugi::xml_document& game, std::string_view id) = nullptr;
+    // a fresh duplicate that still has the original's id: puts right what a copy cannot share, or throws when this one is not to be copied
+    void (*copied)(pugi::xml_node copy) = nullptr;
     std::string macro_ref;             // XPath of the linked macro's name ("component/@ref"): part 1
     // a name made of other entities ("Argon Prime - Hatikvah's Choice"): `name(kind, id)` gives a name of one
     std::function<std::string(const pugi::xml_node& row, const std::function<std::string(const char* kind, std::string_view id)>& name)> name_text;

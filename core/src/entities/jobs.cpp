@@ -126,7 +126,7 @@ void add_job_kinds(std::vector<EntityKind>& kinds) {
             {.key = "location_police", .label = L("Policed by"), .type = FieldType::Tags, .path = "location/@policefaction", .ref = "faction", .bracketed = true},
         }},
         {"behaviour", L("Behaviour"), "", {
-            on_off("shipyard", L("Built at shipyards"), "environment/@buildatshipyard", L("Off: the ships appear without being built.")),
+            on_off("shipyard", L("Built at shipyards"), "environment/@buildatshipyard", L("Off: the ships appear without being built. When a job is filled for the first time they do so anyway.")),
             on_off("preferbuilding", L("Built from the very start"), "environment/@preferbuilding", L("Off: the first ships of a new game appear in space.")),
             on_off("at_gate", L("Appear at a gate"), "environment/@gate", L("The ships come in through a gate instead of appearing anywhere in the sector.")),
             // (md/encounters.xml has a case for each of these and passes over any other)

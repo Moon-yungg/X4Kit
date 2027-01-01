@@ -100,6 +100,7 @@ json kind_json(const x4::EntityKind& k, int game, const x4::EntityStore& store, 
               {"macro", !k.macro_ref.empty()}, {"compare", k.compare}, {"sections", sections}, {"inSave", reach_json(whole)}};
     if (k.lookup) j["lookup"] = true;
     if (k.no_copy) j["noCopy"] = true;
+    if (k.no_remove) j["noRemove"] = true;
     if (!k.only.empty()) j["only"] = k.only;
     if (!k.under.empty()) j["under"] = k.under;
     if (!k.blank.empty()) j["canCreate"] = true;
@@ -444,7 +445,7 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
         std::set<std::string> seen;
         for (auto& [path, doc] : files) {
             seen.insert(path);
-            json f = {{"path", path}, {"mine", store.patch_lines(kind, id, path)}, {"added", ""}, {"taken", json::array()}};
+            json f = {{"path", path}, {"shown", store.exists(path) ? path : ""}, {"mine", store.patch_lines(kind, id, path)}, {"added", ""}, {"taken", json::array()}};
             if (const auto line = x4::recorded_line(path)) f["path"] = "subst/" + x4::voice_path(*line);
             else if (!doc) f["added"] = "";
             else if (path.ends_with(".ani")) {  // no text: its rows that are not the game's say what changes
@@ -472,7 +473,7 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
         for (const std::string& path : {kind.file, d ? d->macro_path : std::string(), d ? d->component_path : std::string(), d ? d->shot_path : std::string(), kind.id == "cluster" ? cluster_file(store, id) : std::string()})
             if (!path.empty() && !seen.contains(path))
                 if (auto lines = store.patch_lines(kind, id, path); !lines.empty())
-                    out.push_back({{"path", path}, {"mine", lines}, {"added", ""}, {"taken", json::array()}});
+                    out.push_back({{"path", path}, {"shown", path}, {"mine", lines}, {"added", ""}, {"taken", json::array()}});
         return out;
     }
     if (method == "entity.duplicate")

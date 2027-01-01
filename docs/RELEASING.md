@@ -11,6 +11,9 @@ AppImage for Linux (docs/LINUX.md).
 3. Let it meet strangers: `x4kit-strangers --seed N` (target `x4kit-strangers`, a few seconds, not in ctest). It takes some of each kind from the game, gives them names, folders and
    shared files that say nothing, as a mod may, and checks that X4Kit still lists them, with the same values, sizes and slots. It must end in "all good". With `--keep` it leaves
    the folder, and `x4kit-soak --with <folder>` plays with these things.
+   Real mods are the better strangers: `x4kit-foreign <mod folder> [<mods it needs>...]` (target `x4kit-foreign`, some seconds, writes nothing) says what of a mod X4Kit does not list,
+   open or allow ("!"), and apart from it what the mod itself names and nobody has. A finding is no proof: look in the game's data and code before X4Kit is changed for a mod.
+   The folder must have the name the mod has in the game, its index names it.
 4. Write what is new for modders in `CHANGELOG.md` under `## [X.Y.Z]`: it becomes the release's text and what X4Kit shows.
 5. Commit and push to `main`: only a clean `origin/main` is released.
 6. `python scripts/deploy.py --dry-run`, look at `build/deploy/vX.Y.Z/`, then without `--dry-run`.

@@ -195,3 +195,7 @@ Elements pair by a key attribute only if its values are unique. A list with a fe
 rest: elements that share a value (or lack the attribute) pair by content, the others by key, as long as these are more
 than half of the list on both sides. `libraries/mapdefaults.xml` needs it: its demo entries stand four times, and
 changing one sector's sunlight used to remove and re-add the whole `<dataset>` instead of replacing one attribute.
+
+In an unordered list, entries under one name are changed where they stand as long as none of them came or went: the game's
+libraries take the first of a name (`effects.xml`: X4.exe 9.00 `f4e3b0`, **code**; the game's file has six Kha'ak effects twice).
+Taken out and added at the end, the changed entry would lose to its unchanged twin.

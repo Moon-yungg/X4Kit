@@ -37,6 +37,8 @@ const std::map<std::string, std::string> kByName = {
     {"factionicon: no name", "as above"},
     {"raceicon: no name", "as above"},
     {"factioncolor: no name", "as above, a colour"},
+    {"clothingmod: no name", "called by the ware of its name, as an equipmentmod"},
+    {"effect: in another group", "the groups are the beginnings of the game's names, nothing in an effect says what it is for"},
     {"startgroup: another name", "a group is called after its number"},
 };
 

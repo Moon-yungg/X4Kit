@@ -64,8 +64,9 @@ ProjectFiles scan_project(const std::filesystem::path& project) {
         auto dot = key.rfind('.');
         std::string ext = dot == std::string::npos ? "" : key.substr(dot);
         if (ext == ".cat" || ext == ".dat") throw Error(rel + ": a project holds files, not catalogs");
+        // (a film is opened as a file by the video library, which knows no catalogs: the DLCs have theirs loose, too)
         if (key.starts_with("subst/")) out.subst.push_back({rel.substr(6), file});
-        else if (is_loose_ui(key)) out.loose.push_back({rel, file});
+        else if (is_loose_ui(key) || ext == ".mkv") out.loose.push_back({rel, file});
         else out.ext.push_back({rel, file});
     }
     auto by_path = [](const CatalogInput& a, const CatalogInput& b) { return a.path < b.path; };

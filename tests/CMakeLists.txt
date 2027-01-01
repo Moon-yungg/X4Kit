@@ -57,3 +57,8 @@ target_compile_options(x4kit-soak PRIVATE ${X4K_WARNINGS})
 add_executable(x4kit-strangers strangers.cpp)
 target_link_libraries(x4kit-strangers PRIVATE x4_core)
 target_compile_options(x4kit-strangers PRIVATE ${X4K_WARNINGS})
+
+# what a real mod brings, a folder given to it: whether X4Kit lists it, opens it and allows its values (tests/foreign.cpp); needs the game
+add_executable(x4kit-foreign foreign.cpp)
+target_link_libraries(x4kit-foreign PRIVATE x4_core)
+target_compile_options(x4kit-foreign PRIVATE ${X4K_WARNINGS})

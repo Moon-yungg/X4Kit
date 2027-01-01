@@ -19,6 +19,7 @@
 #include "x4/project.h"
 #include "x4/faction.h"
 #include "x4/effect.h"
+#include "x4/film.h"
 #include "x4/in_save.h"
 #include "x4/diplomacy_event.h"
 #include "x4/terraform_world.h"
@@ -852,6 +853,22 @@ TEST(entity_ship_gets_landing_pads) {
     told.clear();
     for (auto& c : w.store().project_changes(44)) told += c.path + " " + c.action + " " + c.id + "." + c.field + " " + c.after + "\n";
     CHECK_EQ(told, std::string());
+
+    // a ship another mod imported with X4Kit: only the project's own import sets its docks there
+    const std::string there = "ext/other/";
+    w.put(there + "content.xml", "<content id='other' version='100' name='Other' enabled='1' save='0'/>");
+    w.put(there + "libraries/wares.xml", "<diff><add sel='/wares'><ware id='ship_own_s_far' name='Far' transport='ship' tags='ship'><component ref='ship_own_s_far_macro'/></ware></add></diff>");
+    w.put(there + "index/macros.xml", "<diff><add sel='/index'><entry name='ship_own_s_far_macro' value='extensions\\other\\far_macro'/></add></diff>");
+    w.put(there + "index/components.xml", "<diff><add sel='/index'><entry name='ship_own_s_far' value='extensions\\other\\far'/></add></diff>");
+    w.put(there + "far_macro.xml", "<macros><macro name='ship_own_s_far_macro' class='ship_s'><component ref='ship_own_s_far'/><connections><connection ref='con_dock'><macro ref='area_macro' connection='root'/></connection></connections></macro></macros>");
+    w.put(there + "far.xml", "<components><component name='ship_own_s_far' class='ship_s'><connections><connection name='con_dock' tags='dockarea'/></connections></component></components>");
+    w.reload();
+    auto theirs = pads("ship_own_s_far");
+    CHECK_EQ(theirs.rows.size(), std::size_t(1));
+    if (theirs.rows.empty()) return;
+    theirs.rows[0]["y"].text = "6";
+    w.save(w.store().edit(kind("ship"), "ship_own_s_far", {{"pads", theirs}}, 44));
+    CHECK_EQ(pads("ship_own_s_far").rows.at(0)["y"].text, std::string("6"));
 }
 
 TEST(own_landing_pad_nobody_sees) {
@@ -2866,7 +2883,7 @@ TEST(entity_weapon_firing_angle) {
 // two guns with one bullet, and a launcher
 static void add_guns(World& w) {
     std::vector<x4::CatalogInput> in;
-    const std::string effects = "<effects><effect name='impact_b'/><effect name='impact_a'/></effects>";
+    const std::string effects = "<effects><effect name='impact_b'/><effect name='impact_a'/><effect name='rocket_flash'/></effects>";
     auto add = [&](const std::string& path, const std::string& text) {
         const auto src = "src/g" + std::to_string(in.size());
         w.put(src, text);
@@ -3226,7 +3243,48 @@ TEST(entity_effects_in_use_come_first) {
     w.reload();
     std::string got;
     for (auto& s : w.store().list(*x4::find_entity_kind("shoteffect"), 44)) got += s.id + " ";
-    CHECK_EQ(got, std::string("zq_flash impact_b impact_a zq_shield_1 "));
+    CHECK_EQ(got, std::string("zq_flash impact_b impact_a zq_shield_1 "));  // (no gun has the game's "rocket_flash")
+
+    // one of the game's called in another way is there to pick as soon as a gun has it, as those of its missile launchers
+    w.put("mod/assets/macros/bullet_a_macro.xml", "<diff><add sel='//macro/properties'><effects><launch ref='rocket_flash'/></effects></add></diff>");
+    w.reload();
+    CHECK_EQ(w.store().list(*x4::find_entity_kind("shoteffect"), 44).front().id, std::string("rocket_flash"));
+}
+
+// a mod names its zones as it likes: the sector is told by the map, and one that no map has stays unknown
+TEST(entity_finds_the_sector_of_a_zone_on_the_map) {
+    World w;
+    w.put("mod/libraries/mapdefaults.xml", "<diff><add sel='/defaults'><dataset macro='zq_clusterfar_sector001_macro'><properties><identification name='Far'/></properties></dataset></add></diff>");
+    w.put("mod/index/macros.xml", "<diff><add sel='/index'><entry name='zq_clusterfar_sector*' value='extensions\\my_mod\\maps\\zq\\sectors'/></add></diff>");
+    w.put("mod/maps/zq/sectors.xml", "<macros><macro name='zq_clusterfar_sector001_macro' class='sector'><connections><connection name='a' ref='zones'><macro ref='ZQ_harbour_macro' connection='sector'/></connection>"
+                                     "</connections></macro></macros>");
+    w.reload();
+    const auto& kind = *x4::find_entity_kind("sector");
+    const auto found = w.store().read(kind, "zq_harbour_macro", 44);
+    CHECK(found && found->summary.name == "Far");
+    CHECK(!w.store().read(kind, "zq_elsewhere_macro", 44));
+}
+
+// another mod made with X4Kit: its imported ship is a ship like any other, no cockpit borrowed from an import
+TEST(entity_ship_imported_by_another_mod_shows_its_places) {
+    World w;
+    const std::string at = "ext/other/";
+    w.put(at + "content.xml", "<content id='other' version='100' name='Other' enabled='1' save='0'/>");
+    w.put(at + "libraries/wares.xml", "<diff><add sel='/wares'><ware id='ship_own_m_far' name='Far' transport='ship' tags='ship'><component ref='ship_own_m_far_macro'/></ware></add></diff>");
+    w.put(at + "index/macros.xml", "<diff><add sel='/index'><entry name='ship_own_m_far_macro' value='extensions\\other\\far_macro'/></add></diff>");
+    w.put(at + "index/components.xml", "<diff><add sel='/index'><entry name='ship_own_m_far' value='extensions\\other\\far'/></add></diff>");
+    w.put(at + "far_macro.xml", "<macros><macro name='ship_own_m_far_macro' class='ship_m'><component ref='ship_own_m_far'/><properties><hull max='5'/></properties></macro></macros>");
+    w.put(at + "far.xml", "<components><component name='ship_own_m_far' class='ship_m'><connections><connection name='con_engine_01' tags='engine medium'><offset><position x='1' y='2' z='3'/></offset></connection>"
+                          "</connections></component></components>");
+    w.reload();
+    const auto& kind = *x4::find_entity_kind("ship");
+    const auto d = w.store().read(kind, "ship_own_m_far", 44);
+    CHECK(d && d->values.contains("mounts"));
+    if (!d || !d->values.contains("mounts")) return;
+    auto mounts = d->values.at("mounts");
+    CHECK_EQ(mounts.rows.size(), std::size_t(1));
+    mounts.rows.at(0)["x"].text = "7";
+    CHECK(!w.store().edit(kind, "ship_own_m_far", {{"mounts", mounts}}, 44).empty());
 }
 
 // the list and the page of a thing name the same size, whatever a mod calls it
@@ -3642,7 +3700,12 @@ TEST(sky_moved_and_moved_back_leaves_nothing) {
     for (auto& l : was.lights) back.lights[l.name] = there.lights[l.name] = l, there.lights[l.name].at[1] += 50, there.lights[l.name].color[0] = 7, there.lights[l.name].intensity = 3;
     edit("sky_01", back);  // (nothing is another)
     CHECK_EQ(mod_files(w), std::size_t(0));
+    const auto planned = x4::edit_sky(w.store(), x4::MaterialLibrary::load(*w.game), "sky_01", there);
+    const auto said = x4::preview_sky(w.store(), "sky_01", &planned);  // (shows it, writes nothing)
+    CHECK(mod_files(w) == 0 && said.size() == 1 && said[0].path == "assets/environments/cluster/sky_01.xml" && said[0].shown == said[0].path && said[0].mine.empty() && said[0].added.find("<replace") != std::string::npos);
     edit("sky_01", there);
+    const auto mine = x4::preview_sky(w.store(), "sky_01", nullptr);
+    CHECK(mine.size() == 1 && !mine[0].mine.empty() && mine[0].added.empty() && mine[0].diff.empty());
     const auto moved = x4::read_sky(w.store(), x4::MaterialLibrary::load(*w.game), "sky_01");
     CHECK(moved.parts.at(0).place.pos[0] == was.parts.at(0).place.pos[0] + 1000 && moved.lights.at(0).color[0] == 7 && moved.lights.at(1).at[1] == 50);
     edit("sky_01", back);
@@ -4121,6 +4184,7 @@ TEST(entity_makes_diplomatic_events_and_answers) {
     CHECK(!x4::event_moods(w.store()).contains("ally_x"));
     w.save(w.store().put_back(kind("diplomacyevent"), "ally_x"));
     CHECK(x4::event_moods(w.store()).contains("ally_x"));
+    CHECK_EQ(std::string(w.store().document("md/diplomacy.xml")->select_node("//do_any[1]/set_value[1]/@exact").attribute().value()), std::string("'ally_x'"));  // (where it stood)
     // an answer goes back to its own event, also when it was the first there; the last one stays
     w.save(w.store().remove(kind("diplomacyoption"), "war_y/other_cooperation"));
     w.save(w.store().put_back(kind("diplomacyoption"), "war_y/other_cooperation"));
@@ -4182,4 +4246,64 @@ TEST(effect_tells_its_models_with_those_of_the_effects_it_names) {
     CHECK(layers.size() > 1 && layers.size() <= 64 && layers.back().macro == "a_macro" && layers.back().delay == 0 && std::abs(layers.back().fadeout - 0.05) < 1e-6 && layers.back().scale == 2);
     CHECK(std::ranges::any_of(layers, [](auto& l) { return l.macro == "b_macro" && std::abs(l.delay - 0.5) < 1e-6 && l.duration > 1; }));  // (without an end: a while)
     CHECK(x4::effect_layers(*w.game, "none").empty());
+}
+
+TEST(diplomatic_action_copy_does_what_its_original_does) {
+    World w;
+    w.put("lib", "<diplomacy><actions><action id='bribe' category='negotiation' name='{20101,1}' hidden='true'><cost money='7'/></action><action id='enable_x' hidden='true'/></actions></diplomacy>");
+    w.put("md", "<mdscript name='Diplomacy'><cues><cue name='A' instantiate='true'><conditions><check_value value=\"event.param.action.id == 'bribe'\"/></conditions>"
+                "<actions><do_if value=\"$Operation.action.id == 'bribe' and $a\"/><do_if value=\"diplomacy.action.{'bribe'}.exists\"/></actions></cue></cues></mdscript>");
+    x4::write_catalog(w.root / "02.cat", {{"libraries/diplomacy.xml", w.root / "lib"}, {"md/diplomacy.xml", w.root / "md"}});
+    w.reload();
+    const auto& action = kind("diplomacyaction");
+    CHECK_THROWS(w.store().duplicate(action, "enable_x", "mine", "Mine", 44));  // (the game's story shows and hides it)
+    w.save(w.store().duplicate(action, "bribe", "mine", "Mine", 44));
+    auto at = [&](const char* path) { return std::string(w.store().document("md/diplomacy.xml")->select_node(path).attribute().value()); };
+    CHECK_EQ(at("//check_value/@value"), std::string("(event.param.action.id == 'bribe' or event.param.action.id == 'mine')"));
+    CHECK_EQ(at("//do_if[1]/@value"), std::string("($Operation.action.id == 'bribe' or $Operation.action.id == 'mine') and $a"));
+    CHECK_EQ(at("//do_if[2]/@value"), std::string("diplomacy.action.{'bribe'}.exists"));
+    CHECK_EQ(std::string(w.store().document("libraries/diplomacy.xml")->select_node("//action[@id='mine']/@hidden").attribute().value()), std::string("false"));
+    w.save(w.store().remove(action, "mine"));
+    CHECK(!std::filesystem::exists(w.root / "mod/md/diplomacy.xml"));
+}
+
+TEST(film_of_the_mods_own) {
+    World w;
+    const auto box = [](const std::string& name, const std::string& inner) {
+        const auto n = static_cast<std::uint32_t>(inner.size() + 8);
+        return std::string{char(n >> 24), char(n >> 16), char(n >> 8), char(n)} + name + inner;
+    };
+    const std::string zero(80, '\0');
+    const auto track = [&](const char* type, const std::string& entry) {
+        return box("trak", box("mdia", box("hdlr", zero.substr(0, 8) + type + zero.substr(0, 12)) + box("minf", box("stbl", box("stsd", zero.substr(0, 8) + entry)))));
+    };
+    const auto picture = [&](const char* codec, char profile) { return track("vide", box(codec, zero.substr(0, 24) + "\5" + zero.substr(0, 1) + "\2\xD0" + zero.substr(0, 50) + box("avcC", std::string("\1") + profile + "\3\x1f"))); };
+    const auto bytes = [](const std::string& s) { return std::vector<std::uint8_t>(s.begin(), s.end()); };
+    const auto mp4 = [&](const std::string& tracks) { return bytes(box("ftyp", "isom0000") + box("moov", tracks)); };
+    const auto good = mp4(picture("avc1", 100) + track("soun", box("mp4a", zero.substr(0, 28))));
+    const auto facts = x4::read_film(good);
+    CHECK(facts.mp4 && facts.picture == "h264" && facts.sound == "aac" && facts.width == 1280 && facts.height == 720 && facts.profile == 100);
+    const std::string mkv("\x1A\x45\xDF\xA3\x80\x18\x53\x80\x67\xA5\x16\x54\xAE\x6B\xA0\xAE\x9E\x83\x81\x01\x86\x8FV_MPEG4/ISO/AVC\xE0\x88\xB0\x82\x05\x00\xBA\x82\x02\xD0", 47);
+    const auto other = x4::read_film(bytes(mkv));
+    CHECK(!other.mp4 && other.picture == "h264" && other.sound.empty() && other.width == 1280 && other.height == 720);
+    // what the game's video library cannot show stays out
+    CHECK_THROWS(x4::add_film(w.store(), "mine", mp4(picture("hvc1", 1))));
+    CHECK_THROWS(x4::add_film(w.store(), "mine", mp4(picture("avc1", 110))));
+    CHECK_THROWS(x4::add_film(w.store(), "mine", mp4(picture("avc1", 100) + track("soun", box("Opus", zero.substr(0, 28))))));
+    CHECK_THROWS(x4::add_film(w.store(), "../mine", good));
+    CHECK_THROWS(x4::read_film(bytes("no video at all")));
+
+    const auto put = [&](const x4::UiPictureFiles& f) { x4::write_picture(*w.base, w.root / "mod", f), w.reload(); };
+    put(x4::add_film(w.store(), "mine", good));
+    CHECK(std::filesystem::exists(w.root / "mod/videos/mine.mkv") && std::filesystem::exists(w.root / "mod/cutscenes/mine.xml"));
+    const auto films = w.store().document(std::string(x4::kFilmLibrary));
+    const auto film = films->document_element().find_child_by_attribute("film", "id", "mine");
+    CHECK(film && !x4::film_file(w.store().game(), film.attribute("video").value()).empty());
+    CHECK_THROWS(x4::add_film(w.store(), "mine", good));
+    CHECK(x4::own_film(w.store(), "videos/mine.mkv") && !x4::own_film(w.store(), "videos/other.mkv"));
+    // the video library opens a file: packed, it stays beside the catalog
+    const auto packed = x4::pack_project(w.root / "mod", w.root / "out", 0);
+    CHECK(std::filesystem::exists(packed.folder / "videos/mine.mkv"));
+    put(x4::remove_film(w.store(), "videos/mine.mkv"));
+    CHECK(!std::filesystem::exists(w.root / "mod/videos") && !std::filesystem::exists(w.root / "mod/cutscenes/mine.xml"));
 }

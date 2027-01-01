@@ -28,6 +28,7 @@
 #include "x4/entity.h"
 #include "x4/effect.h"
 #include "x4/faction.h"
+#include "x4/film.h"
 #include "x4/in_save.h"
 #include "x4/diplomacy_event.h"
 #include "x4/terraform_world.h"
@@ -199,7 +200,8 @@ sky (what is seen around a cluster: planets, nebulae, stars, suns; docs/SKIES.md
   sky list                           every sky and the clusters that show it; the --project's own first
   sky show <sky | cluster>           its parts and lights as JSON
   sky copy <sky | cluster> <id> [<title>]    one of the --project's own: sky_own_<id>
-  sky edit <sky> <changes.json>      places, sizes, looks, pictures, lights, parts taken out; one of the game by patches
+  sky edit <sky> <changes.json> [--dry-run]   places, sizes, looks, pictures, lights, parts taken out; one of the game by patches
+                                     --dry-run: only what it would write
   sky add <sky> <addition.json>      parts of another sky, or an own planet, picture, backdrop or 3D model
   sky remove <sky>                   delete an own one no cluster shows; one of the game: as it was
 
@@ -220,6 +222,7 @@ map (the galaxy: clusters, sectors, gates; docs/MAP.md)
   job new <id> --name N --faction F --task T --size S [--ship <id>] [--sector <macro>] [--count 5]
                                      ships of a faction that fly by themselves; --ship: always this one
   media [remove <path>]              the pictures, recordings and films of the --project, and which of its files name each
+  media film <id> <file.mp4|.mkv>    a film of the --project's own for game starts and terraforming: H.264, sound AAC or none
   faction --templates                a new faction can be made after these
   faction new <id> --name N --prefix ABC --like <faction> --sectors <macro>,<macro> [--colour r,g,b] [--strength 0.25] [--stations <kind>@<macro>,...] [--description D]
                                      a faction of the --project's own with ships, stations in these sectors, jobs and its own logic
@@ -290,6 +293,7 @@ models (*.xmf geometry, *.xac characters; OBJ is right-handed, y up; docs/format
         [--equip <slot>=<macro>] ... repeatable: this equipment in that slot instead (<slot>= leaves it empty);
                                      x4kit_ship=<ship macro>: that ship stands on the landing pad
         [--doors]                    what opens: doors, hatches, lockers; by itself or by hand
+        [--folded]                   turrets at rest instead of ready to fire
         [--moves]                    what the hull moves: landing gear, canopy, ramps, hatches
   model --pads [--lang N]            the landing pads ships have, with the size of each bay (field "pads" of a ship)
   pad <macro> [line=..] [leave=..] [path=..] | --reset
@@ -1800,7 +1804,7 @@ int effect_models(const std::string& effect) {
 int cmd_model(const Args& a) {
     if (a.has("effect")) return effect_models(a.get("effect"));
     if (a.has("pads")) return landing_pads(number_opt(a, "lang", x4::kEnglish));
-    if (a.pos.size() < 2) throw x4::Error("usage: model <macro or component> [-o out.obj] [--lod N] [--collision] [--no-connected] [--loadout id|none] [--equip slot=macro] [--doors] [--moves] | --slots; model --pads");
+    if (a.pos.size() < 2) throw x4::Error("usage: model <macro or component> [-o out.obj] [--lod N] [--collision] [--no-connected] [--loadout id|none] [--equip slot=macro] [--doors] [--moves] [--folded] | --slots; model --pads");
     if (a.has("snaps")) {
         const auto m = x4::load_snaps(game(), x4::AssetIndex::load(game()), a.pos[1]);
         if (!m) throw x4::Error("no macro " + a.pos[1]);
@@ -1821,6 +1825,7 @@ int cmd_model(const Args& a) {
     opt.connected = !a.has("no-connected");
     opt.doors = a.has("doors");
     opt.moves = a.has("moves");
+    opt.folded = a.has("folded");
     opt.loadout = a.get("loadout");
     std::istringstream choices(a.get("equip"));
     for (std::string line; std::getline(choices, line);) {
@@ -2851,6 +2856,15 @@ int cmd_sky(const Args& a) {
     }
     if (g_fs_options.extension_folders.size() != 1) throw x4::Error("this needs exactly one --project <dir>");
     auto write = [&](const x4::SkyFiles& f) {
+        if (a.has("dry-run") && what == "edit") {
+            for (auto& w : x4::preview_sky(store, arg(2), &f)) {
+                std::cout << "== " << (w.path.empty() ? "meshes and pictures" : w.path) << "\n";
+                for (auto& t : w.taken) std::cout << "- " << t << "\n";
+                for (auto& t : {w.added, w.diff}) std::cout << t << (t.empty() || t.back() == '\n' ? "" : "\n");
+                for (auto& b : w.binary) std::cout << b << "\n";
+            }
+            return 0;
+        }
         x4::write_sky(*opened.without, g_fs_options.extension_folders[0], f);
         for (auto& n : f.notes) std::cout << "note: " << n.str() << "\n";
         std::cout << f.id << "\t" << f.files.size() << " files written, " << f.gone.size() << " taken out\n";
@@ -3081,10 +3095,25 @@ int cmd_media(const Args& a) {
     const auto project = x4::parse_extension(g_fs_options.extension_folders[0]);
     const auto views = x4::open_views(g_fs_options);
     if (a.pos.size() == 3 && a.pos[1] == "remove") {
-        x4::remove_media(*views.with, *views.without, project, a.pos[2]);
+        const auto own = "extensions/" + x4::normalize_path(project.dir) + "/", path = x4::normalize_path(a.pos[2]);
+        const ProjectStore opened;  // (a film goes with the scene that shows it)
+        if (path.starts_with(own) && x4::own_film(*opened.store, path.substr(own.size()))) x4::write_picture(*views.without, project.folder, x4::remove_film(*opened.store, path.substr(own.size())));
+        else x4::remove_media(*views.with, *views.without, project, a.pos[2]);
         return 0;
     }
-    if (a.pos.size() != 1) throw x4::Error("usage: media [remove <path>]");
+    if (a.pos.size() == 4 && a.pos[1] == "film") {
+        std::error_code ec;
+        const auto file = x4::utf8_path(a.pos[3]);
+        if (const auto size = std::filesystem::file_size(file, ec); ec || size > x4::kLargestFilm) throw x4::Error("cannot read " + a.pos[3] + (ec ? "" : ": larger than 1 GB"));
+        std::ifstream in(file, std::ios::binary);
+        const std::string bytes((std::istreambuf_iterator<char>(in)), {});
+        const ProjectStore opened;
+        const auto made = x4::add_film(*opened.store, a.pos[2], {reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()});
+        x4::write_picture(*views.without, project.folder, made);
+        std::cout << made.file << "\t" << made.bytes.size() << " bytes\n";
+        return 0;
+    }
+    if (a.pos.size() != 1) throw x4::Error("usage: media [remove <path> | film <id> <file>]");
     for (auto& m : x4::project_media(*views.with, *views.without, project)) {
         std::cout << m.kind << "\t" << m.path << "\t" << m.size << (m.replaces ? "\treplaces the game's" : "") << (m.voice ? "\tvoice " + std::to_string(m.voice) : "");
         for (auto& f : m.used_by) std::cout << "\t" << f;
@@ -3148,12 +3177,12 @@ bool changes_project(const Args& a) {
     if (c == "pad") return n > 2 || a.has("reset");
     if (c == "faction" || c == "job" || c == "world") return what == "new";
     if (c == "event") return one_of({"new", "answer"});
-    if (c == "media") return what == "remove";
+    if (c == "media") return what == "remove" || what == "film";
     if (c == "motion") return is_animation_command(a) ? one_of({"import", "remove"}) && !a.has("dry-run") : n > 2 && !a.has("check");
     if (c == "mission") return n > 2 || a.has("revert");
     if (c == "script") return !a.has("check") && !a.has("references") && !a.has("describe") && !a.has("texts") && (n > 2 || a.has("revert") || a.has("from"));
     if (c == "map") return what == "sky" ? n > 3 : what == "fields" ? n > 2 : one_of({"new-cluster", "copy", "new-sector", "system", "gate", "no-gate", "way", "no-way", "bend-way", "ways-original", "lead", "model", "turn", "highway-look", "gate-look", "gate-original", "region", "own-region", "no-region", "fill", "bend", "place", "unplace", "place-anew", "remove", "take-out", "put-back"});
-    if (c == "sky") return one_of({"copy", "edit", "add", "remove"});
+    if (c == "sky") return one_of({"copy", "edit", "add", "remove"}) && !a.has("dry-run");
     if (c == "ui") return (what == "colour" && n > 3) || ((what == "picture" || what == "music") && (n > 3 || a.has("reset"))) || (one_of({"menu", "panel", "hud"}) && (a.has("from") || a.has("remove")));
     if (c == "voice") return a.has("remove");
     if (c == "ship") return one_of({"import", "remove"}) && !a.has("dry-run");

@@ -42,13 +42,23 @@ const num = (v: Value | undefined) => Number(v?.text) || 0;
 // as the game counts it: what is not there has a value of its own for some fields
 const effective = (f: Field, v: Value | undefined) => (v?.text ? num(v) : Number(f.fallback) || 0);
 
+function RowsField({ field, titled, value, group, onChange }: WidgetProps & { field: Field; titled: boolean }) {
+  return (
+    <>
+      {titled && <h4 className="rows-title">{t(field.label)}</h4>}
+      {field.help && <p className="form-note rows-note">{t(field.help)}</p>}
+      <RowsGrid field={field} group={group} rows={value(field.key).rows ?? []} onChange={(rows) => onChange(field.key, { text: "", rows })} />
+    </>
+  );
+}
+
 export function PlainFields(props: WidgetProps) {
   const { section, value, game, dirty, onChange } = props;
   return (
     <>
       {section.fields.map((f) => (
         <Fragment key={f.key}>
-          <FieldRow own field={f} value={value(f.key)} game={game(f.key)} dirty={dirty(f.key)} onChange={(v) => onChange(f.key, v)} />
+          {f.type === "rows" ? <RowsField {...props} field={f} titled={section.fields.length > 1} /> : <FieldRow own field={f} value={value(f.key)} game={game(f.key)} dirty={dirty(f.key)} onChange={(v) => onChange(f.key, v)} />}
           {f.twins && <Twins field={f} {...props} />}
         </Fragment>
       ))}
@@ -362,9 +372,19 @@ function RowEntity({ kind, value }: { kind: string; value: Value }) {
 
 function RowsGrid({ field, group, rows, onChange }: { field: Field; group?: string; rows: Row[]; onChange: (rows: Row[]) => void }) {
   const [picking, setPicking] = useState(false);
-  const columns = field.columns ?? [];
+  const all = field.columns ?? [];
+  // rows within a row stand below it; one with more values than a line holds is a form of its own
+  const columns = all.filter((c) => c.type !== "rows"), inner = all.filter((c) => c.type === "rows");
+  const cards = columns.length > 7;
   const first = columns[0];
   const lists = first?.type === "tags";
+  const put = (i: number, key: string, v: Value) => onChange(rows.map((y, k) => (k === i ? { ...y, [key]: v } : y)));
+  const within = (r: Row, i: number) => inner.map((c) => (
+    <div key={c.key} className="rows-inner">
+      <span className="rows-title" title={c.help && t(c.help)}>{t(c.label)}</span>
+      <RowsGrid field={c} group={group} rows={r[c.key]?.rows ?? []} onChange={(next) => put(i, c.key, { text: "", rows: next })} />
+    </div>
+  ));
   const taken = new Set(field.repeats ? [] : rows.map((r) => r[first?.key]?.text ?? ""));
   const left = first?.type === "choice" ? (first.choices ?? []).filter((c) => (!c.group || c.group === group) && !taken.has(c.value)) : [];
   const weight = (r: Row, key: string) => Number(r[key]?.text || 1);  // (a row without one counts once)
@@ -373,20 +393,29 @@ function RowsGrid({ field, group, rows, onChange }: { field: Field; group?: stri
   const add = (v: Value) => onChange([...rows, { ...usual, [first.key]: v }]);
   return (
     <div className="rows">
-      {rows.length > 0 && (
-        <table className={cx("rows-grid", lists && "rows-grid-lists")}>
+      {cards && rows.map((r, i) => (
+        <div key={i} className="rows-card">
+          <div className="rows-card-fields">
+            {columns.map((c) => <FieldRow key={c.key} field={c} value={r[c.key] ?? { text: "" }} dirty={false} onChange={(v) => put(i, c.key, v)} />)}
+          </div>
+          {within(r, i)}
+          {!field.fixedRows && <Button variant="quiet" icon={Glyph.Delete} onClick={() => onChange(rows.filter((_, k) => k !== i))}>{t("Remove")}</Button>}
+        </div>
+      ))}
+      {!cards && rows.length > 0 && (
+        <table className={cx("rows-grid", lists && (first.ref || columns.length < 4) && "rows-grid-lists")}>
           <thead>
             <tr>{columns.map((c) => <th key={c.key} title={c.help && t(c.help)}>{t(c.label)}</th>)}<th className="rows-remove" /></tr>
           </thead>
           <tbody>
             {rows.map((r, i) => (
-              <tr key={i}>
+              <Fragment key={i}><tr>
                 {columns.map((c, n) => {
                   const v = r[c.key] ?? { text: "" };
                   return (
                     <td key={c.key}>
                       <div className="rows-cell">
-                        {(n === 0 && !lists) || c.type === "name"
+                        {(n === 0 && !lists && !(field.fixedRows && !c.readonly && c.type === "number")) || c.type === "name"
                           ? c.type === "ref" && c.ref && v.text
                             ? <RowEntity kind={c.ref} value={v} />
                             : <span className="rows-text" title={c.choices ? v.text : v.display}>{t(c.choices?.find((x) => x.value === v.text)?.label ?? "") || v.display || v.text || "\u2013"}</span>
@@ -398,13 +427,14 @@ function RowsGrid({ field, group, rows, onChange }: { field: Field; group?: stri
                   );
                 })}
                 <td className="rows-remove">{!field.fixedRows && <IconButton icon={Glyph.Delete} label={t("Remove")} onClick={() => onChange(rows.filter((_, k) => k !== i))} />}</td>
-              </tr>
+              </tr>{inner.length > 0 && <tr className="rows-below"><td colSpan={columns.length + 1}>{within(r, i)}</td></tr>}</Fragment>
             ))}
           </tbody>
         </table>
       )}
       {field.fixedRows ? null : (first?.type === "ref" || lists) && first.ref
         ? <Button variant="quiet" icon={Glyph.Add} onClick={() => setPicking(true)}>{lists ? t("Add row") : t("Add")}</Button>
+        : lists ? <Button variant="quiet" icon={Glyph.Add} onClick={() => onChange([...rows, { ...usual }])}>{t("Add row")}</Button>
         : left.length ? <Button variant="quiet" icon={Glyph.Add} onClick={() => setPicking(true)}>{t("Add")}</Button>
         : first?.type === "integer" || first?.type === "number" ? <div className="rows-add"><AddWord label={t(first.label)} onAdd={(word) => add(textValue(word))}
           fits={(word) => (first.type === "integer" ? /^\d+$/ : /^\d+(\.\d+)?$/).test(word) && Number(word) >= (first.min ?? 0) && Number(word) <= (first.max ?? Infinity) && !taken.has(String(Number(word)))} /></div>

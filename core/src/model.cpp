@@ -129,7 +129,7 @@ void place_connections(ComponentDoc& c) {
     }
 }
 
-ComponentDoc open_component(const GameFs& fs, const AssetIndex& ix, std::string_view name) {
+ComponentDoc open_component(const GameFs& fs, const AssetIndex& ix, std::string_view name, bool folded = false) {
     auto m = ix.components.resolve(name);
     if (!m) throw Error(std::format("component {} is not in index/components.xml", name));
     if (!m->exists) throw Error(std::format("component {}: its file {} does not exist", name, m->path));
@@ -139,7 +139,7 @@ ComponentDoc open_component(const GameFs& fs, const AssetIndex& ix, std::string_
     c.node = find_component(*c.doc, name);
     if (!c.node) throw Error(std::format("component {} is not in {}", name, m->path));
     c.geometry = normalize_path(c.node.child("source").attribute("geometry").as_string());
-    c.ready = ready_places(fs, c.node);
+    if (!folded) c.ready = ready_places(fs, c.node);
     place_connections(c);
     return c;
 }
@@ -233,7 +233,7 @@ struct Loader {
         auto [it, fresh] = components.try_emplace(normalize_path(name));
         if (fresh) {
             try {
-                it->second.first = std::make_unique<ComponentDoc>(open_component(fs, ix, name));
+                it->second.first = std::make_unique<ComponentDoc>(open_component(fs, ix, name, opt.folded));
             } catch (const Error& e) {
                 it->second.second = e.what();
             }

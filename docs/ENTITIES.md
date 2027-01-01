@@ -305,7 +305,9 @@ and its 39 scenarios, 40 tutorials (11 of them unfinished), the station designer
 - **Loading screen, known history, known wares:** `<loadingscreen>` (`text` before `info`, as in all of the game's), `<timeline>` (events of
   `libraries/timeline.xml`, a kind of its own: `history`) and the `warebasket` entries of `<encyclopedia>`; its other entries stay as they are.
 
-Not covered: cutscene, intro, other entries of the encyclopedia, budget parameters and stories of the custom editor,
+- **Film in the menu:** `cutscene/@ref` names a scene. An own film (below, "Films of the mod's own") is made where it is chosen.
+
+Not covered: intro, other entries of the encyclopedia, budget parameters and stories of the custom editor,
 scenario scores, hidden regions. All of it survives an edit. The facts in the menu are text: they do not follow the ship,
 money or place. Not tried in the running game.
 
@@ -327,7 +329,9 @@ money or place. Not tried in the running game.
   from another world, offered by the scientist, done with the chosen project and population. It waits for the state `complete` of that cue, so it should
   join a game that has terraforming already (**data**, not tried). 81 planets can be chosen; two change their looks (they have a terraformed model).
 - **Diplomacy** (`libraries/diplomacy.xml`): actions (22), events (16), their answers (42, a kind of their own under the event's name), gifts (11), and one
-  page for the rest. No action is copied: what it does stands in `md/diplomacy.xml`, by its id.
+  page for the rest. A copy of an action does what its original does, by costs, time, chance, reward and texts of its own: every `event.param.action.id == '<id>'` and
+  `$Operation.action.id == '<id>'` of the scripts takes it as well (`join_action_scripts`), and lets go of it when it is removed. The game unhides its actions
+  by a list of ids that runs once, so the copy is never hidden. Three actions (`enable_*`, `disable_*`) are shown and hidden by the story and are not copied (**data**).
   Events and answers can be new (below).
 - **Rules of the game** (`libraries/parameters.xml`): 57 of about 2,600 values, picked by hand. The others are cameras, looks, controls, docking distances.
 - `EntityKind::only` makes a file one page: its root is the row, the id is made up. `holds_others`: rows of other kinds stand within its own, and a
@@ -342,6 +346,25 @@ a list stays, and so does an event's last answer. Read in script and data, not t
 
 Not covered: new worlds to terraform, `text` conditions and side effects that change a value, ranks of ships in diplomacy
 (`ship/bonuses/curves`), the experience table of agents.
+
+## Behaviour, finds, texts, looks, controls
+
+`core/src/entities/details.cpp`, `looks.cpp`: data of the libraries that need no code of their own. Meanings are the schemas' and the code's (`scripts/re/exe/README.md`); where
+neither says one, the help text only names the value.
+
+- **Flight behaviours** (`behaviours.xml`), **crew experience** (`experiences.xml`), assignments, ship purposes, duties of people, equipment families.
+- **Finds in space** (`objectspawnrules.xml`, `objectspawnpoints.xml`), what a scan shows (`infounlocklist.xml`), advertising signs, furnishing (`props.xml`, `propgroups.xml`), points on models, limits of missions.
+- **Statistics, news, notifications, story chapters, gestures, clothing colours, the start menu and its backgrounds.**
+- **Effects and sound** (an area of its own): effects and their parts, particles, trails, lens flares, fog, stardust, distances of detail, the sound of rooms, the camera behind a ship.
+- **Interface:** key bindings, steering, messages for keys, the three graphics presets, fonts, mouse cursors, languages. Bindings and steering are defaults: the game reads the
+  player's own saved keys first (**code**). One action on several keys stands in several rows without an id of their own: the second is `<id>.2`.
+
+## Films of the mod's own
+
+`x4/film.h`, CLI `media film`, editor: "Own film" where a film is chosen. The game shows a film by a scene (`cutscenes/<key>.xml`, all of a folder are loaded, also those of extensions) whose
+`<video name>` it opens as `<name>.mkv` through its video library (FFmpeg 2.x beside the program). That one is given no container to expect, so it tells it by the content:
+an `.mp4` works under the name `.mkv` (**code**, not tried in the game). It knows H.264 but neither H.265 nor AV1. X4Kit takes H.264 with 8 bits and AAC or no sound, as the game's own films, and leaves the file as it is.
+The library opens a file and knows no catalogs: a packed mod keeps its films loose, as the DLCs do.
 
 ## Jobs and stations of a mod: which sectors
 
@@ -538,3 +561,7 @@ Read in X4.exe 9.00 and 8.00 (code), the same in both unless said; nothing measu
 - **Job**: the game fills up to `galaxy`; `maxgalaxy` (default twice that) never makes ships, over it old ones are removed. An escort's `wing` is per leader
   and per `subordinate` entry; with `variation` V it is wing − V to wing + V − 1. Cluster, sector and zone are limits per place. `friendgroup` is 9.00 only: the ships of
   friends that are switched off count too (`f00360`), those of active ones only with `activefriendsaffectquotas`, which no job has. So the card's numbers hold.
+- **A job's first time** (**code**, `f03f60`): a job that was never filled has `firsttime="1"` in the savegame and gets its ships at once in space, whatever
+  `buildatshipyard` says, unless it has `preferbuilding`. A job that the savegame does not know starts like that, too (`ef8b70` and before). Afterwards
+  `buildatshipyard` counts: a faction without a shipyard, or whose shipyard lacks wares, gets no more ships by such a job. All eight jobs of the Xenon for miners,
+  traders and mines have it. So new ships in a running game take a job of one's own, or the switch off. **Not tried in the game.**

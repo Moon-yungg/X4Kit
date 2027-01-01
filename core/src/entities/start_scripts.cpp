@@ -1,5 +1,6 @@
 // A duplicated game start joins the mission scripts of its original (md/*.xml): cues made for one start only
 // (<cue module="x4ep1_gamestart_fight">) and conditions on it (player.module == '...'). docs/ENTITIES.md "Game starts"
+// Likewise a copied diplomatic action: the script that carries out an action asks for its id (event.param.action.id == '...')
 #include <optional>
 #include <string>
 #include <string_view>
@@ -10,16 +11,17 @@ namespace x4 {
 
 namespace {
 
-// "player.module == 'id'" at s[i], spaces as they come: whether it is ==, and the length
+constexpr std::string_view kModule = "player.module";
+
+// "player.module == 'id'" at s[i], spaces as they come: whether it is ==, and the length; `left`: what is compared
 struct Comparison {
     bool equal = true;
     std::size_t len = 0;
 };
 
-std::optional<Comparison> comparison_at(std::string_view s, std::size_t i, std::string_view id) {
-    constexpr std::string_view kModule = "player.module";
-    if (s.substr(i, kModule.size()) != kModule) return std::nullopt;
-    std::size_t at = i + kModule.size();
+std::optional<Comparison> comparison_at(std::string_view s, std::size_t i, std::string_view id, std::string_view left) {
+    if (s.substr(i, left.size()) != left) return std::nullopt;
+    std::size_t at = i + left.size();
     auto spaces = [&] { while (at < s.size() && (s[at] == ' ' || s[at] == '\n' || s[at] == '\r' || s[at] == '\t')) ++at; };
     spaces();
     Comparison c;
@@ -32,20 +34,20 @@ std::optional<Comparison> comparison_at(std::string_view s, std::size_t i, std::
     return c;
 }
 
-std::string added(bool equal, std::string_view id) {
-    return std::string(equal ? " or player.module == '" : " and player.module != '") + std::string(id) + "')";
+std::string added(bool equal, std::string_view id, std::string_view left) {
+    return (equal ? " or " : " and ") + std::string(left) + (equal ? " == '" : " != '") + std::string(id) + "')";
 }
 
 // every comparison with `from` also takes `to`
-bool join_expression(std::string& s, std::string_view from, std::string_view to) {
+bool join_expression(std::string& s, std::string_view from, std::string_view to, std::string_view left = kModule) {
     bool changed = false;
-    for (std::size_t i = 0; (i = s.find("player.module", i)) != std::string::npos;) {
-        auto c = comparison_at(s, i, from);
+    for (std::size_t i = 0; (i = s.find(left, i)) != std::string::npos;) {
+        auto c = comparison_at(s, i, from, left);
         if (!c) {
             ++i;
             continue;
         }
-        const std::string both = "(" + s.substr(i, c->len) + added(c->equal, to);
+        const std::string both = "(" + s.substr(i, c->len) + added(c->equal, to, left);
         s.replace(i, c->len, both);
         i += both.size();
         changed = true;
@@ -54,10 +56,10 @@ bool join_expression(std::string& s, std::string_view from, std::string_view to)
 }
 
 // takes back what join_expression wrote for `id`
-bool leave_expression(std::string& s, std::string_view id) {
+bool leave_expression(std::string& s, std::string_view id, std::string_view left = kModule) {
     bool changed = false;
     for (bool equal : {true, false}) {
-        const auto tail = added(equal, id);
+        const auto tail = added(equal, id, left);
         for (std::size_t at; (at = s.find(tail)) != std::string::npos;) {
             int depth = 1;  // the bracket it closes
             std::size_t open = at;
@@ -72,7 +74,7 @@ bool leave_expression(std::string& s, std::string_view id) {
             changed = true;
         }
         // it was copied itself: "(id or its copy)", and the copy stays
-        const std::string head = "(player.module " + std::string(equal ? "==" : "!=") + " '" + std::string(id) + "'" + (equal ? " or " : " and ");
+        const std::string head = "(" + std::string(left) + " " + std::string(equal ? "==" : "!=") + " '" + std::string(id) + "'" + (equal ? " or " : " and ");
         for (std::size_t at; (at = s.find(head)) != std::string::npos;) {
             int depth = 1;
             std::size_t close = at + head.size();
@@ -103,7 +105,22 @@ bool each_attribute(pugi::xml_node n, const Edit& edit) {
 
 std::string is_module(std::string_view id) { return "player.module == '" + std::string(id) + "'"; }
 
+// how the scripts name the action that runs
+constexpr std::string_view kActions[] = {"event.param.action.id", "$Operation.action.id"};
+
 }  // namespace
+
+bool join_action_scripts(pugi::xml_document& script, std::string_view from, std::string_view to) {
+    bool changed = false;
+    for (auto left : kActions) changed |= each_attribute(script.document_element(), [&](std::string& v) { return join_expression(v, from, to, left); });
+    return changed;
+}
+
+bool leave_action_scripts(pugi::xml_document& script, const pugi::xml_document&, std::string_view id) {
+    bool changed = false;
+    for (auto left : kActions) changed |= each_attribute(script.document_element(), [&](std::string& v) { return leave_expression(v, id, left); });
+    return changed;
+}
 
 bool join_start_scripts(pugi::xml_document& script, std::string_view from, std::string_view to) {
     bool changed = false;

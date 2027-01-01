@@ -4,10 +4,12 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { anglesOf, inverse, rotationOf, times, type Angles, type Quat } from "../angles";
 import { request } from "../bridge";
 import { discard, forgetSaved, isDirty, justSaved, redo, registerSaver, setFields, undo, useDraft, useSaving } from "../entities/drafts";
-import { gameLanguage, useGeneration } from "../game";
+import { PatchDialog } from "../entities/EntityDocument";
+import { gameLanguage, gameState, useGeneration } from "../game";
 import { t } from "../i18n";
 import { glyph, Glyph } from "../icons";
 import { fail, saveDocument } from "../shell/documents";
+import { askForMod } from "../shell/ModDialogs";
 import { askRemoval } from "../shell/questions";
 import { reading, untilReloaded, useWorking } from "../shell/reload";
 import { closeDocument } from "../shell/workbench";
@@ -37,7 +39,7 @@ export function SkyPage({ id }: { id: string }) {
   const [error, setError] = useState("");
   const [choice, setChoice] = useState<Choice>(null);
   const [inside, setInside] = useState(true);
-  const [dialog, setDialog] = useState<"" | "add" | "copy" | "use">("");
+  const [dialog, setDialog] = useState<"" | "add" | "copy" | "use" | "patch">("");
   const scene = useRef<SkyScene | null>(null);
   useEffect(() => {
     let on = true;
@@ -63,6 +65,8 @@ export function SkyPage({ id }: { id: string }) {
     return { ...c, saved: after?.[key] ?? c.saved };
   }), join), [doc, after, sky?.title]);
 
+  const unsaved = useMemo(() => (Object.keys(draft.changes).length ? toSave(editsOf(draft.changes)) : {}), [draft.changes]);
+  const closeDialog = useCallback(() => setDialog(""), []);
   const parts = useMemo(() => sky?.parts ?? [], [sky]);
   const groups = useMemo(() => groupsOf(parts).filter((g) => membersOf(parts, g).some((p) => !edits.removed.has(p.id))), [parts, edits]);
   const suns = sky?.lights.filter((l) => l.sun) ?? [], dark = sky?.lights.find((l) => !l.sun);
@@ -138,6 +142,7 @@ export function SkyPage({ id }: { id: string }) {
         <ToolbarSpacer />
         {own && <Button variant="quiet" icon={Glyph.Delete} disabled={rest} onClick={() => void removeSky()}>{t("Remove")}</Button>}
         {sky.changed && <Button variant="quiet" icon={Glyph.Reset} data-reset-sky disabled={rest || isDirty(doc)} onClick={() => void removeSky()}>{t("Reset to game")}</Button>}
+        <IconButton icon={Glyph.Code} data-sky-patch label={t("What gets written")} disabled={rest} onClick={async () => (gameState().project || (await askForMod())) && setDialog("patch")} />
       </Toolbar>
       <header className="entity-head"><div className="entity-title">
         <h1>{title}</h1>
@@ -200,6 +205,7 @@ export function SkyPage({ id }: { id: string }) {
           {!first && !light && <EmptyState title={t("Choose something in the list or in the picture")} />}
         </SidePane>
       </div>
+      {dialog === "patch" && <PatchDialog method="sky.preview" id={id} changes={unsaved} onClose={closeDialog} />}
       {dialog === "add" && <AddToSky sky={sky} ahead={scene.current?.ahead() ?? [0, 0, 1]} onClose={() => setDialog("")} />}
       {dialog === "copy" && <NewSkyDialog like={{ id: own ? sky.id : namesake(sky)[0]?.id ?? sky.id, name: title }} onClose={() => setDialog("")} />}
       {dialog === "use" && <UseSky sky={sky.id} name={title} onClose={() => setDialog("")} />}

@@ -671,6 +671,8 @@ json Backend::handle(const std::string& method, const json& params) {
             const auto music = x4::own_music(*store);  // (its entry in the library goes along)
             if (const auto m = std::ranges::find_if(music, [&](auto& x) { return own + x.file == x4::normalize_path(path); }); m != music.end())
                 x4::write_picture(*v.base, project->folder, x4::remove_music(*store, m->id));
+            else if (const auto at = x4::normalize_path(path); at.starts_with(own) && x4::own_film(*store, at.substr(own.size())))  // (nor would its scene show anything)
+                x4::write_picture(*v.base, project->folder, x4::remove_film(*store, at.substr(own.size())));
             else x4::remove_media(*v.game, *v.base, *project, path);
             reload(false);
             return json::array();
