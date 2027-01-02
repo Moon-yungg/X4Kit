@@ -1,6 +1,6 @@
 import { describe, expect, it, test } from "vitest";
 import { byLabel, gunOf, slotLabels, type Slots } from "../equipment";
-import { alignedWith, broughtBack, canGo, goneRows, groupsFor, grouped, likePlaces, mountKind, offersFor, oversized, partnerOf, placed, placedTogether, placesAt, sizesFor, tagsFor, takes, taking, without } from "./mountRows";
+import { fittedAsOne, alignedWith, broughtBack, canGo, goneRows, groupsFor, grouped, likePlaces, mountKind, offersFor, oversized, partnerOf, placed, placedTogether, placesAt, sizesFor, tagsFor, takes, taking, without } from "./mountRows";
 import { readAngles, rotate, rotationOf, standingOn } from "../angles";
 import { textValue, type Row } from "./model";
 
@@ -125,6 +125,20 @@ describe("what a new place takes", () => {
     expect(names(tagsFor("turret", "medium", ship, [0, 1, 0], gear))).toEqual(["Odd", "Quad", "Dual"]);
     expect(placesAt("turret", "medium", ship, { at: [2, 1, 0], normal: [0, 1, 0] }, true, gear).map((r) => names(r.tags.text).length)).toEqual([3, 3]);
     expect(sizesFor("turret", ship, gear)).toEqual(["medium"]);
+  });
+  it("takes launchers only when that is chosen: the game fits all places that do as one", () => {
+    const sold = [{ macro: "pulse", name: "Pulse", tags: "component weapon small combat advanced" }, { macro: "beam", name: "Beam", tags: "component weapon small mining advanced" },
+      { macro: "pod", name: "Pod", tags: "component weapon small missile advanced" }];
+    const may = (rows: Row[]) => takes(tagsFor("weapon", "small", rows, [0, 0, 0], sold), sold).map((g) => g.macro);
+    const launcher = at("con_weapon_01", "weapon small missile advanced", 0), gun = at("con_weapon_02", "weapon small combat advanced", 9);
+    expect(may([])).toEqual(["pulse"]);
+    expect(may([launcher])).toEqual(["pulse"]);  // (next to a launcher of the ship's, too)
+    expect(may([launcher, gun])).toEqual(["pulse"]);
+    expect(may([at("con_x4kit_weapon_01", "weapon small missile combat advanced", 0)])).toEqual(["pulse"]);
+    const offers = offersFor("weapon", "small", sold);
+    expect([offers.all, offers.guns].map((o) => o!.gear.map((g) => g.macro))).toEqual([["pulse", "beam", "pod"], ["pulse", "beam"]]);
+    expect(offersFor("weapon", "small", sold.slice(0, 2)).guns).toBeNull();
+    expect(fittedAsOne([launcher, gun]).length).toBe(1);
   });
   it("takes any main gun, whichever ship it was made for", () => {
     const guns = [

@@ -466,7 +466,7 @@ void add_diplomacy(std::vector<EntityKind>& kinds) {
 // Picked of the 2600 values of libraries/parameters.xml: what players notice and modders ask for. The rest are looks, cameras,
 // curves of the controls and docking distances
 void add_game_rules(std::vector<EntityKind>& kinds) {
-    auto rules = list("gamerules", L("Rules of the game"), L("Rules of the game"), "basics", "Settings", "libraries/parameters.xml", "/*");
+    auto rules = list("gamerules", L("Rules of the game"), L("Rules of the game"), "gamestarts", "Settings", "libraries/parameters.xml", "/*");
     rules.only = "parameters";
     rules.name = "";
     rules.name_text = [](const pugi::xml_node&, const auto&) { return std::string("{1001,2613}"); };  // "Game Settings"

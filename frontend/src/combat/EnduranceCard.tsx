@@ -1,18 +1,18 @@
 // "How much it takes": the seconds shields and hull hold out against usual guns, beside the ships of its size. On a ship's page the
 // hull is dragged; the shield belongs to the generator, which other ships carry as well: it has the same bars on its own page.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { request } from "../bridge";
 import { kindById, textValue, useEntities, type Value } from "../entities/model";
 import { Border } from "../figures/Border";
-import { FigureRow, useSliding, ValueNote } from "../figures/FigureRow";
+import { FigureRow, plain, useSliding, ValueNote } from "../figures/FigureRow";
 import { four, lineOf } from "../figures/scale";
 import { plainSlots, type Slots } from "../equipment";
 import { gameLanguage, useGeneration } from "../game";
 import { t } from "../i18n";
 import { fireOf, type Numbers } from "../play";
-import { Banner, formatDecimal, Section, SelectField, Skeleton } from "../ui";
+import { Banner, formatDecimal, NumberField, Section, SelectField, Skeleton } from "../ui";
 import { usePieces, type Piece } from "./data";
-import { holdsOut, together, usualGuns, whole, type Hold, type Shield } from "./endurance";
+import { holdsEvenly, shieldEvenly, together, usualGuns, whole, type Hold, type Shield } from "./endurance";
 
 const sizeOf = (group?: string) => /\((XS|S|M|L|XL)\)/.exec(group ?? "")?.[1] ?? "S";
 const kGuns: Record<string, string> = { S: "Small (S)", M: "Medium (M)", L: "Large (L)" };
@@ -28,7 +28,7 @@ function useFire(size: string, count: number) {
 }
 
 type Gun = NonNullable<ReturnType<typeof useFire>["guns"]>[number];
-const against = (g: Gun, count: number, shield: Shield, hull: number): Hold => holdsOut(g.fire, count, shield, hull, g.disruption);
+const against = (g: Gun, count: number, shield: Shield, hull: number): Hold => holdsEvenly(g.fire, count, shield, hull, g.disruption);
 
 function Attack({ size, count, onSize, onCount }: { size: string; count: number; onSize: (s: string) => void; onCount: (n: number) => void }) {
   return (
@@ -39,9 +39,28 @@ function Attack({ size, count, onSize, onCount }: { size: string; count: number;
   );
 }
 
+// What a full bar stands for. It stays as it is while values change, so that a bar is seen to grow or shrink; only one that reaches the end
+// or hardly shows any more gets a new one, and not before it is let go. `about`: another question, another scale
+function useScale(longest: number, sliding: boolean, about: string): number {
+  const held = useRef({ about: "", most: 0 });
+  if (held.current.about !== about || (!sliding && (longest > held.current.most * 0.97 || longest < held.current.most * 0.15))) held.current = { about, most: longest * 1.5 };
+  return held.current.most;
+}
+
+// the value the bars change, to read and to type
+function Changes({ label, unit, now, was, onType }: { label: string; unit: string; now: number; was?: number | null; onType: (v: number) => void }): ReactNode {
+  return (
+    <label data-changes><span>{label}</span>
+      <span className="rows-cell"><NumberField value={now} digits={0} min={1} ariaLabel={label} onCommit={onType} /><span className="form-unit">{unit}</span>
+        {was != null && was !== now && <small className="form-note">{t("In the game: %1", plain(was))}</small>}</span>
+    </label>
+  );
+}
+
 interface Bar { name: string; shield: number; hull: number; was: number | null }
 // one bar for each gun, all to the same scale; the border at the end is dragged
-function Bars({ bars, most, label, onDrag, onDone }: { bars: Bar[]; most: number; label: string; onDrag: (bar: number, seconds: number) => void; onDone: () => void }) {
+function Bars({ bars, sliding, about, label, onDrag, onDone }: { bars: Bar[]; sliding: boolean; about: string; label: string; onDrag: (bar: number, seconds: number) => void; onDone: () => void }) {
+  const most = useScale(Math.max(1, ...bars.flatMap((b) => [b.shield + b.hull, b.was ?? 0]).filter((s) => s < Infinity)), sliding, about);
   return bars.map((b, i) => {
     const all = b.shield + b.hull, share = (v: number) => Math.min(1, v / most);  // (never: the whole width)
     const part = (tone: string, name: string, v: number) => v > 0 && (
@@ -52,7 +71,7 @@ function Bars({ bars, most, label, onDrag, onDone }: { bars: Bar[]; most: number
     return (
       <div key={b.name} className="flight-row figure-wide" data-hold={i}>
         <span className="flight-label">{b.name}</span>
-        <div className="outcome-bar">
+        <div className={sliding ? "outcome-bar" : "outcome-bar outcome-settles"}>
           {part("outcome-1", t("Shield"), b.shield)}
           {b.shield < Infinity && part("outcome-2", t("Hull"), b.hull)}
           {all < Infinity && <Border place={share(all)} label={`${label}: ${b.name}`} title={t("Drag to change it: %1", label)} onMove={(to) => onDrag(i, Math.max(0, to) * most)} onKey={(by) => onDrag(i, all * (1 + by * 0.02))} onDone={onDone} />}
@@ -105,8 +124,6 @@ export function ShipEndurance({ macro, group, numbers, onChanges }: {
   const commit = (v: number) => v !== hull && onChanges({ hull: textValue(String(v)) });
   const before = numbers.game && together(shield?.item.values, places.length, numbers.game as Record<string, number>);
   const bars = guns.map((g) => ({ name: g.name, ...against(g, count, own_, now), was: before && whole(against(g, count, before, numbers.game!.hull ?? 0)) }));
-  // (not from what is being dragged)
-  const most = Math.max(1, ...guns.map((g) => whole(against(g, count, own_, Math.max(hull, numbers.game?.hull ?? 0)))).filter((s) => s < Infinity)) * 1.5;
   // the hull that holds out for so long
   const hullFor = (gun: number, seconds: number) => {
     let low = 1, high = hull * 50;
@@ -134,8 +151,9 @@ export function ShipEndurance({ macro, group, numbers, onChanges }: {
           {fitting.length > 0 && <label><span>{places.length > 1 ? t("Shield generators (%1)", places.length) : t("Shield generator")}</span>
             <SelectField value={shield?.macro ?? ""} ariaLabel={t("Shield generator")} onChange={setChosen} options={[...fitting.map((f) => ({ value: f.macro!, label: f.name })), { value: "", label: t("none") }]} /></label>}
           <Attack size={size} count={count} onSize={setSize} onCount={setCount} />
+          <Changes label={t("Hull")} unit={t("MJ")} now={now} was={numbers.game?.hull} onType={commit} />
         </div>
-        <Bars bars={bars} most={most} label={t("Hull")} onDrag={(i, s) => slide(hullFor(guns.findIndex((g) => g.name === bars[i].name), s))} onDone={done} />
+        <Bars bars={bars} sliding={sliding !== null} about={[macro, shield?.macro, size, count].join()} label={t("Hull")} onDrag={(i, s) => slide(hullFor(guns.findIndex((g) => g.name === bars[i].name), s))} onDone={done} />
         {gun && mine > 0 && mine < Infinity && <FigureRow id="hold" label={t("Among the ships of its size")} help={t("All with the same shield generator, against: %1", gun.name)} unit={t("s")} digits={1} more ends={[t("fragile"), t("tough")]}
           figure={mine} was={was !== null && was < Infinity ? was : null} others={figures} line={lineOf({ more: true }, figures.map((f) => f.figure), [with_(numbers.now, places.length), ...(was && was < Infinity ? [was] : [])])}
           onType={(v) => commit(hullFor(first, v))} onSlide={(v) => slide(hullFor(first, v))} onDone={done}
@@ -159,9 +177,8 @@ export function ShieldEndurance({ macro, group, numbers, onChanges }: {
   if (!guns || !all.pieces) return <Card><Skeleton /></Card>;
   const commit = (v: Record<string, number>) => Object.entries(v).some(([k, x]) => numbers.now[k] !== x) && onChanges(Object.fromEntries(Object.entries(v).map(([k, x]) => [k, textValue(String(x))])));
   // (with a hull that never gives in, so that the shield alone is looked at)
-  const lasts = (g: Gun, v: Numbers) => against(g, count, together(v as Record<string, number>, 1), 1e15).shield;
+  const lasts = (g: Gun, v: Numbers) => shieldEvenly(g.fire, count, together(v as Record<string, number>, 1), g.disruption);
   const bars = guns.map((g) => ({ name: g.name, shield: lasts(g, now), hull: 0, was: numbers.game ? lasts(g, numbers.game) : null }));
-  const most = Math.max(1, ...guns.map((g) => lasts(g, { ...numbers.now, capacity: Math.max(capacity, numbers.game?.capacity ?? 0) })).filter((s) => s < Infinity)) * 1.5;
   const capacityFor = (gun: number, seconds: number) => {
     let low = 1, high = capacity * 50;
     for (let i = 0; i < 40; ++i) {
@@ -183,8 +200,9 @@ export function ShieldEndurance({ macro, group, numbers, onChanges }: {
     <Card>
       <div className="flight" data-endurance>
         <p className="form-note" title={t("Every shot hits, and the guns, all on one ship, pause to cool. Crew, equipment mods and the difficulty are left out.")}>{t("Seconds until the shield is down when every shot hits. Drag the end of a bar to change its capacity.")}</p>
-        <div className="flight-with"><Attack size={size} count={count} onSize={setSize} onCount={setCount} /></div>
-        <Bars bars={bars} most={most} label={t("Capacity")} onDrag={(i, s) => slide({ capacity: capacityFor(i, s) })} onDone={done} />
+        <div className="flight-with"><Attack size={size} count={count} onSize={setSize} onCount={setCount} />
+          <Changes label={t("Capacity")} unit={t("MJ")} now={now.capacity} was={numbers.game?.capacity} onType={(v) => commit({ capacity: v })} /></div>
+        <Bars bars={bars} sliding={sliding !== null} about={[macro, size, count].join()} label={t("Capacity")} onDrag={(i, s) => slide({ capacity: capacityFor(i, s) })} onDone={done} />
         {row("capacity", (v) => v.capacity ?? 0, true, { label: t("Among those of its size"), unit: t("MJ"), ends: [t("weak"), t("strong")], help: t("The capacity beside all shield generators of its size.") }, (v) => ({ capacity: Math.max(1, Math.round(four(v))) }), 0, "capacity")}
         {row("full", full, false, { label: t("Full again after"), unit: t("s"), ends: [t("slow"), t("fast")], help: t("From empty, without another hit: the delay and then the recharging.") },
           (v) => ({ rate: four(now.capacity / Math.max(0.1, v - (now.delay ?? 0))) }), 1, "rate")}

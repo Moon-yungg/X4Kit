@@ -107,8 +107,8 @@ export function RefInput({ field, value, onChange }: { field: Field; value: Valu
         <IconButton icon={Glyph.Open} label={t("Open %1", value.display || value.text)} onClick={() => openDocument(entityDoc(page.kind, page.id))} />
       )}
       {field.optional && value.text && <IconButton icon={Glyph.Cancel} label={t("Remove %1", value.display || value.text)} onClick={() => onChange(textValue(""))} />}
-      {(known.id === "music" || known.id === "voicesequence") && target && <MusicButton kind={known.id} id={target} />}
-      {known.id === "shoteffect" && target && <EffectButton id={target} name={value.display || target} />}
+      {(known.id === "music" || known.id === "sound" || known.id === "voicesequence") && target && <MusicButton kind={known.id} id={target} />}
+      {(known.id === "shoteffect" || known.id === "effect") && target && <EffectButton id={target} name={value.display || target} />}
       {known.id === "film" && target && <FilmButton id={target} name={value.display || target} />}
       {picking && (
         <EntityPicker

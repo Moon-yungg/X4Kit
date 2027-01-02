@@ -2,7 +2,8 @@
 // story by the names of the missions in it
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useMemo, useRef, useState } from "react";
-import { isDirty, missionDoc, useDraftVersion } from "../entities/drafts";
+import { entityDoc, isDirty, missionDoc, useDraftVersion } from "../entities/drafts";
+import { useEntities } from "../entities/model";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { openDocument, pinDocument, useWorkbench } from "../shell/workbench";
@@ -14,7 +15,9 @@ import { groupOrder, kRewards, useMissions, type MissionSummary } from "./model"
 import { folded } from "../folded";
 import "./missions.css";
 
-type Line = { pay: true } | { group: string; count: number; open: boolean } | { row: MissionSummary };
+type Line = { pay: true } | { often: true } | { group: string; count: number; open: boolean } | { row: MissionSummary };
+
+const kOffers = entityDoc("missionquota", "missionquota");
 
 export function MissionNavigator() {
   const { rows, error } = useMissions();
@@ -22,6 +25,7 @@ export function MissionNavigator() {
   const [onlyMine, setOnlyMine] = useState(false);
   const [making, setMaking] = useState(false);
   const levels = useLevels();
+  const { rows: offers } = useEntities("missionquota");  // (one page for all)
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const { active } = useWorkbench();
   useDraftVersion();
@@ -37,16 +41,17 @@ export function MissionNavigator() {
     hits.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
     // the page of what missions pay stands before them
     const pay: Line[] = !onlyMine && words.every((w) => folded(`${t("What missions pay")} ${t("Reward")}`).includes(w)) ? [{ pay: true }] : [];
-    return [...pay, ...groupOrder.flatMap((g): Line[] => {
+    const often: Line[] = (!onlyMine || offers?.[0]?.modified) && words.every((w) => folded(t("How many missions are offered")).includes(w)) ? [{ often: true }] : [];
+    return [...pay, ...often, ...groupOrder.flatMap((g): Line[] => {
       const list = hits.filter((r) => r.group === g);
       if (!list.length) return [];
       const open = words.length > 0 || !closed.has(g);
       return [{ group: g, count: list.length, open }, ...(open ? list.map((row): Line => ({ row })) : [])];
     })];
-  }, [rows, query, onlyMine, closed]);
+  }, [rows, offers, query, onlyMine, closed]);
 
   const virtual = useVirtualizer({ count: lines.length, getScrollElement: () => box.current, estimateSize: () => height, overscan: 12 });
-  const docOf = (l: Line) => ("row" in l ? missionDoc(l.row.id) : "pay" in l ? missionDoc(kRewards) : "");
+  const docOf = (l: Line) => ("row" in l ? missionDoc(l.row.id) : "pay" in l ? missionDoc(kRewards) : "often" in l ? kOffers : "");
   const at = lines.findIndex((l) => docOf(l) !== "" && docOf(l) === active);
   const show = (i: number, preview: boolean) => {
     const l = lines[i];
@@ -99,6 +104,14 @@ export function MissionNavigator() {
                       onClick={() => show(v.index, true)} onDoubleClick={() => show(v.index, false)}>
                       <span className="ui-glyph" aria-hidden="true">{glyph(Glyph.Money)}</span>
                       <span className="nav-name">{t("What missions pay")}{isDirty(missionDoc(kRewards)) && " *"}</span>
+                    </div>
+                  );
+                if ("often" in l)
+                  return (
+                    <div key="often" role="option" aria-selected={v.index === at} data-mission="offers" style={style} className={cx("nav-row mission-pay-row", v.index === at && "nav-row-active", offers?.[0]?.modified && "nav-row-changed")}
+                      onClick={() => show(v.index, true)} onDoubleClick={() => show(v.index, false)}>
+                      <span className="ui-glyph" aria-hidden="true">{glyph(Glyph.Quest)}</span>
+                      <span className="nav-name">{t("How many missions are offered")}{isDirty(kOffers) && " *"}</span>
                     </div>
                   );
                 if ("group" in l)

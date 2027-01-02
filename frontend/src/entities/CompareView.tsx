@@ -150,7 +150,7 @@ function ColumnChooser({ kind, chosen, anchor, onChange, onClose }: { kind: Kind
   );
 }
 
-const widthOf = (f: Field) => `var(--compare-${isNumber(f) ? "number" : f.type === "bool" ? "bool" : "text"})`;
+const widthOf = (f: Field) => `var(--compare-${isNumber(f) ? "number" : f.type === "bool" ? "bool" : f.key === "macro" ? "wide" : "text"})`;
 
 export function CompareView({ kind: kindId }: { kind: string }) {
   const kinds = useKinds();

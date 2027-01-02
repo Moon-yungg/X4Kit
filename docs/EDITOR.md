@@ -2,7 +2,7 @@
 
 ## Status
 
-- Workbench: **working** (2026-12-21, background driver): areas (economy, ships, stations, NPC ships, factions, NPCs, missions, game starts, my mod, game files),
+- Workbench: **working** (2026-12-21, background driver): areas (`workbench.ts`: first what a modder changes, below a line the tools),
   navigator, tabs, entity forms, save into the mod, "My mod" with the changes in plain words ("Workbench" below).
 - Skeleton: **working** (2026-12-21, checked by hand on the installed game): the window opens, the game loads in the
   background, the file tree browses the virtual file system with the system's file icons and patch counts, an XML file
@@ -400,7 +400,7 @@ Licence: three.js is MIT; its notice is in the About page ("Licences" below).
 
 ## Ships of one's own
 
-"Import a ship" in the ships area (button above the list, Start page "Your own ship", command): file (`.glb`, `.gltf`,
+"Import a ship" in the ships area ("Import a model" above the list, Start page "Your own ship", command): file (`.glb`, `.gltf`,
 `.fbx`, `.obj`, or a model of X4: `.xmf`, a component's `.xml`), name, description, the template chosen by its picture (picker of all 257), front and top, as long as the
 template or as the file says, a slider; a 3D view with the model's own pictures beside the template (or over it,
 see-through), every point as a dot coloured by kind (`--ship-point-*` tokens), a click chooses one, a gizmo (three.js

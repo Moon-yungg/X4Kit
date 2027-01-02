@@ -9,26 +9,27 @@ export interface Area {
   id: string;
   label: string;  // catalog key
   glyph: number;
+  tool?: boolean;  // below the line
 }
-// task areas, not files; "files" is the expert's way to the XML and stands last
+// task areas, not files: first what a modder changes, then the tools; "files" is the expert's way to the XML and stands last
 export const areas: Area[] = [
-  { id: "economy", label: "Economy", glyph: Glyph.Money },
   { id: "ships", label: "Ships and equipment", glyph: Glyph.Ship },
   { id: "stations", label: "Stations", glyph: Glyph.Factory },
+  { id: "economy", label: "Economy", glyph: Glyph.Money },
   { id: "universe", label: "Universe", glyph: Glyph.Planet },
-  { id: "missions", label: "Missions", glyph: Glyph.Quest },
   { id: "factions", label: "Factions and diplomacy", glyph: Glyph.Flag },
   { id: "jobs", label: "Jobs", glyph: Glyph.Timer },
   { id: "characters", label: "NPCs", glyph: Glyph.People },
-  { id: "scripts", label: "Scripts", glyph: Glyph.Code },
-  { id: "gamestarts", label: "Game starts", glyph: Glyph.Play },
+  { id: "missions", label: "Missions", glyph: Glyph.Quest },
+  { id: "gamestarts", label: "Game starts and rules", glyph: Glyph.Play },
   { id: "interface", label: "Interface", glyph: Glyph.Window },
   { id: "looks", label: "Effects and sound", glyph: Glyph.Sparkle },
-  { id: "reports", label: "Reports", glyph: Glyph.Gauge },
-  { id: "basics", label: "Basic data", glyph: Glyph.List },
-  { id: "mod", label: "My mod", glyph: Glyph.Project },
-  { id: "files", label: "Game files", glyph: Glyph.Folder },
+  { id: "scripts", label: "Scripts", glyph: Glyph.Code, tool: true },
+  { id: "reports", label: "Reports", glyph: Glyph.Gauge, tool: true },
+  { id: "mod", label: "My mod", glyph: Glyph.Project, tool: true },
+  { id: "files", label: "Game files", glyph: Glyph.Folder, tool: true },
 ];
+const known = (id: string) => (areas.some((a) => a.id === id) ? id : areas[0].id);  // (one of an older version is gone)
 
 interface State {
   area: string;
@@ -39,7 +40,7 @@ interface State {
   open: string[];
 }
 let state: State = {
-  area: readView("area", "economy"),
+  area: known(readView("area", areas[0].id)),
   navigator: readView("navigator", true),
   panel: readView("panel", false),
   active: "",

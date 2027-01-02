@@ -11,7 +11,7 @@ vi.mock("../bridge", () => ({
 }));
 vi.mock("../game", async (load) => ({ ...(await load<object>()), gameState: () => ({ state: "ready", project: host.project }) }));
 
-import { discard, dirtyDocs, draftOf, draftsOf, endStep, entityDoc, isDirty, isSaving, justSaved, kMap, missionDoc, modDocs, operation, ownSteps, redo, registerSaver, replaceChanges, saveDrafts, scriptDoc, setField, setFields, setTableField, setUnfinished, undo, unfinishedDocs, whenOperated } from "./drafts";
+import { canRedo, canUndo, dirtyDocs, discard, draftOf, draftsOf, endStep, entityDoc, isDirty, isSaving, justSaved, kMap, missionDoc, modDocs, operation, ownSteps, pageHolds, redo, registerSaver, replaceChanges, saveDrafts, scriptDoc, setField, setFields, setTableField, setUnfinished, undo, unfinishedDocs, whenOperated } from "./drafts";
 import { kOps, withOperation } from "../missions/model";
 
 const v = (text: string, was?: string) => (was === undefined ? { text } : { text, was });
@@ -265,4 +265,29 @@ it("says of a changed list what it was made from", async () => {
   const [many, one] = host.asked as unknown as { params: { items: { base: unknown }[]; base: unknown } }[];
   expect(many.params.items.map((i) => i.base)).toEqual([{ mounts: rows("a") }, { mounts: rows("a") }]);
   expect(one.params.base).toEqual({ mounts: rows("a", "b") });
+});
+
+it("saves, undoes and leaves what a page edits along with its own", async () => {
+  const page = entityDoc("module", "pier"), finds = entityDoc("findplace", "pier_macro");
+  pageHolds(page, finds);
+  setField(page, "name", v("Pier"), v("Dock"));
+  setField(finds, "places", v("one"), v(""));
+  setField(page, "name", v("Long pier"), v("Dock"));
+  expect(draftsOf(page)).toEqual([page, finds]);
+  expect(draftsOf(finds)).toEqual([finds]);
+  endStep(page);
+  setField(finds, "other", v("two"), v(""));
+  undo(page);  // the last step made, whichever draft it is in
+  expect(Object.keys(draftOf(finds).changes)).toEqual(["places"]);
+  undo(page), undo(page);
+  expect(canUndo(page)).toBe(false);
+  expect(isDirty(page)).toBe(false);
+  redo(page), redo(page), redo(page);
+  expect(canRedo(page)).toBe(false);
+  expect(Object.keys(draftOf(finds).changes).sort()).toEqual(["other", "places"]);
+  await saveDrafts(draftsOf(page));
+  expect(isDirty(page)).toBe(false);
+  setField(finds, "places", v("three"), v("one"));
+  discard(page);
+  expect(isDirty(finds)).toBe(false);
 });

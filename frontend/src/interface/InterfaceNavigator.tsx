@@ -1,4 +1,4 @@
-// The interface area's side bar: colours, pictures and the mod's own menus
+// The interface area's side bar beside the lists: colours, pictures, the HUD and the mod's own panels and menus
 import { useState } from "react";
 import { isDirty, kUiColours, dirtyDocs, useDraftVersion } from "../entities/drafts";
 import { t } from "../i18n";
@@ -11,7 +11,26 @@ import { idFor, menuDoc, useMenus } from "./model";
 import { kHud, panelDoc, panelTitle, startPanel, usePanels, type Start } from "./panels";
 import "./interface.css";
 
-export function InterfaceNavigator() {
+// what has a page and no list
+export function ScreenPages() {
+  const { active } = useWorkbench();
+  useDraftVersion();
+  const page = (doc: string, label: string, icon: number) => (
+    <button type="button" data-page={doc} className="nav-kind" aria-current={active === doc ? "page" : undefined} onClick={() => openDocument(doc)}>
+      <span className="ui-glyph" aria-hidden="true">{glyph(icon)}</span>{label}{isDirty(doc) && " *"}
+    </button>
+  );
+  return (
+    <div className="nav-map">
+      {page(kUiColours, t("Colours"), Glyph.Color)}
+      {page("uipictures", t("Pictures"), Glyph.Image)}
+      {page(kHud, t("HUD in flight"), Glyph.Gauge)}
+    </div>
+  );
+}
+
+// the panels and menus the mod brings
+export function OwnScreens() {
   const { active } = useWorkbench();
   const { data, error } = useMenus();
   const panels = usePanels();
@@ -30,18 +49,8 @@ export function InterfaceNavigator() {
     setMaking("");
     setTitle("");
   };
-  const page = (doc: string, label: string, icon: number) => (
-    <button type="button" data-page={doc} className={cx("nav-kind", active === doc && "nav-kind-active")} onClick={() => openDocument(doc)}>
-      <span className="ui-glyph" aria-hidden="true">{glyph(icon)}</span>{label}{isDirty(doc) && " *"}
-    </button>
-  );
   return (
-    <div className="navigator">
-      <div className="nav-kinds">
-        {page(kUiColours, t("Colours"), Glyph.Color)}
-        {page("uipictures", t("Pictures"), Glyph.Image)}
-        {page(kHud, t("HUD in flight"), Glyph.Gauge)}
-      </div>
+    <div className="own-screens">
       <div className="nav-section menu-list-head"><span>{t("Panels of your mod")}</span>
         <button type="button" className="nav-mine" title={t("New panel")} aria-label={t("New panel")} data-new-panel onClick={() => setMaking("panel")}><span className="ui-glyph">{glyph(Glyph.Add)}</span></button>
       </div>

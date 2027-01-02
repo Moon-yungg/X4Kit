@@ -146,6 +146,7 @@ struct EntityKind {
     // "New" without a template: a copy of this plain one of the game less these children and attributes ("@tags"); empty: only copies
     std::string blank;
     std::vector<std::string> blank_without;
+    void (*blank_with)(pugi::xml_node row) = nullptr;  // ... and with what it begins
     int since = 0, until = 0;  // the game versions that have it: not offered in others
     // children of an element in the schema's order, by element name: where X4Kit puts one that is missing
     std::map<std::string, std::vector<std::string>> order;
@@ -160,6 +161,7 @@ struct EntityKind {
     // a fresh duplicate that still has the original's id: puts right what a copy cannot share, or throws when this one is not to be copied
     void (*copied)(pugi::xml_node copy) = nullptr;
     std::string macro_ref;             // XPath of the linked macro's name ("component/@ref"): part 1
+    std::string shows_macro;           // instead: of a macro that is another entity's, only shown in 3D; never copied, changed or told as this one's
     // a name made of other entities ("Argon Prime - Hatikvah's Choice"): `name(kind, id)` gives a name of one
     std::function<std::string(const pugi::xml_node& row, const std::function<std::string(const char* kind, std::string_view id)>& name)> name_text;
     // a row without a name of its own (modules.xml): the macro whose identification names it

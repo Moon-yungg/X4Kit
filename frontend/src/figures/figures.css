@@ -2,6 +2,11 @@
 .outcome-border { position: absolute; top: -3px; bottom: -3px; width: 15px; margin-left: -8px; cursor: ew-resize; touch-action: none; outline: none; }
 .outcome-border::after { content: ""; position: absolute; left: 5px; top: 0; bottom: 0; width: 5px; border-radius: 3px; background: var(--text-dim); }
 .outcome-border:is(:hover, :active, :focus-visible)::after { background: var(--accent); }
+.flight-with label[data-changes] { max-width: none; }
+[data-changes] .ui-input { width: 84px; }
+[data-changes] .form-note { margin: 0; white-space: nowrap; }
+.flight-row[data-hold] { min-height: 52px; box-sizing: border-box; }  /* (room for "In the game", so that nothing moves when a drag begins) */
+.outcome-settles > * { transition: flex-basis 0.25s ease, left 0.25s ease; }  /* (a new scale is seen to come) */
 .flight { container-type: inline-size; display: flex; flex-direction: column; }
 .flight-with { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-12); margin: var(--space-8) 0 var(--space-12); }
 .flight-with label { display: flex; flex-direction: column; gap: 2px; min-width: 0; max-width: 260px; }

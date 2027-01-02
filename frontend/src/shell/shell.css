@@ -32,6 +32,8 @@ h1 { margin: 0; font-size: var(--font-20); }
 .activity-more-up { top: 0; box-shadow: 0 6px 10px 2px var(--bg); }
 .activity-more-down { bottom: 0; box-shadow: 0 -6px 10px 2px var(--bg); }
 .activity-item { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-4); flex: 0 1 58px; min-height: 46px; padding: var(--space-2); border: 0; border-radius: var(--radius-card); background: none; color: var(--text-dim); font-size: var(--font-11); line-height: 1.15; text-align: center; cursor: pointer; }
+.activity-first-tool { margin-top: 9px; }
+.activity-first-tool::after { content: ''; position: absolute; left: 12px; right: 12px; top: -5px; height: 1px; background: var(--border); }
 .activity-item > span:not(.ui-glyph, .activity-badge) { max-width: 100%; overflow-wrap: anywhere; hyphens: auto; }  /* (Italian "equipaggiamento" is wider than the bar) */
 .activity-item .ui-glyph { font-size: 22px; }
 @media (max-height: 760px) {  /* a small window: all areas stay in sight */

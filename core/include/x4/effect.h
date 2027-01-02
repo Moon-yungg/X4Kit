@@ -5,6 +5,8 @@
 #include <string_view>
 #include <vector>
 
+#include <pugixml.hpp>
+
 #include "x4/gamefs.h"
 
 namespace x4 {
@@ -17,5 +19,6 @@ struct EffectLayer {
 };
 // with those of the effects it names, in the order of the file; empty: no such effect, or it names no model
 std::vector<EffectLayer> effect_layers(const GameFs& fs, std::string_view effect);
+std::vector<EffectLayer> effect_layers(const pugi::xml_node& effects, std::string_view effect);  // the root of libraries/effects.xml, as it may be edited
 
 }  // namespace x4

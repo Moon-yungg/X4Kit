@@ -12,7 +12,6 @@ import { gameState, loadGame, useGame, useGeneration } from "./game";
 import { t, useLanguage } from "./i18n";
 import { ReportNavigator } from "./reports/ReportNavigator";
 import { useStartChecks } from "./reports/startChecks";
-import { InterfaceNavigator } from "./interface/InterfaceNavigator";
 import { MissionNavigator } from "./missions/MissionNavigator";
 import { ScriptNavigator } from "./scripts/ScriptNavigator";
 import { Glyph, glyph } from "./icons";
@@ -107,10 +106,10 @@ function ActivityBar() {
       <div className="activity-areas">
       {more.up && <button type="button" className="activity-more activity-more-up" aria-hidden="true" tabIndex={-1} title={t("More areas")} onClick={() => page(-1)}><span className="ui-glyph">{glyph(Glyph.ChevronUp)}</span></button>}
       <div className="activity-list" ref={list} onScroll={look}>
-      {areas.map((a) => {
+      {areas.map((a, i) => {
         const on = navigator && area === a.id;
         return (
-          <button key={a.id} type="button" data-area={a.id} className={cx("activity-item", on && "activity-active")} aria-pressed={on} onClick={() => selectArea(a.id)}>
+          <button key={a.id} type="button" data-area={a.id} className={cx("activity-item", on && "activity-active", a.tool && !areas[i - 1]?.tool && "activity-first-tool")} aria-pressed={on} onClick={() => selectArea(a.id)}>
             <span className="ui-glyph" aria-hidden="true">{glyph(a.glyph)}</span>
             <span>{t(a.label)}</span>
             {a.id === "mod" && unsaved > 0 && <span className="activity-badge" title={t("Not saved: %1", unsaved)}>{unsaved > 99 ? "99+" : unsaved}</span>}
@@ -200,7 +199,6 @@ function Navigator() {
   if (area === "mod") return <ModNavigator />;
   if (game.state === "loading") return <div className="nav-loading"><Spinner />{t("Reading the game")}</div>;
   if (area === "missions") return <MissionNavigator />;
-  if (area === "interface") return <InterfaceNavigator />;
   if (area === "reports") return <ReportNavigator />;
   if (area === "scripts") return <ScriptNavigator />;
   if (area === "characters") return <PeopleNavigator />;

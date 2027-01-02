@@ -10,7 +10,7 @@ import { plainText } from "../ui/GameText";
 import { gameLanguage, t } from "../i18n";
 import { Glyph, glyph } from "../icons";
 import { Button, Checkbox, cx, formatDecimal, IconButton, NumberField, Select, Skeleton } from "../ui";
-import { alignedWith, broughtBack, canGo, goneRows, groupsFor, without, isOwnPlace, kOwnPlace, grouped, likePlaces, membersOf, mountKind, mountSize, needsGroup, offersFor, oversized, partnerOf, placed, placedTogether, placesAt, sizesFor, takes, taking, type Gear, type MountKind, type Offer, type Point } from "./mountRows";
+import { fittedAsOne, alignedWith, broughtBack, canGo, goneRows, groupsFor, without, isOwnPlace, kOwnPlace, grouped, likePlaces, membersOf, mountKind, mountSize, needsGroup, offersFor, oversized, partnerOf, placed, placedTogether, placesAt, sizesFor, takes, taking, type Gear, type MountKind, type Offer, type Point } from "./mountRows";
 import { FoldHead, useFold } from "./Fold";
 import { Motions, useMotions } from "./Motions";
 import { addedAt, Pads, usePads, type Docks } from "./Pads";
@@ -69,14 +69,16 @@ function PlaceFields({ row, rows, labels, gear, onTake, onGroup }: { row: Row; r
   const alone = !members(group).length;
   // what it takes, told by what fits: the words themselves say nothing to anybody
   const key = (o: Offer) => o.gear.map((g) => g.macro).join(), kind = mountKind(row);
-  const offers = useMemo(() => (kind ? offersFor(kind, mountSize(row), gear) : { all: null, each: [] }), [kind, row.tags?.text, gear]);
+  const offers = useMemo(() => (kind ? offersFor(kind, mountSize(row), gear) : { all: null, guns: null, each: [] }), [kind, row.tags?.text, gear]);
   const now: Offer = { tags: row.tags?.text ?? "", gear: takes(row.tags?.text ?? "", gear) };
-  const choices = [...offers.each, ...(offers.all && !offers.each.some((o) => key(o) === key(offers.all!)) ? [offers.all] : [])];
+  const more = offers.guns && !offers.each.some((o) => key(o) === key(offers.guns!)) ? [offers.guns] : [], asOne = fittedAsOne(rows);
+  const choices = [...offers.each, ...more, ...(offers.all && !offers.each.some((o) => key(o) === key(offers.all!)) ? [offers.all] : [])];
   if (!choices.some((o) => key(o) === key(now))) choices.unshift(now);
   const told = (o: Offer) => {
     const names = [...new Set(o.gear.map((g) => g.name || g.macro))];
     if (!names.length) return t("nothing on sale");
     if (offers.all && key(o) === key(offers.all)) return t("everything of this size (%1)", names.length);
+    if (offers.guns && key(o) === key(offers.guns)) return t("all guns, no launchers (%1)", names.length);
     return names.length > 2 ? t("%1 and %2 more", names.slice(0, 2).join(", "), names.length - 2) : names.join(", ");
   };
   return (
@@ -85,9 +87,12 @@ function PlaceFields({ row, rows, labels, gear, onTake, onGroup }: { row: Row; r
         <label className="mount-group" title={t("Which equipment the ship menu offers for this place.")}>
           <span className="form-note">{t("What fits here")}</span>
           <Select className="model-select" data-takes value={key(now)} aria-label={t("What fits here")} onChange={(e) => onTake(choices.find((o) => key(o) === e.target.value)!.tags)}>
-            {choices.map((o) => ({ o, name: told(o) })).sort((a, b) => Number(b.o === offers.all) - Number(a.o === offers.all) || a.name.localeCompare(b.name)).map(({ o, name }) => <option key={key(o)} value={key(o)}>{name}</option>)}
+            {choices.map((o) => ({ o, name: told(o) })).sort((a, b) => Number(b.o === offers.all) - Number(a.o === offers.all) || Number(b.o === offers.guns) - Number(a.o === offers.guns) || a.name.localeCompare(b.name)).map(({ o, name }) => <option key={key(o)} value={key(o)}>{name}</option>)}
           </Select>
         </label>
+      )}
+      {asOne.length > 1 && asOne.includes(row) && (
+        <p className="form-note mount-as-one" data-as-one>{t("In the game these %1 places get the same weapon, because all of them take missile launchers. For different weapons choose guns only at the others.", asOne.length)}</p>
       )}
       {needsGroup(row, rows) && (
         <label className="mount-group" title={t("On large ships the game takes the places of a group together: turrets of a group get the same equipment, and a medium shield belongs to the turrets or engines in its group.")}>

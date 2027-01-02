@@ -64,6 +64,7 @@ const std::vector<McpMethod>& mcp_methods() {
         {"entity.importPlan", "{kind: stationplan, file, plan, newId, name, lang}", "a new station plan (stationplan) from one of station.saved; modules and equipment the game does not know are left out", true},
         {"entity.duplicate", "{kind, id, newId, name, without?, lang}", "a new entity made from one there is", true},
         {"entity.motions", "{kind: ship, id, motions}", "how a ship's parts would go with these rows of its field motions, for a 3D view"},
+        {"entity.effect", "{kind: effect, id, changes?}", "the models an effect shows, with changes that are not saved yet, for model.mesh"},
         {"entity.remove", "{kind, id}", "takes an entity out of the game or the mod", true},
         {"entity.revert", "{kind, id, field?}", "back to the game's own values", true},
 
@@ -189,7 +190,7 @@ const std::vector<McpMethod>& mcp_methods() {
         {"model.flights", "{macros[]}", "what ships fly by, side by side: physics, steering, places for engines and for shields of the hull, type (fighter, freighter ...)"},
         {"model.guns", "{macros[]}", "guns and shield generators side by side: their numbers, and those of a gun's projectile"},
         {"model.owners", "", "which mod a model belongs to"},
-        {"model.mesh", "{name | path | plan | effect: of libraries/effects.xml, lod?, places?, folded?: turrets at rest}", "a mesh as base64 arrays (large)"},
+        {"model.mesh", "{name | path | plan | effect: of libraries/effects.xml, layers?: of entity.effect, lod?, places?, folded?: turrets at rest}", "a mesh as base64 arrays (large)"},
         {"model.textures", "{files[], size}", "textures as pictures (large)"},
         {"icon.get", "{name, size?}", "a picture of the game as PNG"},
         {"model.patterns", "", "the pictures a paint can lay over a hull: value for its pattern field, file"},

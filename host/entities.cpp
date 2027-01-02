@@ -8,6 +8,7 @@
 #include "models.h"
 #include "x4/in_save.h"
 #include "x4/base64.h"
+#include "x4/effect.h"
 #include "x4/entity.h"
 #include "x4/voice.h"
 #include "x4/faction.h"
@@ -434,6 +435,17 @@ json handle_entity(const x4::EntityStore& store, const WriteFiles& write, const 
             if (!p.moves.empty()) parts[p.name] = moves_json(p.moves);
         for (auto& [slot, moves] : m.slot_moves) slots[slot] = moves_json(moves);
         return {{"parts", std::move(parts)}, {"slots", std::move(slots)}};
+    }
+    if (method == "entity.effect") {
+        // what an effect shows with these changes, before anything is saved
+        const auto changes = changes_from(params);
+        auto files = changes.empty() ? x4::EditedFiles{} : store.edit(kind, id, changes, lang);
+        const auto edited = files.find(kind.file);
+        const auto doc = edited != files.end() && edited->second ? nullptr : store.document(kind.file);
+        json out = json::array();
+        for (auto& l : x4::effect_layers((doc ? *doc : *edited->second).document_element(), id))
+            out.push_back({{"macro", l.macro}, {"delay", l.delay}, {"duration", l.duration}, {"fadeout", l.fadeout}, {"scale", l.scale}, {"chance", l.chance}});
+        return out;
     }
     if (method == "entity.save" || method == "entity.preview") {
         const auto changes = changes_from(params);

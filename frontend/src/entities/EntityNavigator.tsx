@@ -9,6 +9,7 @@ import { notLoaded, showExtension, whyNotLoaded } from "../shell/notLoaded";
 import { useGame } from "../game";
 import { openDocument, pinDocument, useWorkbench } from "../shell/workbench";
 import { Button, cx, EmptyState, ErrorState, GameText, IconButton, SearchField, Skeleton, useRowHeight } from "../ui";
+import { ContextMenu } from "../ui/ContextMenu";
 import { groupHeading } from "../ui/groupHeading";
 import "../ships/ships.css";
 import { MyShips } from "../ships/MyShips";
@@ -27,40 +28,59 @@ import { EntityPicker } from "./EntityPicker";
 import { makeOnMap } from "../map/mapFocus";
 import { EntityIcon } from "./EntityIcon";
 import { modName, modOf, inSteps, kindGlyph, useEntities, useKinds, useRemoved, type Kind, type Summary } from "./model";
+import { entriesOf, type MenuEntry } from "./menu";
+import { OwnScreens, ScreenPages } from "../interface/InterfaceNavigator";
 import { useGalaxyMembers } from "../map/galaxyChoice";
 import { folded } from "../folded";
 
-type Line = { group: string; count: number; open: boolean } | { row: Summary; kind: string; gone?: boolean; below?: boolean; count?: number; open?: boolean };
+type Line = { group: string; title?: string; of?: string; deep?: boolean; count: number; open: boolean } | { row: Summary; kind: string; gone?: boolean; below?: boolean; count?: number; open?: boolean };
 const kLandingPads = "landingpad";
+const kOwnScreens = "ownscreens";
 const kSkies = "sky";
 const kGateModels = "gatemodel";
+const kOfKind = "\0kind:";  // the heading of one of several lists
 const kBelow = "\0below:";  // what is folded: the entries of the one of this id
 const kGone = "\0removed";  // the group of what the mod took out, always the last
 
 export function EntityNavigator({ area }: { area: string }) {
-  const every = useKinds().filter((k) => k.area === area), kinds = every.filter((k) => !k.under);
+  const known = useKinds(), every = known.filter((k) => k.area === area), entries = useMemo(() => entriesOf(area, known), [area, known]);
   const [chosen, setChosen] = useViewState<Record<string, string>>("navigatorKind", {});
   const landing = area === "ships" && chosen[area] === kLandingPads;  // (no entity kind: a pad is made of files, not of fields)
   const skies = area === "universe" && chosen[area] === kSkies;  // (likewise)
   const gates = area === "universe" && chosen[area] === kGateModels;
-  const apart = landing || skies || gates;
-  const kind = kinds.find((k) => k.id === chosen[area]) ?? kinds[0];
-  const { rows: all, error } = useEntities(kind?.id);
+  const screens = area === "interface" && (chosen[area] ?? kOwnScreens) === kOwnScreens;  // (panels and menus of the mod)
+  const apart = landing || skies || gates || screens;
+  const picked = entries.find((e) => e.id === chosen[area]) ?? entries[0];
+  const several = (picked?.kinds.length ?? 0) > 1;
+  const kind = picked?.glyph;  // (of several lists: the one the entry is named after)
+  const { rows: all, error: listError } = useEntities(several ? undefined : kind?.id);
+  const slots = [0, 1, 2].map((i) => (several ? picked.kinds[i] : undefined));  // (kSlots: hooks cannot be counted out)
+  const lists = [useEntities(slots[0]?.id), useEntities(slots[1]?.id), useEntities(slots[2]?.id)];
+  const gone = [useRemoved(slots[0]?.id), useRemoved(slots[1]?.id), useRemoved(slots[2]?.id)];
+  const error = listError || (several ? lists.map((l) => l.error).find(Boolean) ?? "" : "");
   // what belongs to one of them each stands below it (the answers of a diplomatic event)
   const part = every.find((k) => k.under === kind?.id);
   const { rows: allParts, error: partsError } = useEntities(part?.id);
-  const label = (k: Kind) => (k.id === "cluster" ? t("Clusters and sectors") : t(k.plural));
+  // (a list with another one below its entries is called after both)
+  const label = (e: MenuEntry) => (e.id === "cluster" ? t("Clusters and sectors") : e.id === "roomgroup" ? t("Rooms") : e.id === "propgroup" ? t("Furnishings") : t(e.label));
   // clusters and sectors: those of the galaxy chosen on the map (a mod may bring a galaxy of its own)
   const members = useGalaxyMembers(kind?.id === "cluster");
+  const modules = useEntities(kind?.id === "targetpoint" ? "module" : undefined).rows;
+  const [list0, list1, list2] = lists.map((l) => l.rows);
   const rows = useMemo(() => {
+    if (several) {
+      const parts = [list0, list1, list2].slice(0, picked.kinds.length);
+      return parts.every((p) => p) ? parts.flatMap((p) => p!) : null;
+    }
+    if (kind?.id === "targetpoint") return modules && (all?.filter((r) => !modules.some((m) => m.macro?.toLowerCase() === r.macro?.toLowerCase())) ?? null);  // (the others: on their module's page)
     if (!all || kind?.id !== "cluster" || !members?.clusters.size) return all;
     return all.filter((r) => members.clusters.has(r.id.toLowerCase()));
-  }, [all, members, kind?.id]);
+  }, [all, members, modules, kind?.id, several, picked, list0, list1, list2]);
   const parts = useMemo(() => {
     if (!allParts || part?.id !== "sector" || !members?.sectors.size) return allParts;
     return allParts.filter((r) => members.sectors.has(r.id.toLowerCase())).map((r) => ({ ...r, group: members.of[r.id.toLowerCase()] }));
   }, [allParts, members, part?.id]);
-  const removed = useRemoved(kind?.id), removedParts = useRemoved(part?.id);
+  const removed = useRemoved(several ? undefined : kind?.id), removedParts = useRemoved(part?.id);
   const [query, setQuery] = useState("");
   const [onlyMine, setOnlyMine] = useState(false);
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());  // groups; of those with entries below: folded the other way than usual
@@ -70,10 +90,17 @@ export function EntityNavigator({ area }: { area: string }) {
   const box = useRef<HTMLDivElement>(null);
 
   const twice = useMemo(() => {
-    const seen = new Set<string>(), again = new Set<string>();
-    for (const r of rows ?? []) (seen.has(r.name) ? again : seen).add(r.name);
+    const again = new Set<Summary>();
+    for (const list of several ? [list0, list1, list2] : [rows]) {  // (the same name in another list is no doubt: its heading tells)
+      const first = new Map<string, Summary>();
+      for (const r of list ?? []) {
+        const other = first.get(r.name);
+        if (other) again.add(other).add(r);
+        else first.set(r.name, r);
+      }
+    }
     return again;
-  }, [rows]);
+  }, [rows, several, list0, list1, list2]);
   const lines = useMemo(() => {
     const words = folded(query).split(/\s+/).filter(Boolean);
     const mine = (r: Summary) => !onlyMine || r.modified || r.added;
@@ -93,28 +120,42 @@ export function EntityNavigator({ area }: { area: string }) {
       const open = words.length > 0 || isOpen(closed, row.id, own.length);
       return [{ row, kind: kind.id, count: own.length, open }, ...(open ? own.map((p): Line => ({ row: p, kind: part.id, below: true })) : [])];
     };
-    if (!kind || !inSteps(kind.id)) hits.sort((a, b) => a.name.localeCompare(b.name));
-    const groups = new Map<string, Summary[]>();
-    for (const r of hits) {
-      const g = r.groupName ? t(r.groupName) : "";
-      groups.set(g, [...(groups.get(g) ?? []), r]);
-    }
     const lostOf = (from: Summary[], there: Summary[] | null, of: string) => {
       const ids = new Set(there?.map((r) => r.id));  // (the two lists come one after the other)
       return from.filter((r) => !ids.has(r.id) && words.every((w) => folded(`${r.name} ${r.id}`).includes(w))).sort((a, b) => a.name.localeCompare(b.name)).map((row): Line => ({ row, kind: of, gone: true }));
     };
-    const lost = [...lostOf(removed, rows, kind?.id ?? ""), ...(part ? lostOf(removedParts, parts, part.id) : [])];
-    const lostOpen = words.length > 0 || !closed.has(kGone);
-    const last: Line[] = lost.length ? [{ group: kGone, count: lost.length, open: lostOpen }, ...(lostOpen ? lost : [])] : [];
-    if (groups.size <= 1) return [...hits.flatMap(entry), ...alone.map((row): Line => ({ row, kind: part!.id })), ...last];
-    // sizes keep the game's order; names sort; what has no group stands last
-    const order = [...groups.keys()].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : sizeRank(a) - sizeRank(b) || a.localeCompare(b)));
-    return [...order.flatMap((g): Line[] => {
-      const list = groups.get(g)!;
+    const onlyLost = (lost: Line[]): Line[] => {
+      const open = words.length > 0 || !closed.has(kGone);
+      return lost.length ? [{ group: kGone, count: lost.length, open }, ...(open ? lost : [])] : [];
+    };
+    if (several) {
+      const all = [list0, list1, list2], long = picked.kinds.filter((_, i) => (all[i]?.length ?? 0) > 1);
+      const ofOne = (k: Kind, i: number): Line[] => {
+        const found = (all[i] ?? []).filter((r) => mine(r) && has(r, t(k.plural)));
+        if (!inSteps(k.id)) found.sort((a, b) => a.name.localeCompare(b.name));
+        if (!found.length) return [];
+        const entry = (row: Summary): Line => ({ row, kind: k.id });
+        if (!long.includes(k)) return found.map(entry);
+        const groups = inGroups(found), heading = long.length > 1 || groups.length < 2;
+        const open = !heading || words.length > 0 || closed.has(kOfKind + k.id) === picked.folded.includes(k.id);
+        const inside = groups.length < 2 ? found.map(entry) : groups.flatMap(([g, list]): Line[] => {
+          const key = k.id + ":" + g, open = words.length > 0 || !closed.has(key);
+          return [{ group: key, title: g || t("Other"), deep: heading, count: list.length, open }, ...(open ? list.map(entry) : [])];
+        });
+        return [...(heading ? [{ group: kOfKind + k.id, title: t(k.plural), of: k.id, count: found.length, open }] : []), ...(open ? inside : [])];
+      };
+      const lost = onlyLost(picked.kinds.flatMap((k, i) => lostOf(gone[i], all[i], k.id)));
+      return [...picked.kinds.flatMap(ofOne), ...lost];
+    }
+    if (!kind || !inSteps(kind.id)) hits.sort((a, b) => a.name.localeCompare(b.name));
+    const groups = inGroups(hits);
+    const last = onlyLost([...lostOf(removed, rows, kind?.id ?? ""), ...(part ? lostOf(removedParts, parts, part.id) : [])]);
+    if (groups.length <= 1) return [...hits.flatMap(entry), ...alone.map((row): Line => ({ row, kind: part!.id })), ...last];
+    return [...groups.flatMap(([g, list]): Line[] => {
       const open = words.length > 0 || !closed.has(g);
       return [{ group: g, count: list.length, open }, ...(open ? list.flatMap(entry) : [])];
     }), ...last];
-  }, [rows, removed, parts, removedParts, part, query, onlyMine, closed, kind]);
+  }, [rows, removed, parts, removedParts, part, query, onlyMine, closed, kind, several, picked, list0, list1, list2, ...gone]);
 
   // what is opened from elsewhere (the map, a link) shows where it stands
   useEffect(() => {
@@ -129,11 +170,13 @@ export function EntityNavigator({ area }: { area: string }) {
   const { installed } = useGame();
   const here = parseEntityDoc(active);  // (a new sector is offered beside what is open)
   const clusterHere = here?.kind === "cluster" ? here.id : here?.kind === "sector" ? rows?.find((r) => r.id.toLowerCase() === members?.of[here.id.toLowerCase()])?.id : undefined;
+  const [importAt, setImportAt] = useState<{ x: number; y: number } | null>(null);
   const [making, setMaking] = useState(false), [importing, setImporting] = useState(false);
   const away = useMemo(() => (rows ? notLoaded(installed, query, !lines.length).slice(0, 3) : []), [installed, query, rows, lines]);
 
   const virtual = useVirtualizer({ count: lines.length, getScrollElement: () => box.current, estimateSize: () => height, overscan: 12 });
   const at = lines.findIndex((l) => "row" in l && entityDoc(l.kind, l.row.id) === active);
+  const headings = lines.some((l) => "of" in l && l.of);  // (then each has the button of its table)
   const fold = (key: string) => setClosed(toggled(closed, key));
   const show = (i: number, preview: boolean) => {
     const l = lines[i];
@@ -144,13 +187,19 @@ export function EntityNavigator({ area }: { area: string }) {
       if (!preview) pinDocument(doc);
     } else fold(l.group);
   };
-  if (!kind) return <Skeleton />;
+  if (!kind || !picked) return <Skeleton />;
   return (
     <div className="navigator">
       {area === "ships" && (  // (own models as ships: ships/ShipImport.tsx)
-        <div className="ship-new"><Button icon={Glyph.Import} variant="primary" onClick={() => openDocument("newship:new")}>{t("Import a ship")}</Button>
-          <Button icon={Glyph.Import} onClick={() => openDocument("newweapon:new")}>{t("Import a weapon")}</Button>
-          <Button icon={Glyph.Import} onClick={() => openDocument("newcockpit:new")}>{t("Import a cockpit, bridge or room")}</Button>
+        <div className="ship-new"><Button icon={Glyph.Import} variant="primary" data-import-model aria-haspopup="menu" onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          setImportAt({ x: r.left, y: r.bottom + 2 });
+        }}>{t("Import a model")}</Button>
+          {importAt && <ContextMenu at={importAt} label={t("Import a model")} onClose={() => setImportAt(null)} items={[
+            { id: "ship", label: t("Import a ship"), run: () => openDocument("newship:new") },
+            { id: "weapon", label: t("Import a weapon"), run: () => openDocument("newweapon:new") },
+            { id: "cockpit", label: t("Import a cockpit, bridge or room"), run: () => openDocument("newcockpit:new") },
+          ]} />}
           <Button icon={Glyph.Eye} onClick={() => openDocument("interiors")}>{t("Look at cockpits and rooms")}</Button></div>
       )}
       {area === "stations" && (
@@ -160,6 +209,7 @@ export function EntityNavigator({ area }: { area: string }) {
       {area === "ships" && <MyShips kind="weapon" />}
       {area === "ships" && <MyShips kind="cockpit" />}
       {area === "stations" && <MyShips kind="module" />}
+      {area === "interface" && <ScreenPages />}
       {area === "universe" && (  // (a page, not a list: what is below stays)
         <div className="nav-map"><button type="button" className="nav-kind" data-open-map aria-current={active === kMap ? "page" : undefined} onClick={() => openDocument(kMap)}>
           <span className="ui-glyph" aria-hidden="true">{glyph(Glyph.Map)}</span>
@@ -167,15 +217,21 @@ export function EntityNavigator({ area }: { area: string }) {
         </button></div>
       )}
       <div className="nav-kinds" role="tablist" aria-orientation="vertical">
-        {kinds.map((k) => (<Fragment key={k.id}>
-          <button type="button" role="tab" aria-selected={k === kind && !apart} className={cx("nav-kind", k === kind && !apart && "nav-kind-active")}
+        {area === "interface" && (
+          <button type="button" role="tab" aria-selected={screens} data-kind={kOwnScreens} className={cx("nav-kind", screens && "nav-kind-active")} onClick={() => setChosen({ ...chosen, [area]: kOwnScreens })}>
+            <span className="ui-glyph" aria-hidden="true">{glyph(Glyph.Window)}</span>
+            {t("Panels and menus of your mod")}
+          </button>
+        )}
+        {entries.map((k) => (<Fragment key={k.id}>
+          <button type="button" role="tab" aria-selected={k === picked && !apart} data-kind={k.id} className={cx("nav-kind", k === picked && !apart && "nav-kind-active")}
             onClick={() => {
               setChosen({ ...chosen, [area]: k.id });
               setQuery("");
             }}>
-            <span className="ui-glyph" aria-hidden="true">{glyph(kindGlyph(k))}</span>
+            <span className="ui-glyph" aria-hidden="true">{glyph(kindGlyph(k.glyph))}</span>
             {label(k)}
-            {k === kind && !apart && rows && <span className="nav-count">{(rows.length + (kind.id === "cluster" ? parts?.length ?? 0 : 0)).toLocaleString(document.documentElement.lang || undefined)}</span>}
+            {k === picked && !apart && rows && <span className="nav-count">{(rows.length + (kind.id === "cluster" ? parts?.length ?? 0 : 0)).toLocaleString(document.documentElement.lang || undefined)}</span>}
           </button>
           {k.id === "cluster" && (
             <button type="button" role="tab" aria-selected={skies} data-kind={kSkies} className={cx("nav-kind", skies && "nav-kind-active")} onClick={() => setChosen({ ...chosen, [area]: kSkies })}>
@@ -197,7 +253,7 @@ export function EntityNavigator({ area }: { area: string }) {
           </button>
         )}
       </div>
-      {landing ? <PadList /> : skies ? <SkyList /> : gates ? <GateModelList /> : <>
+      {landing ? <PadList /> : skies ? <SkyList /> : gates ? <GateModelList /> : screens ? <OwnScreens /> : <>
       {kind.id === "research" && <div className="ship-new"><Button icon={Glyph.Routes} onClick={() => openDocument(kResearchTree)}>{t("Research tree")}</Button></div>}
       {kind.canCreate && <div className="ship-new"><Button icon={Glyph.Add} variant="primary" data-new-entity onClick={() => setMaking(true)}>{newLabel(kind.id)}</Button></div>}
       {kind.id === "cluster" && <div className="ship-new">
@@ -207,16 +263,16 @@ export function EntityNavigator({ area }: { area: string }) {
       {importing && <ImportPlan onClose={() => setImporting(false)} />}
       {kind.id === "faction" && <div className="ship-new"><Button icon={Glyph.Add} variant="primary" data-new-faction onClick={() => setMaking(true)}>{t("New faction")}</Button></div>}
       {kind.id === "job" && <div className="ship-new"><Button icon={Glyph.Add} variant="primary" data-new-job onClick={() => setMaking(true)}>{t("New job")}</Button></div>}
-      {kind.id === "terraformingworld" && <div className="ship-new"><Button icon={Glyph.Add} variant="primary" data-new-world onClick={() => setMaking(true)}>{t("New world")}</Button></div>}
+      {kind.id === "terraforming" && <div className="ship-new"><Button icon={Glyph.Add} variant="primary" data-new-world onClick={() => setMaking(true)}>{t("New world")}</Button></div>}
       {kind.id === "diplomacyevent" && <div className="ship-new"><Button icon={Glyph.Add} variant="primary" data-new-event onClick={() => setMaking(true)}>{t("New event")}</Button></div>}
       {making && (kind.id === "diplomacyevent" ? <NewEventDialog onClose={() => setMaking(false)} /> : kind.id === "cluster" ? <EntityPicker kind="cluster" title={t("Cluster")} current={clusterHere} filter={(r) => !members?.clusters.size || members.clusters.has(r.id.toLowerCase())}
-        onCancel={() => setMaking(false)} onPick={(id) => (setMaking(false), makeOnMap("sector", id))} /> : kind.id === "terraformingworld" ? <NewWorldDialog onClose={() => setMaking(false)} /> : kind.id === "job" ? <NewJobDialog onClose={() => setMaking(false)} /> : kind.id === "faction" ? <NewFactionDialog onClose={() => setMaking(false)} /> : <NewEntityDialog kind={kind.id} onClose={() => setMaking(false)} />)}
+        onCancel={() => setMaking(false)} onPick={(id) => (setMaking(false), makeOnMap("sector", id))} /> : kind.id === "terraforming" ? <NewWorldDialog onClose={() => setMaking(false)} /> : kind.id === "job" ? <NewJobDialog onClose={() => setMaking(false)} /> : kind.id === "faction" ? <NewFactionDialog onClose={() => setMaking(false)} /> : <NewEntityDialog kind={kind.id} onClose={() => setMaking(false)} />)}
       <div className="nav-search">
-        <SearchField value={query} onChange={setQuery} placeholder={t("Search %1", label(kind))} list={box} />
+        <SearchField value={query} onChange={setQuery} placeholder={t("Search %1", label(picked))} list={box} />
         <button type="button" className={cx("nav-mine", onlyMine && "nav-mine-on")} aria-pressed={onlyMine} title={t("Only what your mod changes")} onClick={() => setOnlyMine(!onlyMine)}>
           <span className="ui-glyph">{glyph(Glyph.Edit)}</span>
         </button>
-        {columnsOf(kind).length > 0 && (
+        {!headings && columnsOf(kind).length > 0 && (
           <button type="button" className="nav-mine" data-command="compare" title={t("Compare in a table")} aria-label={t("Compare in a table")} onClick={() => openDocument(tableDoc(kind.id))}>
             <span className="ui-glyph">{glyph(Glyph.Table)}</span>
           </button>
@@ -237,7 +293,7 @@ export function EntityNavigator({ area }: { area: string }) {
         : !rows || (part && !parts) ? <Skeleton />
         : lines.length === 0 ? <EmptyState title={onlyMine ? t("Your mod changes nothing here yet") : t("Nothing found")} />
         : (
-          <div ref={box} className="nav-list" role={part ? "tree" : "listbox"} aria-label={label(kind)} tabIndex={0}
+          <div ref={box} className="nav-list" role={part ? "tree" : "listbox"} aria-label={label(picked)} tabIndex={0}
             onKeyDown={(e) => {
               const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
               if (e.key === "Enter" && at >= 0) show(at, false);
@@ -264,10 +320,14 @@ export function EntityNavigator({ area }: { area: string }) {
                 const style = { transform: `translateY(${v.start}px)`, height: v.size };
                 if (!("row" in l))
                   return (
-                    <div key={"g:" + l.group} className="nav-group" style={style} {...groupHeading(l.open, () => show(v.index, true))}>
+                    <div key={"g:" + l.group} className={cx("nav-group", l.deep && "nav-group-deep")} data-heading={l.of} style={style} {...groupHeading(l.open, () => show(v.index, true))}>
                       <span className="ui-glyph" aria-hidden="true">{glyph(l.open ? Glyph.ChevronDown : Glyph.ChevronRight)}</span>
-                      {l.group === kGone ? t("Removed by your mod") : l.group || t("Other")}
+                      {l.title ?? (l.group === kGone ? t("Removed by your mod") : l.group || t("Other"))}
                       <span className="nav-count">{l.count}</span>
+                      {l.of && columnsOf(picked.kinds.find((k) => k.id === l.of)!).length > 0 && (
+                        <button type="button" className="nav-mine" data-command="compare" title={t("Compare in a table")} aria-label={t("Compare: %1", l.title!)} onKeyDown={(e) => e.stopPropagation()}
+                          onClick={(e) => (e.stopPropagation(), openDocument(tableDoc(l.of!)))}><span className="ui-glyph">{glyph(Glyph.Table)}</span></button>
+                      )}
                     </div>
                   );
                 const doc = entityDoc(l.kind, l.row.id);
@@ -278,7 +338,7 @@ export function EntityNavigator({ area }: { area: string }) {
                     {l.count !== undefined && <button type="button" className="ui-glyph nav-fold" tabIndex={-1} aria-label={l.open ? t("Collapse") : t("Expand")} onDoubleClick={(e) => e.stopPropagation()}
                       onClick={(e) => (e.stopPropagation(), fold(kBelow + l.row.id))}>{glyph(l.open ? Glyph.ChevronDown : Glyph.ChevronRight)}</button>}
                     <EntityIcon kind={l.kind} icon={l.row.icon} />
-                    <span className="nav-name">{l.row.marked ? <GameText text={l.row.marked} /> : l.row.name}{isDirty(doc) && " *"}{!l.below && twice.has(l.row.name) && l.row.name !== l.row.id && <span className="nav-id">{l.row.id}</span>}</span>
+                    <span className="nav-name">{l.row.marked ? <GameText text={l.row.marked} /> : l.row.name}{isDirty(doc) && " *"}{!l.below && twice.has(l.row) && l.row.name !== l.row.id && <span className="nav-id">{l.row.id}</span>}</span>
                     {(l.row.modified || l.row.added) && <span className="nav-mark" title={l.row.added ? t("New in your mod") : t("Changed by your mod")} />}
                     {l.gone && <IconButton icon={Glyph.Undo} label={t("Restore %1", l.row.name)} onClick={(e) => {
                       e.stopPropagation();
@@ -303,6 +363,15 @@ const toggled = (set: ReadonlySet<string>, key: string) => {
   return next;
 };
 
+// sizes keep the game's order; names sort; what has no group stands last
+const inGroups = (rows: Summary[]): [string, Summary[]][] => {
+  const groups = new Map<string, Summary[]>();
+  for (const r of rows) {
+    const g = r.groupName ? t(r.groupName) : "";
+    groups.set(g, [...(groups.get(g) ?? []), r]);
+  }
+  return [...groups].sort(([a], [b]) => (a === "" ? 1 : b === "" ? -1 : sizeRank(a) - sizeRank(b) || a.localeCompare(b)));
+};
 const sizeRank = (g: string) => {
   const m = /\((XS|S|M|L|XL)\)$/.exec(g);
   return m ? ["XS", "S", "M", "L", "XL"].indexOf(m[1]) : 9;

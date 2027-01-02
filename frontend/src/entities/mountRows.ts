@@ -70,15 +70,21 @@ export const takes = (tags: string, gear: readonly Gear[]): Gear[] => {
 const gearOf = (kind: MountKind, size: string, gear: readonly Gear[]) => gear.filter((g) => needs(g).includes(kind) && needs(g).includes(size) && !needs(g).includes("mandatory"));  // (one ship's own part, which it may not fly without)
 const joined = (kind: MountKind, size: string, gear: readonly Gear[]) => [...new Set([kind, size, ...gear.flatMap(needs)])].join(" ");
 
+const kLauncher = "missile";
+export const fittedAsOne = (rows: Row[]) => rows.filter((r) => mountKind(r) === "weapon" && wordsOf(r, "tags").includes(kLauncher));
+
 // what a place can be made to take: each kind of equipment that asks for the same tags, and all of its size together
 export interface Offer { tags: string; gear: Gear[] }
-export function offersFor(kind: MountKind, size: string, gear: readonly Gear[]): { all: Offer | null; each: Offer[] } {
+// `guns`: all but missile launchers, where both are sold. The ship menu of the game fits every weapon place that takes launchers as
+// one (mergecompatibilities in ui/core/lualibs/helper.lua): one choice for all of them, guns too
+export function offersFor(kind: MountKind, size: string, gear: readonly Gear[]): { all: Offer | null; guns: Offer | null; each: Offer[] } {
   const of = gearOf(kind, size, gear), found = new Map<string, Offer>();
   for (const g of of) {
     const tags = joined(kind, size, [g]), fit = takes(tags, of);
     found.set(fit.map((x) => x.macro).join(), { tags, gear: fit });
   }
-  return { all: of.length ? { tags: joined(kind, size, of), gear: of } : null, each: [...found.values()] };
+  const guns = kind === "weapon" ? of.filter((g) => !needs(g).includes(kLauncher)) : [];
+  return { guns: guns.length && guns.length < of.length ? { tags: joined(kind, size, guns), gear: guns } : null, all: of.length ? { tags: joined(kind, size, of), gear: of } : null, each: [...found.values()] };
 }
 
 // The main guns of destroyers and battleships. Nearly each asks for a word of its one ship (arg_destroyer_01), so there are no usual words: a
@@ -101,17 +107,17 @@ export function sizesFor(kind: MountKind, rows: Row[], gear: readonly Gear[] = [
 
 // The words that say what fits: those of the nearest place of its kind and size, without what is about that place alone.
 // Without one, what most ships of the game write there; and where that takes nothing (a mod with equipment of its own),
-// whatever takes all that is sold
+// whatever takes all that is sold. A weapon place takes launchers only when that is chosen: see offersFor
 export function tagsFor(kind: MountKind, size: string, rows: Row[], p: Point, gear: readonly Gear[] = []): string {
-  const like = nearest(alike(rows, kind, size), p);
+  const like = nearest(alike(rows, kind, size).filter((r) => kind !== "weapon" || !wordsOf(r, "tags").includes(kLauncher)), p), offers = offersFor(kind, size, gear), any = offers.guns ?? offers.all;
   if (like && isOwnPlace(like)) return wordsOf(like, "tags").join(" ");
   if (like) return wordsOf(like, "tags").filter((w) => !/^(symmetry|platformcollision$|mandatory$|component$)/.test(w)).join(" ");
-  if (isMainGun(kind, size)) return offersFor(kind, size, gear).all?.tags ?? [kind, size].join(" ");
+  if (isMainGun(kind, size)) return any?.tags ?? [kind, size].join(" ");
   const has = (word: string) => rows.some((r) => wordsOf(r, "tags").includes(word));
   const grouped = rows.some((r) => wordsOf(r, "group").length), family = kind === "weapon" || (has("advanced") && !has("standard")) ? "advanced" : "standard";  // (most weapons on sale are "advanced")
   const hit = size === "medium" && kind !== "engine" ? (grouped ? "hittable" : "unhittable") : "";
-  const usual = [kind, size, family, kind === "turret" || kind === "weapon" ? "combat" : "", kind === "turret" && grouped ? "missile" : "", kind === "weapon" ? "missile" : "", hit].filter(Boolean).join(" ");
-  return takes(usual, gear).length ? usual : offersFor(kind, size, gear).all?.tags ?? usual;
+  const usual = [kind, size, family, kind === "turret" || kind === "weapon" ? "combat" : "", kind === "turret" && grouped ? "missile" : "", hit].filter(Boolean).join(" ");
+  return takes(usual, gear).length ? usual : any?.tags ?? usual;
 }
 
 // On large ships turrets, engines and the medium shields beside them come in groups; every one of the game's does. The places

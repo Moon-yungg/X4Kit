@@ -1,5 +1,5 @@
 // The game's basic lists: colours, loot, discounts, modifications, ship groups, crews, posts. Each stands in the area of
-// its topic; "basics" holds only what belongs to none.
+// its topic.
 #include <algorithm>
 #include <cmath>
 #include <format>
@@ -43,7 +43,7 @@ static std::vector<FieldChoice> skills() {
 }
 
 static void add_colours(std::vector<EntityKind>& kinds) {
-    auto colour = list("colour", L("Colour"), L("Colours"), "factions", "Color", "libraries/colors.xml", "/colormap/colors/color");
+    auto colour = list("colour", L("Colour"), L("Colours"), "interface", "Color", "libraries/colors.xml", "/colormap/colors/color");
     colour.name = "";
     colour.icon_of = colour_text;
     colour.sections = {{"general", L("General"), "colour", {
@@ -237,7 +237,7 @@ static void add_crews(std::vector<EntityKind>& kinds) {
     kinds.push_back(people);
 
     const auto job = [&](const char* id, const char* label, const char* plural, const char* file, const char* rows) {
-        auto k = list(id, label, plural, "basics", "People", file, rows);
+        auto k = list(id, label, plural, "characters", "People", file, rows);
         k.description = "@description";
         k.sections = {
             {"general", L("General"), "", {
@@ -268,6 +268,8 @@ static void add_crews(std::vector<EntityKind>& kinds) {
 static void add_rooms(std::vector<EntityKind>& kinds) {
     auto room = list("room", L("Kind of room"), L("Kinds of rooms"), "stations", "Building", "libraries/rooms.xml", "/rooms/room");
     room.name = "";
+    room.group = "@group";  // (shown below the selection it is drawn from)
+    room.under = "roomgroup";
     room.sections = {{"general", L("General"), "", {
         {.key = "group", .label = L("Drawn from"), .type = FieldType::Ref, .path = "@group", .ref = "roomgroup", .help = L("The selection one room is drawn from when a script asks for this kind.")},
         {.key = "race", .label = L("Races"), .type = FieldType::Tags, .path = "category/@race", .ref = "race", .help = L("On whose stations and ships it is found."), .bracketed = true},

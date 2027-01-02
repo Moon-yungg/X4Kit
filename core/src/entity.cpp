@@ -527,6 +527,7 @@ struct Step {
     std::string name;             // element name, or the attribute's
     std::string attr, value;      // [@attr='value']
     bool holds = false;           // [macro='bridge_']: has a <macro> child whose ref starts with the value
+    bool has = false;             // [@ware]: has that attribute, whatever it says
     bool ends = false;            // [@name$='_Goal']: the attribute ends so; found, never created
     bool attribute = false;       // "@name"
     bool text = false;            // "text()"
@@ -552,7 +553,7 @@ Pieces id_pieces(std::string_view id) {
 
 bool has_value(const Step& s, const pugi::xml_node& n) {
     const std::string_view v = n.attribute(s.attr.c_str()).value();
-    return s.attr.empty() || (s.ends ? v.ends_with(s.value) : v == s.value);
+    return s.attr.empty() || (s.has ? bool(n.attribute(s.attr.c_str())) : s.ends ? v.ends_with(s.value) : v == s.value);
 }
 
 // the paths of the descriptions only: a/b[@k='v']/@c; a bad one is a programming error in a description
@@ -583,6 +584,12 @@ std::vector<Step> parse_steps(std::string_view path) {
             }
         } else if (auto open = part.find('['); open != std::string_view::npos) {
             s.name = part.substr(0, open);
+            if (part.substr(open, 2) == "[@" && part.ends_with("]") && part.find('=', open) == std::string_view::npos && part.size() > open + 3) {
+                s.has = true, s.attr = part.substr(open + 2, part.size() - open - 3);
+                s.deep = deep && steps.empty();
+                steps.push_back(std::move(s));
+                continue;
+            }
             auto eq = part.find("='", open);
             auto close = part.rfind("']");
             s.holds = part.substr(open, 2) != "[@" && eq != std::string_view::npos && eq > open + 1;
@@ -615,7 +622,7 @@ pugi::xml_node child(const pugi::xml_node& n, const Step& s) {
                 if (holds_bridge(c)) return c;
         return {};
     }
-    if (s.ends) {
+    if (s.ends || s.has) {
         for (auto c : n.children(s.name.c_str()))
             if (has_value(s, c)) return c;
         return {};
@@ -627,6 +634,7 @@ pugi::xml_node make_child(pugi::xml_node n, const Step& s) {
     if (auto c = child(n, s)) return c;
     if (s.deep) throw Error("there is no " + s.name + " " + s.value);
     if (s.holds) throw Error("there is no " + s.name + " with a " + s.attr + " " + s.value + "...");
+    if (s.has) throw Error("there is no " + s.name + " with " + s.attr);
     if (s.ends) throw Error("there is no " + s.name + " whose " + s.attr + " ends with " + s.value);
     // (the game writes a connection's offset before its macro)
     auto c = s.name == "offset" ? n.prepend_child("offset") : n.append_child(s.name.c_str());
@@ -1442,6 +1450,7 @@ std::vector<EntitySummary> EntityStore::list(const EntityKind& kind, int lang) c
     for (auto& s : kind.sections)
         for (auto& f : s.fields)
             if (!kind.group.empty() && f.path == kind.group && f.type == FieldType::Ref) group_kind = find_entity_kind(f.ref), group_field = &f;
+    const EntityKind* above = kind.under.empty() ? nullptr : find_entity_kind(kind.under);
     std::map<std::string, std::string> group_names;
     std::set<std::string> shown;
     std::map<std::string, pugi::xml_node, std::less<>> base_rows;
@@ -1474,9 +1483,14 @@ std::vector<EntitySummary> EntityStore::list(const EntityKind& kind, int lang) c
                 else it->second = group_row ? name_of(*group_kind, group_row, lang) : s.group;
             }
             s.group_name = it->second;
+        } else if (above && !s.group.empty()) {  // (what it stands under, by that one's name)
+            auto [it, fresh] = group_names.try_emplace(s.group);
+            if (fresh)
+                if (const auto parent = find_row(*document(above->file), *above, s.group)) it->second = name_of(*above, parent, lang);
+            s.group_name = it->second;
         }
         s.icon = icon_of(kind, row);
-        if (!kind.macro_ref.empty()) s.macro = get_path(row, kind.macro_ref).value_or("");
+        if (const auto& at = kind.macro_ref.empty() ? kind.shows_macro : kind.macro_ref; !at.empty()) s.macro = get_path(row, at).value_or("");
         if (kind.lookup) {
             if (!shown.insert(id).second) continue;  // (gamestarts.xml names its first groups twice)
             for (auto& k : entity_kinds())
@@ -1521,6 +1535,7 @@ std::optional<EntityData> EntityStore::read(const EntityKind& kind, std::string_
     else if (kind.group_of) d.summary.group = d.summary.group_name = group_told(kind, row);  // (some choices are for one group; the same as in the list)
     d.summary.added = !base_row;
     d.macro_path = macro_path(kind, row, &d.macro);
+    if (!kind.shows_macro.empty()) d.macro = get_path(row, kind.shows_macro).value_or("");
     if (!kind.description.empty())
         if (auto raw = get_path(row, kind.description); raw && !raw->empty()) d.description = readable(*raw, lang);
 
@@ -1913,7 +1928,7 @@ static void set_rows(pugi::xml_node element, const Field& f, const EntityValue& 
         const bool made = !target;
         if (!target) target = last ? parent.insert_child_after(tag.c_str(), last) : insert_in_order(parent, tag.c_str(), kind);
         if (!target) target = parent.append_child(tag.c_str());
-        if (made && !steps.back().attr.empty()) target.append_attribute(steps.back().attr.c_str()).set_value(steps.back().value.c_str());
+        if (made && !steps.back().attr.empty() && !steps.back().has) target.append_attribute(steps.back().attr.c_str()).set_value(steps.back().value.c_str());
         if (made && !f.along.empty())
             if (const auto beside = parent.find_child([&](const pugi::xml_node& n) { return n != target && n.attribute(f.along.c_str()); }))
                 target.append_attribute(f.along.c_str()).set_value(beside.attribute(f.along.c_str()).value());
@@ -3813,6 +3828,7 @@ EditedFiles EntityStore::create(const EntityKind& kind, std::string_view new_id,
     }
     for (auto n : like.children())
         if (n.type() == pugi::node_element) row.append_copy(n);
+    if (kind.blank_with) kind.blank_with(row);
     return files;
 }
 

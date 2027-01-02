@@ -68,7 +68,7 @@ constexpr Rule kRules[] = {
     // what stands outside the forms: pictures, sounds, looks
     {"sky animation recording voiceline ownmusic uipicture uimenu uipanel uihud", "", InSave::Now, kFiles},
     {"traffic room roomgroup roommodel bridge container history terraforminggroup diplomacyaction diplomacyevent diplomacyoption "
-     "diplomacygift diplomacyrules padpoints cockpit character mycharacter findrules findplace adsign prop propgroup targetpoint assignment stat missionquota clothingmod chapter", "", InSave::Unsure, kUntried},
+     "diplomacygift diplomacyrules padpoints cockpit character mycharacter findrules findplace adsign sign prop propgroup targetpoint assignment stat missionquota clothingmod chapter", "", InSave::Unsure, kUntried},
 };
 
 bool among(std::string_view list, std::string_view word) {

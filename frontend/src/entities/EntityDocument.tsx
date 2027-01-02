@@ -1,6 +1,6 @@
 // One entity as a page: who it is, then its sections as cards. The XML stays out of sight ("What gets written" shows
 // the patch for those who want it).
-import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
+import { useCallback, Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { request } from "../bridge";
 import { gameLanguage, gameState, useGame, useGeneration } from "../game";
 import { ClusterRemoval } from "../map/ClusterRemoval";
@@ -19,7 +19,8 @@ import { askRemoval, askTakeOut } from "../shell/questions";
 import { reading, untilReloaded, useWorking } from "../shell/reload";
 import { closeDocument, openDocument, pinDocument } from "../shell/workbench";
 import { Button, Checkbox, cx, Dialog, EmptyState, EntityLink, ErrorState, GameText, IconButton, Picker, plainText, Section, Skeleton, Spinner, TextField, toast, Toolbar, ToolbarSpacer, ToolbarText } from "../ui";
-import { currentValue, discard, endStep, entityDoc, forgetSaved, isDirty, justSaved, redo, refusalOf, setField, setFields, undo, useDraft, useSaving } from "./drafts";
+import { canRedo, canUndo, currentValue, discard, endStep, entityDoc, forgetSaved, isDirty, justSaved, redo, refusalOf, setField, setFields, undo, useDraft, useDraftVersion, useSaving } from "./drafts";
+import { EffectPreview } from "./EffectView";
 import { EntityIcon } from "./EntityIcon";
 import { EntityPicker } from "./EntityPicker";
 import { idFrom } from "./newId";
@@ -41,6 +42,8 @@ import { kindById, plainEntity, sameValue, useEntities, useKinds, useRemoved, ty
 import { startWidgets } from "./starts";
 import { PlainFields, RowsWidget, widgets } from "./widgets";
 import { ShipView } from "./Mounts";
+import type { Mark } from "../modelScene";
+import { DrawnModels, isDrawn, marksOf, ModulePlaces, placesIn } from "./Places";
 import { PaintPreview } from "./paint";
 import { rangeOf } from "./RangeWidget";
 import { sameSort, shotFieldShown } from "./ShotWidget";
@@ -232,6 +235,12 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
   const cluster = kindId === "cluster" ? id : plan?.cluster ?? null;
   const sky = useClusterSky(cluster);
   const place = useMemo(() => ({ kind: kindId, id }), [kindId, id]);
+  // rings on the 3D model: what lies at a module (each list tells its own), or the places this page is about
+  const [listed, setListed] = useState<Record<string, Mark[]>>({});
+  const onMarks = useCallback((of: string, marks: Mark[]) => setListed((now) => (marks.length || now[of]?.length ? { ...now, [of]: marks } : now)), []);
+  const ownPlaces = loaded && placesIn(kindId, (key) => currentValue({ ...loaded, values: { ...loaded.values, ...justSaved(doc) } }, draft, key));
+  const marks = useMemo(() => (ownPlaces ? marksOf(kindId, ownPlaces) : Object.values(listed).flat()), [kindId, ownPlaces, listed]);
+  useDraftVersion();
 
   // the numbers "Try out" in the 3D view works with: as typed, and as the game has them
   const figures = useMemo(() => {
@@ -274,6 +283,8 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
     pinDocument(doc);
     setFields(doc, Object.entries(fields).map(([key, v]) => ({ key, value: v, saved: entity.values[key] })), join);
   };
+  // (a sign, a place of finds: the model is another thing's and only shown)
+  const hasModel = !!entity.macro && (!!entity.macroPath || kindId === "sign" || !!ownPlaces);
   const range = kindId === "weapon" ? rangeOf(value) : null;
   const labelOf = (key: string) => kind.sections.flatMap((s) => s.fields).find((f) => f.key === key)?.label ?? key;
   // "entity.revert" takes back every change; of a copy or a new item nothing is left then, so that asks first
@@ -311,8 +322,8 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
       <Toolbar label={plainText(name)} className="entity-toolbar">
         <Button icon={Glyph.Save} variant={dirty ? "primary" : "default"} disabled={!dirty || saving || working} title={shortcutText("Ctrl+S")} onClick={() => void saveDocument(doc)}>{t("Save")}</Button>
         <Button icon={Glyph.Discard} variant="quiet" disabled={!dirty || saving} onClick={() => discard(doc)}>{t("Discard")}</Button>
-        <IconButton icon={Glyph.Undo} label={t("Undo")} disabled={!draft.past.length} onClick={() => undo(doc)} />
-        <IconButton icon={Glyph.Redo} label={t("Redo")} disabled={!draft.future.length} onClick={() => redo(doc)} />
+        <IconButton icon={Glyph.Undo} label={t("Undo")} disabled={!canUndo(doc)} onClick={() => undo(doc)} />
+        <IconButton icon={Glyph.Redo} label={t("Redo")} disabled={!canRedo(doc)} onClick={() => redo(doc)} />
         {dirty && <SaveNote reach={reachOf(kind, Object.keys(draft.changes), added)} />}
         {working && <ToolbarText><Spinner /> {t("X4Kit reads the game with the change")}</ToolbarText>}
         <ToolbarSpacer />
@@ -357,20 +368,26 @@ export function EntityDocument({ kind: kindId, id }: { kind: string; id: string 
               <ClusterView name={plainText(name)} plan={inside} value={value("places").text} onChange={(text) => changeAll({ places: { text } })} />
             </Section>
           )}
-          {!(entity.macro && entity.macroPath) && wholeStation(kindId, entity) && (
+          {!hasModel && wholeStation(kindId, entity) && (
             <Section title={t("3D model")} className="entity-section entity-section-wide">
               <div className="entity-model"><Suspense fallback={<Skeleton />}><ModelView {...wholeStation(kindId, entity)!} panel={false} /></Suspense></div>
             </Section>
           )}
-          {entity.macro && entity.macroPath && (
+          {hasModel && (
             <Section title={t("3D model")} className="entity-section entity-section-wide">
               {entity.values.mounts?.rows?.length || entity.values.motions?.rows?.length
                 ? <ShipView id={id} macro={entity.macro} group={entity.summary.group} value={value("mounts")} game={game("mounts")} onChange={(v) => change("mounts", v)} play={play}
                     motions={entity.values.motions?.rows?.length ? { value: value("motions"), game: game("motions"), onChange: (v) => change("motions", v) } : undefined}
                     docks={entity.values.pads && { value: value("pads"), game: game("pads"), hangars: { s: { value: value("hangar_s"), game: game("hangar_s") }, m: { value: value("hangar_m"), game: game("hangar_m") } }, small: /\((XS|S)\)/.test(entity.summary.group ?? ""),
                       onChange: (rows, { s, m }) => changeAll({ pads: rows, ...(s && { hangar_s: s }), ...(m && { hangar_m: m }) }) }} />
-                : <div className="entity-model"><Suspense fallback={<Skeleton />}><ModelView name={entity.macro} panel={false} range={range} play={play} /></Suspense></div>}
+                : <div className="entity-model"><Suspense fallback={<Skeleton />}><ModelView name={kindId === "sign" ? value("macro").text || entity.macro : entity.macro} panel={false} sign={kindId === "sign"} range={range} play={play} marks={marks} /></Suspense></div>}
             </Section>
+          )}
+          {kindId === "module" && entity.macro && <ModulePlaces page={doc} macro={entity.macro} onMarks={onMarks} />}
+          {kindId === "sector" && <ModulePlaces page={doc} macro={id} sector onMarks={onMarks} />}
+          {isDrawn(kindId) && <DrawnModels kind={kindId} value={value} />}
+          {kindId === "effect" && (
+            <Section title={t("Preview")} className="entity-section entity-section-wide"><EffectPreview id={id} changes={draft.changes} base={draft.base} /></Section>
           )}
           {kindId === "paint" && (
             <Section title={t("Preview")} className="entity-section entity-section-wide"><PaintPreview value={value} /></Section>

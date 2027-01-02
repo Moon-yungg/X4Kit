@@ -93,13 +93,17 @@ function pause(): Promise<void> {
   return quick ? new Promise((done) => setTimeout(done, 200)) : Promise.resolve();
 }
 
+export interface EffectLayer { macro: string; delay: number; duration: number; fadeout: number; scale: number; chance: number }
+
 export interface ModelViewProps {
   name?: string;  // a macro or component, or a character macro (libraries/character_macros.xml)
   path?: string;  // or a virtual path: .xmf, .xac, or an XML file defining macros or components
   effect?: string;  // or an effect of libraries/effects.xml: a muzzle flash, a hit
+  layers?: readonly EffectLayer[];  // the effect as entity.effect tells it, with unsaved changes (memoized)
   plan?: string;  // or a whole station: a construction plan's id (libraries/constructionplans.xml), its modules put together
   generation?: number;  // a new value reads the model again (the game was reloaded)
   inside?: boolean;  // begin inside: a cockpit, a bridge, a room
+  sign?: boolean;  // an advertising sign: it looks the other way than a ship, and glows
   panel?: boolean;  // the side panel with the facts and the part list; default true
   range?: FiringRange | null;  // a gun's own page: how far it turns, with the unsaved changes; `at` comes from the host
   mount?: Mount | null;  // the place of a ship to show: which way it faces, how far its gun turns
@@ -120,7 +124,7 @@ export interface ModelViewProps {
 }
 
 // Stands alone: it asks the host itself, and fills the box it is put in, which has to have a height
-export default function ModelView({ name, path, plan, effect, generation = 0, inside = false, panel = true, pads, equip: given, wearing, range, mount, gone = kNoGone, places, onPlace, onDragged, marks = kNoMarks, flights = kNoFlights, onChoose, play, onScene, onSpot = null, turns = kNoTurns }: ModelViewProps) {
+export default function ModelView({ name, path, plan, effect, layers, generation = 0, inside = false, sign = false, panel = true, pads, equip: given, wearing, range, mount, gone = kNoGone, places, onPlace, onDragged, marks = kNoMarks, flights = kNoFlights, onChoose, play, onScene, onSpot = null, turns = kNoTurns }: ModelViewProps) {
   // an XML file may define several macros or components: the first unless another is picked
   const [picked, setPicked] = useState("");
   const [info, setInfo] = useState<Info | null>(null);
@@ -158,7 +162,7 @@ export default function ModelView({ name, path, plan, effect, generation = 0, in
   unticked.current = (p) => startsHidden(p) && !(effects && p.light && !p.hidden);
 
   useEffect(() => setPicked(""), [name, path]);
-  const target = useMemo(() => ({ name: picked || name || "", path: path ?? "", plan: plan ?? "", effect: effect ?? "" }), [picked, name, path, plan, effect]);
+  const target = useMemo(() => ({ name: picked || name || "", path: path ?? "", plan: plan ?? "", effect: effect ?? "", ...(layers && { layers }) }), [picked, name, path, plan, effect, layers]);
   const view = JSON.stringify([target, generation]);
   const data = model?.view === view ? model : null;
   // choices belong to the model they were made for
@@ -301,7 +305,7 @@ export default function ModelView({ name, path, plan, effect, generation = 0, in
 
   const triangles = useMemo(() => sum(data?.parts ?? [], "triangles"), [data]);
   const materials = useRef<MeshData["materials"]>(undefined);  // those the scene has
-  const laid = useRef({ view: "", key: "" });  // what the camera and the floor were set for
+  const laid = useRef({ view: "", key: "", effect: "" });  // what the camera and the floor were set for
   const told = useRef(onScene);
   told.current = onScene;
   const drop = useRef(() => {
@@ -311,7 +315,7 @@ export default function ModelView({ name, path, plan, effect, generation = 0, in
     scene.current = null;
     told.current?.(null);
     setPlaying(false);
-    laid.current = { view: "", key: "" };
+    laid.current = { view: "", key: "", effect: "" };
     materials.current = undefined;
   });
   useEffect(() => {
@@ -349,13 +353,14 @@ export default function ModelView({ name, path, plan, effect, generation = 0, in
     s.setOwner(paint, worn?.logo ?? "");
     s.setGone(gone);
     s.show(hidden, effects, wireframe, grid, textured);
-    if (data && laid.current.view !== data.view) {
-      s.fit(true, data.front);  // the first look frames what is shown
+    // (an effect whose values are changed is seen from where it was: else a smaller one would look the same)
+    if (data && laid.current.view !== data.view && !(effect && laid.current.effect === effect)) {
+      s.fit(true, sign ? -data.front : data.front);  // the first look frames what is shown
       if (stood.current?.view === data.view) s.standAt(stood.current.stand);
       stood.current = null;
     }
     if (effect && data && laid.current.key !== data.key) setPace(s.setCues(data.parts));
-    if (data) laid.current = { view: data.view, key: data.key };
+    if (data) laid.current = { view: data.view, key: data.key, effect: effect ?? "" };
     s.setSpot(playing ? null : onSpot);
     s.setMarks(data && !playing ? marks : kNoMarks);
     s.setFlights(data && !playing ? flights : kNoFlights);
@@ -426,14 +431,14 @@ export default function ModelView({ name, path, plan, effect, generation = 0, in
   useEffect(() => {
     if (!info || !data || effectsFor.current === data.view) return;
     effectsFor.current = data.view;
-    const on = info.class.startsWith("ship");
+    const on = sign || info.class.startsWith("ship");
     setEffects(on);
     setHidden((h) => {
       const next = new Set(h);
       for (const p of data.parts) if (p.light && !p.hidden) on ? next.delete(p.id) : next.add(p.id);
       return next;
     });
-  }, [info, data]);
+  }, [info, data, sign]);
   const chair = useRef<number[]>([]);  // hidden while somebody sits in it
   const enter = () => {
     const own = (scene.current?.enter(info?.inside ?? null, info?.class !== "room", /^ship_(xs|s|m)$/.test(info?.class ?? "")) ?? []).filter((id) => !hidden.has(id));
@@ -554,7 +559,7 @@ export default function ModelView({ name, path, plan, effect, generation = 0, in
           )}
         </div>}
         {error && <p className="error">{error}</p>}
-        {nothing && <p className="note">{effect ? t("This effect is only sparks, light or sound: X4Kit cannot show those.") : t("model.empty")}</p>}
+        {nothing && <p className="note model-nothing">{effect ? t("This effect is only sparks, light or sound: X4Kit cannot show those.") : t("model.empty")}</p>}
         {effect && !nothing && pace < 1 && <p className="note">{t("Shown %1 times slower than in the game. Sparks, light and sound are missing.", Math.max(2, Math.round(1 / pace)))}</p>}
         {data?.reduced && <p className="note">{t("model.reduced", { lod: data.lod ?? 0 })}</p>}
         {data?.left === "all" && <p className="note">{t("Too large with everything attached: showing the hull alone.")}</p>}

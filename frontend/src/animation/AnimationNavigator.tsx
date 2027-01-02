@@ -2,6 +2,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useMemo, useRef, useState } from "react";
 import { CharacterNavigator } from "../characters/CharacterNavigator";
+import { EntityNavigator } from "../entities/EntityNavigator";
 import { readView, writeView } from "../services/viewState";
 import { t } from "../i18n";
 import { Glyph, glyph } from "../icons";
@@ -116,8 +117,8 @@ export function PeopleNavigator() {
   return (
     <div className="people-navigator">
       <Tabs label={t("NPCs")} active={tab} onChange={(id) => (setTab(id), writeView("npcTab", id))}
-        tabs={[{ id: "people", label: t("NPCs"), icon: Glyph.People }, { id: "animations", label: t("Animations"), icon: Glyph.PersonWalking }]} />
-      {tab === "animations" ? <AnimationNavigator /> : <CharacterNavigator />}
+        tabs={[{ id: "people", label: t("NPCs"), icon: Glyph.People }, { id: "animations", label: t("Animations"), icon: Glyph.PersonWalking }, { id: "basics", label: t("More"), icon: Glyph.List }]} />
+      {tab === "animations" ? <AnimationNavigator /> : tab === "basics" ? <EntityNavigator area="characters" /> : <CharacterNavigator />}
     </div>
   );
 }

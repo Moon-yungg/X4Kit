@@ -2,8 +2,9 @@
 // the entities behind it (a palette colour, a place), so Save, undo and "My mod" work as everywhere
 import { useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { discard, entityDoc, isDirty, kUiColours, redo, tableSteps, undo } from "../entities/drafts";
+import { discard, entityDoc, isDirty, kUiColours, redo, tableDoc, tableSteps, undo } from "../entities/drafts";
 import { EntityPicker } from "../entities/EntityPicker";
+import { openDocument } from "../shell/workbench";
 import { askForMod } from "../shell/ModDialogs";
 import { fail, saveDocument } from "../shell/documents";
 import { gameState } from "../game";
@@ -132,6 +133,7 @@ export function ColoursPage() {
         <Button icon={Glyph.Save} variant="primary" disabled={!dirty} onClick={() => void saveDocument(kUiColours)}>{t("Save")}</Button>
         <IconButton icon={Glyph.Undo} label={t("Undo")} disabled={!steps.undo} onClick={() => undo(kUiColours)} />
         <IconButton icon={Glyph.Redo} label={t("Redo")} disabled={!steps.redo} onClick={() => redo(kUiColours)} />
+        <IconButton icon={Glyph.Table} label={t("Compare: %1", t("Colours"))} onClick={() => openDocument(tableDoc("colour"))} />
         <ToolbarSpacer />
         <Button icon={Glyph.Discard} disabled={!dirty} onClick={() => discard(kUiColours)}>{t("Discard")}</Button>
       </Toolbar>

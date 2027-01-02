@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Numbers, PlayItem } from "../play";
-import { holdsOut, noShield, together, usualGuns, whole, type Shield } from "./endurance";
+import { holdsEvenly, holdsOut, noShield, shieldEvenly, together, usualGuns, whole, type Shield } from "./endurance";
 import { aim, fires, gunGoals } from "./gunGoals";
 
 // the S pulse laser of 9.00
@@ -48,6 +48,29 @@ describe("how long a ship holds out", () => {
     const pausing = holdsOut({ ...fire, hot: 10, cool: 10 }, 1, { capacity: 1500, rate: 50, delay: 5, stability: 0 }, bare);
     expect(pausing.shield).toBeCloseTo(20 + 7.5, 6);
     expect(whole(holdsOut({ ...fire, hot: 10, cool: 10 }, 1, { capacity: 1500, rate: 500, delay: 5, stability: 0 }, bare))).toBe(Infinity);
+  });
+  it("spreads the pauses, so that the seconds grow with the hull without a leap", () => {
+    const one = { capacity: 1196, rate: 52, delay: 10, stability: 0 }, leaps = (of: (x: number) => number) => {
+      let most = 0, before = of(50);
+      for (let x = 60; x < 12000; x += 10) {
+        const s = of(x);
+        expect(s).toBeGreaterThanOrEqual(before - 1e-9);
+        most = Math.max(most, s - before), before = s;
+      }
+      return most;
+    };
+    for (const shield of [noShield, one]) {
+      expect(leaps((h) => whole(holdsOut(f, 2, shield, h)))).toBeGreaterThan(f.cool * 0.9);
+      expect(leaps((h) => whole(holdsEvenly(f, 2, shield, h)))).toBeLessThan(f.cool * 0.2);
+    }
+    expect(leaps((c) => shieldEvenly(f, 2, { ...one, capacity: c }))).toBeLessThan(f.cool * 0.3);
+    for (const h of [3100, 9000, 40000]) {
+      const even = holdsEvenly(f, 2, one, h);
+      expect(Math.abs(whole(even) - whole(holdsOut(f, 2, one, h)))).toBeLessThanOrEqual(f.cool);
+      expect(even.shield).toBeCloseTo(shieldEvenly(f, 2, one), 6);
+    }
+    // a gun that never pauses: as it was
+    expect(holdsEvenly({ ...f, cool: 0, hot: 0 }, 2, one, 3100)).toEqual(holdsOut({ ...f, cool: 0, hot: 0 }, 2, one, 3100));
   });
   it("takes the ship's own factors", () => {
     expect(together({ capacity: 100, rate: 5, delay: 4 }, 3, { shield_capacity: 2, shield_delay: 0.5 })).toEqual({ capacity: 600, rate: 15, delay: 2, stability: 0 });

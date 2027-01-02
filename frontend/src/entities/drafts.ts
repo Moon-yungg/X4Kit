@@ -78,12 +78,34 @@ export const kUiColours = "uicolours";
 export const kResearchTree = "researchtree";  // likewise one page over all research (research/ResearchTree.tsx)
 export const kMap = "map";  // the clusters moved on the galaxy map (map/MapView.tsx)
 const isTable = (doc: string) => parseTableDoc(doc) !== null || doc === kUiColours || doc === kResearchTree || doc === kMap;
+// A page that edits other entities along with its own (a station module's page the finds at it): they are saved, left and undone with it
+const held = new Map<string, Set<string>>();
+export function pageHolds(page: string, doc: string): void {
+  held.set(page, (held.get(page) ?? new Set()).add(doc));
+}
+const pageDrafts = (page: string) => [page, ...(held.get(page) ?? [])];
+// when each step was made or taken back, by the state it left: which of a page's drafts goes next
+let clock = 0;
+const stepTimes = new WeakMap<Changes, number>();
+const timed = (c: Changes): Changes => {
+  const own = c === none.changes ? {} : c;  // (the empty one is everybody's)
+  stepTimes.set(own, ++clock);
+  return own;
+};
+const latest = (page: string, of: (d: Draft) => Changes | undefined): string => {
+  const time = (doc: string) => stepTimes.get(of(draftOf(doc)) ?? {}) ?? (of(draftOf(doc)) ? 0 : -1);
+  return pageDrafts(page).reduce((a, b) => (time(b) > time(a) ? b : a));
+};
+const undone = (d: Draft) => d.past.at(-1), ahead = (d: Draft) => d.future[0];
+export const canUndo = (page: string) => pageDrafts(page).some((d) => draftOf(d).past.length > 0);
+export const canRedo = (page: string) => pageDrafts(page).some((d) => draftOf(d).future.length > 0);
+
 export const draftsOf = (doc: string): string[] => {
   const kind = parseTableDoc(doc);
   if (doc === kUiColours) return dirtyDocs().filter((d) => d.startsWith("entity:uiplace:") || d.startsWith("entity:colour:"));
   if (doc === kResearchTree) return dirtyDocs().filter((d) => d.startsWith("entity:research:"));
   if (doc === kMap) return dirtyDocs().filter((d) => d.startsWith("entity:clusterposition:"));
-  return kind === null ? [doc].filter(changed) : dirtyDocs().filter((d) => d.startsWith(`entity:${kind}:`));
+  return kind === null ? pageDrafts(doc).filter(changed) : dirtyDocs().filter((d) => d.startsWith(`entity:${kind}:`));
 };
 export const isDirty = (doc: string) => draftsOf(doc).length > 0;
 // the entities edited in a table, a step each, so that its undo finds the last one
@@ -123,7 +145,7 @@ export function setField(doc: string, key: string, value: Value, saved: Value | 
   else changes[key] = value;
   // typing on in one field is one undo step
   const joined = d.lastKey === key && value.rows === undefined && d.past.length > 0;
-  put(doc, { changes, past: joined ? d.past : [...d.past, d.changes].slice(-100), future: [], lastKey: key }, saved && { [key]: saved });
+  put(doc, { changes, past: joined ? d.past : [...d.past, timed(d.changes)].slice(-100), future: [], lastKey: key }, saved && { [key]: saved });
 }
 // several places at once, one undo step (a mission's text stands where the script uses it)
 // `join`: part of the last step (a job's ships follow its faction), so one undo takes both back
@@ -136,13 +158,13 @@ export function setFields(doc: string, fields: { key: string; value: Value; save
     if (sameValue(f.value, f.saved)) delete changes[f.key];
     else changes[f.key] = f.value;
   }
-  put(doc, { changes, past: join && d.past.length ? d.past : [...d.past, d.changes].slice(-100), future: [], lastKey: "" },
+  put(doc, { changes, past: join && d.past.length ? d.past : [...d.past, timed(d.changes)].slice(-100), future: [], lastKey: "" },
     Object.fromEntries(fields.flatMap((f) => (f.saved ? [[f.key, f.saved]] : []))));
 }
 // the whole draft anew, one undo step (a mission's steps: the changes so far become part of the operations)
 export function replaceChanges(doc: string, changes: Changes) {
   const d = draftOf(doc);
-  put(doc, { changes, past: [...d.past, d.changes].slice(-100), future: [], lastKey: "" });
+  put(doc, { changes, past: [...d.past, timed(d.changes)].slice(-100), future: [], lastKey: "" });
 }
 export function endStep(doc: string) {
   const d = drafts.get(doc);
@@ -151,16 +173,18 @@ export function endStep(doc: string) {
 export function undo(doc: string) {
   if (stepsOf.has(doc)) return stepsOf.get(doc)!.undo();
   if (isTable(doc)) return tableStep(doc, "past");
+  doc = latest(doc, undone);
   const d = drafts.get(doc);
   if (!d?.past.length) return;
-  put(doc, { changes: d.past[d.past.length - 1], past: d.past.slice(0, -1), future: [d.changes, ...d.future], lastKey: "" });
+  put(doc, { changes: d.past[d.past.length - 1], past: d.past.slice(0, -1), future: [timed(d.changes), ...d.future], lastKey: "" });
 }
 export function redo(doc: string) {
   if (stepsOf.has(doc)) return stepsOf.get(doc)!.redo();
   if (isTable(doc)) return tableStep(doc, "future");
+  doc = latest(doc, ahead);
   const d = drafts.get(doc);
   if (!d?.future.length) return;
-  put(doc, { changes: d.future[0], past: [...d.past, d.changes], future: d.future.slice(1), lastKey: "" });
+  put(doc, { changes: d.future[0], past: [...d.past, timed(d.changes)], future: d.future.slice(1), lastKey: "" });
 }
 export function discard(doc: string) {
   const drop = unfinished.get(doc);

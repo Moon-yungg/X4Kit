@@ -140,8 +140,8 @@ void add_station_kinds(std::vector<EntityKind>& kinds) {
 
     EntityKind plan;
     plan.id = "moduleplan";
-    plan.label = L("Station planning");
-    plan.plural = L("Station planning");
+    plan.label = L("Use of a module");
+    plan.plural = L("Who uses which module");
     plan.area = "stations";
     plan.glyph = "Boxes";
     plan.file = "libraries/modules.xml";

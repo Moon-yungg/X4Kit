@@ -90,7 +90,7 @@ export function EntityPicker({ kind, current, exclude = [], filter, size, title,
       entries={entries}
       error={error || undefined}
       current={current}
-      preview={kind === "music" || kind === "voicesequence" ? (e) => <MusicPreview kind={kind} id={e.key} /> : kind === "film" ? (e) => <Film id={e.key} /> : kind === "shoteffect" ? (e) => <Effect id={e.key} /> : size ? (e) => <EntityIcon kind={kind} icon={e.picture} size={size} /> : undefined}
+      preview={kind === "music" || kind === "sound" || kind === "voicesequence" ? (e) => <MusicPreview kind={kind} id={e.key} /> : kind === "film" ? (e) => <Film id={e.key} /> : kind === "shoteffect" || kind === "effect" ? (e) => <Effect id={e.key} /> : size ? (e) => <EntityIcon kind={kind} icon={e.picture} size={size} /> : undefined}
       action={small ? { label: own?.label ?? (kind === "music" ? t("Own music\u2026") : kind === "film" ? t("Own film\u2026") : t("Own picture\u2026")), on: mode === "own", onClick: () => setMode(mode ? "" : "own") }
         : large ? { label: t("New\u2026"), onClick: makeNew } : undefined}
       aside={mode !== "own" ? undefined : own ? own.form : kind === "music" ? <OwnMusic taken={rows ?? []} onMade={taken} /> : kind === "film" ? <OwnFilm taken={rows ?? []} onMade={taken} />

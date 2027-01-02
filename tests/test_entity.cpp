@@ -4246,6 +4246,60 @@ TEST(effect_tells_its_models_with_those_of_the_effects_it_names) {
     CHECK(layers.size() > 1 && layers.size() <= 64 && layers.back().macro == "a_macro" && layers.back().delay == 0 && std::abs(layers.back().fadeout - 0.05) < 1e-6 && layers.back().scale == 2);
     CHECK(std::ranges::any_of(layers, [](auto& l) { return l.macro == "b_macro" && std::abs(l.delay - 0.5) < 1e-6 && l.duration > 1; }));  // (without an end: a while)
     CHECK(x4::effect_layers(*w.game, "none").empty());
+    auto edited = w.game->merge_xml("libraries/effects.xml");  // (as a page shows it before it is saved)
+    edited.doc->document_element().child("effect").child("elements").child("element").attribute("duration") = 4;
+    CHECK(x4::effect_layers(edited.doc->document_element(), "flash").back().duration == 4);
+}
+
+// The areas whose side bar lists its kinds (frontend: EntityNavigator, in "NPCs" and "Interface" behind a tab): a kind anywhere else could only be searched for
+TEST(every_kind_with_a_page_stands_in_a_side_bar) {
+    const std::set<std::string> listed{"economy", "ships", "stations", "universe", "factions", "jobs", "characters", "gamestarts", "interface", "looks", "missions"};
+    for (auto& k : x4::entity_kinds()) {
+        if (!k.area.empty() && !listed.contains(k.area)) throw std::runtime_error(k.id + " is in no side bar: " + k.area);
+        if (!k.under.empty() && std::ranges::none_of(x4::entity_kinds(), [&](auto& o) { return o.id == k.under && o.area == k.area && o.under.empty(); })) throw std::runtime_error(k.id + " stands below nothing");
+    }
+}
+
+// Signs, places of finds and target points show a model that is another thing's: making or changing one leaves that model alone
+TEST(what_only_shows_a_model_leaves_it_alone) {
+    World w;
+    w.put("lib", "<objectspawnpoints><space macro='storage_tel_s_solid_01_macro'><spawnpoint id='1' macro='box'><position x='1' y='2' z='3'/></spawnpoint>"
+                 "<spawnpoint id='2' macro='box'><position x='4' y='5' z='6'/></spawnpoint></space></objectspawnpoints>");
+    w.put("signs", "<adsigns><type ref='station'><adsign ware='water' macro='sign_a'/><adsign waregroup='food' macro='sign_b'/></type>"
+                   "<type ref='highway'><adsign ware='water' macro='sign_a'/></type></adsigns>");
+    x4::write_catalog(w.root / "02.cat", {{"libraries/objectspawnpoints.xml", w.root / "lib"}, {"libraries/adsigns.xml", w.root / "signs"}});
+    w.reload();
+    const auto& place = kind("findplace");
+    auto made = w.store().create(place, "pier_macro", "pier_macro", 44);
+    CHECK_EQ(made.size(), std::size_t(1));  // (no macro file, no index entry)
+    w.save(made);
+    auto d = w.store().read(place, "pier_macro", 44);
+    CHECK(d && d->macro == "pier_macro" && d->macro_path.empty());
+    CHECK_EQ(d->values.at("places").rows.size(), std::size_t(1));
+    w.save(w.store().remove(place, "pier_macro"));
+    CHECK(!w.store().read(place, "pier_macro", 44));
+
+    const auto& sign = kind("sign");
+    CHECK_EQ(w.store().list(sign, 44).size(), std::size_t(3));
+    CHECK_EQ(w.store().list(sign, 44)[0].group_name, std::string("Signs at stations"));
+    w.save(w.store().edit(sign, "station_water", {{"macro", val("sign_b")}}, 44));
+    w.save(w.store().edit(sign, "station_group_food", {{"macro", val("sign_a")}}, 44));
+    auto signs = w.store().document("libraries/adsigns.xml");
+    auto macro = [&](const char* at) { return std::string(signs->select_node((std::string("/adsigns/type") + at + "/@macro").c_str()).attribute().value()); };
+    CHECK_EQ(macro("[@ref='station']/adsign[@ware]"), std::string("sign_b"));
+    CHECK_EQ(macro("[@ref='station']/adsign[@waregroup]"), std::string("sign_a"));
+    CHECK_EQ(macro("[@ref='highway']/adsign"), std::string("sign_a"));
+
+    // the page of the place keeps both lists apart; a new one goes into its own
+    const auto& of = kind("adsign");
+    auto rows = w.store().read(of, "station", 44)->values.at("groups");
+    CHECK_EQ(rows.rows.size(), std::size_t(1));
+    rows.rows.push_back({{"group", val("drinks")}, {"macro", val("sign_b")}});
+    w.save(w.store().edit(of, "station", {{"groups", rows}}, 44));
+    signs = w.store().document("libraries/adsigns.xml");
+    CHECK_EQ(signs->select_nodes("/adsigns/type[@ref='station']/adsign").size(), std::size_t(3));
+    CHECK_EQ(macro("[@ref='station']/adsign[@waregroup='drinks']"), std::string("sign_b"));
+    CHECK_EQ(signs->select_nodes("//adsign[@ware='']").size(), std::size_t(0));
 }
 
 TEST(diplomatic_action_copy_does_what_its_original_does) {

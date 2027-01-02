@@ -707,12 +707,24 @@ json plan_mesh(const ModelContext& ctx, const std::string& id, int wanted) {
     return pieces_mesh(ctx, pieces, wanted, "the station " + id);
 }
 
-json effect_mesh(const ModelContext& ctx, const std::string& id, int wanted) {
+json effect_mesh(const ModelContext& ctx, const std::string& id, const std::vector<x4::EffectLayer>& layers, int wanted) {
     std::vector<Piece> pieces;
-    for (auto& l : x4::effect_layers(*ctx.game, id)) {
+    for (auto& l : layers) {
         pieces.push_back({std::to_string(pieces.size()) + ":" + l.macro, l.macro, {}, {{"delay", l.delay}, {"duration", l.duration}, {"fadeout", l.fadeout}, {"chance", l.chance}}, static_cast<float>(l.scale)});
     }
     return pieces_mesh(ctx, pieces, wanted, "the effect " + id);
+}
+
+// {layers: [...]}: those of "entity.effect", with changes that are not saved yet
+std::vector<x4::EffectLayer> layers_of(const ModelContext& ctx, const std::string& id, const json& params) {
+    const auto it = params.find("layers");
+    if (it == params.end() || !it->is_array()) return x4::effect_layers(*ctx.game, id);
+    if (it->size() > 64) throw x4::Error("too many parts");
+    std::vector<x4::EffectLayer> out;
+    for (auto& l : *it)
+        out.push_back({l.at("macro").get<std::string>(), std::clamp(l.value("delay", 0.0), 0.0, 600.0), std::clamp(l.value("duration", 0.0), 0.0, 600.0), std::clamp(l.value("fadeout", 0.0), 0.0, 600.0),
+                       std::clamp(l.value("scale", 1.0), 0.001, 1000.0), std::clamp(l.value("chance", 100.0), 0.0, 100.0)});
+    return out;
 }
 
 // {places: [{name, tags, group, at, turn}]}: a ship's own places as its page has them, saved or not
@@ -741,7 +753,7 @@ namespace {
 
 json mesh_request(const ModelContext& ctx, const json& params) {
     if (auto plan = params.value("plan", std::string()); !plan.empty()) return plan_mesh(ctx, plan, params.value("lod", 0));
-    if (auto effect = params.value("effect", std::string()); !effect.empty()) return effect_mesh(ctx, effect, params.value("lod", 0));
+    if (auto effect = params.value("effect", std::string()); !effect.empty()) return effect_mesh(ctx, effect, layers_of(ctx, effect, params), params.value("lod", 0));
     auto t = read_target(ctx, params);
     if (t.file) {
         try {

@@ -130,7 +130,7 @@ X4.exe 9.00 `51f910` (8.00 `4be540`, the same sharing out): code. S = shield now
 - Every hit starts the delay again, unless its `shielddisruption` is lower than the generator's `disruptionstability` (L and XL: 10): then the
   shield recharges under fire (9.00).
 
-`frontend/src/combat/endurance.ts` adds this up over the rounds of a gun. Left out: the parts of a shot (so up to one shot off), crew, equipment mods.
+`frontend/src/combat/endurance.ts` adds this up over the rounds of a gun; the page spreads the pauses for cooling evenly (`holdsEvenly`), for the seconds would leap by a whole pause else. Left out: the parts of a shot (so up to one shot off), crew, equipment mods.
 
 Area damage (`87c4a0`, reader `87bc40`) comes from the `<areadamage range falloff duration>` of the impact or explosion **effect** in effects.xml, 9.00; one
 without it causes none. Share = 1 − distance / range · falloff, by the distance to the target's bounding box, nothing beyond the range; a direct hit takes all

@@ -97,7 +97,15 @@ void add_finds(std::vector<EntityKind>& kinds) {
     };
     kinds.push_back(rules);
 
-    auto spot = plain("findplace", L("Place of finds"), L("Places of finds"), "universe", "Location", "libraries/objectspawnpoints.xml", "/objectspawnpoints/space", "macro");
+    auto spot = plain("findplace", L("Place of finds"), L("Places of finds"), "", "Location", "libraries/objectspawnpoints.xml", "/objectspawnpoints/space", "macro");  // (edited on the page of its module)
+    spot.shows_macro = "@macro";
+    spot.blank = "storage_tel_s_solid_01_macro", spot.blank_without = {"spawnpoint"};
+    spot.blank_with = [](pugi::xml_node space) {  // (the schema wants one at least)
+        auto at = space.append_child("spawnpoint");
+        at.append_attribute("id") = 1, at.append_attribute("macro") = "sm_gen_lockbox_common_01_macro";
+        auto where = at.append_child("position");
+        for (const char* axis : {"x", "y", "z"}) where.append_attribute(axis) = 0;
+    };
     std::vector<Field> at{whole("id", L("Number"), "@id", L("Tells the places apart. A new one needs a number no other has here.")),
                           used("macro", L("Object"), "@macro", "libraries/objectspawnpoints.xml|//spawnpoint/@macro", L("What lies there."),
                                {{"sm_gen_lockbox_common_01_macro", L("Common lockbox")}, {"sm_gen_lockbox_unusual_01_macro", L("Unusual lockbox")}, {"sm_gen_lockbox_rare_01_macro", L("Rare lockbox")}})};
@@ -107,7 +115,7 @@ void add_finds(std::vector<EntityKind>& kinds) {
     spot.sections = {{"places", L("Places"), "", {rows("places", L("Places"), "spawnpoint", L("Every place at this module or in this sector where something can lie."), at)}}};
     kinds.push_back(spot);
 
-    auto scan = page("scaninfo", L("What a scan shows"), "basics", "Search", "libraries/infounlocklist.xml");
+    auto scan = page("scaninfo", L("What a scan shows"), "gamestarts", "Search", "libraries/infounlocklist.xml");
     scan.sections = {
         {"infos", L("Known from"), "", {fixed(rows("infos", L("Known from"), "infos/info", L("How much of a station or ship has to be scanned until this is known."), {
             {.key = "type", .label = L("What"), .type = FieldType::Choice, .path = "@type", .help = L("What becomes known."),
@@ -131,12 +139,28 @@ void add_places(std::vector<EntityKind>& kinds) {
     auto sign = plain("adsign", L("Advertising signs"), L("Advertising signs"), "stations", "Image", "libraries/adsigns.xml", "/adsigns/type", "ref");
     sign.no_copy = true;
     sign.name_text = [](const pugi::xml_node& n, const auto&) { return std::string(std::string_view(n.attribute("ref").value()) == "highway" ? L("Signs at highways") : std::string_view(n.attribute("ref").value()) == "station" ? L("Signs at stations") : n.attribute("ref").value()); };
-    const std::vector<Field> shown{{.key = "macro", .label = L("Sign"), .type = FieldType::Choice, .path = "@macro", .help = L("The sign that is put up."), .found_in = "libraries/adsigns.xml|//adsign/@macro"},
-                                   ref("ware", L("Ware"), "@ware", "ware", L("The ware it advertises."), true), ref("group", L("Ware group"), "@waregroup", "waregroup", L("The kind of goods it advertises."), true)};
-    sign.sections = {{"signs", L("Signs"), "", {rows("signs", L("Signs"), "adsign", L("Which sign stands for which ware."), shown, true)}},
+    const Field shown{.key = "macro", .label = L("Sign"), .type = FieldType::Choice, .path = "@macro", .help = L("The sign that is put up."), .found_in = "libraries/adsigns.xml|//adsign/@macro"};
+    const auto ware = ref("ware", L("Ware"), "@ware", "ware", L("The ware it advertises.")), sort = ref("group", L("Ware group"), "@waregroup", "waregroup", L("The kind of goods it advertises."));
+    sign.sections = {{"signs", L("Signs"), "", {rows("signs", L("Signs"), "adsign[@ware]", L("Which sign stands for which ware."), {ware, shown}),
+                                                rows("groups", L("Ware groups"), "adsign[@waregroup]", L("Which sign stands for which kind of goods."), {sort, shown})}},
                      {"factions", L("Factions with signs of their own"), "", {rows("factions", L("Factions"), "faction", L("They put up other signs than the rest, or none."), {
                          ref("faction", L("Faction"), "@ref", "faction", L("Whose stations it is about.")), yes("any", L("Puts up signs"), "@adsigns", L("Off: none stand at its stations."), "true")})}}};
     kinds.push_back(sign);
+
+    // each of them alone, below its place: what it looks like
+    auto one = plain("sign", L("Sign"), L("Signs"), "stations", "Image", "libraries/adsigns.xml", "/adsigns/type/*");  // (below each place; the schema has nothing else there)
+    one.id_of = [](const pugi::xml_node& n) {
+        const std::string ware = n.attribute("ware").value();
+        return std::string(n.parent().attribute("ref").value()) + "_" + (ware.empty() ? "group_" + std::string(n.attribute("waregroup").value()) : ware);
+    };
+    one.no_copy = true;  // (a ware has one; another one is added on the page of the place)
+    one.group = "../@ref", one.under = "adsign", one.shows_macro = "@macro";
+    one.name_text = [](const pugi::xml_node& n, const auto& named) { return n.attribute("ware") ? named("ware", n.attribute("ware").value()) : named("waregroup", n.attribute("waregroup").value()); };
+    auto of_ware = ware, of_sort = sort;
+    for (auto* f : {&of_ware, &of_sort}) f->readonly = f->if_there = true;
+    one.sections = {{"general", L("General"), "", {of_ware, of_sort, shown}}};
+    one.compare = {"macro"};
+    kinds.push_back(one);
 
     auto prop = plain("prop", L("Furnishing"), L("Furnishings"), "stations", "Boxes", "libraries/props.xml", "/props/prop", "id");
     prop.sections = {
@@ -151,6 +175,8 @@ void add_places(std::vector<EntityKind>& kinds) {
             text("macro", L("Object"), "@macro", L("The thing it is about.")), whole("most", L("At most"), "@object", L("How many of it one station or ship gets. 0: none."))})}},
     };
     prop.compare = {"group"};
+    prop.group = "@group";  // (shown below the selection it is drawn from)
+    prop.under = "propgroup";
     kinds.push_back(prop);
 
     auto props = plain("propgroup", L("Selection of furnishings"), L("Selections of furnishings"), "stations", "Boxes", "libraries/propgroups.xml", "/groups/group");
@@ -165,6 +191,7 @@ void add_places(std::vector<EntityKind>& kinds) {
         return id;
     };
     point.no_copy = true;
+    point.shows_macro = "@macro";
     point.name_text = [](const pugi::xml_node& n, const auto&) { return std::string(n.attribute("macro").value()); };
     std::vector<Field> spots{};
     place(spots, ".", L("Where it is, seen from the middle of the model."));
@@ -214,7 +241,7 @@ void add_ship_words(std::vector<EntityKind>& kinds) {
 }
 
 void add_player(std::vector<EntityKind>& kinds) {
-    auto stat = list("stat", L("Statistic"), L("Statistics"), "basics", "Gauge", "libraries/stats.xml", "/stats/stat");
+    auto stat = list("stat", L("Statistic"), L("Statistics"), "gamestarts", "Gauge", "libraries/stats.xml", "/stats/stat");
     const auto times = [] {
         return std::vector<Field>{ref("stat", L("Statistic"), "@stat", "stat", L("The one that gets the value.")), factor("multiplier", L("Factor"), "@multiplier", L("The value is multiplied by this first. Empty: as it is.")),
                                   number("divisor", L("Divided by"), "@divisor", L("The value is divided by this first. Empty: as it is."))};
@@ -242,7 +269,7 @@ void add_player(std::vector<EntityKind>& kinds) {
     };
     kinds.push_back(stat);
 
-    auto quotas = page("missionquota", L("Mission offers"), "basics", "Quest", "libraries/quotas.xml");
+    auto quotas = page("missionquota", L("How many missions are offered"), "missions", "Quest", "libraries/quotas.xml");
     quotas.sections = {{"offers", L("Mission offers"), "", {
         whole("zonelimit", L("Per zone, at most"), "offers/@zonelimit", L("So many missions are on offer in one zone at most.")),
         rows("offers", L("Kinds of missions"), "offers/offer", L("The kinds of missions that are on offer, and how often."), {
@@ -288,12 +315,12 @@ void add_player(std::vector<EntityKind>& kinds) {
 }
 
 void add_menus(std::vector<EntityKind>& kinds) {
-    auto start = page("startmenu", L("Start menu"), "interface", "Home", "libraries/startmenu.xml");
+    auto start = page("startmenu", L("Start menu"), "gamestarts", "Home", "libraries/startmenu.xml");
     start.holds_others = true;
     start.sections = {{"general", L("General"), "", {used("default", L("Background"), "background/@default", "libraries/startmenu.xml|/startmenu/background/scene/@cutscene", L("What the start menu shows until the player picks another in the settings."))}}};
     kinds.push_back(start);
 
-    auto scene = plain("startscene", L("Start menu background"), L("Start menu backgrounds"), "interface", "Image", "libraries/startmenu.xml", "/startmenu/background/scene", "cutscene");
+    auto scene = plain("startscene", L("Start menu background"), L("Start menu backgrounds"), "gamestarts", "Image", "libraries/startmenu.xml", "/startmenu/background/scene", "cutscene");
     scene.sections = {
         {"general", L("General"), "", {ref("music", L("Music"), "@music", "music", L("What plays in the start menu.")),
                                        used("sky", L("Sky"), "cluster/@background", "libraries/startmenu.xml|//cluster/@background", L("The sky behind the scene.")),
@@ -328,7 +355,7 @@ void add_menus(std::vector<EntityKind>& kinds) {
     note.compare = {"category", "default"};
     kinds.push_back(note);
 
-    auto chapter = list("chapter", L("Story chapter"), L("Story chapters"), "interface", "Story", "libraries/chapters.xml", "/categories/category");
+    auto chapter = list("chapter", L("Story chapter"), L("Story chapters"), "gamestarts", "Story", "libraries/chapters.xml", "/categories/category");
     chapter.sections = {{"general", L("General"), "", {name("name", L("Name"), "@name", L("The heading of the chapter.")), whole("group", L("Group"), "@group", L("Which chapters belong together.")),
                                                        text("teamware", L("Ware of the team"), "@teamware", L("The ware that belongs to the chapter.")), yes("highlight", L("Highlighted"), "@highlight", L("Stands out from the others.")),
                                                        {.key = "progressmode", .label = L("Progress"), .type = FieldType::Choice, .path = "@progressmode", .help = L("How the progress is told."), .choices = {{"", L("Usual")}, {"count", L("As a number")}}}}}};

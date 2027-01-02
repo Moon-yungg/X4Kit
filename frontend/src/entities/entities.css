@@ -2,6 +2,8 @@
 /* Entity lists, entity pages and their special editors; colours and sizes are the kit's tokens (ui/tokens.css) */
 .nav-kinds { display: flex; flex-direction: column; padding: 0 var(--space-8) var(--space-8); }
 .nav-kind { display: flex; align-items: center; gap: var(--space-8); height: 28px; padding: 0 var(--space-8); border: 0; border-radius: var(--radius-field); background: none; color: var(--text-dim); cursor: pointer; text-align: left; }
+.nav-group.nav-group-deep { padding-left: var(--space-24); }
+.nav-group .nav-mine { margin-left: var(--space-4); }
 .nav-map { padding: 0 var(--space-8); }
 .nav-map .nav-kind { width: 100%; font: inherit; }
 .nav-kind:hover { background: var(--hover); color: var(--text); }
@@ -175,7 +177,7 @@
 .entity-model { height: var(--entity-model-height); display: flex; border-radius: var(--radius-card); overflow: hidden; }
 
 /* the table of a kind (CompareView.tsx): the header and the names stay in sight */
-.compare { --compare-name: 220px; --compare-text: 124px; --compare-number: 104px; --compare-bool: 96px; }
+.compare { --compare-name: 220px; --compare-text: 124px; --compare-wide: 360px; --compare-number: 104px; --compare-bool: 96px; }
 .compare-search { width: 240px; }
 .compare-follow { flex: none; margin: 0; padding: var(--space-4) var(--space-12); }
 .compare-box { flex: 1; min-height: 0; overflow: auto; outline: none; }
@@ -260,7 +262,12 @@
 .paint-pattern { display: inline-flex; flex: none; border: 1px solid var(--border); border-radius: 3px; overflow: hidden; }
 .film-box { display: block; width: 100%; aspect-ratio: 16 / 9; background: var(--film-back); border-radius: var(--radius-field); }
 .film-dialog .film-box { max-height: 66vh; }
+.places-lettered tbody { counter-reset: place; }
+.places-lettered tbody tr { counter-increment: place; }
+.places-lettered tbody td:first-child .rows-cell::before { content: counter(place, upper-alpha); color: var(--text-dim); width: 1.5em; flex: none; }
+.models-choice { margin-bottom: var(--space-8); max-width: 420px; }
 .effect-box { display: flex; width: 100%; height: min(420px, 60vh); }
+.effect-box:has(.model-nothing) { height: 64px; }  /* (no large empty box for sparks) */
 .rows-share { flex: none; min-width: 48px; text-align: right; color: var(--text-dim); font-variant-numeric: tabular-nums; }
 
 /* a ship's places below its 3D view (Mounts.tsx), and a gun's range (RangeWidget.tsx) */

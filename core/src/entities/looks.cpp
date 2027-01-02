@@ -202,7 +202,7 @@ void add_camera(std::vector<EntityKind>& kinds) {
         };
     };
     // by the ship's component, else by its size
-    auto camera = plain("shipcamera", L("Camera behind the ship"), L("Cameras behind the ship"), kArea, "Camera", "libraries/camerasettings.xml", "/camerasettings/follow/*/*", "id");
+    auto camera = plain("shipcamera", L("Camera behind the ship"), L("Cameras behind the ship"), "ships", "Camera", "libraries/camerasettings.xml", "/camerasettings/follow/*/*", "id");
     camera.accept = [](const pugi::xml_node& n) { return bool(n.attribute("id")); };
     camera.group_of = [](const pugi::xml_node& n) { return std::string_view(n.name()) == "template" ? L("Single ships") : L("Sizes"); };
     camera.name_text = [](const pugi::xml_node& n, const auto& named) {
@@ -216,7 +216,7 @@ void add_camera(std::vector<EntityKind>& kinds) {
     camera.compare = {"y", "z", "speed"};
     kinds.push_back(camera);
 
-    auto usual = page("usualcamera", L("Camera behind other ships"), kArea, "Camera", "libraries/camerasettings.xml");
+    auto usual = page("usualcamera", L("Camera behind other ships"), "ships", "Camera", "libraries/camerasettings.xml");
     usual.holds_others = true;
     usual.sections = sections("follow/default/");
     usual.sections.erase(usual.sections.begin());  // (its place comes from the ship's size)

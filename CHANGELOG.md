@@ -3,6 +3,23 @@
 What changed for people who make mods with X4Kit. `scripts/deploy.py` takes the section of the version it releases as
 the release notes, and X4Kit shows it next to the update.
 
+## [0.9.45]
+
+- **The menus are in a new order:** 71 entries instead of 94, and nothing is missing. On the left what you change comes first, then below a line scripts, reports, your mod and the game files.
+  Small lists that belong together are one entry with headings, e.g. "Resources", "Terraforming", "Loot", "Controls" and "Graphics".
+  "Basic data" is gone: the rules of the game and statistics stand in "Game starts and rules", crew roles and posts among the NPCs, and how many missions are offered among the missions.
+  "Interface" shows all its pages in one list. "Station planning" is called "Who uses which module" now. Ships, weapons and cockpits are imported with one button.
+- **"How much it takes":** the value you change stands above the bars and can be typed there. Dragging no longer leaps where the guns pause to cool, and the bars keep their scale until
+  one reaches the end.
+- **Places for weapons of your own:** new ones take guns only, so each can get a weapon of its own in the game. Before, they took launchers, too, and the game gives all places that do the
+  same weapon. For ships you already have, choose "all guns, no launchers" under "What fits here"; the place says so now.
+- **Effects:** their page shows them in 3D as the form says, saved or not, as far as they consist of models; sparks cannot be shown yet. Sounds have a button to listen.
+- **Where things stand:** the cameras behind ships are among the ships, "What a scan shows" among the rules of the game, and kinds of rooms and furnishings below the selection they are drawn from.
+- **Advertising signs:** each stands singly below "Signs at stations" and "Signs at highways", with its 3D model, and all together in a table.
+- **Furnishings and rooms:** their pages show in 3D what is drawn from a selection.
+- **Station modules:** lockboxes and the points for scanning and docking are edited on the module's page, with numbers and letters on its 3D model. "Points on models" keeps only what is no module.
+- **Sectors:** lockboxes can be put at a place of their own on the sector's page. The game's own sectors have none, but it reads them.
+
 ## [0.9.44]
 
 - **Basic data, combat the player does not see:** "Turret damage to large ships" was described the wrong way round. The game multiplies the damage with it, so lower means that large ships last

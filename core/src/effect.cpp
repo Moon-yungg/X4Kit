@@ -9,12 +9,15 @@ namespace x4 {
 
 std::vector<EffectLayer> effect_layers(const GameFs& fs, std::string_view effect) {
     constexpr const char* kFile = "libraries/effects.xml";
+    if (!fs.find(kFile)) return {};
+    const auto merged = fs.merge_xml(kFile);
+    return effect_layers(merged.doc->document_element(), effect);
+}
+
+std::vector<EffectLayer> effect_layers(const pugi::xml_node& effects, std::string_view effect) {
     constexpr double kEndless = 5;  // (-1 or none: until whoever began it ends it)
     constexpr std::size_t kMost = 64;  // (the game's largest has 30; effects may name each other in a ring)
     std::vector<EffectLayer> out;
-    if (!fs.find(kFile)) return out;
-    const auto doc = fs.merge_xml(kFile).doc;
-    const auto effects = doc->document_element();
     const auto seconds = [](const pugi::xml_node& n, const char* what) { return std::clamp(n.attribute(what).as_double(), 0.0, 600.0); };
     std::function<void(std::string_view, double, int)> add = [&](std::string_view name, double at, int depth) {
         if (depth > 6 || name.empty()) return;

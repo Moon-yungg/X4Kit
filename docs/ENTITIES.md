@@ -204,6 +204,10 @@ the surface, and decides what the file needs:
   turrets on S and M, `standard` ones on L and XL). Where nothing on sale takes those (a mod with equipment of its own), the
   words of everything on sale in that size together. "What fits here" sets them by hand, told by the names of what fits
   (`offersFor`, host `model.equipment`).
+- **Launchers.** The ship menu fits all weapon places with the tag `missile` as one: one entry "6x", and a choice goes to each of them, guns too
+  (`mergecompatibilities = { missile = true }` of type `weapon` in `Helper.upgradetypes`, `helper.lua`; `menu.slots[...].mergedslotindices`,
+  `menu_ship_configuration.lua`, 9.00). The game's ships have 1 or 2 such places beside their guns', and nearly none takes both. So a new weapon place
+  takes guns only, also beside a launcher's; "What fits here" opens it to launchers and says what that means (`fittedAsOne`).
 - **Main guns** (weapons of size L) nearly all ask for a word of their one ship (`arg_destroyer_01`), so a new place gets the words
   of the 7 on sale and takes any of them; beside a main gun of the ship's own it takes that one's. **Code** (9.00): the ship menu asks
   `IsUpgradeMacroCompatible` (`2225d0`), and that compares nothing but tags (`11fb30`: each of the gun's is among the place's), neither
@@ -354,8 +358,12 @@ neither says one, the help text only names the value.
 
 - **Flight behaviours** (`behaviours.xml`), **crew experience** (`experiences.xml`), assignments, ship purposes, duties of people, equipment families.
 - **Finds in space** (`objectspawnrules.xml`, `objectspawnpoints.xml`), what a scan shows (`infounlocklist.xml`), advertising signs, furnishing (`props.xml`, `propgroups.xml`), points on models, limits of missions.
+  A `space` of `objectspawnpoints.xml` names any macro; what is done with it differs (**code**, 9.00): for each station one place is drawn at random from those of all its modules and its own macro, if the
+  chance of the first fitting station rule says so (`907ea0`); for each sector every place is filled, without a chance (`907880`, which goes over the sectors, class `0x58`). All 94 of the
+  game's (**data**) are station modules. They are edited on the page of the module or sector (`frontend/src/entities/Places.tsx`): drafts of their own that the page saves and undoes along with its own (`pageHolds`, drafts.ts).
+- `EntityKind::shows_macro` names a macro that is only shown in 3D (a sign, a place of finds); `macro_ref` one that belongs to the entity: that is copied with it, and its changes count as the entity's.
 - **Statistics, news, notifications, story chapters, gestures, clothing colours, the start menu and its backgrounds.**
-- **Effects and sound** (an area of its own): effects and their parts, particles, trails, lens flares, fog, stardust, distances of detail, the sound of rooms, the camera behind a ship.
+- **Effects and sound** (an area of its own): effects and their parts, particles, trails, lens flares, fog, stardust, distances of detail, the sound of rooms. (The camera behind a ship stands among the ships.) The page of an effect shows its models with the unsaved values (`entity.effect`, `model.mesh` with `layers`); particles are Fork Particle files (`.psb`), not read.
 - **Interface:** key bindings, steering, messages for keys, the three graphics presets, fonts, mouse cursors, languages. Bindings and steering are defaults: the game reads the
   player's own saved keys first (**code**). One action on several keys stands in several rows without an id of their own: the second is `<id>.2`.
 
@@ -470,7 +478,7 @@ The scripts that name the thing stand in the card "Used by" under every form (SC
 
 The game's basic lists are in `core/src/entities/masterdata.cpp` (colours, loot, discounts and commissions, equipment
 modifications, paints, ship selections, crews, roles, posts, kinds of rooms and what they are drawn from) and `universe.cpp` (`regionyield`). Each stands in the area
-of its topic; the area `basics` holds only what belongs to none. `rows` may end in `/*/*` where the file names its rows
+of its topic. What its side bar lists, in which order, and which small kinds share an entry is `frontend/src/entities/menu.ts`; a kind not named there comes last. `rows` may end in `/*/*` where the file names its rows
 after what they do (`equipmentmods.xml`); a list may end in `/*` and have the row's own name as a column, `name()` (the extra
 effects of a modification, `bonus/*`). A choice with a `group` is offered only for entities of that group (`group_of`): the game's
 file has every extra effect under one of weapon, engine, shield and ship only. Not covered: `experiences.xml`.
